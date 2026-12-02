@@ -1,0 +1,91 @@
+//! Finding, verifying and installing new releases.
+//!
+//! Releases are GitHub releases of [`meta::REPOSITORY`]. Each carries one
+//! archive per platform, `<app>-<target>.tar.gz` holding the executable,
+//! next to a `.sha256` file with its checksum. The same layout is used by
+//! the install script, so both always agree.
+
+mod check;
+mod install;
+mod platform;
+
+pub use check::{Check, Checker};
+pub use install::install;
+pub use platform::{Managed, managed, target};
+
+use semver::Version;
+
+/// Errors while looking for or installing updates.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("network request failed")]
+    Http(#[from] ureq::Error),
+    #[error("no release has been published yet")]
+    NoRelease,
+    #[error("unexpected response from the release server: {0}")]
+    Response(String),
+    #[error("downloaded file is corrupt (checksum mismatch)")]
+    Checksum,
+    #[error("no release is available for this platform")]
+    UnsupportedPlatform,
+    #[error("updates are managed elsewhere: {0}")]
+    NotManaged(Managed),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+}
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+/// A published release.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Release {
+    pub version: Version,
+    tag: String,
+}
+
+impl Release {
+    /// Whether this release is newer than the running executable.
+    #[must_use]
+    pub fn is_newer(&self) -> bool {
+        self.version > current_version()
+    }
+}
+
+/// Version of the running executable.
+#[must_use]
+pub fn current_version() -> Version {
+    Version::parse(meta::VERSION).expect("the package version is valid semver")
+}
+
+/// Asks the release server for the latest release.
+pub fn latest() -> Result<Release> {
+    #[derive(serde::Deserialize)]
+    struct GithubRelease {
+        tag_name: String,
+    }
+
+    let url = format!("https://api.github.com/repos/{}/releases/latest", repository_slug());
+    let mut response =
+        match agent().get(&url).header("Accept", "application/vnd.github+json").call() {
+            Err(ureq::Error::StatusCode(404)) => return Err(Error::NoRelease),
+            result => result?,
+        };
+    let release: GithubRelease = response.body_mut().read_json()?;
+    let version = Version::parse(release.tag_name.trim_start_matches('v'))
+        .map_err(|err| Error::Response(format!("tag {}: {err}", release.tag_name)))?;
+    Ok(Release { version, tag: release.tag_name })
+}
+
+/// `owner/name` of the repository.
+fn repository_slug() -> &'static str {
+    meta::REPOSITORY.trim_start_matches("https://github.com/").trim_end_matches('/')
+}
+
+/// HTTP client with timeouts and a generic user agent (no personal data).
+fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(60)))
+        .user_agent(format!("{}-updater/{}", meta::APP_NAME, meta::VERSION))
+        .build()
+        .into()
+}

@@ -1,0 +1,549 @@
+//! Colors and symbols of the user interface.
+//!
+//! The terminal's own background stays visible everywhere, so the UI fits
+//! any terminal color scheme. Neutral colors (borders, muted text, surfaces)
+//! are blended from the terminal's foreground and background when the
+//! terminal reports them. Hues are defined in OKLCH with one lightness and
+//! chroma per mode, so every hue looks equally bright and none shouts; dark
+//! and light terminals get their own lightness. Colored labels are tinted:
+//! the color as text on a faint wash of itself, rather than a solid block.
+
+use model::ProjectColor;
+use ratatui::{
+    buffer::Cell,
+    style::{Color, Modifier, Style},
+};
+
+type Rgb = (u8, u8, u8);
+
+/// Foreground and background color of the outer terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Palette {
+    pub foreground: Rgb,
+    pub background: Rgb,
+}
+
+impl Palette {
+    /// Asks the outer terminal; must run before the UI takes over the screen.
+    #[must_use]
+    pub fn query() -> Option<Self> {
+        let options = terminal_colorsaurus::QueryOptions::default();
+        terminal_colorsaurus::color_palette(options)
+            .inspect_err(|err| tracing::debug!(%err, "terminal colors unknown"))
+            .ok()
+            .map(|palette| Self {
+                foreground: palette.foreground.scale_to_8bit(),
+                background: palette.background.scale_to_8bit(),
+            })
+    }
+
+    /// A neutral `amount` (0..=1) of the way from the background to the foreground.
+    fn neutral(self, amount: f32) -> Color {
+        rgb(mix(self.foreground, self.background, amount))
+    }
+
+    /// `color` washed `amount` (0..=1) over the background.
+    fn wash(self, color: Rgb, amount: f32) -> Color {
+        rgb(mix(color, self.background, amount))
+    }
+
+    fn is_dark(self) -> bool {
+        let (r, g, b) = self.background;
+        0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b) < 128.0
+    }
+}
+
+/// Hues on the OKLCH color wheel, in degrees.
+mod hue {
+    pub const ACCENT: f32 = 278.0;
+    pub const SUCCESS: f32 = 152.0;
+    pub const ATTENTION: f32 = 58.0;
+    pub const DANGER: f32 = 18.0;
+    pub const RED: f32 = 22.0;
+    pub const ORANGE: f32 = 48.0;
+    pub const AMBER: f32 = 72.0;
+    pub const YELLOW: f32 = 98.0;
+    pub const LIME: f32 = 125.0;
+    pub const GREEN: f32 = 148.0;
+    pub const EMERALD: f32 = 165.0;
+    pub const TEAL: f32 = 188.0;
+    pub const CYAN: f32 = 210.0;
+    pub const SKY: f32 = 232.0;
+    pub const BLUE: f32 = 255.0;
+    pub const INDIGO: f32 = 275.0;
+    pub const VIOLET: f32 = 295.0;
+    pub const PURPLE: f32 = 315.0;
+    pub const FUCHSIA: f32 = 335.0;
+    pub const PINK: f32 = 355.0;
+}
+
+/// Lightness and chroma of hues: bright and soft on dark backgrounds,
+/// deeper on light ones so text keeps its contrast.
+#[derive(Debug, Clone, Copy)]
+struct Tone {
+    lightness: f32,
+    chroma: f32,
+}
+
+const DARK: Tone = Tone { lightness: 0.79, chroma: 0.12 };
+const LIGHT: Tone = Tone { lightness: 0.56, chroma: 0.15 };
+
+/// Style tokens. Views use these instead of literal colors.
+#[derive(Debug, Clone, Copy)]
+pub struct Theme {
+    pub accent: Color,
+    /// A program runs.
+    pub busy: Color,
+    /// Something needs the user.
+    pub attention: Color,
+    pub danger: Color,
+    /// Secondary text: labels, folders, branches.
+    pub muted: Style,
+    /// Text a step below the main text, e.g. tabs below their project.
+    pub secondary: Style,
+    /// Entries left out of version control: quieter than text, yet easier
+    /// to read than muted labels.
+    pub ignored: Style,
+    /// Frames of cards.
+    pub border: Style,
+    /// Frame of the focused card and of hovered resize gaps.
+    pub border_active: Style,
+    /// The active tab or row.
+    pub active: Style,
+    /// A hovered row, tab or button.
+    pub hover: Style,
+    /// A row that heads a group, e.g. a project above its tabs.
+    pub group: Style,
+    /// The window's frame: title bar and side panels. The
+    /// terminal card sits in it on the terminal's own background.
+    pub bar: Style,
+    /// Section headings, e.g. of the side panels.
+    pub heading: Style,
+    /// Surface of floating panels: menus, dialogs, toasts.
+    pub surface: Style,
+    /// The highlighted entry of a menu.
+    pub highlight: Style,
+    /// Small floating hints.
+    pub tooltip: Style,
+    /// Primary action (e.g. a dialog's confirm button).
+    pub selected: Style,
+    pub button: Style,
+    /// Text selected with the mouse.
+    pub selection: Style,
+    pub icons: &'static Icons,
+    palette: Option<Palette>,
+    tone: Tone,
+}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Self::new(None)
+    }
+}
+
+impl Theme {
+    #[must_use]
+    pub fn new(palette: Option<Palette>) -> Self {
+        let tone = if palette.is_none_or(Palette::is_dark) { DARK } else { LIGHT };
+        let accent = rgb(oklch(tone, hue::ACCENT));
+        let base = Self {
+            accent,
+            busy: rgb(oklch(tone, hue::SUCCESS)),
+            attention: rgb(oklch(tone, hue::ATTENTION)),
+            danger: rgb(oklch(tone, hue::DANGER)),
+            muted: Style::new().add_modifier(Modifier::DIM),
+            secondary: Style::new(),
+            ignored: Style::new().add_modifier(Modifier::DIM),
+            border: Style::new().fg(Color::DarkGray),
+            border_active: Style::new().fg(accent),
+            active: Style::new().fg(accent).add_modifier(Modifier::BOLD),
+            hover: Style::new().fg(accent),
+            group: Style::new(),
+            bar: Style::new(),
+            heading: Style::new().add_modifier(Modifier::BOLD | Modifier::DIM),
+            surface: Style::new(),
+            highlight: Style::new().fg(Color::Black).bg(accent),
+            tooltip: Style::new().add_modifier(Modifier::REVERSED),
+            selected: Style::new().fg(Color::Black).bg(accent).add_modifier(Modifier::BOLD),
+            button: Style::new().fg(accent),
+            selection: Style::new().add_modifier(Modifier::REVERSED),
+            icons: &Icons::UNICODE,
+            palette,
+            tone,
+        };
+        let Some(palette) = palette else { return base };
+        let accent_rgb = oklch(tone, hue::ACCENT);
+        let foreground = rgb(palette.foreground);
+        Self {
+            muted: Style::new().fg(palette.neutral(0.55)),
+            secondary: Style::new().fg(palette.neutral(0.78)),
+            ignored: Style::new().fg(palette.neutral(0.64)),
+            border: Style::new().fg(palette.neutral(0.2)),
+            active: Style::new().bg(palette.neutral(0.13)),
+            hover: Style::new().bg(palette.neutral(0.09)),
+            group: Style::new().bg(palette.neutral(0.07)),
+            bar: Style::new().bg(palette.neutral(0.045)),
+            heading: Style::new().fg(palette.neutral(0.62)).add_modifier(Modifier::BOLD),
+            surface: Style::new().bg(palette.neutral(0.085)),
+            highlight: Style::new().fg(foreground).bg(palette.wash(accent_rgb, 0.28)),
+            tooltip: Style::new().fg(foreground).bg(palette.neutral(0.2)),
+            selected: Style::new()
+                .fg(rgb(palette.background))
+                .bg(accent)
+                .add_modifier(Modifier::BOLD),
+            button: Style::new().fg(palette.neutral(0.75)),
+            selection: Style::new().bg(palette.wash(accent_rgb, 0.35)),
+            ..base
+        }
+    }
+
+    /// The outer terminal's background, if known.
+    #[must_use]
+    pub fn background(&self) -> Option<Color> {
+        self.palette.map(|palette| rgb(palette.background))
+    }
+
+    #[must_use]
+    pub fn with_icons(self, icons: &'static Icons) -> Self {
+        Self { icons, ..self }
+    }
+
+    /// Background of the bar and side panels, for rounding rows over it.
+    #[must_use]
+    pub fn bar_color(self) -> Color {
+        self.bar.bg.unwrap_or(Color::Reset)
+    }
+
+    /// Background of floating cards: menus, dialogs, the picker.
+    #[must_use]
+    pub fn surface_color(self) -> Color {
+        self.surface.bg.unwrap_or(Color::Reset)
+    }
+
+    /// Background of the terminal area.
+    #[must_use]
+    pub fn terminal_color(self) -> Color {
+        self.background().unwrap_or(Color::Reset)
+    }
+
+    /// Color of the window's frame, for effects that blend into it.
+    #[must_use]
+    pub fn frame_color(self) -> Color {
+        self.bar.bg.unwrap_or(Color::Black)
+    }
+
+    /// Fades a cell toward the background, e.g. in panes without focus.
+    /// Colors the theme cannot mix (the terminal's palette entries) dim instead.
+    pub fn fade(self, cell: &mut Cell) {
+        const KEEP: f32 = 0.55;
+        let Some(palette) = self.palette else {
+            cell.modifier.insert(Modifier::DIM);
+            return;
+        };
+        match cell.fg {
+            Color::Rgb(r, g, b) => cell.fg = palette.wash((r, g, b), KEEP),
+            Color::Reset => cell.fg = palette.neutral(KEEP),
+            _ => cell.modifier.insert(Modifier::DIM),
+        }
+        if let Color::Rgb(r, g, b) = cell.bg {
+            cell.bg = palette.wash((r, g, b), KEEP);
+        }
+    }
+
+    /// The band of the active group, e.g. the active project: a faint wash
+    /// of its color.
+    #[must_use]
+    pub fn active_group(self, color: Color) -> Style {
+        self.washed(color, 0.14).unwrap_or(self.group)
+    }
+
+    /// A background of `amount` of `color` over the terminal's background.
+    fn washed(self, color: Color, amount: f32) -> Option<Style> {
+        match (self.palette, color) {
+            (Some(palette), Color::Rgb(r, g, b)) => {
+                Some(Style::new().bg(palette.wash((r, g, b), amount)))
+            }
+            _ => None,
+        }
+    }
+
+    /// A colored label: the color as bold text on a faint wash of itself.
+    #[must_use]
+    pub fn tint(self, color: Color) -> Style {
+        let style = Style::new().add_modifier(Modifier::BOLD);
+        match self.washed(color, 0.2) {
+            Some(wash) => style.fg(color).patch(wash),
+            None => style.fg(Color::Black).bg(color),
+        }
+    }
+
+    /// Text that reads on a solid hue, e.g. a check mark on a swatch.
+    #[must_use]
+    pub fn ink(self) -> Color {
+        if self.tone.lightness > 0.65 { Color::Black } else { Color::White }
+    }
+
+    /// Project colors share the lightness of the theme's other hues.
+    #[must_use]
+    pub fn project_color(self, color: ProjectColor) -> Color {
+        let hue = match color {
+            ProjectColor::Red => hue::RED,
+            ProjectColor::Orange => hue::ORANGE,
+            ProjectColor::Amber => hue::AMBER,
+            ProjectColor::Yellow => hue::YELLOW,
+            ProjectColor::Lime => hue::LIME,
+            ProjectColor::Green => hue::GREEN,
+            ProjectColor::Emerald => hue::EMERALD,
+            ProjectColor::Teal => hue::TEAL,
+            ProjectColor::Cyan => hue::CYAN,
+            ProjectColor::Sky => hue::SKY,
+            ProjectColor::Blue => hue::BLUE,
+            ProjectColor::Indigo => hue::INDIGO,
+            ProjectColor::Violet => hue::VIOLET,
+            ProjectColor::Purple => hue::PURPLE,
+            ProjectColor::Fuchsia => hue::FUCHSIA,
+            ProjectColor::Pink => hue::PINK,
+        };
+        rgb(oklch(self.tone, hue))
+    }
+}
+
+fn rgb((r, g, b): Rgb) -> Color {
+    Color::Rgb(r, g, b)
+}
+
+/// `amount` (0..=1) of `color` over `base`.
+fn mix(color: Rgb, base: Rgb, amount: f32) -> Rgb {
+    let channel = |c: u8, b: u8| to_u8(f32::from(b) + (f32::from(c) - f32::from(b)) * amount);
+    (channel(color.0, base.0), channel(color.1, base.1), channel(color.2, base.2))
+}
+
+#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "clamped to 0..=255")]
+fn to_u8(value: f32) -> u8 {
+    value.round().clamp(0.0, 255.0) as u8
+}
+
+/// The sRGB color of a hue at `tone` (`OKLCH` → `OKLab` → linear `sRGB` → `sRGB`).
+fn oklch(tone: Tone, hue: f32) -> Rgb {
+    let (a, b) = (tone.chroma * hue.to_radians().cos(), tone.chroma * hue.to_radians().sin());
+    let l = tone.lightness;
+    let l_ = (l + 0.396_337_78 * a + 0.215_803_76 * b).powi(3);
+    let m_ = (l - 0.105_561_35 * a - 0.063_854_17 * b).powi(3);
+    let s_ = (l - 0.089_484_18 * a - 1.291_485_5 * b).powi(3);
+    let red = 4.076_741_7 * l_ - 3.307_711_6 * m_ + 0.230_969_93 * s_;
+    let green = -1.268_438 * l_ + 2.609_757_4 * m_ - 0.341_319_4 * s_;
+    let blue = -0.004_196_086 * l_ - 0.703_418_6 * m_ + 1.707_614_7 * s_;
+    let encode = |linear: f32| {
+        let linear = linear.clamp(0.0, 1.0);
+        let srgb = if linear <= 0.003_130_8 {
+            12.92 * linear
+        } else {
+            1.055 * linear.powf(1.0 / 2.4) - 0.055
+        };
+        to_u8(srgb * 255.0)
+    };
+    (encode(red), encode(green), encode(blue))
+}
+
+/// Symbols that are the same in every icon set.
+pub mod symbols {
+    pub const DOT: &str = "●";
+    /// Frames of the spinner for working agents.
+    pub const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+}
+
+/// Glyphs of buttons and markers, from the configured icon set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Icons {
+    pub expanded: &'static str,
+    pub collapsed: &'static str,
+    pub branch: &'static str,
+    pub add: &'static str,
+    pub close: &'static str,
+    /// Opens the menu to split a pane.
+    pub split: &'static str,
+    pub panel_left: &'static str,
+    pub panel_right: &'static str,
+    pub quit: &'static str,
+    pub scroll_back: &'static str,
+    pub scroll_forward: &'static str,
+    /// Opens a list, e.g. of all tabs.
+    pub list: &'static str,
+    /// Saved agent sessions.
+    pub history: &'static str,
+    /// A plain terminal.
+    pub terminal: &'static str,
+    /// Marks a search field.
+    pub search: &'static str,
+    /// Expands or collapses every project.
+    pub expand_all: &'static str,
+    pub collapse_all: &'static str,
+    /// Whether project badges are letter tiles of the icon font.
+    pub letter_tiles: bool,
+    /// Whether the file browser shows what kind each entry is, with the
+    /// icon font's file icons.
+    pub file_kinds: bool,
+}
+
+impl Icons {
+    /// Symbols every font has.
+    pub const UNICODE: Self = Self {
+        expanded: "▾",
+        collapsed: "▸",
+        branch: "⑂",
+        add: "+",
+        close: "×",
+        split: "⊞",
+        panel_left: "◧",
+        panel_right: "◨",
+        quit: "⏻",
+        scroll_back: "‹",
+        scroll_forward: "›",
+        list: "⋯",
+        history: "↺",
+        terminal: "❯",
+        search: "⌕",
+        expand_all: "⌄",
+        collapse_all: "⌃",
+        letter_tiles: false,
+        file_kinds: false,
+    };
+
+    /// Octicons, from nestr's icon font (`scripts/icon-font.py` lists the
+    /// same code points); every Nerd Font has them at the same places.
+    pub const OCTICONS: Self = Self {
+        expanded: "\u{f47c}",       // oct-chevron_down
+        collapsed: "\u{f460}",      // oct-chevron_right
+        branch: "\u{f418}",         // oct-git_branch
+        add: "\u{f44d}",            // oct-plus
+        close: "\u{f467}",          // oct-x
+        split: "\u{f4b4}",          // oct-columns
+        panel_left: "\u{f514}",     // oct-sidebar_collapse
+        panel_right: "\u{f515}",    // oct-sidebar_expand
+        quit: "\u{f426}",           // oct-sign_out
+        scroll_back: "\u{f47d}",    // oct-chevron_left
+        scroll_forward: "\u{f460}", // oct-chevron_right
+        list: "\u{f4eb}",           // oct-kebab_horizontal
+        history: "\u{f464}",        // oct-history
+        terminal: "\u{f489}",       // oct-terminal
+        search: "\u{f422}",         // oct-search
+        expand_all: "\u{f42d}",     // oct-unfold
+        collapse_all: "\u{f48c}",   // oct-fold
+        letter_tiles: true,
+        file_kinds: true,
+    };
+
+    /// Where the icon font keeps its letter tiles (a rounded square with
+    /// the letter cut out): U+E100 plus the distance from "0", for 0-9 and
+    /// A-Z.
+    const TILE_BASE: u32 = 0xE100;
+
+    /// The badge tile of a letter or digit, if this set has tiles for it.
+    #[must_use]
+    pub fn tile(&self, letter: char) -> Option<char> {
+        let letter = letter.to_ascii_uppercase();
+        if !self.letter_tiles || !(letter.is_ascii_uppercase() || letter.is_ascii_digit()) {
+            return None;
+        }
+        char::from_u32(Self::TILE_BASE + u32::from(letter) - u32::from('0'))
+    }
+
+    #[must_use]
+    pub fn of(set: store::IconSet) -> &'static Self {
+        match set {
+            store::IconSet::Auto if meta::icon_font_installed() => &Self::OCTICONS,
+            store::IconSet::Auto | store::IconSet::Unicode => &Self::UNICODE,
+            store::IconSet::Icons => &Self::OCTICONS,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn icon_font_has_every_icon() {
+        let font = include_bytes!("../../../assets/fonts/nestr-icons.ttf");
+        let face = ttf_parser::Face::parse(font, 0).unwrap();
+        // Destructured, so a new icon cannot be left out here.
+        let Icons {
+            expanded,
+            collapsed,
+            branch,
+            add,
+            close,
+            split,
+            panel_left,
+            panel_right,
+            quit,
+            scroll_back,
+            scroll_forward,
+            list,
+            history,
+            terminal,
+            search,
+            expand_all,
+            collapse_all,
+            letter_tiles: _,
+            file_kinds: _,
+        } = Icons::OCTICONS;
+        let icons = [
+            expanded,
+            collapsed,
+            branch,
+            add,
+            close,
+            split,
+            panel_left,
+            panel_right,
+            quit,
+            scroll_back,
+            scroll_forward,
+            list,
+            history,
+            terminal,
+            search,
+            expand_all,
+            collapse_all,
+        ];
+        for icon in icons.iter().flat_map(|icon| icon.chars()) {
+            assert!(
+                face.glyph_index(icon).is_some(),
+                "U+{:04X} is not in the icon font",
+                u32::from(icon)
+            );
+        }
+        for letter in ('A'..='Z').chain('0'..='9') {
+            let tile = Icons::OCTICONS.tile(letter).unwrap();
+            assert!(face.glyph_index(tile).is_some(), "no tile for {letter}");
+        }
+        assert_eq!(Icons::OCTICONS.tile('é'), None);
+        assert_eq!(Icons::UNICODE.tile('A'), None);
+    }
+
+    #[test]
+    fn oklch_matches_known_colors() {
+        // White and a mid gray have no chroma.
+        assert_eq!(oklch(Tone { lightness: 1.0, chroma: 0.0 }, 0.0), (255, 255, 255));
+        let (r, g, b) = oklch(Tone { lightness: 0.6, chroma: 0.0 }, 0.0);
+        assert!(r == g && g == b && (127..=129).contains(&r), "gray: {r},{g},{b}");
+        // Hues keep their character.
+        let (r, g, b) = oklch(DARK, hue::ATTENTION);
+        assert!(r > g && g > b, "orange: {r},{g},{b}");
+        let (r, g, b) = oklch(DARK, hue::ACCENT);
+        assert!(b > g && b > r, "accent: {r},{g},{b}");
+    }
+
+    #[test]
+    fn light_terminals_get_deeper_colors() {
+        let dark = Palette { foreground: (220, 220, 220), background: (30, 30, 30) };
+        let light = Palette { foreground: (30, 30, 30), background: (250, 250, 250) };
+        assert!(dark.is_dark() && !light.is_dark());
+        let lum = |c: Color| match c {
+            Color::Rgb(r, g, b) => u32::from(r) + u32::from(g) + u32::from(b),
+            _ => 0,
+        };
+        assert!(lum(Theme::new(Some(light)).accent) < lum(Theme::new(Some(dark)).accent));
+    }
+}

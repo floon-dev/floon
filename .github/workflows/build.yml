@@ -1,0 +1,50 @@
+# Builds release executables for all supported platforms and packages each as
+# `<app>-<target>.tar.gz` with a `.sha256` file. Used by CI and releases.
+name: Build
+
+on:
+  workflow_call:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest, cargo: zigbuild }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-latest, cargo: zigbuild }
+          - { target: x86_64-apple-darwin, os: macos-latest, cargo: build }
+          - { target: aarch64-apple-darwin, os: macos-latest, cargo: build }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      # Installs the tools pinned in mise.toml (Zig for libghostty-vt).
+      - uses: jdx/mise-action@v3
+      - run: rustup target add ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - if: matrix.cargo == 'zigbuild'
+        run: cargo install cargo-zigbuild --locked
+      - run: cargo ${{ matrix.cargo }} --release --locked --target ${{ matrix.target }}
+      - name: Package
+        id: package
+        shell: bash
+        run: |
+          # The executable name is defined once, in crates/cli/Cargo.toml.
+          app=$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name == "cli") | .targets[] | select(.kind[] == "bin") | .name')
+          archive="$app-${{ matrix.target }}.tar.gz"
+          mkdir dist
+          tar -C "target/${{ matrix.target }}/release" -czf "dist/$archive" "$app"
+          (cd dist && shasum -a 256 "$archive" > "$archive.sha256")
+          echo "name=$app-${{ matrix.target }}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.name }}
+          path: dist/*
+          if-no-files-found: error

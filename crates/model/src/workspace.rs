@@ -1,0 +1,501 @@
+//! Workspace, projects, tabs and panes with their consistency rules.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{Axis, Branch, Layout, PaneId, ProjectId, Split, TabId};
+
+/// Errors of model operations.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum Error {
+    #[error("project {0} does not exist")]
+    ProjectNotFound(ProjectId),
+    #[error("tab {0} does not exist")]
+    TabNotFound(TabId),
+    #[error("pane {0} does not exist")]
+    PaneNotFound(PaneId),
+    #[error("there is no split at the given position")]
+    SplitNotFound,
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// Something that can be renamed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Target {
+    Project(ProjectId),
+    Tab(TabId),
+    Pane(PaneId),
+}
+
+/// Accent colors for projects, in order around the color wheel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectColor {
+    Red,
+    Orange,
+    Amber,
+    Yellow,
+    Lime,
+    Green,
+    Emerald,
+    Teal,
+    Cyan,
+    Sky,
+    Blue,
+    Indigo,
+    Violet,
+    Purple,
+    Fuchsia,
+    Pink,
+}
+
+impl ProjectColor {
+    pub const ALL: [Self; 16] = [
+        Self::Red,
+        Self::Orange,
+        Self::Amber,
+        Self::Yellow,
+        Self::Lime,
+        Self::Green,
+        Self::Emerald,
+        Self::Teal,
+        Self::Cyan,
+        Self::Sky,
+        Self::Blue,
+        Self::Indigo,
+        Self::Violet,
+        Self::Purple,
+        Self::Fuchsia,
+        Self::Pink,
+    ];
+
+    /// Colors given to new projects in turn: far apart, so neighbours differ.
+    const DEFAULTS: [Self; 8] = [
+        Self::Blue,
+        Self::Orange,
+        Self::Emerald,
+        Self::Pink,
+        Self::Cyan,
+        Self::Yellow,
+        Self::Violet,
+        Self::Red,
+    ];
+
+    /// A deterministic default color, so new projects are distinguishable.
+    #[must_use]
+    pub fn nth(index: usize) -> Self {
+        Self::DEFAULTS[index % Self::DEFAULTS.len()]
+    }
+
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Red => "Red",
+            Self::Orange => "Orange",
+            Self::Amber => "Amber",
+            Self::Yellow => "Yellow",
+            Self::Lime => "Lime",
+            Self::Green => "Green",
+            Self::Emerald => "Emerald",
+            Self::Teal => "Teal",
+            Self::Cyan => "Cyan",
+            Self::Sky => "Sky",
+            Self::Blue => "Blue",
+            Self::Indigo => "Indigo",
+            Self::Violet => "Violet",
+            Self::Purple => "Purple",
+            Self::Fuchsia => "Fuchsia",
+            Self::Pink => "Pink",
+        }
+    }
+}
+
+/// One terminal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pane {
+    pub id: PaneId,
+    /// Name given by the user; otherwise the UI shows the running program.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Working directory to start in (kept up to date while running).
+    pub cwd: PathBuf,
+}
+
+/// A group of panes arranged in a layout.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Tab {
+    pub id: TabId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub layout: Layout,
+    pub panes: Vec<Pane>,
+}
+
+impl Tab {
+    fn new(cwd: PathBuf) -> Self {
+        let pane = Pane { id: PaneId::new(), name: None, cwd };
+        Self { id: TabId::new(), name: None, layout: Layout::Pane(pane.id), panes: vec![pane] }
+    }
+
+    #[must_use]
+    pub fn pane(&self, id: PaneId) -> Option<&Pane> {
+        self.panes.iter().find(|pane| pane.id == id)
+    }
+
+    /// The pane laid out first; a tab always has one.
+    #[must_use]
+    pub fn first_pane(&self) -> PaneId {
+        self.layout.first_pane()
+    }
+
+    fn pane_mut(&mut self, id: PaneId) -> Option<&mut Pane> {
+        self.panes.iter_mut().find(|pane| pane.id == id)
+    }
+}
+
+/// A project: a named directory with its tabs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Project {
+    pub id: ProjectId,
+    pub name: String,
+    pub root: PathBuf,
+    pub color: ProjectColor,
+    pub tabs: Vec<Tab>,
+}
+
+impl Project {
+    #[must_use]
+    pub fn tab(&self, id: TabId) -> Option<&Tab> {
+        self.tabs.iter().find(|tab| tab.id == id)
+    }
+
+    /// The tab's number, as shown: the first is 1.
+    #[must_use]
+    pub fn tab_number(&self, id: TabId) -> Option<usize> {
+        self.tabs.iter().position(|tab| tab.id == id).map(|index| index + 1)
+    }
+}
+
+/// The projects with their tabs and panes: the document the user arranged,
+/// persisted between runs and the same for every user interface. How each
+/// interface looks at it (focus, active tabs, panels) is its [`View`].
+///
+/// [`View`]: crate::View
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Workspace {
+    pub projects: Vec<Project>,
+}
+
+impl Workspace {
+    // ---- queries -------------------------------------------------------
+
+    #[must_use]
+    pub fn project(&self, id: ProjectId) -> Option<&Project> {
+        self.projects.iter().find(|project| project.id == id)
+    }
+
+    /// Project and tab containing a tab id.
+    #[must_use]
+    pub fn find_tab(&self, id: TabId) -> Option<(&Project, &Tab)> {
+        self.projects.iter().find_map(|p| p.tab(id).map(|t| (p, t)))
+    }
+
+    /// Project, tab and pane for a pane id.
+    #[must_use]
+    pub fn find_pane(&self, id: PaneId) -> Option<(&Project, &Tab, &Pane)> {
+        self.projects
+            .iter()
+            .flat_map(|p| p.tabs.iter().map(move |t| (p, t)))
+            .find_map(|(p, t)| t.pane(id).map(|pane| (p, t, pane)))
+    }
+
+    /// Whether the project, tab or pane exists.
+    #[must_use]
+    pub fn contains(&self, target: Target) -> bool {
+        match target {
+            Target::Project(id) => self.project(id).is_some(),
+            Target::Tab(id) => self.find_tab(id).is_some(),
+            Target::Pane(id) => self.find_pane(id).is_some(),
+        }
+    }
+
+    /// All panes of all projects.
+    pub fn panes(&self) -> impl Iterator<Item = &Pane> {
+        self.projects.iter().flat_map(|p| &p.tabs).flat_map(|t| &t.panes)
+    }
+
+    // ---- projects ------------------------------------------------------
+
+    /// Adds a project with one tab and returns its id.
+    pub fn add_project(&mut self, name: Option<String>, root: PathBuf) -> ProjectId {
+        let name = name.unwrap_or_else(|| default_project_name(&root));
+        let tab = Tab::new(root.clone());
+        let project = Project {
+            id: ProjectId::new(),
+            name,
+            color: ProjectColor::nth(self.projects.len()),
+            root,
+            tabs: vec![tab],
+        };
+        let id = project.id;
+        self.projects.push(project);
+        id
+    }
+
+    pub fn remove_project(&mut self, id: ProjectId) -> Result<()> {
+        let index = self.project_index(id)?;
+        self.projects.remove(index);
+        Ok(())
+    }
+
+    pub fn set_project_color(&mut self, id: ProjectId, color: ProjectColor) -> Result<()> {
+        self.project_mut(id)?.color = color;
+        Ok(())
+    }
+
+    // ---- tabs ----------------------------------------------------------
+
+    /// Adds a tab with one pane in `cwd`, or in the project root.
+    pub fn add_tab(&mut self, project: ProjectId, cwd: Option<PathBuf>) -> Result<TabId> {
+        let project = self.project_mut(project)?;
+        let tab = Tab::new(cwd.unwrap_or_else(|| project.root.clone()));
+        let id = tab.id;
+        project.tabs.push(tab);
+        Ok(id)
+    }
+
+    pub fn remove_tab(&mut self, id: TabId) -> Result<()> {
+        let project = self.project_of_tab_mut(id)?;
+        let index =
+            project.tabs.iter().position(|tab| tab.id == id).ok_or(Error::TabNotFound(id))?;
+        project.tabs.remove(index);
+        Ok(())
+    }
+
+    // ---- panes ---------------------------------------------------------
+
+    /// Splits a pane; the new pane starts in the same directory.
+    pub fn split_pane(&mut self, id: PaneId, axis: Axis) -> Result<PaneId> {
+        let tab = self.tab_of_pane_mut(id)?;
+        let cwd = tab.pane(id).map(|pane| pane.cwd.clone()).ok_or(Error::PaneNotFound(id))?;
+        let new = Pane { id: PaneId::new(), name: None, cwd };
+        tab.layout.split(id, axis, new.id);
+        let new_id = new.id;
+        tab.panes.push(new);
+        Ok(new_id)
+    }
+
+    /// Removes a pane. A tab without panes is removed as well.
+    pub fn remove_pane(&mut self, id: PaneId) -> Result<()> {
+        let tab = self.tab_of_pane_mut(id)?;
+        let layout = std::mem::replace(&mut tab.layout, Layout::Pane(id));
+        let Some(layout) = layout.without(id) else {
+            let tab = tab.id;
+            return self.remove_tab(tab);
+        };
+        tab.layout = layout;
+        tab.panes.retain(|pane| pane.id != id);
+        Ok(())
+    }
+
+    /// Whether `pane` is the only one of its tab, so closing it closes the
+    /// tab.
+    #[must_use]
+    pub fn is_last_pane(&self, pane: PaneId) -> bool {
+        self.find_pane(pane).is_some_and(|(_, tab, _)| tab.panes.len() == 1)
+    }
+
+    /// Updates the directory a pane is in; returns whether it changed.
+    pub fn set_pane_cwd(&mut self, id: PaneId, cwd: &Path) -> Result<bool> {
+        let pane = self.tab_of_pane_mut(id)?.pane_mut(id).ok_or(Error::PaneNotFound(id))?;
+        if pane.cwd == cwd {
+            return Ok(false);
+        }
+        cwd.clone_into(&mut pane.cwd);
+        Ok(true)
+    }
+
+    /// Sets the share of the split's first part; a share that is not a
+    /// number is ignored.
+    pub fn resize_split(&mut self, tab: TabId, path: &[Branch], ratio: f32) -> Result<()> {
+        let split = self.tab_mut(tab)?.layout.split_at_mut(path).ok_or(Error::SplitNotFound)?;
+        if let Some(ratio) = Split::valid_ratio(ratio) {
+            split.ratio = ratio;
+        }
+        Ok(())
+    }
+
+    /// Restores the consistency rules in a workspace read from a file,
+    /// which may have been edited or written by a faulty version: each tab
+    /// shows exactly its panes, every pane is in one tab only, and tabs
+    /// without panes are dropped.
+    pub fn repair(&mut self) {
+        let mut seen = std::collections::HashSet::new();
+        for project in &mut self.projects {
+            project.tabs.retain_mut(|tab| {
+                // A pane listed twice, here or in an earlier tab, stays in
+                // the first place only.
+                tab.panes.retain(|pane| seen.insert(pane.id));
+                let listed: Vec<PaneId> = tab.panes.iter().map(|pane| pane.id).collect();
+                let Some(layout) = tab.layout.clone().repaired(&|id| listed.contains(&id)) else {
+                    return false;
+                };
+                let shown = layout.panes();
+                tab.panes.retain(|pane| shown.contains(&pane.id));
+                tab.layout = layout;
+                true
+            });
+        }
+    }
+
+    // ---- shared --------------------------------------------------------
+
+    /// Sets or (with an empty or blank name) clears a user-given name.
+    /// Projects always keep a name.
+    pub fn rename(&mut self, target: Target, name: &str) -> Result<()> {
+        let name = name.trim();
+        let custom = (!name.is_empty()).then(|| name.to_owned());
+        match target {
+            Target::Project(id) => {
+                if let Some(name) = custom {
+                    self.project_mut(id)?.name = name;
+                }
+            }
+            Target::Tab(id) => self.tab_mut(id)?.name = custom,
+            Target::Pane(id) => {
+                self.tab_of_pane_mut(id)?.pane_mut(id).ok_or(Error::PaneNotFound(id))?.name =
+                    custom;
+            }
+        }
+        Ok(())
+    }
+
+    // ---- lookup helpers ------------------------------------------------
+
+    fn project_index(&self, id: ProjectId) -> Result<usize> {
+        self.projects.iter().position(|p| p.id == id).ok_or(Error::ProjectNotFound(id))
+    }
+
+    fn project_mut(&mut self, id: ProjectId) -> Result<&mut Project> {
+        self.projects.iter_mut().find(|p| p.id == id).ok_or(Error::ProjectNotFound(id))
+    }
+
+    fn project_of_tab_mut(&mut self, id: TabId) -> Result<&mut Project> {
+        self.projects.iter_mut().find(|p| p.tab(id).is_some()).ok_or(Error::TabNotFound(id))
+    }
+
+    fn tab_mut(&mut self, id: TabId) -> Result<&mut Tab> {
+        self.projects
+            .iter_mut()
+            .flat_map(|p| &mut p.tabs)
+            .find(|t| t.id == id)
+            .ok_or(Error::TabNotFound(id))
+    }
+
+    fn tab_of_pane_mut(&mut self, id: PaneId) -> Result<&mut Tab> {
+        self.projects
+            .iter_mut()
+            .flat_map(|p| &mut p.tabs)
+            .find(|t| t.layout.contains(id))
+            .ok_or(Error::PaneNotFound(id))
+    }
+}
+
+fn default_project_name(root: &Path) -> String {
+    root.file_name()
+        .map_or_else(|| root.display().to_string(), |n| n.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn workspace() -> (Workspace, ProjectId) {
+        let mut ws = Workspace::default();
+        let project = ws.add_project(None, PathBuf::from("/tmp/demo"));
+        (ws, project)
+    }
+
+    #[test]
+    fn repair_restores_the_rules() {
+        let (mut ws, project) = workspace();
+        let tab = ws.add_tab(project, None).unwrap();
+        let pane = ws.find_tab(tab).unwrap().1.first_pane();
+        let other = ws.split_pane(pane, Axis::Horizontal).unwrap();
+        let first_pane = ws.project(project).unwrap().tabs[0].panes[0].clone();
+        let broken = ws.tab_mut(tab).unwrap();
+        // A pane listed but not laid out, one laid out but not listed, one
+        // listed in another tab too and a share that is not a number.
+        broken.panes.push(Pane { id: PaneId::new(), name: None, cwd: "/x".into() });
+        broken.panes.push(first_pane);
+        broken.panes.retain(|p| p.id != other);
+        broken.layout.split_at_mut(&[]).unwrap().ratio = f32::NAN;
+
+        ws.repair();
+        let (_, tab) = ws.find_tab(tab).unwrap();
+        assert_eq!(tab.layout, Layout::Pane(pane));
+        assert_eq!(tab.panes.iter().map(|p| p.id).collect::<Vec<_>>(), vec![pane]);
+        assert_eq!(ws.project(project).unwrap().tabs[0].panes.len(), 1);
+    }
+
+    #[test]
+    fn new_project_has_one_pane() {
+        let (ws, project) = workspace();
+        let project = ws.project(project).unwrap();
+        assert_eq!(project.name, "demo");
+        assert_eq!(project.tabs.len(), 1);
+        assert_eq!(project.tabs[0].panes.len(), 1);
+    }
+
+    #[test]
+    fn split_starts_in_the_same_directory() {
+        let (mut ws, project) = workspace();
+        let first = ws.project(project).unwrap().tabs[0].first_pane();
+        let second = ws.split_pane(first, Axis::Horizontal).unwrap();
+        assert_eq!(ws.find_pane(second).unwrap().2.cwd, PathBuf::from("/tmp/demo"));
+    }
+
+    #[test]
+    fn removing_last_pane_removes_tab() {
+        let (mut ws, project) = workspace();
+        let tab = ws.add_tab(project, None).unwrap();
+        let pane = ws.find_tab(tab).unwrap().1.first_pane();
+        assert!(ws.is_last_pane(pane));
+        ws.remove_pane(pane).unwrap();
+        assert!(ws.project(project).unwrap().tab(tab).is_none());
+    }
+
+    #[test]
+    fn rename_clears_custom_names_but_keeps_project_names() {
+        let (mut ws, project) = workspace();
+        let tab = ws.project(project).unwrap().tabs[0].id;
+        ws.rename(Target::Tab(tab), "build").unwrap();
+        assert_eq!(ws.find_tab(tab).unwrap().1.name.as_deref(), Some("build"));
+        ws.rename(Target::Tab(tab), "  ").unwrap();
+        assert_eq!(ws.find_tab(tab).unwrap().1.name, None);
+        ws.rename(Target::Project(project), "").unwrap();
+        assert_eq!(ws.project(project).unwrap().name, "demo");
+    }
+
+    #[test]
+    fn resize_split_clamps_ratio() {
+        let (mut ws, project) = workspace();
+        let tab = ws.project(project).unwrap().tabs[0].id;
+        let pane = ws.find_tab(tab).unwrap().1.first_pane();
+        ws.split_pane(pane, Axis::Vertical).unwrap();
+        ws.resize_split(tab, &[], 2.0).unwrap();
+        let Layout::Split(split) = &ws.find_tab(tab).unwrap().1.layout else { panic!("split") };
+        assert!((split.ratio - Split::MAX_RATIO).abs() < f32::EPSILON);
+        assert_eq!(ws.resize_split(tab, &[Branch::First], 0.3), Err(Error::SplitNotFound));
+    }
+
+    #[test]
+    fn serializes_round_trip() {
+        let (ws, _) = workspace();
+        let json = serde_json::to_string(&ws).unwrap();
+        assert_eq!(serde_json::from_str::<Workspace>(&json).unwrap(), ws);
+    }
+}

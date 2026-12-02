@@ -1,0 +1,293 @@
+//! What runs in the terminals: foreground programs, folders, git branches,
+//! agents, whose turn it is and which saved session each agent works on.
+//!
+//! Observing reads `/proc` and `.git` folders, so it runs in the background
+//! ([`observe`]); the [`Monitor`] keeps the last observation and combines
+//! it with the agents' turns into the published [`Activity`].
+
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    time::Instant,
+};
+
+use model::{PaneId, ProjectId, Workspace};
+use protocol::{Activity, AgentActivity, AgentSessions, AgentState, PaneActivity, ScreenSource};
+use term::TerminalHandle;
+
+use crate::{
+    agents::{self, Turns},
+    git,
+    processes::{Processes, Program},
+    terminals::Terminals,
+};
+
+/// What to observe: the terminals, and the folders of panes and projects.
+pub(crate) struct Targets {
+    pub terminals: Vec<(PaneId, TerminalHandle)>,
+    pub panes: Vec<(PaneId, PathBuf)>,
+    pub projects: Vec<(ProjectId, PathBuf)>,
+}
+
+impl Targets {
+    pub(crate) fn of(workspace: &Workspace, terminals: &Terminals) -> Self {
+        Self {
+            terminals: terminals.handles(),
+            panes: workspace.panes().map(|pane| (pane.id, pane.cwd.clone())).collect(),
+            projects: workspace.projects.iter().map(|p| (p.id, p.root.clone())).collect(),
+        }
+    }
+}
+
+/// One observation of the targets.
+#[derive(Debug, Default)]
+pub(crate) struct Observation {
+    pub programs: HashMap<PaneId, Program>,
+    /// Current folder of each pane's shell.
+    pub cwds: HashMap<PaneId, PathBuf>,
+    pub pane_branches: HashMap<PaneId, String>,
+    pub project_branches: HashMap<ProjectId, String>,
+}
+
+/// Observes the targets; blocking.
+pub(crate) fn observe(processes: &mut Processes, targets: &Targets) -> Observation {
+    let sample = processes.sample(&targets.terminals);
+    // A pane's branch is the one of the folder it just moved to.
+    let pane_branches = targets
+        .panes
+        .iter()
+        .filter_map(|(pane, cwd)| {
+            let cwd = sample.cwds.get(pane).unwrap_or(cwd);
+            git::branch(cwd).map(|branch| (*pane, branch))
+        })
+        .collect();
+    let project_branches = targets
+        .projects
+        .iter()
+        .filter_map(|(project, root)| git::branch(root).map(|branch| (*project, branch)))
+        .collect();
+    Observation { programs: sample.programs, cwds: sample.cwds, pane_branches, project_branches }
+}
+
+/// The saved session an agent works on.
+#[derive(Debug, Clone)]
+struct Assigned {
+    /// When the agent started; another program in the pane starts over.
+    started: u64,
+    id: String,
+}
+
+/// The last observation, and what follows from it over time.
+#[derive(Debug, Default)]
+pub(crate) struct Monitor {
+    observation: Observation,
+    pub turns: Turns,
+    /// The session of each agent; kept, so that two agents in one folder
+    /// don't swap sessions from one observation to the next.
+    assigned: HashMap<PaneId, Assigned>,
+}
+
+impl Monitor {
+    /// Takes a new observation; returns the panes' current folders.
+    pub(crate) fn update(&mut self, mut observation: Observation) -> HashMap<PaneId, PathBuf> {
+        let cwds = std::mem::take(&mut observation.cwds);
+        self.observation = observation;
+        cwds
+    }
+
+    /// Forgets a pane whose terminal ended.
+    pub(crate) fn forget(&mut self, pane: PaneId) {
+        self.turns.forget(pane);
+        self.assigned.remove(&pane);
+        self.observation.programs.remove(&pane);
+    }
+
+    /// The activity of all panes now.
+    pub(crate) fn activity(
+        &mut self,
+        workspace: &Workspace,
+        saved: &AgentSessions,
+        terminals: &Terminals,
+        now: Instant,
+    ) -> Activity {
+        let mut session_ids = self.session_ids(workspace, saved);
+        let observation = &self.observation;
+        // Panes closed since the observation are left out.
+        let panes = observation
+            .programs
+            .iter()
+            .filter(|(pane, _)| workspace.find_pane(**pane).is_some())
+            .map(|(pane, program)| {
+                let agent = program.agent.map(|kind| AgentActivity {
+                    kind,
+                    state: self.agent_state(*pane, terminals, now),
+                    session: session_ids.remove(pane),
+                });
+                let activity = PaneActivity {
+                    program: program.name.clone(),
+                    busy: program.busy,
+                    agent,
+                    branch: observation.pane_branches.get(pane).cloned(),
+                };
+                (*pane, activity)
+            })
+            .collect();
+        Activity { panes, branches: observation.project_branches.clone() }
+    }
+
+    fn agent_state(&self, pane: PaneId, terminals: &Terminals, now: Instant) -> AgentState {
+        if self.turns.working(pane, now) {
+            AgentState::Working
+        } else if terminals.screen(pane).is_some_and(|screen| agents::asks_user(&screen)) {
+            AgentState::NeedsInput
+        } else {
+            AgentState::Idle
+        }
+    }
+
+    /// The session each agent works on. It starts with the one its command
+    /// line names, else the latest in its folder that changed since it
+    /// started and that no other agent works on. It moves on when a newer
+    /// session nobody works on shows up in its folder: agents start one
+    /// when the user clears or switches the conversation. When several
+    /// agents could take it, the one whose session went quiet longest does.
+    fn session_ids(
+        &mut self,
+        workspace: &Workspace,
+        saved: &AgentSessions,
+    ) -> HashMap<PaneId, String> {
+        let programs = &self.observation.programs;
+        self.assigned.retain(|pane, assigned| {
+            programs.get(pane).is_some_and(|p| p.agent.is_some() && p.started == assigned.started)
+        });
+        for (pane, program) in programs.iter().filter(|(_, program)| program.agent.is_some()) {
+            if let Some(id) = &program.session
+                && !self.assigned.contains_key(pane)
+            {
+                self.assigned.insert(*pane, Assigned { started: program.started, id: id.clone() });
+            }
+        }
+        let mut claimed: HashSet<String> =
+            self.assigned.values().map(|assigned| assigned.id.clone()).collect();
+
+        // Agents without a session first, the oldest first; then those
+        // with one, the quietest first. The same order every time.
+        let mut agents: Vec<(PaneId, &Program, Option<u64>)> = programs
+            .iter()
+            .filter(|(_, program)| program.agent.is_some())
+            .filter_map(|(pane, program)| {
+                let (project, _, _) = workspace.find_pane(*pane)?;
+                let agent = program.agent?;
+                let updated = self.assigned.get(pane).map(|assigned| {
+                    saved.find(project.id, agent, &assigned.id).map_or(0, |s| s.updated)
+                });
+                Some((*pane, program, updated))
+            })
+            .collect();
+        agents.sort_by_key(|(pane, program, updated)| {
+            (updated.is_some(), *updated, program.started, *pane)
+        });
+        for (pane, program, updated) in agents {
+            let Some((project, _, info)) = workspace.find_pane(pane) else { continue };
+            let newer = saved
+                .of(project.id)
+                .iter()
+                .filter(|session| Some(session.agent) == program.agent && session.cwd == info.cwd)
+                .filter(|session| session.updated + 2 >= program.started)
+                .filter(|session| updated.is_none_or(|current| session.updated > current))
+                .find(|session| !claimed.contains(&session.id));
+            if let Some(session) = newer {
+                claimed.insert(session.id.clone());
+                let assigned = Assigned { started: program.started, id: session.id.clone() };
+                self.assigned.insert(pane, assigned);
+            }
+        }
+        self.assigned.iter().map(|(pane, assigned)| (*pane, assigned.id.clone())).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use protocol::{AgentKind, AgentSession};
+
+    use super::*;
+
+    fn session(id: &str, cwd: &str, updated: u64) -> AgentSession {
+        AgentSession {
+            agent: AgentKind::ClaudeCode,
+            id: id.into(),
+            title: id.into(),
+            cwd: cwd.into(),
+            branch: None,
+            updated,
+            size: 0,
+        }
+    }
+
+    fn claude(started: u64) -> Program {
+        Program {
+            name: "claude".into(),
+            busy: true,
+            agent: Some(AgentKind::ClaudeCode),
+            session: None,
+            started,
+        }
+    }
+
+    #[test]
+    fn agents_keep_their_sessions() {
+        let mut workspace = Workspace::default();
+        let project = workspace.add_project(None, "/src".into());
+        let first = workspace.panes().next().unwrap().id;
+        let tab = workspace.add_tab(project, None).unwrap();
+        let second = workspace.find_tab(tab).unwrap().1.first_pane();
+
+        let mut saved = AgentSessions::default();
+        saved.projects.insert(project, vec![session("b", "/src", 200), session("a", "/src", 150)]);
+        let mut monitor = Monitor::default();
+        monitor.observation.programs = HashMap::from([(first, claude(100)), (second, claude(120))]);
+
+        let ids = monitor.session_ids(&workspace, &saved);
+        // The older agent chose first: the latest session.
+        assert_eq!(ids[&first], "b");
+        assert_eq!(ids[&second], "a");
+
+        // Session "a" is written to and becomes the latest: nobody swaps.
+        saved.projects.insert(project, vec![session("a", "/src", 300), session("b", "/src", 250)]);
+        let ids = monitor.session_ids(&workspace, &saved);
+        assert_eq!((ids[&first].as_str(), ids[&second].as_str()), ("b", "a"));
+
+        // The first agent's conversation is cleared: it starts session
+        // "c", which only it takes, though the second is busier.
+        saved.projects.insert(
+            project,
+            vec![session("a", "/src", 330), session("c", "/src", 320), session("b", "/src", 250)],
+        );
+        let ids = monitor.session_ids(&workspace, &saved);
+        assert_eq!((ids[&first].as_str(), ids[&second].as_str()), ("c", "a"));
+
+        // A new program in the pane chooses again.
+        monitor.observation.programs.insert(first, claude(400));
+        let ids = monitor.session_ids(&workspace, &saved);
+        assert!(!ids.contains_key(&first), "no session changed since it started");
+    }
+
+    #[test]
+    fn a_named_session_is_left_for_a_newer_one() {
+        let mut workspace = Workspace::default();
+        let project = workspace.add_project(None, "/src".into());
+        let pane = workspace.panes().next().unwrap().id;
+        let mut saved = AgentSessions::default();
+        saved.projects.insert(project, vec![session("old", "/src", 50)]);
+        let mut monitor = Monitor::default();
+        let named = Program { session: Some("old".into()), ..claude(100) };
+        monitor.observation.programs = HashMap::from([(pane, named)]);
+        assert_eq!(monitor.session_ids(&workspace, &saved)[&pane], "old");
+
+        // Resumed, then switched to another conversation.
+        saved
+            .projects
+            .insert(project, vec![session("new", "/src", 200), session("old", "/src", 150)]);
+        assert_eq!(monitor.session_ids(&workspace, &saved)[&pane], "new");
+    }
+}

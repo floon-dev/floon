@@ -1,0 +1,152 @@
+//! Child processes in pseudo-terminals.
+
+use std::{
+    io::{Read, Write},
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
+
+use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
+
+use crate::{Error, GridSize, Result};
+
+/// What to run in a terminal.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SpawnSpec {
+    /// Program to run; `None` starts the user's login shell.
+    pub program: Option<String>,
+    pub args: Vec<String>,
+    /// Working directory; `None` inherits the current one.
+    pub cwd: Option<PathBuf>,
+    /// Additional environment variables.
+    pub env: Vec<(String, String)>,
+}
+
+impl SpawnSpec {
+    /// The user's login shell.
+    #[must_use]
+    pub fn shell() -> Self {
+        Self::default()
+    }
+
+    fn command(&self) -> CommandBuilder {
+        let mut cmd = match &self.program {
+            Some(program) => {
+                let mut cmd = CommandBuilder::new(program);
+                cmd.args(&self.args);
+                cmd
+            }
+            None => CommandBuilder::new_default_prog(),
+        };
+        if let Some(cwd) = self.cwd.clone().or_else(|| std::env::current_dir().ok()) {
+            cmd.cwd(cwd);
+        }
+        cmd.env("TERM", "xterm-256color");
+        cmd.env("COLORTERM", "truecolor");
+        cmd.env("TERM_PROGRAM", meta::APP_NAME);
+        cmd.env("TERM_PROGRAM_VERSION", meta::VERSION);
+        for (key, value) in &self.env {
+            cmd.env(key, value);
+        }
+        cmd
+    }
+}
+
+/// The master side of a pseudo-terminal, shared between the session thread
+/// (resizing) and handles (process queries).
+pub(crate) type SharedMaster = Arc<Mutex<Box<dyn MasterPty + Send>>>;
+
+/// A running child process attached to the master side of a pseudo-terminal.
+pub(crate) struct Pty {
+    master: SharedMaster,
+    child: Box<dyn Child + Send + Sync>,
+    writer: Box<dyn Write + Send>,
+}
+
+impl Pty {
+    /// Starts the process; returns the PTY and a reader for its output.
+    pub(crate) fn spawn(spec: &SpawnSpec, size: GridSize) -> Result<(Self, Box<dyn Read + Send>)> {
+        let pair = native_pty_system().openpty(pty_size(size)).map_err(pty_error)?;
+        let child = pair.slave.spawn_command(spec.command()).map_err(pty_error)?;
+        // The child holds its own handle to the slave side; ours must be
+        // closed so that the reader sees EOF once the child exits.
+        drop(pair.slave);
+        let reader = pair.master.try_clone_reader().map_err(pty_error)?;
+        let writer = pair.master.take_writer().map_err(pty_error)?;
+        Ok((Self { master: Arc::new(Mutex::new(pair.master)), child, writer }, reader))
+    }
+
+    pub(crate) fn write(&mut self, data: &[u8]) -> Result<()> {
+        self.writer.write_all(data)?;
+        self.writer.flush()?;
+        Ok(())
+    }
+
+    pub(crate) fn resize(&self, size: GridSize) -> Result<()> {
+        lock(&self.master).resize(pty_size(size)).map_err(pty_error)
+    }
+
+    pub(crate) fn master(&self) -> SharedMaster {
+        Arc::clone(&self.master)
+    }
+
+    pub(crate) fn child_pid(&self) -> Option<u32> {
+        self.child.process_id()
+    }
+
+    pub(crate) fn kill(&mut self) -> Result<()> {
+        self.child.kill()?;
+        Ok(())
+    }
+
+    /// The child's exit code, if it ended; does not wait.
+    pub(crate) fn try_wait(&mut self) -> Option<u32> {
+        match self.child.try_wait() {
+            Ok(status) => status.map(|status| status.exit_code()),
+            Err(err) => {
+                tracing::debug!(%err, "could not check the child");
+                None
+            }
+        }
+    }
+
+    /// Waits for the child and returns its exit code.
+    pub(crate) fn wait(&mut self) -> Result<u32> {
+        Ok(self.child.wait()?.exit_code())
+    }
+}
+
+/// Process id of the foreground process group of the terminal (the program
+/// the user currently interacts with).
+pub(crate) fn foreground_pid(master: &SharedMaster) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        lock(master).process_group_leader().and_then(|pid| u32::try_from(pid).ok())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = master;
+        None
+    }
+}
+
+fn lock(master: &SharedMaster) -> std::sync::MutexGuard<'_, Box<dyn MasterPty + Send>> {
+    // A poisoned lock only means another thread panicked while resizing;
+    // the PTY itself is still usable.
+    master.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn pty_size(size: GridSize) -> PtySize {
+    let size = size.clamped();
+    PtySize {
+        rows: size.rows,
+        cols: size.cols,
+        pixel_width: size.cols.saturating_mul(size.cell_width_px),
+        pixel_height: size.rows.saturating_mul(size.cell_height_px),
+    }
+}
+
+#[expect(clippy::needless_pass_by_value, reason = "used as map_err adapter")]
+fn pty_error(err: impl ToString) -> Error {
+    Error::Pty(err.to_string())
+}

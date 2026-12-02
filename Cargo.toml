@@ -1,0 +1,85 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+default-members = ["crates/cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/jamsouf/nestr"
+publish = false
+
+[workspace.dependencies]
+# Internal crates. Neutral names keep a product rename limited to `meta`.
+engine = { path = "crates/engine" }
+meta = { path = "crates/meta" }
+model = { path = "crates/model" }
+protocol = { path = "crates/protocol" }
+screen = { path = "crates/screen" }
+store = { path = "crates/store" }
+term = { path = "crates/term" }
+tui = { path = "crates/tui" }
+update = { path = "crates/update" }
+
+# External crates.
+arboard = { version = "3.7", default-features = false }
+arc-swap = "1.9"
+base64 = "0.22"
+clap = { version = "4.6", features = ["derive"] }
+crossterm = { version = "0.29", features = ["event-stream"] }
+directories = "6"
+flate2 = "1.1"
+futures = "0.3"
+ignore = "0.4"
+libghostty-vt = "0.2.2"
+miette = { version = "7.6", features = ["fancy"] }
+notify = "9"
+notify-rust = { version = "4.19", default-features = false, features = ["z"] }
+portable-pty = "0.9"
+ratatui = "0.30"
+schemars = "1.2"
+self-replace = "1.5"
+semver = { version = "1.0", features = ["serde"] }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+sha2 = "0.11"
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+tachyonfx = "0.25"
+terminal-colorsaurus = "1.0"
+tar = "0.4"
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "sync", "time", "signal"] }
+toml = "1.2"
+tracing = "0.1"
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+ttf-parser = "0.25"
+ulid = { version = "3", features = ["serde"] }
+ureq = { version = "3.5", default-features = false, features = ["rustls", "json"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+
+# Debug builds run optimized dependencies (the terminal emulator, the
+# drawing): an unoptimized emulator and renderer lag noticeably. Only the
+# workspace's own crates stay quick to rebuild.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

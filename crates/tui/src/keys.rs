@@ -1,0 +1,113 @@
+//! Configurable key bindings such as `"ctrl+q"`.
+
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+
+/// A key combination parsed from the configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyBinding {
+    code: KeyCode,
+    modifiers: KeyModifiers,
+}
+
+impl KeyBinding {
+    /// Parses `"ctrl+shift+q"`, `"alt+enter"`, `"f12"`, … Returns `Ok(None)`
+    /// for an empty string (binding disabled).
+    pub fn parse(text: &str) -> Result<Option<Self>, String> {
+        let text = text.trim().to_ascii_lowercase();
+        if text.is_empty() {
+            return Ok(None);
+        }
+        let mut modifiers = KeyModifiers::NONE;
+        // "+" itself is a key: "ctrl++".
+        let (rest, key) = match text.strip_suffix("++") {
+            Some(rest) => (rest, "+"),
+            None if text == "+" => ("", "+"),
+            None => text.rsplit_once('+').unwrap_or(("", text.as_str())),
+        };
+        if key.is_empty() {
+            return Err(format!("no key in {text:?}"));
+        }
+        let parts = if rest.is_empty() { Vec::new() } else { rest.split('+').collect() };
+        for part in parts {
+            modifiers |= match part {
+                "ctrl" | "control" => KeyModifiers::CONTROL,
+                "alt" | "option" => KeyModifiers::ALT,
+                "shift" => KeyModifiers::SHIFT,
+                "super" | "cmd" => KeyModifiers::SUPER,
+                other => return Err(format!("unknown modifier {other:?} in {text:?}")),
+            };
+        }
+        let code = match key {
+            "enter" => KeyCode::Enter,
+            "esc" | "escape" => KeyCode::Esc,
+            "tab" => KeyCode::Tab,
+            "space" => KeyCode::Char(' '),
+            "backspace" => KeyCode::Backspace,
+            "delete" | "del" => KeyCode::Delete,
+            "insert" | "ins" => KeyCode::Insert,
+            "up" => KeyCode::Up,
+            "down" => KeyCode::Down,
+            "left" => KeyCode::Left,
+            "right" => KeyCode::Right,
+            "home" => KeyCode::Home,
+            "end" => KeyCode::End,
+            "pageup" | "pgup" => KeyCode::PageUp,
+            "pagedown" | "pgdn" => KeyCode::PageDown,
+            f if f.starts_with('f') && f.len() > 1 => {
+                KeyCode::F(f[1..].parse().map_err(|_| format!("unknown key {key:?}"))?)
+            }
+            single if single.chars().count() == 1 => {
+                KeyCode::Char(single.chars().next().unwrap_or(' '))
+            }
+            other => return Err(format!("unknown key {other:?}")),
+        };
+        Ok(Some(Self { code, modifiers }))
+    }
+
+    /// Whether a key press matches this binding.
+    #[must_use]
+    pub fn matches(self, event: &KeyEvent) -> bool {
+        if event.kind == KeyEventKind::Release {
+            return false;
+        }
+        let code = match event.code {
+            KeyCode::Char(c) => KeyCode::Char(c.to_ascii_lowercase()),
+            code => code,
+        };
+        // Shift is implied by uppercase letters; compare it only if bound.
+        let relevant = event.modifiers
+            & (KeyModifiers::CONTROL
+                | KeyModifiers::ALT
+                | KeyModifiers::SUPER
+                | (self.modifiers & KeyModifiers::SHIFT));
+        code == self.code && relevant == self.modifiers
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_and_matches_combinations() {
+        let quit = KeyBinding::parse("Ctrl+Q").unwrap().unwrap();
+        assert!(quit.matches(&KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL)));
+        assert!(!quit.matches(&KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)));
+        assert!(!quit.matches(&KeyEvent::new(
+            KeyCode::Char('q'),
+            KeyModifiers::CONTROL | KeyModifiers::ALT
+        )));
+    }
+
+    #[test]
+    fn empty_disables_and_garbage_is_reported() {
+        assert_eq!(KeyBinding::parse(""), Ok(None));
+        assert!(KeyBinding::parse("hyper+q").is_err());
+        assert!(KeyBinding::parse("ctrl+").is_err());
+        assert_eq!(KeyBinding::parse("f12").unwrap().unwrap().code, KeyCode::F(12));
+        let plus = KeyBinding::parse("ctrl++").unwrap().unwrap();
+        assert_eq!((plus.code, plus.modifiers), (KeyCode::Char('+'), KeyModifiers::CONTROL));
+        assert_eq!(KeyBinding::parse("PgDn").unwrap().unwrap().code, KeyCode::PageDown);
+        assert!(KeyBinding::parse("ctrl+shift+").is_err());
+    }
+}

@@ -1,0 +1,512 @@
+//! The application: the event loop and the interface's state. Input
+//! handling, actions and drawing live in the submodules.
+
+mod draw;
+mod keyboard;
+mod mouse;
+mod perform;
+
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use crossterm::event::{Event as InputEvent, EventStream, MouseEvent, MouseEventKind};
+use engine::{EngineHandle, Started};
+use futures::StreamExt;
+use model::{PaneId, PanelKind, Tool, View, Workspace};
+use protocol::{Activity, AgentSessions, Command, Event, PaneInput, ScreenSource};
+use ratatui::layout::{Position, Rect};
+use screen::{CursorShape, GridSize, MouseButton};
+use store::Config;
+use tokio::sync::mpsc::{self, UnboundedReceiver};
+
+use crate::{
+    Result,
+    animation::{self, Animations},
+    clipboard::Clipboard,
+    geometry::{Divider, PanelArea, ScreenLayout},
+    hit::{Hit, HitMap},
+    keys::KeyBinding,
+    pointer::Pointer,
+    screen_guard::ScreenGuard,
+    selection::Selection,
+    theme::{Icons, Palette, Theme},
+    views::{
+        dialog::Dialog,
+        files::FileBrowser,
+        menu::Menu,
+        sessions::SessionPicker,
+        sidebar::ProjectList,
+        toast::{Toast, ToastKind},
+        top_bar::TabStrip,
+    },
+};
+
+/// How long to wait for the engine to save and stop on quit.
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long problems found while starting stay on screen.
+const STARTUP_PROBLEM: Duration = Duration::from_secs(10);
+
+/// Most input events applied before the next frame.
+const MAX_INPUT_BATCH: usize = 64;
+
+/// Most engine events applied before the next frame or input.
+const MAX_EVENT_BATCH: usize = 256;
+
+/// Time between two frames of the spinner of working agents.
+const SPINNER_FRAME: Duration = Duration::from_millis(90);
+
+/// Settings of the user interface.
+#[derive(Debug)]
+pub struct Options {
+    pub config: Config,
+    /// Watched for changes; edits apply without restart.
+    pub config_path: PathBuf,
+    /// Shown at the left of the top bar, e.g. that an update is available.
+    pub notice: Option<String>,
+    /// Problems found while starting, shown as errors.
+    pub problems: Vec<String>,
+}
+
+/// Runs the user interface until the user quits.
+pub async fn run(started: Started, mut options: Options) -> Result<()> {
+    let Started { handle, events, screens, workspace, view } = started;
+    let (config_tx, config_changes) = mpsc::unbounded_channel();
+    let _watcher = store::watch_file(&options.config_path, move || {
+        let _ = config_tx.send(());
+    })
+    .inspect_err(|err| tracing::warn!(%err, "configuration hot reload unavailable"))
+    .ok();
+
+    // Asked before the UI takes over the terminal's input.
+    let theme = Theme::new(Palette::query()).with_icons(Icons::of(options.config.ui.icons));
+    let mut guard = ScreenGuard::enter()?;
+    let problems = std::mem::take(&mut options.problems);
+    let mut app = App::new(handle, screens, (workspace, view), options, &theme);
+    for problem in problems {
+        app.toasts.push(Toast::new(problem, ToastKind::Error).lasting(STARTUP_PROBLEM));
+    }
+    app.run(&mut guard, events, config_changes).await
+}
+
+/// An ongoing mouse drag.
+#[derive(Debug, Clone)]
+enum Drag {
+    /// Moving the line between panes; `panes` are the tab's panes when the
+    /// drag began, as the line is only found again in the same layout.
+    Divider {
+        divider: Divider,
+        panes: Vec<PaneId>,
+    },
+    Panel(PanelArea),
+    Select,
+    /// Moving a pane's scrollbar thumb, held `grab` rows below its top.
+    /// Moving the file browser's scrollbar thumb, held `grab` rows below
+    /// its top.
+    FileScrollbar {
+        grab: u16,
+    },
+    Scrollbar {
+        pane: PaneId,
+        grab: u16,
+    },
+    /// Forwarded to the program in the pane.
+    Forward(PaneId, MouseButton),
+}
+
+/// Where overlays were drawn in the last frame.
+#[derive(Debug, Default)]
+struct Shown {
+    /// Whether a frame was drawn; the first one does not animate.
+    drawn: bool,
+    panels: Vec<PanelKind>,
+    menu: Option<Rect>,
+    dialog: Option<Rect>,
+    picker: Option<Rect>,
+    /// Highest toast id drawn so far.
+    toast: Option<u64>,
+}
+
+struct App {
+    engine: EngineHandle,
+    screens: Arc<dyn ScreenSource>,
+    workspace: Arc<Workspace>,
+    /// How this interface shows the workspace.
+    view: Arc<View>,
+    activity: Arc<Activity>,
+    /// Saved agent sessions, which can be continued.
+    agent_sessions: Arc<AgentSessions>,
+    options: Options,
+    quit_key: Option<KeyBinding>,
+    theme: Theme,
+    clipboard: Clipboard,
+    animations: Animations,
+    /// Overlays drawn in the last frame, to animate only newly opened ones.
+    shown: Shown,
+
+    // State of the last frame, used to resolve mouse events.
+    layout: ScreenLayout,
+    hits: HitMap,
+
+    hover: Option<Hit>,
+    /// Whether the keyboard moved the highlight of a list since the pointer
+    /// last moved: the row under the pointer is not lit meanwhile.
+    keys_lead: bool,
+    /// Last mouse position.
+    pointer_at: Position,
+    /// Since when the pointer rests on the hovered element; `None` after a
+    /// click, which hides the tooltip until the pointer moves on.
+    hover_since: Option<Instant>,
+    /// Pointer shape last sent to the outer terminal.
+    pointer: Pointer,
+    /// Start of the application; the spinner's frame derives from it.
+    started: Instant,
+    drag: Option<Drag>,
+    last_click: Option<(Hit, Instant)>,
+    menu: Option<Menu>,
+    tab_strip: TabStrip,
+    /// Whether the terminal window is in front; terminals report changes.
+    window_focused: bool,
+    /// The window title last set.
+    title: String,
+    dialog: Option<Dialog>,
+    /// The session picker, when open.
+    picker: Option<SessionPicker>,
+    /// The whole screen as last drawn.
+    screen: Rect,
+    selection: Option<Selection>,
+    project_list: ProjectList,
+    files: FileBrowser,
+    toasts: Vec<Toast>,
+
+    /// Grid size last reported per pane, to resize terminals only on change.
+    pane_sizes: HashMap<PaneId, GridSize>,
+    /// Cursor shape last sent to the outer terminal.
+    cursor_shape: Option<CursorShape>,
+}
+
+impl App {
+    fn new(
+        engine: EngineHandle,
+        screens: Arc<dyn ScreenSource>,
+        (workspace, view): (Arc<Workspace>, Arc<View>),
+        options: Options,
+        theme: &Theme,
+    ) -> Self {
+        let quit_key = parse_binding(&options.config.keys.quit);
+        let animations = Animations::new(options.config.ui.animations);
+        Self {
+            engine,
+            screens,
+            workspace,
+            view,
+            activity: Arc::default(),
+            agent_sessions: Arc::default(),
+            options,
+            quit_key,
+            theme: *theme,
+            clipboard: Clipboard::new(),
+            animations,
+            shown: Shown::default(),
+            layout: ScreenLayout::default(),
+            hits: HitMap::default(),
+            hover: None,
+            keys_lead: false,
+            pointer_at: Position::ORIGIN,
+            hover_since: None,
+            pointer: Pointer::Default,
+            started: Instant::now(),
+            drag: None,
+            last_click: None,
+            menu: None,
+            tab_strip: TabStrip::default(),
+            window_focused: true,
+            title: String::new(),
+            dialog: None,
+            picker: None,
+            screen: Rect::default(),
+            selection: None,
+            project_list: ProjectList::default(),
+            files: FileBrowser::default(),
+            toasts: Vec::new(),
+            pane_sizes: HashMap::new(),
+            cursor_shape: None,
+        }
+    }
+
+    async fn run(
+        &mut self,
+        guard: &mut ScreenGuard,
+        mut events: UnboundedReceiver<Event>,
+        mut config_changes: UnboundedReceiver<()>,
+    ) -> Result<()> {
+        let mut input = EventStream::new();
+        let mut needs_draw = true;
+        self.update_title();
+        self.refresh_files();
+        // Input handled since the last frame without drawing it.
+        let mut deferred = 0;
+        let quit = loop {
+            if needs_draw {
+                // Input already waiting, e.g. the rest of a burst of wheel
+                // steps, is applied before the frame: a frame per event
+                // would fall behind a fast wheel. Polled in this task, so
+                // that the stream wakes it when input comes later.
+                if deferred < MAX_INPUT_BATCH {
+                    let waiting = tokio::select! {
+                        biased;
+                        Some(event) = input.next() => Some(event?),
+                        () = std::future::ready(()) => None,
+                    };
+                    if let Some(event) = waiting {
+                        // What follows a click refers to what it changed
+                        // on screen; it is drawn first.
+                        deferred = if is_click(&event) { MAX_INPUT_BATCH } else { deferred + 1 };
+                        if self.on_input(event) {
+                            break true;
+                        }
+                        continue;
+                    }
+                }
+                self.draw(guard)?;
+                needs_draw = false;
+                deferred = 0;
+            }
+            let next_toast_expiry = self.toasts.iter().map(|t| t.until).min();
+            let tooltip_due = self.tooltip_due().filter(|due| *due > Instant::now());
+            tokio::select! {
+                Some(event) = input.next() => {
+                    let event = event?;
+                    deferred = if is_click(&event) { MAX_INPUT_BATCH } else { 0 };
+                    if self.on_input(event) {
+                        break true;
+                    }
+                    needs_draw = true;
+                }
+                event = events.recv() => {
+                    let Some(event) = event else { break false };
+                    match self.on_engine_events(event, &mut events) {
+                        Some(redraw) => needs_draw |= redraw,
+                        None => break false,
+                    }
+                }
+                Some(()) = config_changes.recv() => {
+                    self.reload_config();
+                    needs_draw = true;
+                }
+                () = tokio::time::sleep(animation::FRAME), if self.animations.is_running() => {
+                    needs_draw = true;
+                }
+                () = tokio::time::sleep(SPINNER_FRAME), if self.agent_working() => {
+                    needs_draw = true;
+                }
+                () = sleep_until(tooltip_due), if tooltip_due.is_some() => {
+                    needs_draw = true;
+                }
+                () = sleep_until(next_toast_expiry), if next_toast_expiry.is_some() => {
+                    let now = Instant::now();
+                    self.toasts.retain(|toast| toast.until > now);
+                    needs_draw = true;
+                }
+            }
+        };
+        if quit {
+            self.engine.send(Command::Shutdown);
+            let _ = tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
+                while !matches!(events.recv().await, Some(Event::ShutdownComplete) | None) {}
+            })
+            .await;
+        }
+        Ok(())
+    }
+
+    /// Applies `first` and the events that arrived with it, so that a frame
+    /// shows them all at once. Returns whether the UI has to be redrawn; `None` once the engine
+    /// stopped.
+    fn on_engine_events(
+        &mut self,
+        first: Event,
+        events: &mut UnboundedReceiver<Event>,
+    ) -> Option<bool> {
+        let mut redraw = false;
+        let mut first = Some(first);
+        // Bounded, so that a terminal printing fast cannot hold up input;
+        // the rest is applied next time.
+        for _ in 0..MAX_EVENT_BATCH {
+            let Some(event) = first.take().or_else(|| events.try_recv().ok()) else { break };
+            if matches!(event, Event::ShutdownComplete) {
+                return None;
+            }
+            redraw |= self.on_engine_event(event);
+        }
+        Some(redraw)
+    }
+
+    /// Returns whether the UI has to be redrawn.
+    fn on_engine_event(&mut self, event: Event) -> bool {
+        match event {
+            Event::Model { workspace, view } => {
+                self.workspace = workspace;
+                self.view = view;
+                self.forget_what_is_gone();
+                self.update_title();
+                self.refresh_files();
+            }
+            Event::GitStatus { path, status } => {
+                self.files.changes.insert(path, status);
+                self.refresh_files();
+            }
+            Event::Folder { path, folder } => {
+                // Only listings of folders still shown are kept.
+                if !self.files.tree.folders.contains(&path) {
+                    return false;
+                }
+                self.files.listings.insert(path, folder);
+                self.refresh_files();
+            }
+            Event::Activity { activity } => {
+                let before = std::mem::replace(&mut self.activity, activity);
+                self.notify_new_requests(&before);
+                self.update_title();
+            }
+            Event::Sessions { sessions } => {
+                self.agent_sessions = sessions;
+                // The picker's list may have shrunk.
+                let (total, rows) = self.picker_size();
+                if let Some(picker) = &mut self.picker {
+                    picker.clamp(total, rows);
+                }
+            }
+            Event::Screen { pane } => return self.layout.pane(pane).is_some(),
+            Event::Error { message } => self.toast(message, ToastKind::Error),
+            Event::ShutdownComplete => return false,
+        }
+        true
+    }
+
+    /// Drops what refers to projects, tabs or panes that were closed: the
+    /// overlays acting on them, a selection, a drag, remembered sizes.
+    fn forget_what_is_gone(&mut self) {
+        let workspace = Arc::clone(&self.workspace);
+        if self.menu.as_ref().is_some_and(|menu| !menu.is_valid(&workspace)) {
+            self.menu = None;
+        }
+        if self.dialog.as_ref().is_some_and(|dialog| !dialog.is_valid(&workspace)) {
+            self.dialog = None;
+        }
+        if self.picker.as_ref().is_some_and(|p| workspace.project(p.project).is_none()) {
+            self.picker = None;
+        }
+        // Sessions opened or closed change the picker's list.
+        let (total, rows) = self.picker_size();
+        if let Some(picker) = &mut self.picker {
+            picker.clamp(total, rows);
+        }
+        if self.selection.is_some_and(|s| workspace.find_pane(s.pane).is_none()) {
+            self.selection = None;
+        }
+        // A drag ends with the pane it moves, or when the layout whose
+        // line it moves was rearranged.
+        let drag_valid = match &self.drag {
+            Some(Drag::Divider { divider, panes }) => {
+                workspace.find_tab(divider.tab).is_some_and(|(_, tab)| tab.layout.panes() == *panes)
+            }
+            Some(Drag::Scrollbar { pane, .. } | Drag::Forward(pane, _)) => {
+                workspace.find_pane(*pane).is_some()
+            }
+            _ => true,
+        };
+        if !drag_valid {
+            self.drag = None;
+        }
+        self.pane_sizes.retain(|pane, _| workspace.find_pane(*pane).is_some());
+    }
+
+    /// Rebuilds the file browser's tree from the active tab's folders, and
+    /// tells the engine which folders it shows. While the browser is
+    /// hidden, it shows and watches none.
+    fn refresh_files(&mut self) {
+        let shown = self.view.panel(PanelKind::Tools).is_some_and(|panel| panel.visible)
+            && self.view.tool() == Tool::Files;
+        let roots = if shown { self.snapshot().file_roots() } else { Vec::new() };
+        if !shown {
+            self.files.focused = false;
+        }
+        let view = Arc::clone(&self.view);
+        let watch =
+            self.files.rebuild(&roots, |folder, default| view.is_folder_expanded(folder, default));
+        if let Some(folders) = watch {
+            self.engine.send(Command::WatchFolders { folders });
+        }
+    }
+
+    fn reload_config(&mut self) {
+        match Config::load(&self.options.config_path) {
+            Ok(config) if config != self.options.config => {
+                self.quit_key = parse_binding(&config.keys.quit);
+                self.animations.set_enabled(config.ui.animations);
+                self.theme = self.theme.with_icons(Icons::of(config.ui.icons));
+                self.options.config = config;
+                self.toast("Configuration reloaded", ToastKind::Info);
+            }
+            Ok(_) => {}
+            Err(err) => {
+                tracing::warn!(%err, "configuration not reloaded");
+                self.toast("Configuration has errors; kept the previous one", ToastKind::Error);
+            }
+        }
+    }
+
+    /// Handles user input; returns whether the user asked to quit.
+    fn on_input(&mut self, event: InputEvent) -> bool {
+        match event {
+            InputEvent::Key(key) => self.on_key(key),
+            InputEvent::Mouse(mouse) => self.on_mouse(mouse),
+            InputEvent::FocusGained | InputEvent::FocusLost => {
+                self.window_focused = matches!(event, InputEvent::FocusGained);
+                false
+            }
+            InputEvent::Paste(text) => {
+                // Pasted text goes to the overlay's field; an overlay
+                // without one takes it so it does not reach the pane below.
+                if let Some(dialog) = &mut self.dialog {
+                    if let Some(input) = &mut dialog.input {
+                        input.insert(&text);
+                    }
+                } else if let Some(picker) = &mut self.picker {
+                    picker.query.insert(&text);
+                    picker.reset();
+                } else if self.menu.is_none() {
+                    self.send_to_focused(PaneInput::Paste(text));
+                }
+                false
+            }
+            InputEvent::Resize(..) => false,
+        }
+    }
+}
+
+/// Whether `event` presses or releases a mouse button.
+fn is_click(event: &InputEvent) -> bool {
+    matches!(
+        event,
+        InputEvent::Mouse(MouseEvent { kind: MouseEventKind::Down(_) | MouseEventKind::Up(_), .. })
+    )
+}
+
+async fn sleep_until(deadline: Option<Instant>) {
+    if let Some(deadline) = deadline {
+        tokio::time::sleep_until(deadline.into()).await;
+    }
+}
+
+fn parse_binding(text: &str) -> Option<KeyBinding> {
+    KeyBinding::parse(text)
+        .inspect_err(|err| tracing::warn!(%err, "invalid key binding ignored"))
+        .ok()
+        .flatten()
+}

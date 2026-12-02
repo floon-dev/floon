@@ -1,0 +1,338 @@
+//! The projects card: projects with their tabs, and below them the agents
+//! waiting for the user.
+
+use model::{PaneId, Project, Tab, TabId};
+use protocol::Status;
+use ratatui::{
+    buffer::Buffer,
+    layout::Rect,
+    style::{Modifier, Style},
+};
+
+use super::{
+    Button, NEEDS_YOU, Row, ViewContext, buttons_before, fill_rounded, fill_row, panel_card, pill,
+    pill_width, put, round_ends, text_width,
+};
+use crate::{
+    geometry::{PanelArea, panel_content},
+    hit::{Hit, HitMap},
+    theme::symbols,
+};
+
+/// Columns of a row, from the panel's inner edge: the project's toggle,
+/// the letter of its badge (tab status markers sit below it) and its name
+/// (tab labels start below it).
+const TOGGLE: u16 = 1;
+const BADGE_LETTER: u16 = 4;
+const NAME: u16 = 7;
+
+/// Widest a branch gets in a row.
+const BRANCH_WIDTH: u16 = 18;
+
+/// The scroll position of the projects list, when its rows do not fit.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ProjectList {
+    /// First row shown.
+    pub first: usize,
+    /// The active row last scrolled into view, and the list's height then:
+    /// it is scrolled into view again when either changes, and otherwise
+    /// left where the user scrolled.
+    revealed: Option<(Shown, usize)>,
+}
+
+impl ProjectList {
+    /// Scrolls by `delta` rows; the next frame keeps it in range.
+    pub fn scroll(&mut self, delta: isize) {
+        self.first = self.first.saturating_add_signed(delta);
+    }
+
+    /// Keeps the list within its `total` rows, `height` of which show,
+    /// and brings `active` into view when it changed.
+    fn place(&mut self, total: usize, height: usize, active: Option<(Shown, usize)>) {
+        if let Some((shown, index)) = active
+            && self.revealed != Some((shown, height))
+        {
+            self.revealed = Some((shown, height));
+            if index < self.first {
+                self.first = index;
+            } else if index >= self.first + height {
+                self.first = index + 1 - height;
+            }
+        }
+        self.first = self.first.min(total.saturating_sub(height));
+    }
+}
+
+/// What a row of the list shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shown {
+    Project(model::ProjectId),
+    Tab(TabId),
+}
+
+pub fn render(
+    panel: &PanelArea,
+    list_state: &mut ProjectList,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
+    panel_card(buf, panel.card, "Projects", ctx);
+    if panel.card.width > 20 {
+        header_buttons(panel.card, buf, ctx, hits);
+    }
+
+    let waiting = ctx.state.panes_with(Status::NeedsInput);
+    let area = panel.inner;
+    // The inbox sits at the bottom: a blank row, its heading, its entries;
+    // it grows upwards as agents wait, and is one line while none do.
+    let inbox_rows = u16::try_from(waiting.len()).unwrap_or(u16::MAX);
+    let inbox_top = area.bottom().saturating_sub(inbox_rows + 2);
+    let list = if inbox_top > area.y + 2 {
+        let inbox = Rect { y: inbox_top + 1, height: area.bottom() - inbox_top - 1, ..area };
+        render_inbox(inbox, &waiting, buf, ctx, hits);
+        Rect { height: inbox_top - area.y, ..area }
+    } else {
+        area
+    };
+    render_projects(list, list_state, buf, ctx, hits);
+}
+
+/// Folding all projects (collapses while any is open, else expands), and
+/// adding one.
+fn header_buttons(card: Rect, buf: &mut Buffer, ctx: &ViewContext<'_>, hits: &mut HitMap) {
+    let icons = ctx.theme.icons;
+    let any_open = ctx.state.workspace.projects.iter().any(|p| ctx.state.view.is_expanded(p.id));
+    let fold = if any_open {
+        Button::new(icons.collapse_all, Hit::ExpandProjects(false), ctx)
+    } else {
+        Button::new(icons.expand_all, Hit::ExpandProjects(true), ctx)
+    };
+    let buttons = [fold, Button::new(icons.add, Hit::NewProject, ctx)];
+    let count = u16::try_from(buttons.len()).unwrap_or(1);
+    let mut x = buttons_before(panel_content(card).right(), count);
+    for button in buttons {
+        x = button.draw(buf, x, card.y, ctx, hits).right();
+    }
+}
+
+fn render_projects(
+    area: Rect,
+    list: &mut ProjectList,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
+    let view = ctx.state.view;
+    let mut entries = Vec::new();
+    for project in &ctx.state.workspace.projects {
+        entries.push((project, None));
+        if view.is_expanded(project.id) {
+            entries.extend(project.tabs.iter().enumerate().map(|tab| (project, Some(tab))));
+        }
+    }
+    // The active tab's row, else its project's while folded.
+    let active = ctx.state.active_project().and_then(|project| {
+        let tab = view.active_tab_of(project).filter(|_| view.is_expanded(project.id));
+        let shown = tab.map_or(Shown::Project(project.id), |tab| Shown::Tab(tab.id));
+        let index = entries.iter().position(|(p, t)| match (shown, t) {
+            (Shown::Tab(id), Some((_, tab))) => tab.id == id,
+            (Shown::Project(id), None) => p.id == id,
+            _ => false,
+        })?;
+        Some((shown, index))
+    });
+    list.place(entries.len(), usize::from(area.height), active);
+
+    let rows = (area.y..area.bottom()).map(|y| Rect::new(area.x, y, area.width, 1));
+    for (row, (project, tab)) in rows.zip(entries.into_iter().skip(list.first)) {
+        match tab {
+            None => project_row(row, buf, project, ctx, hits),
+            Some((index, tab)) => tab_row(row, index, project, tab, buf, ctx, hits),
+        }
+    }
+}
+
+/// A tab under its project: its status under the badge's letter, its
+/// number and label under the name; a guide ties it to the project.
+fn tab_row(
+    row: Rect,
+    index: usize,
+    project: &Project,
+    tab: &Tab,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
+    let hit = Hit::SidebarTab(tab.id);
+    let project_active = ctx.state.view.is_active_project(ctx.state.workspace, project.id);
+    let active = project_active && ctx.state.view.is_active_tab(project, tab.id);
+    if active {
+        fill_row(buf, row, ctx.theme.active);
+    } else if ctx.hovered(hit) {
+        fill_row(buf, row, ctx.theme.hover);
+    }
+    let status = ctx.state.tab_status(tab);
+    let (symbol, symbol_style) = ctx.status_symbol(status);
+    put(buf, row.x + BADGE_LETTER, row.y, symbol, symbol_style, row.right());
+    // The active project's guide in its color, the others' quiet.
+    let guide = if project_active {
+        Style::new().fg(ctx.theme.project_color(project.color))
+    } else {
+        ctx.theme.border
+    };
+    put(buf, row.x + TOGGLE, row.y, "│", guide, row.right());
+    round_ends(buf, row, ctx.theme.bar_color());
+
+    // An agent asking the user gets a pill at the end of the row, in its
+    // last cell, where a highlight ends; otherwise the tab's own branch.
+    let mut text = Row::new(row, row.x + NAME, row.right().saturating_sub(1)).gap(1);
+    if status == Status::NeedsInput {
+        if let Some(x) = text.reserve(pill_width(NEEDS_YOU) - 1) {
+            let tint = ctx.theme.tint(ctx.theme.attention);
+            pill(buf, x, row.y, NEEDS_YOU, tint, row.right());
+        }
+    } else if let Some(branch) = ctx.state.tab_branch(project, tab) {
+        text.detail_shortened(buf, &ctx.branch_label(branch), ctx.theme.muted, BRANCH_WIDTH);
+    }
+    let style = if active { Style::new() } else { ctx.theme.secondary };
+    // Numbered like in the top bar.
+    text.label(buf, &format!("{} {}", index + 1, ctx.state.tab_label(tab)), style);
+    hits.add(row, hit);
+}
+
+fn project_row(
+    row: Rect,
+    buf: &mut Buffer,
+    project: &Project,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
+    let hit = Hit::Project(project.id);
+    let sessions_hit = Hit::Sessions(project.id);
+    let hovered = ctx.hovered(hit) || ctx.hovered(sessions_hit);
+    let active = ctx.state.view.is_active_project(ctx.state.workspace, project.id);
+    // A band across the row heads the project's group of tabs; the active
+    // project's is washed in its color.
+    let color = ctx.theme.project_color(project.color);
+    let band = if hovered {
+        ctx.theme.hover
+    } else if active {
+        ctx.theme.active_group(color)
+    } else {
+        ctx.theme.group
+    };
+    fill_rounded(buf, row, band, ctx.theme.bar_color());
+    // The arrow, only where there are tabs to show or hide.
+    if !project.tabs.is_empty() {
+        let toggle = if ctx.state.view.is_expanded(project.id) {
+            ctx.theme.icons.expanded
+        } else {
+            ctx.theme.icons.collapsed
+        };
+        let style = if hovered { Style::new() } else { ctx.theme.muted };
+        put(buf, row.x + TOGGLE, row.y, toggle, style, row.right());
+    }
+    // The badge: a rounded tile of the icon font, else the letter on a tint.
+    let letter = project.name.chars().next().map_or('?', |c| c.to_ascii_uppercase());
+    let (badge, badge_style) = match ctx.theme.icons.tile(letter) {
+        Some(tile) => (tile, Style::new().fg(color)),
+        None => (letter, ctx.theme.tint(color)),
+    };
+    put(buf, row.x + BADGE_LETTER - 1, row.y, &format!(" {badge} "), badge_style, row.right());
+    hits.add(row, hit);
+
+    // The branch at the end; before it the sessions button, always on the
+    // active project and on hover on the others. The branch shortens to
+    // leave the button its room.
+    // A short name leaves the branch more room.
+    let name_width = text_width(&project.name).min(Row::MIN_LABEL);
+    let mut text =
+        Row::new(row, row.x + NAME, row.right().saturating_sub(1)).gap(1).min_label(name_width);
+    let button = ((hovered || active) && ctx.state.offers_agents(project.id))
+        .then(|| sessions_text(project, ctx));
+    let button_width = button.as_deref().map_or(0, |text| text_width(text) + 2);
+    if let Some(branch) = ctx.state.project_branch(project.id) {
+        // The button and the gap before the branch; the label's gap.
+        let button_room = if button_width > 0 { button_width + 1 } else { 0 };
+        let max = text.label_end().saturating_sub(row.x + NAME + name_width + 1 + button_room);
+        text.detail_shortened(buf, &ctx.branch_label(branch), ctx.theme.muted, max);
+    }
+    if let Some(label) = &button
+        && let Some(x) = text.reserve(button_width)
+    {
+        Button::new(label, sessions_hit, ctx).idle(Style::new()).draw(buf, x, row.y, ctx, hits);
+    }
+    // Bold for every project: they head their tabs.
+    text.label(buf, &project.name, Style::new().add_modifier(Modifier::BOLD));
+}
+
+/// The sessions button's text: the icon, and how many saved sessions are
+/// not open.
+fn sessions_text(project: &Project, ctx: &ViewContext<'_>) -> String {
+    match ctx.state.resumable(project.id).count() {
+        0 => ctx.theme.icons.history.to_owned(),
+        saved => format!("{} {saved}", ctx.theme.icons.history),
+    }
+}
+
+/// Agents waiting for the user, across all projects; a click jumps there.
+fn render_inbox(
+    area: Rect,
+    waiting: &[PaneId],
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
+    let right = area.right();
+    let heading =
+        put(buf, area.x + TOGGLE, area.y, &NEEDS_YOU.to_uppercase(), ctx.theme.heading, right);
+    if waiting.is_empty() {
+        // Right-aligned on the heading's row, like the rows' other details.
+        let mut text = Row::new(area, heading.right() + 1, right.saturating_sub(1)).min_label(0);
+        text.detail(buf, "all caught up", ctx.theme.muted);
+        return;
+    }
+    let count = waiting.len().to_string();
+    pill(buf, heading.right() + 1, area.y, &count, ctx.theme.tint(ctx.theme.attention), right);
+    for (y, pane) in (area.y + 1..area.bottom()).zip(waiting) {
+        let row = Rect::new(area.x, y, area.width, 1);
+        let hit = Hit::Inbox(*pane);
+        if ctx.hovered(hit) {
+            fill_rounded(buf, row, ctx.theme.hover, ctx.theme.bar_color());
+        }
+        put(buf, area.x + TOGGLE, y, symbols::DOT, Style::new().fg(ctx.theme.attention), right);
+        let mut text = Row::new(row, area.x + TOGGLE + 2, right.saturating_sub(1)).gap(1);
+        if let Some(place) = super::wording::pane_place(&ctx.state, *pane) {
+            text.detail(buf, &place, ctx.theme.muted);
+        }
+        text.label(buf, &ctx.state.pane_label(*pane), Style::new().add_modifier(Modifier::BOLD));
+        hits.add(row, hit);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_list_reveals_a_new_active_row_once() {
+        let mut list = ProjectList::default();
+        let tab = Shown::Tab(TabId::new());
+        list.place(30, 10, Some((tab, 25)));
+        assert_eq!(list.first, 16);
+        // Scrolled away by the user, it stays while the active row is the same.
+        list.scroll(-10);
+        list.place(30, 10, Some((tab, 25)));
+        assert_eq!(list.first, 6);
+        list.scroll(100);
+        list.place(30, 10, Some((tab, 25)));
+        assert_eq!(list.first, 20);
+        // A smaller list brings it back into view.
+        list.place(30, 5, Some((tab, 25)));
+        assert_eq!(list.first, 21);
+        // Rows that fit do not scroll.
+        list.place(5, 10, None);
+        assert_eq!(list.first, 0);
+    }
+}

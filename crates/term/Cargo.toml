@@ -1,0 +1,26 @@
+[package]
+name = "term"
+description = "Terminal sessions: PTY processes and terminal emulation behind a stable interface."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+arc-swap.workspace = true
+compact_str = { version = "0.10", features = ["serde"] }
+libghostty-vt.workspace = true
+meta.workspace = true
+portable-pty.workspace = true
+screen.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+insta = "1.49"
+
+[lints]
+workspace = true

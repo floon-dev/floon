@@ -1,0 +1,125 @@
+//! Behaviour of the emulator backend and of complete sessions.
+
+use std::{sync::mpsc, time::Duration};
+
+use term::{
+    Attrs, CellWidth, Color, Emulator, GhosttyEmulator, GridSize, KeyCode, KeyInput, Modifiers,
+    Screen, Scroll, SpawnSpec, TerminalEvent, TerminalSession,
+};
+
+fn emulate(output: &[u8]) -> Screen {
+    let mut emulator = GhosttyEmulator::new(GridSize::new(20, 4)).unwrap();
+    emulator.feed(output, &mut Vec::new());
+    emulator.snapshot().unwrap().expect("output changes the screen")
+}
+
+fn row_text(screen: &Screen, y: u16) -> String {
+    screen
+        .row(y)
+        .unwrap()
+        .iter()
+        .map(|cell| if cell.symbol.is_empty() { " " } else { cell.symbol.as_str() })
+        .collect::<String>()
+        .trim_end()
+        .to_owned()
+}
+
+#[test]
+fn renders_text_and_cursor() {
+    let screen = emulate(b"hello\r\nworld");
+    assert_eq!(row_text(&screen, 0), "hello");
+    assert_eq!(row_text(&screen, 1), "world");
+    let cursor = screen.cursor().unwrap();
+    assert_eq!((cursor.x, cursor.y), (5, 1));
+}
+
+#[test]
+fn keeps_palette_colors_symbolic_and_rgb_exact() {
+    let screen = emulate(b"\x1b[1;31mA\x1b[0m\x1b[38;2;1;2;3mB");
+    let row = screen.row(0).unwrap();
+    assert_eq!(row[0].fg, Color::Indexed(1));
+    assert!(row[0].attrs.contains(Attrs::BOLD));
+    assert_eq!(row[1].fg, Color::Rgb(1, 2, 3));
+}
+
+#[test]
+fn wide_characters_occupy_two_cells() {
+    let screen = emulate("界a".as_bytes());
+    let row = screen.row(0).unwrap();
+    assert_eq!(row[0].width, CellWidth::Wide);
+    assert_eq!(row[1].width, CellWidth::Spacer);
+    assert_eq!(row[2].symbol, "a");
+}
+
+#[test]
+fn answers_device_attribute_queries() {
+    let mut emulator = GhosttyEmulator::new(GridSize::new(20, 4)).unwrap();
+    let mut replies = Vec::new();
+    emulator.feed(b"\x1b[c", &mut replies);
+    assert!(replies.starts_with(b"\x1b[?"), "unexpected reply {replies:?}");
+}
+
+#[test]
+fn encodes_control_keys() {
+    let mut emulator = GhosttyEmulator::new(GridSize::new(20, 4)).unwrap();
+    let mut out = Vec::new();
+    emulator.encode_key(KeyInput::new(KeyCode::Char('c'), Modifiers::CTRL), &mut out).unwrap();
+    emulator.encode_key(KeyInput::new(KeyCode::Char('x'), Modifiers::empty()), &mut out).unwrap();
+    emulator.encode_key(KeyInput::new(KeyCode::Enter, Modifiers::empty()), &mut out).unwrap();
+    assert_eq!(out, b"\x03x\r");
+}
+
+#[test]
+fn brackets_paste_when_the_program_asks_for_it() {
+    let mut emulator = GhosttyEmulator::new(GridSize::new(20, 4)).unwrap();
+    emulator.feed(b"\x1b[?2004h", &mut Vec::new());
+    let mut out = Vec::new();
+    emulator.encode_paste("hi", &mut out).unwrap();
+    assert_eq!(out, b"\x1b[200~hi\x1b[201~");
+}
+
+#[test]
+fn session_runs_a_program_and_reports_its_exit() {
+    let (tx, rx) = mpsc::channel();
+    let spec = SpawnSpec {
+        program: Some("sh".into()),
+        args: vec!["-c".into(), "printf 'from child'; exit 3".into()],
+        ..SpawnSpec::default()
+    };
+    let handle = TerminalSession::spawn(
+        &spec,
+        GridSize::new(40, 5),
+        GhosttyEmulator::factory(),
+        Box::new(move |event| {
+            let _ = tx.send(event);
+        }),
+    )
+    .unwrap();
+
+    let exit = loop {
+        match rx.recv_timeout(Duration::from_secs(10)).expect("session event") {
+            TerminalEvent::Exited { code } => break code,
+            TerminalEvent::ScreenChanged { .. } => {}
+        }
+    };
+    assert_eq!(exit, 3);
+    assert_eq!(row_text(&handle.screen(), 0), "from child");
+}
+
+#[test]
+fn reports_and_moves_the_scroll_position() {
+    let mut emulator = GhosttyEmulator::new(GridSize::new(20, 4)).unwrap();
+    let lines = (0..10).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\r\n") + "\r\n";
+    emulator.feed(lines.as_bytes(), &mut Vec::new());
+    let screen = emulator.snapshot().unwrap().unwrap();
+    let scroll = screen.info().scroll;
+    assert!(scroll.scrollable());
+    assert!(!scroll.scrolled_back());
+    assert_eq!(scroll.visible, 4);
+
+    emulator.scroll(Scroll::To(2));
+    let screen = emulator.snapshot().unwrap().unwrap();
+    assert_eq!(screen.info().scroll.offset, 2);
+    assert_eq!(row_text(&screen, 0), "line 2");
+    assert!(screen.info().scroll.scrolled_back());
+}

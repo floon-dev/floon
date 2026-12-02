@@ -1,0 +1,172 @@
+//! Keys: to the focused terminal, or to the open overlay.
+
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use protocol::PaneInput;
+
+use super::App;
+use crate::{
+    actions::Action,
+    input,
+    views::{empty::Starters, sessions::SessionPicker},
+};
+
+impl App {
+    pub(super) fn on_key(&mut self, key: KeyEvent) -> bool {
+        if key.kind == KeyEventKind::Release {
+            return false;
+        }
+        if self.dialog.is_some() {
+            return self.on_dialog_key(key);
+        }
+        if self.picker.is_some() {
+            self.on_picker_key(key);
+            return false;
+        }
+        let hover = self.pointer_hover();
+        if let Some(menu) = &mut self.menu {
+            let step = match key.code {
+                KeyCode::Up => Some((true, -1)),
+                KeyCode::Down => Some((true, 1)),
+                KeyCode::Left | KeyCode::BackTab => Some((false, -1)),
+                KeyCode::Right | KeyCode::Tab => Some((false, 1)),
+                _ => None,
+            };
+            if let Some((vertical, delta)) = step {
+                menu.navigate(hover, vertical, delta);
+                self.keys_lead = true;
+                return false;
+            }
+            match key.code {
+                KeyCode::Enter => {
+                    let action = menu.lit(hover).and_then(|index| menu.action(index));
+                    self.menu = None;
+                    if let Some(action) = action {
+                        return self.perform(action);
+                    }
+                }
+                KeyCode::Esc => self.menu = None,
+                _ => {}
+            }
+            return false;
+        }
+        if self.quit_key.is_some_and(|binding| binding.matches(&key)) {
+            return self.perform(Action::RequestQuit);
+        }
+        if self.files.focused && self.on_files_key(key) {
+            return false;
+        }
+        if self.layout.panes.is_empty() {
+            return self.on_empty_key(key);
+        }
+        if let Some(key) = input::key_input(key) {
+            self.selection = None;
+            self.send_to_focused(PaneInput::Key(key));
+        }
+        false
+    }
+
+    /// Keys for the file browser while it has them: it moves with the
+    /// arrows, unfolds with Enter and gives them back with Esc. Other keys,
+    /// such as typing, go back to the terminal. Returns whether it took the
+    /// key.
+    pub(super) fn on_files_key(&mut self, key: KeyEvent) -> bool {
+        let navigation = matches!(
+            key.code,
+            KeyCode::Up
+                | KeyCode::Down
+                | KeyCode::Left
+                | KeyCode::Right
+                | KeyCode::PageUp
+                | KeyCode::PageDown
+                | KeyCode::Home
+                | KeyCode::End
+                | KeyCode::Enter
+                | KeyCode::Esc
+        );
+        if !navigation || !key.modifiers.difference(KeyModifiers::SHIFT).is_empty() {
+            self.files.focused = false;
+            return false;
+        }
+        let outcome = self.files.key(key.code);
+        self.on_files_outcome(outcome);
+        true
+    }
+
+    /// Keys where the project has no terminal choose what to open, like
+    /// the buttons shown there.
+    pub(super) fn on_empty_key(&mut self, key: KeyEvent) -> bool {
+        let typed = match key.code {
+            KeyCode::Enter => '\r',
+            KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => c,
+            _ => return false,
+        };
+        let command = {
+            let ctx = self.view_context();
+            Starters::new(self.layout.main, &ctx).command_for_key(typed)
+        };
+        command.is_some_and(|command| self.perform(Action::Command(command)))
+    }
+
+    pub(super) fn on_dialog_key(&mut self, key: KeyEvent) -> bool {
+        match key.code {
+            KeyCode::Esc => self.dialog = None,
+            KeyCode::Enter => return self.confirm_dialog(),
+            _ => {
+                if let Some(input) = self.dialog.as_mut().and_then(|d| d.input.as_mut()) {
+                    input.handle_key(key);
+                }
+            }
+        }
+        false
+    }
+
+    pub(super) fn on_picker_key(&mut self, key: KeyEvent) {
+        let (total, rows) = self.picker_size();
+        let hover = self.pointer_hover();
+        let Some(picker) = &mut self.picker else { return };
+        let page = isize::try_from(rows).unwrap_or(1);
+        let step = match key.code {
+            KeyCode::Up => Some(-1),
+            KeyCode::Down => Some(1),
+            KeyCode::PageUp => Some(-page),
+            KeyCode::PageDown => Some(page),
+            _ => None,
+        };
+        if let Some(delta) = step {
+            picker.selected = picker.lit(hover);
+            picker.move_selection(delta, total, rows);
+            self.keys_lead = true;
+            return;
+        }
+        match key.code {
+            KeyCode::Esc => self.picker = None,
+            KeyCode::Enter => {
+                let index = picker.lit(hover);
+                self.choose_session(index);
+            }
+            _ => {
+                let before = picker.query.value().to_owned();
+                picker.query.handle_key(key);
+                if picker.query.value() != before {
+                    picker.reset();
+                }
+            }
+        }
+    }
+
+    /// How many entries the picker lists, and how many show at once.
+    pub(super) fn picker_size(&self) -> (usize, usize) {
+        let Some(picker) = &self.picker else { return (0, 0) };
+        let total = picker.entries(&self.view_context()).len();
+        (total, SessionPicker::rows(self.screen))
+    }
+
+    /// Starts or continues the picker's entry at `index`, and closes it.
+    pub(super) fn choose_session(&mut self, index: usize) {
+        let Some(picker) = self.picker.take() else { return };
+        let command = picker.command(index, &self.view_context());
+        if let Some(command) = command {
+            self.engine.send(command);
+        }
+    }
+}

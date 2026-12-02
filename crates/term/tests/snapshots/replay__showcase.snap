@@ -1,0 +1,17 @@
+---
+source: crates/term/tests/replay.rs
+expression: describe(&screen)
+---
+|bold red underline truecolor
+|wide: 界面 emoji: 🚀 combining: é
+|    bg-only cells
+|progress: 100%
+|after alternate screen
+|
+|
+|
+cursor 0,5
+style 0:0..8 fg=Indexed(1) bg=Default Attrs(BOLD)
+style 0:9..18 fg=Default bg=Default Attrs(UNDERLINE)
+style 0:19..28 fg=Rgb(255, 128, 0) bg=Default Attrs(0x0)
+style 2:0..3 fg=Default bg=Indexed(2) Attrs(0x0)

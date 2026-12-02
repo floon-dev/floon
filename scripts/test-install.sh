@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Tests install.sh end to end without a published release: builds a release
+# executable, packages it exactly like the release workflow and pipes the
+# installer into bash, as users do.
+#
+#   scripts/test-install.sh [install-dir]   (default: a temporary folder)
+#
+# The icon font is skipped unless NESTR_INSTALL_FONT says otherwise.
+
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+app=$(cargo metadata --no-deps --format-version 1 \
+    | jq -r '.packages[] | select(.name == "cli") | .targets[] | select(.kind[] == "bin") | .name')
+case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64) target=x86_64-unknown-linux-musl ;;
+    Linux-aarch64) target=aarch64-unknown-linux-musl ;;
+    Darwin-x86_64) target=x86_64-apple-darwin ;;
+    Darwin-arm64) target=aarch64-apple-darwin ;;
+    *) echo "unsupported platform" >&2; exit 1 ;;
+esac
+
+# Linux releases are static musl builds; build the same where cargo-zigbuild exists.
+if [[ $target == *musl ]] && command -v cargo-zigbuild >/dev/null; then
+    cargo zigbuild --release --locked --target "$target"
+    exe="target/$target/release/$app"
+else
+    cargo build --release --locked
+    exe="target/release/$app"
+fi
+
+release=$(mktemp -d)
+archive="$app-$target.tar.gz"
+tar -C "$(dirname "$exe")" -czf "$release/$archive" "$app"
+(cd "$release" && shasum -a 256 "$archive" >"$archive.sha256")
+
+install_dir=${1:-$(mktemp -d)}
+prefix=$(tr '[:lower:]' '[:upper:]' <<<"$app")
+font_var="${prefix}_INSTALL_FONT"
+cat install.sh | env "${prefix}_DOWNLOAD_URL=file://$release" "${prefix}_INSTALL_DIR=$install_dir" \
+    "$font_var=${!font_var:-no}" bash
+rm -rf "$release"

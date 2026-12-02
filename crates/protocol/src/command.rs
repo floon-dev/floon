@@ -1,0 +1,198 @@
+//! What user interfaces ask the engine to do.
+
+use std::path::PathBuf;
+
+use model::{Axis, Branch, PaneId, PanelKind, ProjectColor, ProjectId, TabId, Target, Tool};
+use screen::{GridSize, KeyInput, MouseInput, Scroll};
+use serde::{Deserialize, Serialize};
+
+use crate::Launch;
+
+/// A request to change the workspace or the view of it, or to interact
+/// with a terminal.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "type")]
+pub enum Command {
+    CreateProject {
+        name: Option<String>,
+        root: PathBuf,
+    },
+    RemoveProject {
+        project: ProjectId,
+    },
+    SetProjectColor {
+        project: ProjectId,
+        color: ProjectColor,
+    },
+    /// Opens a tab in the project: a shell, or one that starts an agent or
+    /// continues an agent's session. A session open in a tab already is
+    /// focused there instead.
+    CreateTab {
+        project: ProjectId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        launch: Option<Launch>,
+        /// Where the tab starts; the project's folder if not given.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<PathBuf>,
+    },
+    CloseTab {
+        tab: TabId,
+    },
+    SplitPane {
+        pane: PaneId,
+        axis: Axis,
+    },
+    ClosePane {
+        pane: PaneId,
+    },
+    ResizeSplit {
+        tab: TabId,
+        path: Vec<Branch>,
+        ratio: f32,
+    },
+    Rename {
+        target: Target,
+        name: String,
+    },
+    /// Changes only how the sender looks at the workspace.
+    View(ViewCommand),
+    /// The folders whose entries the sender shows: the engine lists them
+    /// now and again whenever they change, in [`Event::Folder`](crate::Event),
+    /// and stops watching those not named any more.
+    WatchFolders {
+        folders: Vec<PathBuf>,
+    },
+    /// Input for the terminal of a pane.
+    Pane {
+        pane: PaneId,
+        input: PaneInput,
+    },
+    /// Save the workspace and stop all terminals.
+    Shutdown,
+}
+
+/// A change of the sender's [`View`](model::View): what it shows, not
+/// what the workspace contains.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "action")]
+pub enum ViewCommand {
+    SelectProject {
+        project: ProjectId,
+    },
+    SelectTab {
+        tab: TabId,
+    },
+    FocusPane {
+        pane: PaneId,
+    },
+    /// Focuses a pane and unfolds its project, to jump there from
+    /// elsewhere.
+    RevealPane {
+        pane: PaneId,
+    },
+    SetProjectExpanded {
+        project: ProjectId,
+        expanded: bool,
+    },
+    /// Expands or collapses every project.
+    SetAllExpanded {
+        expanded: bool,
+    },
+    UpdatePanel {
+        kind: PanelKind,
+        visible: Option<bool>,
+        size: Option<u16>,
+    },
+    /// Chooses what the tools panel shows.
+    SelectTool {
+        tool: Tool,
+    },
+    /// Unfolds or folds a folder in the file browser.
+    SetFolderExpanded {
+        folder: PathBuf,
+        expanded: bool,
+    },
+    /// Folds every folder of the file browser back to how it starts.
+    ResetFolders,
+}
+
+impl Command {
+    /// The project, tab or pane the command is about, if one.
+    #[must_use]
+    pub fn target(&self) -> Option<Target> {
+        match self {
+            Self::RemoveProject { project }
+            | Self::SetProjectColor { project, .. }
+            | Self::CreateTab { project, .. } => Some(Target::Project(*project)),
+            Self::CloseTab { tab } | Self::ResizeSplit { tab, .. } => Some(Target::Tab(*tab)),
+            Self::SplitPane { pane, .. } | Self::ClosePane { pane } | Self::Pane { pane, .. } => {
+                Some(Target::Pane(*pane))
+            }
+            Self::Rename { target, .. } => Some(*target),
+            Self::View(command) => command.target(),
+            Self::CreateProject { .. } | Self::WatchFolders { .. } | Self::Shutdown => None,
+        }
+    }
+}
+
+impl ViewCommand {
+    /// The project, tab or pane the command is about, if one.
+    #[must_use]
+    pub fn target(&self) -> Option<Target> {
+        match self {
+            Self::SelectProject { project } | Self::SetProjectExpanded { project, .. } => {
+                Some(Target::Project(*project))
+            }
+            Self::SelectTab { tab } => Some(Target::Tab(*tab)),
+            Self::FocusPane { pane } | Self::RevealPane { pane } => Some(Target::Pane(*pane)),
+            Self::SetAllExpanded { .. }
+            | Self::UpdatePanel { .. }
+            | Self::SelectTool { .. }
+            | Self::SetFolderExpanded { .. }
+            | Self::ResetFolders => None,
+        }
+    }
+}
+
+impl From<ViewCommand> for Command {
+    fn from(command: ViewCommand) -> Self {
+        Self::View(command)
+    }
+}
+
+/// Input for a single terminal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PaneInput {
+    Key(KeyInput),
+    Mouse(MouseInput),
+    Paste(String),
+    Resize(GridSize),
+    /// Moves the viewport through the history.
+    Scroll(Scroll),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn commands_name_their_target() {
+        let pane = PaneId::new();
+        let split = Command::SplitPane { pane, axis: Axis::Vertical };
+        assert_eq!(split.target(), Some(Target::Pane(pane)));
+        let focus = Command::from(ViewCommand::FocusPane { pane });
+        assert_eq!(focus.target(), Some(Target::Pane(pane)));
+        assert_eq!(Command::Shutdown.target(), None);
+    }
+
+    #[test]
+    fn commands_are_tagged_for_the_wire() {
+        let json = serde_json::to_string(&Command::Shutdown).unwrap();
+        assert_eq!(json, r#"{"type":"shutdown"}"#);
+        let expand = Command::from(ViewCommand::SetAllExpanded { expanded: true });
+        let json = serde_json::to_string(&expand).unwrap();
+        assert_eq!(json, r#"{"type":"view","action":"set_all_expanded","expanded":true}"#);
+        assert_eq!(serde_json::from_str::<Command>(&json).unwrap(), expand);
+    }
+}

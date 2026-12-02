@@ -1,0 +1,502 @@
+//! How one user interface looks at the workspace: which project and tabs
+//! are active, which pane has the focus, which projects and folders are
+//! folded, and where the panels are and what they show.
+//!
+//! Kept apart from the [`Workspace`], which is the document everyone shares:
+//! two windows on the same workspace each have their own view, and syncing
+//! or sharing a workspace never moves anyone's focus.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{Error, PaneId, Project, ProjectId, Result, Tab, TabId, Workspace};
+
+/// Screen edge a panel is docked to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Side {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+/// The panels around the main area.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PanelKind {
+    /// Projects and their terminals.
+    Projects,
+    /// Tools for the active tab, such as its files; one [`Tool`] at a time.
+    #[serde(alias = "details")]
+    Tools,
+}
+
+/// What the tools panel shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tool {
+    /// The folders of the active tab's terminals.
+    #[default]
+    Files,
+}
+
+impl Tool {
+    pub const ALL: [Self; 1] = [Self::Files];
+}
+
+/// A docked panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Panel {
+    pub kind: PanelKind,
+    pub side: Side,
+    /// Width (left/right) or height (top/bottom) in cells.
+    pub size: u16,
+    pub visible: bool,
+}
+
+impl Panel {
+    pub const MIN_SIZE: u16 = 16;
+    pub const MAX_SIZE: u16 = 80;
+}
+
+/// One user interface's view of a [`Workspace`].
+///
+/// It refers to the workspace by id only, so it never contradicts it:
+/// whatever it names that no longer exists is ignored, and a tab without a
+/// chosen pane focuses its first one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct View {
+    #[serde(default)]
+    active_project: Option<ProjectId>,
+    /// The tab shown of each project.
+    #[serde(default)]
+    active_tabs: BTreeMap<ProjectId, TabId>,
+    /// The pane with the focus in each tab.
+    #[serde(default)]
+    focused: BTreeMap<TabId, PaneId>,
+    /// Projects whose tabs are hidden in the projects panel.
+    #[serde(default)]
+    collapsed: BTreeSet<ProjectId>,
+    #[serde(default = "default_panels")]
+    panels: Vec<Panel>,
+    /// What the tools panel shows.
+    #[serde(default)]
+    tool: Tool,
+    /// Folders of the file browser unfolded or folded by the user; others
+    /// are as by default.
+    #[serde(default)]
+    folders: BTreeMap<PathBuf, bool>,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        Self {
+            active_project: None,
+            active_tabs: BTreeMap::new(),
+            focused: BTreeMap::new(),
+            collapsed: BTreeSet::new(),
+            panels: default_panels(),
+            tool: Tool::default(),
+            folders: BTreeMap::new(),
+        }
+    }
+}
+
+fn default_panels() -> Vec<Panel> {
+    vec![
+        Panel { kind: PanelKind::Projects, side: Side::Left, size: 28, visible: true },
+        Panel { kind: PanelKind::Tools, side: Side::Right, size: 32, visible: true },
+    ]
+}
+
+impl View {
+    // ---- queries -------------------------------------------------------
+
+    /// The project shown, else the first one.
+    #[must_use]
+    pub fn active_project<'a>(&self, workspace: &'a Workspace) -> Option<&'a Project> {
+        self.active_project
+            .and_then(|id| workspace.project(id))
+            .or_else(|| workspace.projects.first())
+    }
+
+    /// Whether `project` is the one shown.
+    #[must_use]
+    pub fn is_active_project(&self, workspace: &Workspace, project: ProjectId) -> bool {
+        self.active_project(workspace).is_some_and(|p| p.id == project)
+    }
+
+    /// The tab shown of `project`, else its first one.
+    #[must_use]
+    pub fn active_tab_of<'a>(&self, project: &'a Project) -> Option<&'a Tab> {
+        self.active_tabs
+            .get(&project.id)
+            .and_then(|id| project.tab(*id))
+            .or_else(|| project.tabs.first())
+    }
+
+    /// The tab shown of the active project.
+    #[must_use]
+    pub fn active_tab<'a>(&self, workspace: &'a Workspace) -> Option<&'a Tab> {
+        self.active_tab_of(self.active_project(workspace)?)
+    }
+
+    /// Whether `tab` is the one shown of its project.
+    #[must_use]
+    pub fn is_active_tab(&self, project: &Project, tab: TabId) -> bool {
+        self.active_tab_of(project).is_some_and(|t| t.id == tab)
+    }
+
+    /// The pane with the focus in `tab`, else its first one.
+    #[must_use]
+    pub fn focused_in(&self, tab: &Tab) -> PaneId {
+        self.focused
+            .get(&tab.id)
+            .copied()
+            .filter(|pane| tab.pane(*pane).is_some())
+            .unwrap_or_else(|| tab.first_pane())
+    }
+
+    /// The pane that receives keyboard input.
+    #[must_use]
+    pub fn focused_pane(&self, workspace: &Workspace) -> Option<PaneId> {
+        self.active_tab(workspace).map(|tab| self.focused_in(tab))
+    }
+
+    /// Whether the tabs of `project` are listed.
+    #[must_use]
+    pub fn is_expanded(&self, project: ProjectId) -> bool {
+        !self.collapsed.contains(&project)
+    }
+
+    #[must_use]
+    pub fn panels(&self) -> &[Panel] {
+        &self.panels
+    }
+
+    #[must_use]
+    pub fn panel(&self, kind: PanelKind) -> Option<&Panel> {
+        self.panels.iter().find(|panel| panel.kind == kind)
+    }
+
+    /// What the tools panel shows.
+    #[must_use]
+    pub fn tool(&self) -> Tool {
+        self.tool
+    }
+
+    /// Whether the file browser shows what `folder` contains; `default`
+    /// tells whether it does until the user unfolds or folds it.
+    #[must_use]
+    pub fn is_folder_expanded(&self, folder: &Path, default: bool) -> bool {
+        self.folders.get(folder).copied().unwrap_or(default)
+    }
+
+    // ---- changes -------------------------------------------------------
+
+    pub fn select_tool(&mut self, tool: Tool) {
+        self.tool = tool;
+    }
+
+    pub fn set_folder_expanded(&mut self, folder: PathBuf, expanded: bool) {
+        self.folders.insert(folder, expanded);
+    }
+
+    /// Folds every folder of the file browser back to how it starts.
+    pub fn reset_folders(&mut self) {
+        self.folders.clear();
+    }
+
+    pub fn select_project(&mut self, workspace: &Workspace, id: ProjectId) -> Result<()> {
+        workspace.project(id).ok_or(Error::ProjectNotFound(id))?;
+        self.active_project = Some(id);
+        Ok(())
+    }
+
+    /// Shows a tab, and its project.
+    pub fn select_tab(&mut self, workspace: &Workspace, id: TabId) -> Result<()> {
+        let (project, _) = workspace.find_tab(id).ok_or(Error::TabNotFound(id))?;
+        self.active_project = Some(project.id);
+        self.active_tabs.insert(project.id, id);
+        Ok(())
+    }
+
+    /// Shows a new tab: selects it and unfolds its project.
+    pub fn reveal_tab(&mut self, workspace: &Workspace, id: TabId) -> Result<()> {
+        self.select_tab(workspace, id)?;
+        if let Some(project) = self.active_project {
+            self.collapsed.remove(&project);
+        }
+        Ok(())
+    }
+
+    /// Focuses a pane and shows its tab and project.
+    pub fn focus_pane(&mut self, workspace: &Workspace, id: PaneId) -> Result<()> {
+        let tab = self.focus_within_tab(workspace, id)?;
+        self.select_tab(workspace, tab)
+    }
+
+    /// Focuses a pane and shows it wherever it was hidden: its tab, its
+    /// project, and its project's tabs in the projects panel. For jumping
+    /// to a pane from elsewhere, e.g. an agent that asks the user.
+    pub fn reveal_pane(&mut self, workspace: &Workspace, id: PaneId) -> Result<()> {
+        let tab = self.focus_within_tab(workspace, id)?;
+        self.reveal_tab(workspace, tab)
+    }
+
+    /// Makes a pane the focused one of its tab, without showing the tab;
+    /// returns the tab.
+    pub fn focus_within_tab(&mut self, workspace: &Workspace, id: PaneId) -> Result<TabId> {
+        let (_, tab, _) = workspace.find_pane(id).ok_or(Error::PaneNotFound(id))?;
+        self.focused.insert(tab.id, id);
+        Ok(tab.id)
+    }
+
+    pub fn set_expanded(
+        &mut self,
+        workspace: &Workspace,
+        project: ProjectId,
+        expanded: bool,
+    ) -> Result<()> {
+        workspace.project(project).ok_or(Error::ProjectNotFound(project))?;
+        if expanded {
+            self.collapsed.remove(&project);
+        } else {
+            self.collapsed.insert(project);
+        }
+        Ok(())
+    }
+
+    pub fn set_all_expanded(&mut self, workspace: &Workspace, expanded: bool) {
+        self.collapsed.clear();
+        if !expanded {
+            self.collapsed.extend(workspace.projects.iter().map(|project| project.id));
+        }
+    }
+
+    /// Shows, hides or resizes a panel.
+    pub fn update_panel(&mut self, kind: PanelKind, visible: Option<bool>, size: Option<u16>) {
+        if let Some(panel) = self.panels.iter_mut().find(|panel| panel.kind == kind) {
+            if let Some(visible) = visible {
+                panel.visible = visible;
+            }
+            if let Some(size) = size {
+                panel.size = size.clamp(Panel::MIN_SIZE, Panel::MAX_SIZE);
+            }
+        }
+    }
+
+    /// Follows a change of the workspace from `before` to `after`: where a
+    /// shown project or tab went away, its neighbour shows instead (for
+    /// tabs the next one, else the one before; for projects the one before,
+    /// else the next), and what no longer exists is forgotten. Whatever
+    /// made the change, the view needs no other care.
+    pub fn follow(&mut self, before: &Workspace, after: &Workspace) {
+        if let Some(shown) = self.active_project
+            && after.project(shown).is_none()
+        {
+            let old: Vec<_> = before.projects.iter().map(|project| project.id).collect();
+            self.active_project =
+                neighbour(&old, shown, Prefer::Before, |id| after.project(id).is_some());
+        }
+        for project in &after.projects {
+            let Some(shown) = self.active_tabs.get(&project.id).copied() else { continue };
+            if project.tab(shown).is_some() {
+                continue;
+            }
+            let old: Vec<_> = before
+                .project(project.id)
+                .map(|old| old.tabs.iter().map(|tab| tab.id).collect())
+                .unwrap_or_default();
+            match neighbour(&old, shown, Prefer::After, |id| project.tab(id).is_some()) {
+                Some(tab) => self.active_tabs.insert(project.id, tab),
+                None => self.active_tabs.remove(&project.id),
+            };
+        }
+        self.prune(after);
+    }
+
+    /// Forgets what no longer exists in `workspace`, and restores the
+    /// panels a hand-edited file lost.
+    pub fn prune(&mut self, workspace: &Workspace) {
+        if self.active_project.is_some_and(|id| workspace.project(id).is_none()) {
+            self.active_project = workspace.projects.first().map(|project| project.id);
+        }
+        self.active_tabs.retain(|project, tab| {
+            workspace.project(*project).is_some_and(|project| project.tab(*tab).is_some())
+        });
+        self.focused.retain(|tab, pane| {
+            workspace.find_tab(*tab).is_some_and(|(_, tab)| tab.pane(*pane).is_some())
+        });
+        self.collapsed.retain(|project| workspace.project(*project).is_some());
+        // Folders are remembered while a project or a terminal is in them.
+        let places: Vec<&Path> = workspace
+            .projects
+            .iter()
+            .map(|project| project.root.as_path())
+            .chain(workspace.panes().map(|pane| pane.cwd.as_path()))
+            .collect();
+        self.folders.retain(|folder, _| places.iter().any(|place| folder.starts_with(place)));
+        for panel in default_panels() {
+            if self.panel(panel.kind).is_none() {
+                self.panels.push(panel);
+            }
+        }
+    }
+}
+
+/// Which neighbour takes the place of an item that went away.
+#[derive(Clone, Copy)]
+enum Prefer {
+    Before,
+    After,
+}
+
+/// The closest item to `gone` in `order` that `exists`, on the preferred
+/// side first.
+fn neighbour<T: Copy + PartialEq>(
+    order: &[T],
+    gone: T,
+    prefer: Prefer,
+    exists: impl Fn(T) -> bool,
+) -> Option<T> {
+    let index = order.iter().position(|item| *item == gone)?;
+    let before = order[..index].iter().rev().copied().find(|item| exists(*item));
+    let after = order[index + 1..].iter().copied().find(|item| exists(*item));
+    match prefer {
+        Prefer::Before => before.or(after),
+        Prefer::After => after.or(before),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::Axis;
+
+    fn setup() -> (Workspace, View, ProjectId) {
+        let mut workspace = Workspace::default();
+        let project = workspace.add_project(None, PathBuf::from("/tmp/demo"));
+        let mut view = View::default();
+        view.select_project(&workspace, project).unwrap();
+        (workspace, view, project)
+    }
+
+    #[test]
+    fn falls_back_to_what_exists() {
+        let (workspace, mut view, project) = setup();
+        let tab = &workspace.project(project).unwrap().tabs[0];
+        assert_eq!(view.active_tab(&workspace).map(|t| t.id), Some(tab.id));
+        assert_eq!(view.focused_pane(&workspace), Some(tab.panes[0].id));
+        // A focus on a pane that is gone falls back to the tab's first one.
+        view.focused.insert(tab.id, PaneId::new());
+        assert_eq!(view.focused_in(tab), tab.panes[0].id);
+    }
+
+    #[test]
+    fn closing_the_shown_tab_shows_its_neighbour() {
+        let (mut workspace, mut view, project) = setup();
+        let first = workspace.project(project).unwrap().tabs[0].id;
+        let second = workspace.add_tab(project, None).unwrap();
+        let third = workspace.add_tab(project, None).unwrap();
+        view.select_tab(&workspace, second).unwrap();
+        let before = workspace.clone();
+        workspace.remove_tab(second).unwrap();
+        view.follow(&before, &workspace);
+        assert_eq!(view.active_tab(&workspace).map(|t| t.id), Some(third));
+        let before = workspace.clone();
+        workspace.remove_tab(third).unwrap();
+        view.follow(&before, &workspace);
+        assert_eq!(view.active_tab(&workspace).map(|t| t.id), Some(first));
+    }
+
+    #[test]
+    fn removing_the_shown_project_shows_the_one_before() {
+        let (mut workspace, mut view, first) = setup();
+        let second = workspace.add_project(None, PathBuf::from("/tmp/second"));
+        let third = workspace.add_project(None, PathBuf::from("/tmp/third"));
+        view.select_project(&workspace, second).unwrap();
+        let before = workspace.clone();
+        workspace.remove_project(second).unwrap();
+        view.follow(&before, &workspace);
+        assert!(view.is_active_project(&workspace, first));
+        view.select_project(&workspace, first).unwrap();
+        let before = workspace.clone();
+        workspace.remove_project(first).unwrap();
+        view.follow(&before, &workspace);
+        assert!(view.is_active_project(&workspace, third));
+    }
+
+    #[test]
+    fn revealing_a_pane_unfolds_its_project_and_focusing_does_not() {
+        let (workspace, mut view, project) = setup();
+        let pane = workspace.project(project).unwrap().tabs[0].panes[0].id;
+        view.set_expanded(&workspace, project, false).unwrap();
+        view.focus_pane(&workspace, pane).unwrap();
+        assert!(!view.is_expanded(project));
+        view.reveal_pane(&workspace, pane).unwrap();
+        assert!(view.is_expanded(project));
+    }
+
+    #[test]
+    fn focus_selects_the_tab_and_project() {
+        let (mut workspace, mut view, _) = setup();
+        let other = workspace.add_project(None, PathBuf::from("/tmp/other"));
+        let pane = workspace.project(other).unwrap().tabs[0].panes[0].id;
+        let split = workspace.split_pane(pane, Axis::Horizontal).unwrap();
+        view.focus_pane(&workspace, split).unwrap();
+        assert!(view.is_active_project(&workspace, other));
+        assert_eq!(view.focused_pane(&workspace), Some(split));
+    }
+
+    #[test]
+    fn reveal_unfolds_and_prune_forgets() {
+        let (mut workspace, mut view, project) = setup();
+        view.set_all_expanded(&workspace, false);
+        assert!(!view.is_expanded(project));
+        let tab = workspace.add_tab(project, None).unwrap();
+        view.reveal_tab(&workspace, tab).unwrap();
+        assert!(view.is_expanded(project));
+
+        view.set_expanded(&workspace, project, false).unwrap();
+        let before = workspace.clone();
+        workspace.remove_project(project).unwrap();
+        view.follow(&before, &workspace);
+        assert_eq!(view, View { panels: default_panels(), ..View::default() });
+    }
+
+    #[test]
+    fn folders_are_remembered_while_something_is_in_them() {
+        let (workspace, mut view, _) = setup();
+        let inside = PathBuf::from("/tmp/demo/src");
+        let outside = PathBuf::from("/elsewhere");
+        view.set_folder_expanded(inside.clone(), true);
+        view.set_folder_expanded(outside.clone(), true);
+        view.prune(&workspace);
+        assert!(view.is_folder_expanded(&inside, false));
+        assert!(!view.is_folder_expanded(&outside, false));
+        // The old name of the tools panel still reads.
+        let old: Panel = serde_json::from_str(
+            r#"{"kind": "details", "side": "right", "size": 30, "visible": false}"#,
+        )
+        .unwrap();
+        assert_eq!(old.kind, PanelKind::Tools);
+    }
+
+    #[test]
+    fn serializes_round_trip() {
+        let (workspace, mut view, project) = setup();
+        view.set_expanded(&workspace, project, false).unwrap();
+        view.update_panel(PanelKind::Tools, Some(true), Some(40));
+        view.set_folder_expanded(PathBuf::from("/tmp/demo/src"), true);
+        let json = serde_json::to_string(&view).unwrap();
+        assert_eq!(serde_json::from_str::<View>(&json).unwrap(), view);
+    }
+}

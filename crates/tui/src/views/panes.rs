@@ -1,0 +1,252 @@
+//! The tab card: the panes of the active tab, their headers and the
+//! divider lines between them.
+
+use model::Axis;
+use protocol::Status;
+use ratatui::{
+    buffer::Buffer,
+    layout::{Position, Rect},
+    style::{Color, Modifier, Style},
+    widgets::Widget,
+};
+
+use super::{
+    Button, ICON_BUTTON, NEEDS_YOU, ViewContext, card, display_path, fill_row,
+    lines::{Arms, connect},
+    pill, pill_width, put, round_ends, truncate, widen,
+};
+use crate::{
+    geometry::{PaneArea, ScreenLayout},
+    hit::{Hit, HitMap, PaneButton},
+    widgets::{TerminalView, scrollbar},
+};
+
+/// Draws the tab card with all panes; returns where the cursor of the focused pane is.
+pub fn render(
+    layout: &ScreenLayout,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) -> Option<Position> {
+    // The terminals keep the terminal's own background, inset in the frame.
+    fill_row(buf, layout.tab_card, Style::new().bg(Color::Reset));
+    widen(buf, layout.tab_card, ctx.theme.background());
+    card(buf, layout.tab_card, "", 0, ctx.theme.border, Style::new());
+    let focused = ctx.state.focused_pane();
+    let mut cursor = None;
+    // With several panes, those without focus fade, so typing has one place.
+    let split = layout.panes.len() > 1;
+    for area in &layout.panes {
+        let is_focused = focused == Some(area.pane);
+        header(area, buf, ctx, hits, is_focused);
+        let body_cursor = body(area, buf, ctx, hits);
+        if split && !is_focused {
+            for position in area.body.positions() {
+                ctx.theme.fade(&mut buf[position]);
+            }
+        }
+        hits.add(area.body, Hit::PaneBody(area.pane));
+        if is_focused && !ctx.modal {
+            cursor = body_cursor;
+        }
+    }
+    // Dividers in tree order: parents first, so children can join them.
+    for (index, divider) in layout.dividers.iter().enumerate() {
+        let hit = Hit::Divider(index);
+        let style = if ctx.hovered(hit) { ctx.theme.border_active } else { ctx.theme.border };
+        let line = divider.line;
+        let (symbol, start, end, arms) = match divider.axis {
+            Axis::Horizontal => (
+                "│",
+                Position::new(line.x, line.y.saturating_sub(1)),
+                Position::new(line.x, line.bottom()),
+                (Arms::DOWN, Arms::UP),
+            ),
+            Axis::Vertical => (
+                "─",
+                Position::new(line.x.saturating_sub(1), line.y),
+                Position::new(line.right(), line.y),
+                (Arms::RIGHT, Arms::LEFT),
+            ),
+        };
+        for position in line.positions() {
+            buf[position].set_symbol(symbol).set_style(style);
+        }
+        connect(buf, start, arms.0);
+        connect(buf, end, arms.1);
+        hits.add(line, hit);
+    }
+    // The lines around the focused pane light up: the card's frame when it
+    // is the tab's only pane, with the tab above it.
+    if let Some(area) = layout.panes.iter().find(|area| focused == Some(area.pane)) {
+        outline(buf, area.area, ctx.focus_frame());
+    }
+    cursor
+}
+
+/// Colors the frame lines around `area`: the card's border and dividers,
+/// one cell outside it on every side.
+fn outline(buf: &mut Buffer, area: Rect, style: Style) {
+    let ring = Rect::new(
+        area.x.saturating_sub(1),
+        area.y.saturating_sub(1),
+        area.width + 2,
+        area.height + 2,
+    )
+    .intersection(buf.area);
+    let edges = [
+        Rect { height: 1, ..ring },
+        Rect { y: ring.bottom().saturating_sub(1), height: 1, ..ring },
+        Rect { width: 1, ..ring },
+        Rect { x: ring.right().saturating_sub(1), width: 1, ..ring },
+    ];
+    for edge in edges {
+        super::lines::tint(buf, edge, style);
+    }
+}
+
+/// Title and buttons in the first row of a pane; tinted when focused.
+fn header(
+    area: &PaneArea,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+    focused: bool,
+) {
+    let row = area.header;
+    if row.width < 4 || row.height == 0 {
+        return;
+    }
+    if focused {
+        fill_row(buf, row, ctx.theme.active);
+    }
+    hits.add(row, Hit::PaneHeader(area.pane));
+
+    // Buttons on the right; the last icon ends where the terminal text does.
+    let buttons = [PaneButton::Split, PaneButton::Close];
+    let buttons_width = u16::try_from(buttons.len()).unwrap_or(0) * ICON_BUTTON;
+    let start = row.right().saturating_sub(buttons_width);
+    // Too narrow for the buttons: the title gets their room.
+    let mut title_end = row.right().saturating_sub(1);
+    if start > row.x + 8 {
+        title_end = start.saturating_sub(1);
+        let mut x = start;
+        for kind in buttons {
+            let hit = Hit::PaneButton(area.pane, kind);
+            x = Button::icon(hit, ctx).draw(buf, x, row.y, ctx, hits).right();
+        }
+    }
+
+    // An agent asking the user: a pill right before the buttons.
+    let status = ctx.state.pane_status(area.pane);
+    let mut pill_shown = false;
+    if status == Status::NeedsInput {
+        let width = pill_width(NEEDS_YOU);
+        if title_end >= row.x + width + 12 {
+            title_end -= width;
+            pill(
+                buf,
+                title_end,
+                row.y,
+                NEEDS_YOU,
+                ctx.theme.tint(ctx.theme.attention),
+                row.right(),
+            );
+            title_end = title_end.saturating_sub(1);
+            pill_shown = true;
+        }
+    }
+
+    // Title, starting where the terminal text starts: name and status,
+    // then folder and branch.
+    let label_style = if focused {
+        Style::new().fg(ctx.theme.accent).add_modifier(Modifier::BOLD)
+    } else {
+        ctx.theme.muted
+    };
+    let available = usize::from(title_end.saturating_sub(area.body.x));
+    let label = truncate(&ctx.state.pane_label(area.pane), available);
+    let mut x = put(buf, area.body.x, row.y, &label, label_style, title_end).right();
+    // The status after the name, unless the pill already tells it.
+    let (symbol, symbol_style) = ctx.status_symbol(status);
+    if !symbol.is_empty() && !pill_shown {
+        x = put(buf, x + 1, row.y, symbol, symbol_style, title_end).right();
+    }
+    let mut details = Vec::new();
+    if let Some((_, _, pane)) = ctx.state.workspace.find_pane(area.pane) {
+        details.push(display_path(&pane.cwd));
+    }
+    if let Some(branch) = ctx.state.pane_activity(area.pane).and_then(|a| a.branch.as_deref()) {
+        details.push(ctx.branch_label(branch));
+    }
+    for detail in details {
+        let available = usize::from(title_end.saturating_sub(x + 2));
+        if available <= 3 {
+            break;
+        }
+        x = put(buf, x + 2, row.y, &truncate(&detail, available), ctx.theme.muted, title_end)
+            .right();
+    }
+    round_ends(buf, row, Color::Reset);
+}
+
+/// Draws the terminal screen; returns the cursor position if visible.
+fn body(
+    area: &PaneArea,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) -> Option<Position> {
+    let Some(screen) = ctx.screens.screen(area.pane) else {
+        put(buf, area.body.x + 1, area.body.y, "starting…", ctx.theme.muted, area.body.right());
+        return None;
+    };
+    let view = TerminalView::new(&screen);
+    view.render(area.body, buf);
+    scrollbar(area, &screen, buf, ctx, hits);
+    if let Some(selection) = ctx.selection.filter(|s| s.pane == area.pane && !s.is_empty()) {
+        highlight(area.body, buf, |x, y| selection.contains(x, y), ctx);
+    }
+    view.cursor_position(area.body)
+}
+
+/// A thin thumb in the column right of the terminal, when there is
+/// history to scroll; full-screen programs scroll themselves.
+fn scrollbar(
+    area: &PaneArea,
+    screen: &screen::Screen,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
+    let track = area.scrollbar;
+    let info = screen.info();
+    if track.is_empty() || info.alternate_screen {
+        return;
+    }
+    let Some(thumb) = scrollbar::thumb(track.height, info.scroll) else { return };
+    let hit = Hit::Scrollbar(area.pane);
+    let style = if ctx.hovered(hit) || info.scroll.scrolled_back() {
+        ctx.theme.border_active
+    } else {
+        ctx.theme.border
+    };
+    for y in track.y + thumb.start..track.y + thumb.start + thumb.len {
+        buf[(track.x, y)].set_symbol("┃").set_style(style);
+    }
+    hits.add(track, hit);
+}
+
+fn highlight(
+    body: Rect,
+    buf: &mut Buffer,
+    selected: impl Fn(u16, u16) -> bool,
+    ctx: &ViewContext<'_>,
+) {
+    for position in body.positions() {
+        if selected(position.x - body.x, position.y - body.y) {
+            let cell = &mut buf[position];
+            cell.set_style(cell.style().patch(ctx.theme.selection));
+        }
+    }
+}

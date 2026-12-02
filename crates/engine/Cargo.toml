@@ -1,0 +1,27 @@
+[package]
+name = "engine"
+description = "The session engine: owns the workspace and all terminals, executes commands, emits events."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ignore.workspace = true
+model.workspace = true
+notify.workspace = true
+protocol.workspace = true
+serde_json.workspace = true
+store.workspace = true
+sysinfo.workspace = true
+term.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

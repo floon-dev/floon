@@ -1,0 +1,284 @@
+//! Drawing a frame: the views in order, overlays and their animations,
+//! and what the outer terminal learns from it (pane sizes, cursor shape).
+
+use std::{
+    borrow::Cow,
+    io::stdout,
+    time::{Duration, Instant},
+};
+
+use crossterm::{cursor::SetCursorStyle, execute};
+use protocol::{Command, PaneInput, Snapshot, Status};
+use ratatui::layout::Rect;
+use screen::{CursorShape, GridSize};
+
+use super::{App, Drag, SPINNER_FRAME, Shown};
+use crate::{
+    Result,
+    animation::Anim,
+    geometry::ScreenLayout,
+    hit::{Hit, HitMap, ShellButton},
+    screen_guard::ScreenGuard,
+    views::{self, ViewContext, empty::Starters, sessions::SessionPicker},
+};
+
+/// How long the pointer rests on an element before its tooltip shows.
+const TOOLTIP_DELAY: Duration = Duration::from_millis(600);
+
+impl App {
+    /// Whether any agent works, so the spinner needs frames.
+    pub(super) fn agent_working(&self) -> bool {
+        !self.snapshot().panes_with(Status::Working).is_empty()
+    }
+
+    /// When the tooltip of the hovered element shows, if it has one.
+    pub(super) fn tooltip_due(&self) -> Option<Instant> {
+        if self.modal() || self.drag.is_some() {
+            return None;
+        }
+        self.hover.and_then(Hit::hint)?;
+        self.hover_since.map(|since| since + TOOLTIP_DELAY)
+    }
+
+    /// What the pointer lights up: nothing while the keyboard moves through
+    /// a list.
+    pub(super) fn pointer_hover(&self) -> Option<Hit> {
+        self.hover.filter(|_| !self.keys_lead)
+    }
+
+    /// The line being dragged; it stays lit while the mouse moves off it.
+    pub(super) fn resizing(&self) -> Option<Hit> {
+        match &self.drag {
+            Some(Drag::Divider { divider, .. }) => self
+                .layout
+                .dividers
+                .iter()
+                .position(|d| d.tab == divider.tab && d.path == divider.path)
+                .map(Hit::Divider),
+            Some(Drag::Panel(panel)) => Some(Hit::PanelEdge(panel.kind)),
+            _ => None,
+        }
+    }
+
+    /// Whether an overlay takes the input.
+    pub(super) fn modal(&self) -> bool {
+        self.dialog.is_some() || self.menu.is_some() || self.picker.is_some()
+    }
+
+    /// What the engine published last.
+    pub(super) fn snapshot(&self) -> Snapshot<'_> {
+        Snapshot {
+            workspace: &self.workspace,
+            view: &self.view,
+            activity: &self.activity,
+            sessions: &self.agent_sessions,
+        }
+    }
+
+    pub(super) fn view_context(&self) -> ViewContext<'_> {
+        ViewContext {
+            state: self.snapshot(),
+            screens: self.screens.as_ref(),
+            theme: self.theme,
+            hover: self.resizing().or(self.pointer_hover()),
+            selection: self.selection.as_ref(),
+            modal: self.modal(),
+            spinner: spinner_frame(self.started.elapsed()),
+            now: views::unix_now(),
+        }
+    }
+
+    /// The hint to show by the pointer, once it rested long enough.
+    pub(super) fn tooltip(&self) -> Option<Cow<'static, str>> {
+        let quit_key = &self.options.config.keys.quit;
+        self.tooltip_due().filter(|due| *due <= Instant::now()).and(self.hover.and_then(|hit| {
+            match hit {
+                // The quit button names its key, which the user may change.
+                Hit::Shell(ShellButton::Quit) if !quit_key.is_empty() => {
+                    Some(Cow::Owned(format!("Quit · {quit_key}")))
+                }
+                _ => hit.hint().map(Cow::Borrowed),
+            }
+        }))
+    }
+
+    pub(super) fn draw(&mut self, guard: &mut ScreenGuard) -> Result<()> {
+        let size = guard.terminal().size()?;
+        let screen = Rect::new(0, 0, size.width, size.height);
+        let layout = ScreenLayout::compute(screen, &self.workspace, &self.view);
+        let mut hits = HitMap::default();
+        let mut cursor = None;
+        let notice = self.options.notice.clone();
+        let tooltip = self.tooltip();
+        // Moved out while drawing, as the view context borrows the whole app.
+        let mut animations = std::mem::take(&mut self.animations);
+        let mut tab_strip = self.tab_strip;
+        let mut project_list = self.project_list;
+        let mut files = std::mem::take(&mut self.files);
+        let mut shown = Shown::default();
+        let previous = std::mem::take(&mut self.shown);
+        {
+            let ctx = self.view_context();
+            guard.terminal().draw(|frame| {
+                let buf = frame.buffer_mut();
+                buf.set_style(screen, ctx.theme.bar);
+                views::panels::render(&layout, &mut project_list, &mut files, buf, &ctx, &mut hits);
+                // While the file browser has the keys, the terminal's
+                // cursor does not blink as if it had them.
+                cursor =
+                    views::panes::render(&layout, buf, &ctx, &mut hits).filter(|_| !files.focused);
+                views::top_bar::render(
+                    layout.top_bar,
+                    layout.tab_card,
+                    notice.as_deref(),
+                    &mut tab_strip,
+                    buf,
+                    &ctx,
+                    &mut hits,
+                );
+                if layout.panes.is_empty() {
+                    let starters = Starters::new(layout.main, &ctx);
+                    views::empty::render(&starters, layout.main, buf, &ctx, &mut hits);
+                }
+                // Toasts float above the cards' bottom border.
+                let above_bottom = Rect { height: screen.height.saturating_sub(1), ..screen };
+                for (id, area) in views::toast::render(&self.toasts, above_bottom, buf, &ctx) {
+                    if previous.toast.is_none_or(|last| id > last) {
+                        animations.appear(Anim::Toast(id), area);
+                    }
+                    shown.toast = shown.toast.max(Some(id));
+                }
+                shown.toast = shown.toast.max(previous.toast);
+                if let Some(hint) = tooltip {
+                    views::tooltip::render(&hint, self.pointer_at, screen, buf, &ctx);
+                }
+                if let Some(picker) = &self.picker {
+                    cursor = views::sessions::render(picker, screen, buf, &ctx, &mut hits);
+                    shown.picker = Some(SessionPicker::area(screen));
+                }
+                if let Some(menu) = &self.menu {
+                    views::menu::render(menu, screen, buf, &ctx, &mut hits);
+                    shown.menu = Some(menu.area(screen));
+                }
+                if let Some(dialog) = &self.dialog {
+                    cursor = views::dialog::render(dialog, screen, buf, &ctx, &mut hits);
+                    shown.dialog = Some(dialog.area(screen));
+                }
+                shown.drawn = true;
+                shown.panels = layout.panels.iter().map(|panel| panel.kind).collect();
+                animate_new(&mut animations, &shown, &previous, &layout, ctx.theme.frame_color());
+                animations.apply(buf, screen);
+                if let Some(position) = cursor {
+                    frame.set_cursor_position(position);
+                }
+            })?;
+        }
+        self.files = files;
+        self.animations = animations;
+        self.tab_strip = tab_strip;
+        self.project_list = project_list;
+        self.shown = shown;
+        self.layout = layout;
+        self.hits = hits;
+        self.screen = screen;
+        self.refresh_hover();
+        self.report_pane_sizes();
+        if self.dialog.is_none()
+            && self.picker.is_none()
+            && let Some(cursor) = self
+                .snapshot()
+                .focused_pane()
+                .and_then(|p| self.screens.screen(p))
+                .and_then(|s| s.cursor())
+        {
+            self.apply_cursor_shape(cursor.shape, cursor.blinking)?;
+        }
+        Ok(())
+    }
+
+    /// What is under the pointer in the frame just drawn: elements move
+    /// under a resting pointer, e.g. when a menu opens or a tab closes.
+    fn refresh_hover(&mut self) {
+        let hover = self.hits.at(self.pointer_at.x, self.pointer_at.y);
+        if hover != self.hover {
+            self.hover = hover;
+            self.hover_since = Some(Instant::now());
+        }
+        self.update_pointer();
+    }
+
+    /// Tells the engine the size each visible pane is drawn at, if it changed.
+    pub(super) fn report_pane_sizes(&mut self) {
+        let cell = cell_pixels();
+        for area in &self.layout.panes {
+            let size = GridSize {
+                cell_width_px: cell.0,
+                cell_height_px: cell.1,
+                ..GridSize::new(area.body.width, area.body.height)
+            };
+            if self.pane_sizes.insert(area.pane, size) != Some(size) {
+                self.engine.send(Command::Pane { pane: area.pane, input: PaneInput::Resize(size) });
+            }
+        }
+    }
+
+    pub(super) fn apply_cursor_shape(&mut self, shape: CursorShape, blinking: bool) -> Result<()> {
+        if self.cursor_shape == Some(shape) {
+            return Ok(());
+        }
+        let style = match (shape, blinking) {
+            (CursorShape::Block, true) => SetCursorStyle::BlinkingBlock,
+            (CursorShape::Block, false) => SetCursorStyle::SteadyBlock,
+            (CursorShape::Bar, true) => SetCursorStyle::BlinkingBar,
+            (CursorShape::Bar, false) => SetCursorStyle::SteadyBar,
+            (CursorShape::Underline, true) => SetCursorStyle::BlinkingUnderScore,
+            (CursorShape::Underline, false) => SetCursorStyle::SteadyUnderScore,
+        };
+        execute!(stdout(), style)?;
+        self.cursor_shape = Some(shape);
+        Ok(())
+    }
+}
+
+fn spinner_frame(elapsed: Duration) -> &'static str {
+    let frames = crate::theme::symbols::SPINNER;
+    let index = elapsed.as_millis() / SPINNER_FRAME.as_millis();
+    frames[usize::try_from(index % frames.len() as u128).unwrap_or(0)]
+}
+
+/// Pixel size of one cell, if the outer terminal reports it.
+fn cell_pixels() -> (u16, u16) {
+    match crossterm::terminal::window_size() {
+        Ok(window) if window.columns > 0 && window.rows > 0 => {
+            (window.width / window.columns, window.height / window.rows)
+        }
+        _ => (0, 0),
+    }
+}
+
+/// Animates what this frame shows and the one before did not: overlays
+/// appear, panels slide in. Nothing moves in the first frame.
+fn animate_new(
+    animations: &mut crate::animation::Animations,
+    shown: &Shown,
+    previous: &Shown,
+    layout: &ScreenLayout,
+    frame: ratatui::style::Color,
+) {
+    for (key, now, before) in [
+        (Anim::Menu, shown.menu, previous.menu),
+        (Anim::Dialog, shown.dialog, previous.dialog),
+        (Anim::Dialog, shown.picker, previous.picker),
+    ] {
+        if let Some(area) = now.filter(|_| now != before) {
+            animations.appear(key, area);
+        }
+    }
+    if previous.drawn {
+        for panel in &layout.panels {
+            if !previous.panels.contains(&panel.kind) {
+                animations.slide_in(panel.kind, panel.card, panel.side, frame);
+            }
+        }
+    }
+}

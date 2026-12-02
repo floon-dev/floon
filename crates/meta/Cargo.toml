@@ -1,0 +1,16 @@
+[package]
+name = "meta"
+description = "Product identity: the single place that knows the application's name."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+directories.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

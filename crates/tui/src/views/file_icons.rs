@@ -1,0 +1,186 @@
+//! Icons of the file browser's entries, like editors show them: a folder,
+//! or what kind of file it is, tinted by language. Octicons, from nestr's
+//! icon font; with plain symbols, entries have no icon.
+
+use model::ProjectColor;
+use protocol::EntryKind;
+
+/// Octicons' code points (any Nerd Font has them at the same places).
+mod glyph {
+    pub const FOLDER: &str = "\u{f413}"; // oct-file_directory
+    pub const FOLDER_LINK: &str = "\u{f482}"; // oct-file_symlink_directory
+    pub const FILE: &str = "\u{f4a5}"; // oct-file
+    pub const FILE_LINK: &str = "\u{f481}"; // oct-file_symlink_file
+    pub const CODE: &str = "\u{f40d}"; // oct-file_code
+    pub const MEDIA: &str = "\u{f40f}"; // oct-file_media
+    pub const ARCHIVE: &str = "\u{f410}"; // oct-file_zip
+    pub const BINARY: &str = "\u{f471}"; // oct-file_binary
+    pub const MARKDOWN: &str = "\u{f48a}"; // oct-markdown
+    pub const CONFIG: &str = "\u{f423}"; // oct-gear
+    pub const SHELL: &str = "\u{f489}"; // oct-terminal
+    pub const LOCK: &str = "\u{f456}"; // oct-lock
+    pub const DATABASE: &str = "\u{f472}"; // oct-database
+    pub const README: &str = "\u{f405}"; // oct-book
+    pub const LICENSE: &str = "\u{f495}"; // oct-law
+    pub const MANIFEST: &str = "\u{f487}"; // oct-package
+    pub const AGENT: &str = "\u{f4be}"; // a robot
+
+    /// Every glyph, for the test that the font has them.
+    #[cfg(test)]
+    pub const ALL: [&str; 17] = [
+        FOLDER,
+        FOLDER_LINK,
+        FILE,
+        FILE_LINK,
+        CODE,
+        MEDIA,
+        ARCHIVE,
+        BINARY,
+        MARKDOWN,
+        CONFIG,
+        SHELL,
+        LOCK,
+        DATABASE,
+        README,
+        LICENSE,
+        MANIFEST,
+        AGENT,
+    ];
+}
+
+/// How an icon is colored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tint {
+    /// Like secondary text: folders, plain files.
+    Plain,
+    /// Quieter, for what is rarely opened: locks, binaries, licenses.
+    Quiet,
+    Color(ProjectColor),
+}
+
+/// The icon of an entry named `name`, and its tint.
+#[must_use]
+pub fn icon(name: &str, kind: EntryKind, link: bool) -> (&'static str, Tint) {
+    use ProjectColor as C;
+    if kind == EntryKind::Folder {
+        return (if link { glyph::FOLDER_LINK } else { glyph::FOLDER }, Tint::Plain);
+    }
+    if link {
+        return (glyph::FILE_LINK, Tint::Plain);
+    }
+    let lower = name.to_ascii_lowercase();
+    let stem = lower.split('.').next().unwrap_or_default();
+    // Files known by name.
+    match lower.as_str() {
+        "claude.md" | "agents.md" | "gemini.md" => return (glyph::AGENT, Tint::Color(C::Orange)),
+        "package.json" | "composer.json" | "cargo.toml" | "pyproject.toml" | "go.mod"
+        | "gemfile" | "pom.xml" | "build.gradle" | "build.gradle.kts" => {
+            return (glyph::MANIFEST, Tint::Color(C::Amber));
+        }
+        "package-lock.json" | "go.sum" | "pnpm-lock.yaml" | "yarn.lock" => {
+            return (glyph::LOCK, Tint::Quiet);
+        }
+        "dockerfile" | "makefile" | "justfile" | "procfile" => {
+            return (glyph::CONFIG, Tint::Plain);
+        }
+        _ => {}
+    }
+    if stem.starts_with("readme") {
+        return (glyph::README, Tint::Color(C::Sky));
+    }
+    if ["license", "licence", "copying"].iter().any(|prefix| stem.starts_with(prefix)) {
+        return (glyph::LICENSE, Tint::Quiet);
+    }
+    let known = lower.rsplit_once('.').and_then(|(_, extension)| by_extension(extension));
+    match known {
+        Some(icon) => icon,
+        // Dotfiles configure something: `.gitignore`, `.env.example`.
+        None if lower.starts_with('.') => (glyph::CONFIG, Tint::Plain),
+        None => (glyph::FILE, Tint::Plain),
+    }
+}
+
+/// The icon of files ending in `.extension`, if it says what they are.
+fn by_extension(extension: &str) -> Option<(&'static str, Tint)> {
+    use ProjectColor as C;
+    if let Some(color) = language(extension) {
+        return Some((glyph::CODE, Tint::Color(color)));
+    }
+    Some(match extension {
+        "md" | "mdx" | "markdown" => (glyph::MARKDOWN, Tint::Color(C::Sky)),
+        "sh" | "bash" | "zsh" | "fish" | "ps1" | "bat" | "cmd" => {
+            (glyph::SHELL, Tint::Color(C::Green))
+        }
+        "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp" | "ico" | "bmp" | "avif" | "pdf" => {
+            (glyph::MEDIA, Tint::Color(C::Teal))
+        }
+        "zip" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "7z" | "rar" | "zst" | "jar" => {
+            (glyph::ARCHIVE, Tint::Color(C::Amber))
+        }
+        "sql" | "sqlite" | "sqlite3" | "db" => (glyph::DATABASE, Tint::Color(C::Cyan)),
+        "lock" => (glyph::LOCK, Tint::Quiet),
+        "exe" | "dll" | "so" | "dylib" | "bin" | "o" | "a" | "wasm" | "class" | "pyc" => {
+            (glyph::BINARY, Tint::Quiet)
+        }
+        "json" | "jsonc" | "json5" | "toml" | "yaml" | "yml" | "ini" | "cfg" | "conf" | "env"
+        | "xml" | "neon" | "properties" => (glyph::CONFIG, Tint::Plain),
+        _ => return None,
+    })
+}
+
+/// The color of a programming language's source files, by the color its
+/// community uses, if `extension` is one.
+fn language(extension: &str) -> Option<ProjectColor> {
+    use ProjectColor as C;
+    Some(match extension {
+        "rs" | "swift" | "html" | "htm" | "svelte" => C::Orange,
+        "php" | "lua" => C::Indigo,
+        "js" | "mjs" | "cjs" => C::Yellow,
+        "ts" | "mts" | "cts" | "tsx" | "c" | "h" | "cc" | "cpp" | "hpp" | "cxx" => C::Blue,
+        "jsx" | "go" | "dart" => C::Cyan,
+        "py" | "css" | "less" | "nix" => C::Sky,
+        "rb" | "java" | "scala" => C::Red,
+        "kt" | "kts" | "ex" | "exs" => C::Purple,
+        "cs" | "hs" => C::Violet,
+        "vue" => C::Emerald,
+        "scss" | "sass" => C::Pink,
+        "zig" => C::Amber,
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn files_show_what_they_are() {
+        let file = |name| icon(name, EntryKind::File, false).0;
+        assert_eq!(icon("src", EntryKind::Folder, false).0, glyph::FOLDER);
+        assert_eq!(file("main.rs"), glyph::CODE);
+        assert_eq!(file("Index.PHP"), glyph::CODE);
+        assert_eq!(file("README.md"), glyph::README);
+        assert_eq!(file("CLAUDE.md"), glyph::AGENT);
+        assert_eq!(file("notes.md"), glyph::MARKDOWN);
+        assert_eq!(file(".gitignore"), glyph::CONFIG);
+        assert_eq!(file(".env.example"), glyph::CONFIG);
+        assert_eq!(file("composer.lock"), glyph::LOCK);
+        assert_eq!(file("Cargo.toml"), glyph::MANIFEST);
+        assert_eq!(file("deploy.sh"), glyph::SHELL);
+        assert_eq!(file("LICENSE-MIT"), glyph::LICENSE);
+        assert_eq!(file("Makefile"), glyph::CONFIG);
+        assert_eq!(file("notes"), glyph::FILE);
+        assert_eq!(file("notes.txt"), glyph::FILE);
+        assert_eq!(file(".prettierrc.cjs"), glyph::CODE);
+        assert_eq!(icon("x", EntryKind::File, true).0, glyph::FILE_LINK);
+    }
+
+    #[test]
+    fn icon_font_has_every_file_icon() {
+        let font = include_bytes!("../../../../assets/fonts/nestr-icons.ttf");
+        let face = ttf_parser::Face::parse(font, 0).unwrap();
+        for icon in glyph::ALL.iter().flat_map(|icon| icon.chars()) {
+            assert!(face.glyph_index(icon).is_some(), "missing U+{:04X}", u32::from(icon));
+        }
+    }
+}

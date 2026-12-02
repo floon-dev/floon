@@ -1,0 +1,151 @@
+//! The user configuration (`config.toml`).
+//!
+//! Every field has a default, so an empty or partial file is valid and new
+//! settings never break existing configurations.
+
+use std::path::{Path, PathBuf};
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// Configuration of the application.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    pub ui: UiConfig,
+    pub keys: KeyConfig,
+    pub updates: UpdateConfig,
+}
+
+/// Appearance and behaviour of the user interface.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct UiConfig {
+    /// Short animations for menus, dialogs, panels and tabs.
+    /// Always off over SSH.
+    pub animations: bool,
+    /// Icons of buttons: `"auto"` uses the icon font when it is installed
+    /// (`nestr font install`), `"icons"` always uses it, `"unicode"` uses
+    /// symbols every font has.
+    pub icons: IconSet,
+    /// A desktop notification when an agent needs you while the terminal
+    /// window is in the background.
+    pub notifications: bool,
+}
+
+impl Default for UiConfig {
+    fn default() -> Self {
+        Self { animations: true, icons: IconSet::default(), notifications: true }
+    }
+}
+
+/// Which glyphs buttons use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum IconSet {
+    /// The icon font's icons when it is installed, else symbols.
+    #[default]
+    Auto,
+    /// The icon font's icons (Octicons; any Nerd Font has them too).
+    Icons,
+    /// Symbols every font has.
+    Unicode,
+}
+
+/// Keyboard shortcuts. Everything is also reachable with the mouse.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct KeyConfig {
+    /// Opens the quit dialog, e.g. `"ctrl+q"`. Empty disables the shortcut.
+    pub quit: String,
+}
+
+impl Default for KeyConfig {
+    fn default() -> Self {
+        Self { quit: "ctrl+q".into() }
+    }
+}
+
+/// Update behaviour.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct UpdateConfig {
+    /// Look for new versions in the background (at most once a day).
+    pub check: bool,
+    /// Install new versions automatically; they take effect on the next start.
+    pub auto_install: bool,
+}
+
+impl Default for UpdateConfig {
+    fn default() -> Self {
+        Self { check: true, auto_install: false }
+    }
+}
+
+/// The configuration file could not be used.
+#[derive(Debug, thiserror::Error)]
+#[error("invalid configuration in {path}:\n{message}")]
+pub struct ConfigError {
+    pub path: PathBuf,
+    pub message: String,
+}
+
+impl Config {
+    /// Loads `path`; a missing file yields the defaults.
+    pub fn load(path: &Path) -> Result<Self, ConfigError> {
+        let error = |message: String| ConfigError { path: path.to_owned(), message };
+        match std::fs::read_to_string(path) {
+            Ok(text) => toml::from_str(&text).map_err(|err| error(err.to_string())),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(err) => Err(error(err.to_string())),
+        }
+    }
+
+    /// JSON schema of the file, for editor completion and validation.
+    #[must_use]
+    pub fn json_schema() -> String {
+        let schema = schemars::schema_for!(Config);
+        serde_json::to_string_pretty(&schema).unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(text: &str) -> Result<Config, toml::de::Error> {
+        toml::from_str(text)
+    }
+
+    #[test]
+    fn partial_files_use_defaults() {
+        let config = parse("[updates]\nauto_install = true\n").unwrap();
+        assert!(config.updates.auto_install);
+        assert!(config.updates.check);
+        assert_eq!(config.keys.quit, "ctrl+q");
+    }
+
+    #[test]
+    fn icons_can_be_chosen() {
+        let config = parse("[ui]\nicons = \"icons\"\nnotifications = false\n").unwrap();
+        assert_eq!(config.ui.icons, IconSet::Icons);
+        assert!(!config.ui.notifications);
+        assert!(parse("[ui]\nicons = \"emoji\"\n").is_err());
+    }
+
+    #[test]
+    fn unknown_keys_are_rejected() {
+        assert!(parse("[ui]\nanimation = false\n").is_err());
+    }
+
+    #[test]
+    fn missing_file_yields_defaults() {
+        let config = Config::load(Path::new("/nonexistent/config.toml")).unwrap();
+        assert_eq!(config, Config::default());
+    }
+
+    #[test]
+    fn schema_describes_sections() {
+        assert!(Config::json_schema().contains("auto_install"));
+    }
+}

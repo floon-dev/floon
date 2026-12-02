@@ -1,0 +1,297 @@
+//! What the engine published, and the questions every user interface asks
+//! of it: what is shown, what a pane is doing, what to call it, which agents
+//! wait for the user, and which saved sessions can be continued.
+//!
+//! The answers are data, not wording: how to put them is up to each
+//! interface.
+
+use model::{PaneId, Project, ProjectId, Tab, Target, View, Workspace};
+
+use crate::{Activity, AgentActivity, AgentSession, AgentSessions, AgentState, PaneActivity};
+
+/// The engine's state at one moment, as a user interface received it.
+#[derive(Debug, Clone, Copy)]
+pub struct Snapshot<'a> {
+    pub workspace: &'a Workspace,
+    /// How this interface looks at the workspace.
+    pub view: &'a View,
+    pub activity: &'a Activity,
+    /// Saved agent sessions, which can be continued.
+    pub sessions: &'a AgentSessions,
+}
+
+/// What a pane (or the most urgent pane of a tab) is doing, from the least
+/// to the most urgent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Status {
+    /// Only the shell runs.
+    Idle,
+    /// An agent is done with its turn and asks nothing.
+    Ready,
+    /// Some program runs.
+    Running,
+    /// An agent works on its own.
+    Working,
+    /// An agent asks the user something.
+    NeedsInput,
+}
+
+impl<'a> Snapshot<'a> {
+    // ---- what is shown -------------------------------------------------
+
+    #[must_use]
+    pub fn active_project(&self) -> Option<&'a Project> {
+        self.view.active_project(self.workspace)
+    }
+
+    #[must_use]
+    pub fn active_tab(&self) -> Option<&'a Tab> {
+        self.view.active_tab(self.workspace)
+    }
+
+    /// The pane that receives keyboard input.
+    #[must_use]
+    pub fn focused_pane(&self) -> Option<PaneId> {
+        self.view.focused_pane(self.workspace)
+    }
+
+    /// The folders a file browser shows for the active tab: those of its
+    /// terminals, in reading order, each once; one inside another is shown
+    /// within it.
+    #[must_use]
+    pub fn file_roots(&self) -> Vec<std::path::PathBuf> {
+        let Some(tab) = self.active_tab() else { return Vec::new() };
+        let folders: Vec<&std::path::Path> = tab
+            .layout
+            .panes()
+            .into_iter()
+            .filter_map(|pane| tab.pane(pane))
+            .map(|pane| pane.cwd.as_path())
+            .collect();
+        let mut roots: Vec<std::path::PathBuf> = Vec::new();
+        for folder in &folders {
+            let inside_another =
+                folders.iter().any(|other| other != folder && folder.starts_with(other));
+            if !inside_another && !roots.iter().any(|root| root == folder) {
+                roots.push(folder.to_path_buf());
+            }
+        }
+        roots
+    }
+
+    // ---- what panes do -------------------------------------------------
+
+    #[must_use]
+    pub fn pane_activity(&self, pane: PaneId) -> Option<&'a PaneActivity> {
+        self.activity.pane(pane)
+    }
+
+    #[must_use]
+    pub fn pane_status(&self, pane: PaneId) -> Status {
+        match self.pane_activity(pane) {
+            Some(PaneActivity { agent: Some(agent), .. }) => match agent.state {
+                AgentState::Idle => Status::Ready,
+                AgentState::Working => Status::Working,
+                AgentState::NeedsInput => Status::NeedsInput,
+            },
+            Some(activity) if activity.busy => Status::Running,
+            _ => Status::Idle,
+        }
+    }
+
+    /// The most urgent status of the tab's panes.
+    #[must_use]
+    pub fn tab_status(&self, tab: &Tab) -> Status {
+        tab.panes.iter().map(|pane| self.pane_status(pane.id)).max().unwrap_or(Status::Idle)
+    }
+
+    /// The panes with `status`, in the order the workspace lists them.
+    #[must_use]
+    pub fn panes_with(&self, status: Status) -> Vec<PaneId> {
+        self.workspace
+            .panes()
+            .map(|pane| pane.id)
+            .filter(|p| self.pane_status(*p) == status)
+            .collect()
+    }
+
+    /// Name shown for a pane: the user's name, else the title of the agent's
+    /// session, the agent or the program; for a shell waiting for input,
+    /// the folder it is in.
+    #[must_use]
+    pub fn pane_label(&self, pane: PaneId) -> String {
+        let custom = self.workspace.find_pane(pane).and_then(|(_, _, p)| p.name.clone());
+        let activity = self.pane_activity(pane);
+        let agent = activity.and_then(|a| a.agent.as_ref());
+        let busy = activity.filter(|a| a.busy).map(|a| a.program.clone());
+        custom
+            .or_else(|| agent.and_then(|agent| self.session_title(pane, agent)))
+            .or_else(|| agent.map(|agent| agent.kind.name().to_owned()))
+            .or(busy)
+            .or_else(|| self.pane_folder(pane))
+            .or_else(|| activity.map(|a| a.program.clone()))
+            .filter(|label| !label.is_empty())
+            .unwrap_or_else(|| "shell".to_owned())
+    }
+
+    /// Name shown for a tab: the user's name, else its focused pane's label.
+    #[must_use]
+    pub fn tab_label(&self, tab: &Tab) -> String {
+        tab.name.clone().unwrap_or_else(|| self.pane_label(self.view.focused_in(tab)))
+    }
+
+    /// The name the user gave, which renaming starts from; derived labels
+    /// are not names. Projects always have one.
+    #[must_use]
+    pub fn custom_name(&self, target: Target) -> Option<String> {
+        match target {
+            Target::Project(id) => self.workspace.project(id).map(|p| p.name.clone()),
+            Target::Tab(id) => self.workspace.find_tab(id).and_then(|(_, tab)| tab.name.clone()),
+            Target::Pane(id) => self.workspace.find_pane(id).and_then(|(_, _, p)| p.name.clone()),
+        }
+    }
+
+    /// Whether some program runs in `pane` besides its shell.
+    #[must_use]
+    pub fn pane_busy(&self, pane: PaneId) -> bool {
+        self.pane_activity(pane).is_some_and(|activity| activity.busy)
+    }
+
+    /// The git branch of a project's folder.
+    #[must_use]
+    pub fn project_branch(&self, project: ProjectId) -> Option<&'a str> {
+        self.activity.branches.get(&project).map(String::as_str)
+    }
+
+    /// The git branch of a tab's focused terminal, where it differs from
+    /// its project's.
+    #[must_use]
+    pub fn tab_branch(&self, project: &Project, tab: &Tab) -> Option<&'a str> {
+        let branch = self.pane_activity(self.view.focused_in(tab))?.branch.as_deref()?;
+        (self.project_branch(project.id) != Some(branch)).then_some(branch)
+    }
+
+    /// The name of a pane's folder, if it is not its project's.
+    /// The name of the folder a pane is in, without the path to it.
+    fn pane_folder(&self, pane: PaneId) -> Option<String> {
+        let (_, _, pane) = self.workspace.find_pane(pane)?;
+        let name = pane.cwd.file_name().unwrap_or(pane.cwd.as_os_str());
+        Some(name.to_string_lossy().into_owned())
+    }
+
+    /// Title of the session the agent in `pane` works on.
+    fn session_title(&self, pane: PaneId, agent: &AgentActivity) -> Option<String> {
+        let (project, _, _) = self.workspace.find_pane(pane)?;
+        let session = self.sessions.find(project.id, agent.kind, agent.session.as_deref()?)?;
+        Some(session.title.clone())
+    }
+
+    // ---- saved sessions ------------------------------------------------
+
+    /// The pane where `session` is open.
+    #[must_use]
+    pub fn pane_of(&self, session: &AgentSession) -> Option<PaneId> {
+        self.activity.pane_with_session(session.agent, &session.id)
+    }
+
+    /// Whether a new tab of `project` can start an agent or continue a
+    /// saved session.
+    #[must_use]
+    pub fn offers_agents(&self, project: ProjectId) -> bool {
+        !self.sessions.installed.is_empty() || !self.sessions.of(project).is_empty()
+    }
+
+    /// The saved sessions of `project` that are not open, most recent
+    /// first.
+    pub fn resumable(&self, project: ProjectId) -> impl Iterator<Item = &'a AgentSession> {
+        let snapshot = *self;
+        self.sessions.of(project).iter().filter(move |s| snapshot.pane_of(s).is_none())
+    }
+
+    /// The saved sessions of `project` that match every word of `query` in
+    /// their title, branch or agent, most recent first.
+    pub fn search(
+        &self,
+        project: ProjectId,
+        query: &str,
+    ) -> impl Iterator<Item = &'a AgentSession> + use<'a> {
+        let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+        self.sessions.of(project).iter().filter(move |session| {
+            let text = format!(
+                "{} {} {}",
+                session.title,
+                session.branch.as_deref().unwrap_or_default(),
+                session.agent.name()
+            )
+            .to_lowercase();
+            words.iter().all(|word| text.contains(word.as_str()))
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::*;
+    use crate::AgentKind;
+
+    fn session(id: &str, title: &str) -> AgentSession {
+        AgentSession {
+            agent: AgentKind::ClaudeCode,
+            id: id.into(),
+            title: title.into(),
+            cwd: "/src".into(),
+            branch: Some("main".into()),
+            updated: 0,
+            size: 0,
+        }
+    }
+
+    #[test]
+    fn labels_and_statuses_follow_the_agents() {
+        let mut workspace = Workspace::default();
+        let project = workspace.add_project(None, "/src".into());
+        let pane = workspace.project(project).unwrap().tabs[0].first_pane();
+        let agent = AgentActivity {
+            kind: AgentKind::ClaudeCode,
+            state: AgentState::NeedsInput,
+            session: Some("a".into()),
+        };
+        let activity = Activity {
+            panes: HashMap::from([(
+                pane,
+                PaneActivity {
+                    program: "claude".into(),
+                    busy: true,
+                    agent: Some(agent),
+                    ..PaneActivity::default()
+                },
+            )]),
+            branches: HashMap::new(),
+        };
+        let mut sessions = AgentSessions::default();
+        sessions.projects.insert(project, vec![session("a", "Fix login"), session("b", "Docs")]);
+        let view = View::default();
+        let snapshot = Snapshot {
+            workspace: &workspace,
+            view: &view,
+            activity: &activity,
+            sessions: &sessions,
+        };
+
+        assert_eq!(snapshot.focused_pane(), Some(pane));
+        assert_eq!(snapshot.pane_status(pane), Status::NeedsInput);
+        assert!(snapshot.pane_busy(pane));
+        assert_eq!(snapshot.panes_with(Status::NeedsInput), vec![pane]);
+        assert_eq!(snapshot.pane_label(pane), "Fix login");
+        // A shell waiting for input is named after its folder.
+        let idle = Activity::default();
+        assert_eq!(Snapshot { activity: &idle, ..snapshot }.pane_label(pane), "src");
+        assert_eq!(snapshot.custom_name(Target::Pane(pane)), None);
+        let resumable: Vec<&str> = snapshot.resumable(project).map(|s| s.id.as_str()).collect();
+        assert_eq!(resumable, ["b"]);
+        assert_eq!(snapshot.search(project, "LOGIN main").count(), 1);
+        assert_eq!(snapshot.search(project, "login docs").count(), 0);
+    }
+}

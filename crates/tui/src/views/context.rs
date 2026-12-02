@@ -1,0 +1,72 @@
+//! What views read while drawing.
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use protocol::ScreenSource;
+use protocol::{Snapshot, Status};
+use ratatui::style::Style;
+
+use crate::{
+    hit::Hit,
+    selection::Selection,
+    theme::{Theme, symbols},
+};
+
+/// Everything views read while drawing: the engine's state and the
+/// interface's own.
+#[derive(Clone, Copy)]
+pub struct ViewContext<'a> {
+    /// What the engine published.
+    pub state: Snapshot<'a>,
+    pub screens: &'a dyn ScreenSource,
+    pub theme: Theme,
+    pub hover: Option<Hit>,
+    pub selection: Option<&'a Selection>,
+    /// Keyboard input goes to a dialog instead of the focused pane.
+    pub modal: bool,
+    /// Current frame of the spinner shown for working agents.
+    pub spinner: &'static str,
+    /// Seconds since the Unix epoch, for "5 min ago".
+    pub now: u64,
+}
+
+/// Seconds since the Unix epoch.
+#[must_use]
+pub fn unix_now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+impl ViewContext<'_> {
+    #[must_use]
+    pub fn hovered(&self, hit: Hit) -> bool {
+        self.hover == Some(hit)
+    }
+
+    /// A git branch with its icon.
+    #[must_use]
+    pub fn branch_label(&self, branch: &str) -> String {
+        format!("{} {branch}", self.theme.icons.branch)
+    }
+
+    /// Symbol and style showing a status at a glance; nothing for an idle
+    /// shell, so only panes with something going on stand out.
+    #[must_use]
+    pub fn status_symbol(&self, status: Status) -> (&'static str, Style) {
+        match status {
+            Status::Idle => ("", self.theme.muted),
+            Status::Ready => (symbols::DOT, self.theme.muted),
+            Status::Running => (symbols::DOT, Style::new().fg(self.theme.busy)),
+            Status::Working => (self.spinner, Style::new().fg(self.theme.accent)),
+            Status::NeedsInput => (symbols::DOT, Style::new().fg(self.theme.attention)),
+        }
+    }
+
+    /// The frame of what has the focus: the focused pane and its tab, in
+    /// the active project's color, so tab, terminal and sidebar match.
+    #[must_use]
+    pub fn focus_frame(&self) -> Style {
+        self.state.active_project().map_or(self.theme.border_active, |p| {
+            Style::new().fg(self.theme.project_color(p.color))
+        })
+    }
+}
