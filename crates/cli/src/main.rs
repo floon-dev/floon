@@ -2,6 +2,7 @@
 
 mod font;
 mod launcher;
+mod legacy;
 mod logging;
 
 use clap::{Parser, Subcommand};
@@ -51,7 +52,11 @@ enum FontAction {
 #[derive(Debug, Subcommand)]
 enum LauncherAction {
     /// Create the launcher entry.
-    Install,
+    Install {
+        /// Also pin it to the dock (GNOME, e.g. Ubuntu).
+        #[arg(long)]
+        pin: bool,
+    },
     /// Remove the launcher entry.
     Remove,
 }
@@ -79,9 +84,12 @@ fn main() -> miette::Result<()> {
             Ok(())
         }
         Some(CliCommand::Update { check }) => self_update(check),
-        Some(CliCommand::Launcher { action: LauncherAction::Install }) => {
-            let path = launcher::install()?;
+        Some(CliCommand::Launcher { action: LauncherAction::Install { pin } }) => {
+            let path = launcher::install(pin)?;
             println!("Created {}", path.display());
+            if pin {
+                println!("Pinned {} to the dock", meta::APP_DISPLAY_NAME);
+            }
             Ok(())
         }
         Some(CliCommand::Launcher { action: LauncherAction::Remove }) => {
@@ -113,8 +121,14 @@ fn main() -> miette::Result<()> {
 
 /// Starts the engine and the user interface.
 fn run(paths: &meta::Paths, config_path: std::path::PathBuf) -> miette::Result<()> {
+    // Before the log starts: the log folder may be among what moves.
+    let taken_over = legacy::take_over();
     let _log_guard = logging::init(&paths.log_dir())?;
+    for done in taken_over {
+        tracing::info!("former name: {done}");
+    }
     font::refresh();
+    keep_icon(paths);
     let config = Config::load(&config_path).into_diagnostic()?;
     let store = StateStore::new(paths.state_dir().join("state.json"));
     // Held until the end, so a second instance cannot write over this one.
@@ -141,6 +155,17 @@ fn run(paths: &meta::Paths, config_path: std::path::PathBuf) -> miette::Result<(
             tui::run(started, tui::Options { config, config_path, notice, problems }).await
         })
         .into_diagnostic()
+}
+
+/// Keeps the app icon where notifications find it.
+fn keep_icon(paths: &meta::Paths) {
+    let path = paths.icon_path();
+    if std::fs::read(&path).is_ok_and(|icon| icon == meta::ICON_SVG) {
+        return;
+    }
+    if let Err(err) = store::write_atomic(&path, meta::ICON_SVG) {
+        tracing::warn!(%err, "could not write the app icon");
+    }
 }
 
 /// When the terminal window closes (`SIGHUP`) or the system asks the

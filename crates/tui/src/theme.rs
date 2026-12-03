@@ -452,7 +452,7 @@ impl Icons {
         file_kinds: false,
     };
 
-    /// Octicons, from nestr's icon font (`scripts/icon-font.py` lists the
+    /// Octicons, from floon's icon font (`scripts/icon-font.py` lists the
     /// same code points); every Nerd Font has them at the same places.
     pub const OCTICONS: Self = Self {
         expanded: "\u{f47c}",       // oct-chevron_down
@@ -507,7 +507,7 @@ mod tests {
 
     #[test]
     fn icon_font_has_every_icon() {
-        let font = include_bytes!("../../../assets/fonts/nestr-icons.ttf");
+        let font = include_bytes!("../../../assets/fonts/floon-icons.ttf");
         let face = ttf_parser::Face::parse(font, 0).unwrap();
         // Destructured, so a new icon cannot be left out here.
         let Icons {

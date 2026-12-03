@@ -10,7 +10,7 @@ publish.workspace = true
 
 # The binary name is the only product name outside of the `meta` crate.
 [[bin]]
-name = "nestr"
+name = "floon"
 path = "src/main.rs"
 
 [dependencies]
@@ -27,6 +27,9 @@ tracing-appender.workspace = true
 tracing-subscriber.workspace = true
 tui.workspace = true
 update.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

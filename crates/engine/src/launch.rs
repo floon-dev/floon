@@ -14,7 +14,7 @@ use term::{KeyCode, KeyInput, Modifiers};
 
 use crate::{Engine, agents};
 
-/// The shell command that carries out `launch`; `None` for an agent nestr
+/// The shell command that carries out `launch`; `None` for an agent floon
 /// cannot start, or a session id not plain enough to type into a shell.
 fn command(launch: &Launch) -> Option<String> {
     match launch {

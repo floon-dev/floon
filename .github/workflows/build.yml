@@ -17,9 +17,11 @@ jobs:
         include:
           - { target: x86_64-unknown-linux-musl, os: ubuntu-latest, cargo: zigbuild }
           - { target: aarch64-unknown-linux-musl, os: ubuntu-latest, cargo: zigbuild }
-          - { target: x86_64-apple-darwin, os: macos-latest, cargo: build }
-          - { target: aarch64-apple-darwin, os: macos-latest, cargo: build }
+          - { target: x86_64-apple-darwin, os: macos-15, cargo: build }
+          - { target: aarch64-apple-darwin, os: macos-15, cargo: build }
+    # macOS 15, not latest: Zig 0.15 cannot link against the macOS 26 SDK.
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
       # Installs the tools pinned in mise.toml (Zig for libghostty-vt).

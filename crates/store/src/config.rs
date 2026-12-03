@@ -25,7 +25,7 @@ pub struct UiConfig {
     /// Always off over SSH.
     pub animations: bool,
     /// Icons of buttons: `"auto"` uses the icon font when it is installed
-    /// (`nestr font install`), `"icons"` always uses it, `"unicode"` uses
+    /// (`floon font install`), `"icons"` always uses it, `"unicode"` uses
     /// symbols every font has.
     pub icons: IconSet,
     /// A desktop notification when an agent needs you or finishes its

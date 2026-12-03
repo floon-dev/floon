@@ -5,7 +5,8 @@
 #
 #   scripts/test-install.sh [install-dir]   (default: a temporary folder)
 #
-# The icon font is skipped unless NESTR_INSTALL_FONT says otherwise.
+# The icon font and the launcher are skipped unless FLOON_INSTALL_FONT and
+# FLOON_ADD_LAUNCHER say otherwise.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -37,6 +38,7 @@ tar -C "$(dirname "$exe")" -czf "$release/$archive" "$app"
 install_dir=${1:-$(mktemp -d)}
 prefix=$(tr '[:lower:]' '[:upper:]' <<<"$app")
 font_var="${prefix}_INSTALL_FONT"
+launcher_var="${prefix}_ADD_LAUNCHER"
 cat install.sh | env "${prefix}_DOWNLOAD_URL=file://$release" "${prefix}_INSTALL_DIR=$install_dir" \
-    "$font_var=${!font_var:-no}" bash
+    "$font_var=${!font_var:-no}" "$launcher_var=${!launcher_var:-no}" bash
 rm -rf "$release"

@@ -1,7 +1,7 @@
 //! Coding agents: how to recognise them, start them and continue their
 //! sessions, and telling whose turn it is.
 //!
-//! Everything nestr knows about an agent's program is in [`AGENTS`].
+//! Everything floon knows about an agent's program is in [`AGENTS`].
 //! An agent is recognised by its process: the executable name, or for
 //! agents running on an interpreter (`node`, `python`, …) by the script.
 //! It is working while its screen keeps changing on its own; output right
@@ -26,7 +26,7 @@ const WORKING_WINDOW: Duration = Duration::from_millis(1500);
 /// Output this soon after user input is a reaction to it.
 const ECHO_WINDOW: Duration = Duration::from_millis(400);
 
-/// What nestr knows about an agent's program.
+/// What floon knows about an agent's program.
 struct Agent {
     kind: AgentKind,
     /// Executable names.
@@ -83,18 +83,18 @@ const AGENTS: [Agent; 8] = [
     },
 ];
 
-/// The command line of `agent`, if nestr can start it.
+/// The command line of `agent`, if floon can start it.
 fn cli(agent: AgentKind) -> Option<&'static Cli> {
     AGENTS.iter().find(|a| a.kind == agent).and_then(|a| a.cli.as_ref())
 }
 
-/// The command that starts a new session of `agent`, if nestr can.
+/// The command that starts a new session of `agent`, if floon can.
 pub(crate) fn start(agent: AgentKind) -> Option<String> {
     Some(cli(agent)?.program.to_owned())
 }
 
 /// The command that continues the session `id` of `agent`; `None` if
-/// nestr cannot start the agent, or the id is not plain enough to type
+/// floon cannot start the agent, or the id is not plain enough to type
 /// into a shell.
 pub(crate) fn resume(agent: AgentKind, id: &str) -> Option<String> {
     let plain =
@@ -122,7 +122,7 @@ pub(crate) fn session_argument(agent: AgentKind, command: &[String]) -> Option<S
     None
 }
 
-/// The agents nestr can start whose program is on the `PATH`. Reads the
+/// The agents floon can start whose program is on the `PATH`. Reads the
 /// file system: call it from a background worker.
 pub(crate) fn installed() -> Vec<AgentKind> {
     let path = std::env::var_os("PATH").unwrap_or_default();

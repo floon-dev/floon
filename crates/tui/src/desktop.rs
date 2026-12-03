@@ -89,11 +89,17 @@ pub fn notify(title: &str, body: &str) {
     let (title, body) = (title.to_owned(), body.to_owned());
     // Off the interface's thread: the service may answer slowly.
     std::thread::spawn(move || {
-        let shown = notify_rust::Notification::new()
-            .appname(meta::APP_DISPLAY_NAME)
-            .summary(&title)
-            .body(&body)
-            .show();
+        let mut notification = notify_rust::Notification::new();
+        notification.appname(meta::APP_DISPLAY_NAME).summary(&title).body(&body);
+        // The app icon beside the text, as other apps have.
+        if let Some(icon) = meta::icon_path() {
+            notification.icon(&icon.to_string_lossy());
+        }
+        // Ties it to the launcher entry, where there is one: GNOME then
+        // shows it as the app's own.
+        #[cfg(all(unix, not(target_os = "macos")))]
+        notification.hint(notify_rust::Hint::DesktopEntry(meta::APP_NAME.to_owned()));
+        let shown = notification.show();
         if let Err(err) = shown {
             tracing::debug!(%err, "no notification service; asking the terminal");
             write(&passthrough(&Protocol::detect().sequence(&title, &body)));

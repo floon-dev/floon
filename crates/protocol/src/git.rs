@@ -1,11 +1,11 @@
 //! Git beyond the status of files: how a branch stands against the one it
-//! tracks, the few operations nestr carries out itself — update, commit,
+//! tracks, the few operations floon carries out itself — update, commit,
 //! push — and diffs to review changes.
 //!
 //! Every operation is checked before it runs, and checked again right
 //! before it changes anything. Where it could lose work, break the
 //! repository or need a decision only a person can make (a conflict, a
-//! detached HEAD, a merge in progress), nestr refuses with a
+//! detached HEAD, a merge in progress), floon refuses with a
 //! [`Refusal`] that says why, and leaves it to a full git tool. Nothing is
 //! ever forced: no force push, no reset, no discarded changes.
 
@@ -40,7 +40,7 @@ pub struct Unpublished {
     pub commits: usize,
 }
 
-/// An operation git is in the middle of. nestr leaves finishing it to git
+/// An operation git is in the middle of. floon leaves finishing it to git
 /// tools, and does nothing else in the repository meanwhile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -220,7 +220,7 @@ pub struct PushPlan {
     pub commits: Vec<CommitInfo>,
 }
 
-/// Why nestr does not carry out an operation. Each is one a full git tool
+/// Why floon does not carry out an operation. Each is one a full git tool
 /// deals with better, or that needs something done first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "refusal")]

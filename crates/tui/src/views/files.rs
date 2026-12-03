@@ -264,7 +264,7 @@ impl FileBrowser {
     }
 
     /// How people know `folder`: from the folder above its root, like
-    /// `nestr/src/views`.
+    /// `floon/src/views`.
     #[must_use]
     pub fn place(&self, folder: &Path) -> String {
         let root = self

@@ -1,4 +1,4 @@
-//! The icon font: the Octicons that nestr's buttons use. Terminals draw
+//! The icon font: the Octicons that floon's buttons use. Terminals draw
 //! all text with their own font and look up symbols it lacks in the other
 //! installed fonts, so installing this one is enough; the terminal's font
 //! stays as it is. With fontconfig (Linux), a rule ranks it right after the
@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use miette::{IntoDiagnostic, WrapErr, miette};
 
 /// Built by `scripts/icon-font.py`; licenses in `assets/fonts/LICENSE`.
-const FONT: &[u8] = include_bytes!("../../../assets/fonts/nestr-icons.ttf");
-const RULE: &[u8] = include_bytes!("../../../assets/fonts/nestr-icons.conf");
+const FONT: &[u8] = include_bytes!("../../../assets/fonts/floon-icons.ttf");
+const RULE: &[u8] = include_bytes!("../../../assets/fonts/floon-icons.conf");
 
 fn path() -> miette::Result<PathBuf> {
     meta::icon_font_path().ok_or_else(|| miette!("this system has no user font folder"))
@@ -30,8 +30,8 @@ pub fn install() -> miette::Result<PathBuf> {
     Ok(path)
 }
 
-/// Brings an installed font up to date with the one nestr carries, so a
-/// newer nestr never lacks an icon it uses. Does nothing if the user never
+/// Brings an installed font up to date with the one floon carries, so a
+/// newer floon never lacks an icon it uses. Does nothing if the user never
 /// installed it.
 pub fn refresh() {
     if meta::icon_font_installed()
@@ -39,6 +39,26 @@ pub fn refresh() {
     {
         tracing::warn!("could not update the icon font: {err}");
     }
+}
+
+/// Replaces the font the product installed under its former name with its
+/// own; returns whether there was one.
+pub fn take_over_legacy() -> miette::Result<bool> {
+    let Some(old) = meta::icon_font_path_of(meta::LEGACY_APP_NAME).filter(|path| path.is_file())
+    else {
+        return Ok(false);
+    };
+    install()?;
+    if let Some(rule) = meta::icon_font_config_path_of(meta::LEGACY_APP_NAME)
+        && rule.exists()
+    {
+        std::fs::remove_file(&rule)
+            .into_diagnostic()
+            .wrap_err("removing the old fontconfig rule")?;
+    }
+    std::fs::remove_file(&old).into_diagnostic().wrap_err("removing the old icon font")?;
+    refresh_cache(&old);
+    Ok(true)
 }
 
 /// Removes the font and its rule; returns where the font was, if it was

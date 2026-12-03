@@ -1,5 +1,5 @@
 //! Icons of the file browser's entries, like editors show them: a folder,
-//! or what kind of file it is, tinted by language. Octicons, from nestr's
+//! or what kind of file it is, tinted by language. Octicons, from floon's
 //! icon font; with plain symbols, entries have no icon.
 
 use model::ProjectColor;
@@ -214,7 +214,7 @@ mod tests {
 
     #[test]
     fn icon_font_has_every_file_icon() {
-        let font = include_bytes!("../../../../assets/fonts/nestr-icons.ttf");
+        let font = include_bytes!("../../../../assets/fonts/floon-icons.ttf");
         let face = ttf_parser::Face::parse(font, 0).unwrap();
         for icon in glyph::ALL.iter().flat_map(|icon| icon.chars()) {
             assert!(face.glyph_index(icon).is_some(), "missing U+{:04X}", u32::from(icon));

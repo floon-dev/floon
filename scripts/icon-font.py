@@ -1,4 +1,4 @@
-"""Makes nestr's icon font, assets/fonts/nestr-icons.ttf.
+"""Makes floon's icon font, assets/fonts/floon-icons.ttf.
 
 It holds:
 - all Octicons, cut from Symbols Nerd Font (NerdFontsSymbolsOnly.zip of a
@@ -12,13 +12,13 @@ Every icon's drawn part is centred on a cell and on the middle of capital
 letters, which is also the middle of a terminal's row, and scaled
 so its drawn part (at most 14 of Octicons' 16 px grid) is as tall as
 capital letters: a little wider than a cell, so it spills slightly into the
-blank cells nestr always puts beside an icon.
+blank cells floon always puts beside an icon.
 
 The font is renamed, so it never stands in for a full Nerd Font, and has only
 private-use code points, so it never changes how an ordinary character looks.
-A test in crates/tui checks that it has every icon nestr uses.
+A test in crates/tui checks that it has every icon floon uses.
 
-usage: python3 scripts/icon-font.py SymbolsNerdFont-Regular.ttf DejaVuSans-Bold.ttf assets/fonts/nestr-icons.ttf
+usage: python3 scripts/icon-font.py SymbolsNerdFont-Regular.ttf DejaVuSans-Bold.ttf assets/fonts/floon-icons.ttf
 (needs fontTools: pip install fonttools)
 """
 
@@ -35,8 +35,8 @@ from fontTools.ttLib import TTFont
 OCTICONS = range(0xF400, 0xF534)
 TILE_BASE = 0xE100
 TILE_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-NAMES = [(1, "nestr Icons"), (2, "Regular"), (3, "nestr Icons Regular"),
-         (4, "nestr Icons"), (5, "Version 3.0"), (6, "nestrIcons-Regular")]
+NAMES = [(1, "floon Icons"), (2, "Regular"), (3, "floon Icons Regular"),
+         (4, "floon Icons"), (5, "Version 3.0"), (6, "floonIcons-Regular")]
 # In em: an icon's grid, a cell's width in the narrowest common terminal
 # fonts, and the middle of capitals above the baseline in common ones
 # (DejaVu Sans Mono 0.36, Ubuntu Sans Mono 0.35, JetBrains Mono 0.37).

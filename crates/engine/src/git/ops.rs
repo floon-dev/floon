@@ -1,4 +1,4 @@
-//! The operations nestr carries out itself: update, commit and push, each
+//! The operations floon carries out itself: update, commit and push, each
 //! only where it is safe.
 //!
 //! Each is checked before it is offered and checked again right before it

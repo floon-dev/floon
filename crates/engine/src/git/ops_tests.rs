@@ -1,5 +1,5 @@
 //! The operations against real repositories: a bare remote and two clones
-//! of it, `here` (where nestr works) and `there` (someone else).
+//! of it, `here` (where floon works) and `there` (someone else).
 
 use std::path::{Path, PathBuf};
 

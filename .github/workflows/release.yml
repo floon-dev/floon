@@ -26,9 +26,13 @@ jobs:
     needs: verify
     uses: ./.github/workflows/build.yml
 
+  # Publishes what was built even when a platform failed, e.g. macOS runners
+  # that were not available: Linux users need not wait. The installer of a
+  # missing platform fails with a clear download error.
   publish:
     name: Publish
     needs: build
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -41,7 +45,10 @@ jobs:
           path: dist
           merge-multiple: true
       - name: Checksums
-        run: cd dist && cat *.sha256 > sha256sums.txt
+        run: |
+          cd dist
+          ls *-x86_64-unknown-linux-musl.tar.gz *-aarch64-unknown-linux-musl.tar.gz
+          cat *.sha256 > sha256sums.txt
       # Lets users verify where a download was built: `gh attestation verify`.
       - uses: actions/attest-build-provenance@v2
         with:

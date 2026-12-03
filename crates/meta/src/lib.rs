@@ -11,10 +11,16 @@ use std::path::{Path, PathBuf};
 use directories::{ProjectDirs, UserDirs};
 
 /// Machine-readable name: binary, directories, environment variable prefix.
-pub const APP_NAME: &str = "nestr";
+pub const APP_NAME: &str = "floon";
 
 /// Human-readable name for titles, notifications and help texts.
-pub const APP_DISPLAY_NAME: &str = "nestr";
+pub const APP_DISPLAY_NAME: &str = "floon";
+
+/// The name the product had before, whose files a start takes over.
+pub const LEGACY_APP_NAME: &str = "nestr";
+
+/// The app icon (`assets/icon/floon.svg`), for launchers and notifications.
+pub const ICON_SVG: &[u8] = include_bytes!("../../../assets/icon/floon.svg");
 
 /// One-line description for help texts and listings.
 pub const TAGLINE: &str = "Terminal workspace for coding agents";
@@ -26,7 +32,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 
 /// Name of an environment variable owned by the application,
-/// e.g. `env_var("LOG")` → `NESTR_LOG`.
+/// e.g. `env_var("LOG")` → `FLOON_LOG`.
 #[must_use]
 pub fn env_var(suffix: &str) -> String {
     format!("{}_{suffix}", APP_NAME.to_ascii_uppercase())
@@ -51,7 +57,16 @@ impl Paths {
     /// Resolves the directories following platform conventions
     /// (XDG on Linux, `~/Library/Application Support` on macOS).
     pub fn resolve() -> Result<Self, Error> {
-        let dirs = ProjectDirs::from("", "", APP_NAME).ok_or(Error::NoHomeDirectory)?;
+        Self::named(APP_NAME)
+    }
+
+    /// The directories the product had under its former name.
+    pub fn legacy() -> Result<Self, Error> {
+        Self::named(LEGACY_APP_NAME)
+    }
+
+    fn named(name: &str) -> Result<Self, Error> {
+        let dirs = ProjectDirs::from("", "", name).ok_or(Error::NoHomeDirectory)?;
         let state = dirs.state_dir().unwrap_or_else(|| dirs.data_local_dir()).to_path_buf();
         Ok(Self {
             config: dirs.config_dir().to_path_buf(),
@@ -83,6 +98,20 @@ impl Paths {
     pub fn log_dir(&self) -> PathBuf {
         self.state.join("logs")
     }
+
+    /// Where the app icon is kept for notifications.
+    #[must_use]
+    pub fn icon_path(&self) -> PathBuf {
+        self.data.join(format!("{APP_NAME}.svg"))
+    }
+}
+
+/// Where the app icon of a start is, if it was written: shown in
+/// notifications.
+#[must_use]
+pub fn icon_path() -> Option<PathBuf> {
+    let path = Paths::resolve().ok()?.icon_path();
+    path.is_file().then_some(path)
 }
 
 /// Where the icon font is installed: the user's own font folder
@@ -90,8 +119,14 @@ impl Paths {
 /// terminals search for symbols their font lacks.
 #[must_use]
 pub fn icon_font_path() -> Option<PathBuf> {
+    icon_font_path_of(APP_NAME)
+}
+
+/// Where the icon font of the product named `name` is installed.
+#[must_use]
+pub fn icon_font_path_of(name: &str) -> Option<PathBuf> {
     let dirs = UserDirs::new()?;
-    Some(dirs.font_dir()?.join(format!("{APP_NAME}-icons.ttf")))
+    Some(dirs.font_dir()?.join(format!("{name}-icons.ttf")))
 }
 
 /// Where the fontconfig rule that ranks the icon font goes (Linux and
@@ -99,11 +134,17 @@ pub fn icon_font_path() -> Option<PathBuf> {
 /// `fontconfig/conf.d`, which the system configuration includes.
 #[must_use]
 pub fn icon_font_config_path() -> Option<PathBuf> {
+    icon_font_config_path_of(APP_NAME)
+}
+
+/// Where the fontconfig rule of the product named `name` goes.
+#[must_use]
+pub fn icon_font_config_path_of(name: &str) -> Option<PathBuf> {
     if cfg!(target_os = "macos") {
         return None;
     }
     let dirs = directories::BaseDirs::new()?;
-    Some(dirs.config_dir().join("fontconfig/conf.d").join(format!("50-{APP_NAME}-icons.conf")))
+    Some(dirs.config_dir().join("fontconfig/conf.d").join(format!("50-{name}-icons.conf")))
 }
 
 /// Whether the icon font is installed.

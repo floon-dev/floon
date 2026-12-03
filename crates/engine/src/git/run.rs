@@ -113,7 +113,7 @@ impl Git {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            // Messages in English, as nestr reads some.
+            // Messages in English, as floon reads some.
             .env("LC_ALL", "C")
             .env("LANGUAGE", "C")
             // Never on the terminal: no prompts, editors or pagers.

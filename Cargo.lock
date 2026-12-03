@@ -399,6 +399,7 @@ dependencies = [
  "miette",
  "protocol",
  "store",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-appender",

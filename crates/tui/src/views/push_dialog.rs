@@ -329,7 +329,7 @@ impl PushDialog {
 /// The frame, divided like the diff viewer's:
 ///
 /// ```text
-/// ╭ PUSH  to nestr ──────────────────────────────────╮
+/// ╭ PUSH  to floon ──────────────────────────────────╮
 /// │ main → origin : main   new branch                │
 /// ├──────────────────────┬───────────────────────────┤
 /// │ Commits 2            │ Files 62                  │

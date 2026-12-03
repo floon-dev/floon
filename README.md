@@ -1,4 +1,10 @@
-# nestr
+<p align="center">
+  <img src="assets/icon/floon.svg" width="128" height="128" alt="floon">
+</p>
+
+<h1 align="center">floon</h1>
+
+<p align="center"><i>Keep all your agents afloat.</i></p>
 
 Terminal workspace for coding agents: projects, tabs and split terminals in
 one window, restored exactly as you left them. Everything works with the
@@ -9,22 +15,32 @@ mouse; keyboard shortcuts are optional.
 Linux and macOS (x86_64 and ARM):
 
 ```sh
-curl -fsSL https://jamsouf.github.io/nestr/install | bash
+curl -fsSL https://jamsouf.github.io/floon/install | bash
 ```
 
 The script verifies the download's SHA-256 checksum and installs to
-`~/.local/bin` (change with `NESTR_INSTALL_DIR`; pick a version with
-`NESTR_VERSION`). It then offers nestr's icon font (70 KB of Octicons), which
+`~/.local/bin` (change with `FLOON_INSTALL_DIR`; pick a version with
+`FLOON_VERSION`). It then offers floon's icon font (70 KB of Octicons), which
 gives the buttons sharp icons; your terminal keeps its own font for all text.
-On Linux it also adds a small fontconfig rule (`~/.config/fontconfig/conf.d/50-nestr-icons.conf`)
+On Linux it also adds a small fontconfig rule (`~/.config/fontconfig/conf.d/50-floon-icons.conf`)
 so these icons win over other fonts with symbols at the same code points.
-Answer ahead with `NESTR_INSTALL_FONT=yes` or `no`, or later run
-`nestr font install` (`nestr font remove` takes it away). Release archives also carry build provenance attestations:
-`gh attestation verify <archive> --repo jamsouf/nestr`.
+Answer ahead with `FLOON_INSTALL_FONT=yes` or `no`, or later run
+`floon font install` (`floon font remove` takes it away).
+
+On a desktop the script also offers to add floon to your apps, with its
+icon, so it starts from the app grid in your default terminal; on GNOME
+(e.g. Ubuntu) it can pin it to the dock as well. Answer ahead with
+`FLOON_ADD_LAUNCHER` and `FLOON_PIN_DOCK`, or later run
+`floon launcher install [--pin]` (`floon launcher remove` takes it away).
+Release archives also carry build provenance attestations:
+`gh attestation verify <archive> --repo jamsouf/floon`.
+
+floon was called nestr before. Its first start under the new name takes
+over nestr's configuration, saved workspace, icon font and launcher entry.
 
 ## Use
 
-Run `nestr`. Then:
+Run `floon`. Then:
 
 - **Split** a terminal with the buttons in its header, **resize** by dragging
   any divider or panel edge.
@@ -44,7 +60,7 @@ Run `nestr`. Then:
   change. F4 opens it.
   Tick files (Space) and type a message to **commit** them (Alt+Enter);
   **Update** fetches and brings in incoming commits; **Push** shows the
-  commits and their diffs before sending them. nestr only does what is safe:
+  commits and their diffs before sending them. floon only does what is safe:
   it never forces, stashes or discards anything, refuses an update that would
   conflict or overwrite your changes, and leaves detached heads and merges or
   rebases in progress to your git tool.
@@ -53,17 +69,15 @@ Run `nestr`. Then:
 - **Quit** with the button at the top right or `ctrl+q`. Layout, folders and
   names are saved and restored on the next start.
 
-`nestr launcher install` adds an entry to the desktop's application launcher.
-
 ## Update
 
-`nestr update` installs the latest release. nestr also checks for new
+`floon update` installs the latest release. floon also checks for new
 versions once a day in the background and shows them in the top bar.
 
 ## Configuration
 
-`nestr config path` prints where the configuration file lives;
-`nestr config schema` prints its JSON schema. Changes apply immediately.
+`floon config path` prints where the configuration file lives;
+`floon config schema` prints its JSON schema. Changes apply immediately.
 
 ```toml
 [ui]
@@ -80,7 +94,7 @@ check = true             # daily background check
 auto_install = false     # install updates automatically (used from the next start)
 ```
 
-`NESTR_NO_SELF_UPDATE=1` disables self-updates.
+`FLOON_NO_SELF_UPDATE=1` disables self-updates.
 
 ## Build from source
 
