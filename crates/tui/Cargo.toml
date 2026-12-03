@@ -15,7 +15,6 @@ crossterm.workspace = true
 engine.workspace = true
 futures.workspace = true
 model.workspace = true
-notify-rust.workspace = true
 protocol.workspace = true
 ratatui.workspace = true
 screen.workspace = true
@@ -27,6 +26,14 @@ meta.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 unicode-width = "0.2"
+
+# Notifications on Linux, over one connection for the whole run; the same
+# zbus that notify-rust uses.
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+zbus = { version = "6", default-features = false, features = ["default-rt"] }
+
+[target.'cfg(not(all(unix, not(target_os = "macos"))))'.dependencies]
+notify-rust.workspace = true
 
 [dev-dependencies]
 ttf-parser.workspace = true

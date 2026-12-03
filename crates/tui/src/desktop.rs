@@ -89,22 +89,73 @@ pub fn notify(title: &str, body: &str) {
     let (title, body) = (title.to_owned(), body.to_owned());
     // Off the interface's thread: the service may answer slowly.
     std::thread::spawn(move || {
-        let mut notification = notify_rust::Notification::new();
-        notification.appname(meta::APP_DISPLAY_NAME).summary(&title).body(&body);
-        // The app icon beside the text, as other apps have.
-        if let Some(icon) = meta::icon_path() {
-            notification.icon(&icon.to_string_lossy());
-        }
-        // Ties it to the launcher entry, where there is one: GNOME then
-        // shows it as the app's own.
-        #[cfg(all(unix, not(target_os = "macos")))]
-        notification.hint(notify_rust::Hint::DesktopEntry(meta::APP_NAME.to_owned()));
-        let shown = notification.show();
-        if let Err(err) = shown {
+        if let Err(err) = show(&title, &body) {
             tracing::debug!(%err, "no notification service; asking the terminal");
             write(&passthrough(&Protocol::detect().sequence(&title, &body)));
         }
     });
+}
+
+/// Sends a notification to the desktop's notification service, tied to
+/// floon's launcher entry and with its icon.
+///
+/// All go over one connection that stays open while floon runs: GNOME
+/// removes an app's notifications as soon as the connection that sent them
+/// closes, so a connection per notification would lose every one.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn show(title: &str, body: &str) -> Result<(), String> {
+    use std::{collections::HashMap, sync::Mutex};
+
+    use zbus::Variant;
+
+    static CONNECTION: Mutex<Option<zbus::Connection>> = Mutex::new(None);
+
+    let icon =
+        meta::icon_path().map(|path| path.to_string_lossy().into_owned()).unwrap_or_default();
+    let send = |connection: &zbus::Connection| {
+        let mut hints: HashMap<&str, Variant<'_>> = HashMap::new();
+        hints.insert("desktop-entry", Variant::from(meta::APP_NAME));
+        // GNOME shows the app's icon in the header greyed out, as for every
+        // app; the image beside the text keeps the logo's colors.
+        if !icon.is_empty() {
+            hints.insert("image-path", Variant::from(icon.as_str()));
+        }
+        let actions: Vec<&str> = Vec::new();
+        zbus::block_on(connection.call_method(
+            Some("org.freedesktop.Notifications"),
+            "/org/freedesktop/Notifications",
+            Some("org.freedesktop.Notifications"),
+            "Notify",
+            &(meta::APP_DISPLAY_NAME, 0_u32, icon.as_str(), title, body, actions, hints, -1_i32),
+        ))
+        .map(drop)
+    };
+    let cached = CONNECTION.lock().ok().and_then(|connection| connection.clone());
+    // Without a connection yet, or when the bus went away, e.g. after
+    // logging in again: connect anew.
+    if let Some(connection) = cached
+        && send(&connection).is_ok()
+    {
+        return Ok(());
+    }
+    let connection = zbus::block_on(zbus::Connection::session()).map_err(|err| err.to_string())?;
+    send(&connection).map_err(|err| err.to_string())?;
+    if let Ok(mut cached) = CONNECTION.lock() {
+        *cached = Some(connection);
+    }
+    Ok(())
+}
+
+/// Sends a notification through the system's notification center.
+#[cfg(not(all(unix, not(target_os = "macos"))))]
+fn show(title: &str, body: &str) -> Result<(), String> {
+    notify_rust::Notification::new()
+        .appname(meta::APP_DISPLAY_NAME)
+        .summary(title)
+        .body(body)
+        .show()
+        .map(drop)
+        .map_err(|err| err.to_string())
 }
 
 /// Opens a file or folder in the app the desktop chose for it, e.g. an
