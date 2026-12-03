@@ -1,9 +1,11 @@
 # Builds release executables for all supported platforms and packages each as
-# `<app>-<target>.tar.gz` with a `.sha256` file. Used by CI and releases.
+# `<app>-<target>.tar.gz` with a `.sha256` file. Used by releases, and can be
+# started by hand (Actions › Build › Run workflow) to try the builds.
 name: Build
 
 on:
   workflow_call:
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
