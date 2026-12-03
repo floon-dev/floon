@@ -400,6 +400,9 @@ pub enum GitReply {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         since: Option<String>,
         files: Result<Vec<(PathBuf, FileStatus)>, String>,
+        /// The commit's whole message, for one commit alone.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
     },
 }
 

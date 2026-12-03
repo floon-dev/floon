@@ -128,9 +128,9 @@ impl App {
                     self.request_diff();
                 }
             }
-            GitReply::CommitFiles { repository, commit, since, files } => {
+            GitReply::CommitFiles { repository, commit, since, files, message } => {
                 if let Some(push) = &mut self.push {
-                    push.answer(&repository, commit, since, files);
+                    push.answer(&repository, commit, since, files, message);
                 }
             }
         }

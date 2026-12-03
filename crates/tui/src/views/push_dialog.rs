@@ -16,8 +16,9 @@ use ratatui::{
 };
 
 use super::{
-    Row, ViewContext, ago, centered, files::status_style, fill_rounded, floating_card, lines::rule,
-    list_scrollbar, panel_title, placement::Offset, put, text_width, truncate,
+    Row, ViewContext, ago, centered, dialog::wrap, files::status_style, fill_rounded,
+    floating_card, lines::rule, list_scrollbar, panel_title, placement::Offset, put, text_width,
+    truncate,
 };
 use crate::{
     hit::{Hit, HitMap, Movable, PushButton, PushList},
@@ -51,6 +52,12 @@ pub struct PushDialog {
     files_scroll: ListScroll,
     /// Where the files were listed in the last frame, for the wheel.
     files_area: Rect,
+    /// The whole message of each commit received, by its id.
+    messages: HashMap<String, String>,
+    message_scroll: ListScroll,
+    /// Where the message showed in the last frame, and in how many rows.
+    message_area: Rect,
+    message_rows: usize,
     /// How far it was dragged from the middle of the screen.
     pub offset: Offset,
 }
@@ -89,6 +96,10 @@ impl PushDialog {
             commits_scroll: ListScroll::default(),
             files_scroll: ListScroll::default(),
             files_area: Rect::default(),
+            messages: HashMap::new(),
+            message_scroll: ListScroll::default(),
+            message_area: Rect::default(),
+            message_rows: 0,
             offset: Offset::default(),
         }
     }
@@ -130,17 +141,28 @@ impl PushDialog {
         Some(GitRequest::CommitFiles { repository: self.plan.repository.clone(), commit, since })
     }
 
-    /// Takes the files of `commit`, or of the commits `since` it.
+    /// Takes the files of `commit`, or of the commits `since` it, and the
+    /// message of a commit alone.
     pub fn answer(
         &mut self,
         repository: &Path,
         commit: String,
         since: Option<String>,
         files: CommitFiles,
+        message: Option<String>,
     ) {
-        if repository == self.plan.repository {
-            self.files.insert(Selection { commit, since }, files);
+        if repository != self.plan.repository {
+            return;
         }
+        if let Some(message) = message {
+            self.messages.insert(commit.clone(), message);
+        }
+        self.files.insert(Selection { commit, since }, files);
+    }
+
+    /// The whole message of the commit selected, once received.
+    fn message(&self) -> Option<&str> {
+        self.selected().and_then(|commit| self.messages.get(&commit.id)).map(String::as_str)
     }
 
     /// The changes of the selection, from its selected file.
@@ -181,6 +203,7 @@ impl PushDialog {
             self.commit = index;
             self.file = 0;
             self.files_scroll.reset();
+            self.message_scroll.reset();
         }
         self.commits_scroll.reveal();
     }
@@ -252,7 +275,9 @@ impl PushDialog {
 
     /// Scrolls the list under the pointer at `at`.
     pub fn scroll(&mut self, at: Position, delta: isize) {
-        if self.files_area.contains(at) {
+        if self.message_area.contains(at) {
+            self.message_scroll.by(delta);
+        } else if self.files_area.contains(at) {
             self.files_scroll.by(delta);
         } else {
             self.commits_scroll.by(delta);
@@ -269,6 +294,7 @@ impl PushDialog {
                 let total = self.file_count();
                 (&mut self.files_scroll, total)
             }
+            PushList::Message => (&mut self.message_scroll, self.message_rows),
         }
     }
 
@@ -362,9 +388,23 @@ pub fn render(
             Rect { y: middle + 1, height: lists.bottom() - middle - 1, ..lists },
         )
     };
+    // A commit's message below its files, where there is room.
+    let (files, message) = match dialog.message() {
+        Some(_) if files.height >= 12 => {
+            let height = (files.height * 2 / 5).max(5);
+            let y = files.bottom() - height;
+            let edges = (Position::new(files.x - 1, y), Position::new(files.right(), y));
+            rule(buf, edges.0, edges.1, ctx.theme.border);
+            let message = Rect { y: y + 1, height: height - 1, ..files };
+            (Rect { height: y - files.y, ..files }, message)
+        }
+        _ => (files, Rect::default()),
+    };
     dialog.files_area = files;
+    dialog.message_area = message;
     render_commits(dialog, commits, buf, ctx, hits);
     render_files(dialog, files, buf, ctx, hits);
+    render_message(dialog, message, buf, ctx, hits);
     render_footer(dialog, inner(footer), buf, ctx, hits);
 }
 
@@ -499,6 +539,35 @@ fn render_files(
     list_scrollbar(&dialog.files_scroll, files.len(), hit, buf, ctx, hits);
 }
 
+/// The whole message of the commit selected, wrapped, its summary in
+/// bold, scrolled with a scrollbar on the line to its right.
+fn render_message(
+    dialog: &mut PushDialog,
+    area: Rect,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
+    let Some(message) = dialog.message().filter(|_| !area.is_empty()) else {
+        dialog.message_rows = 0;
+        return;
+    };
+    let width = usize::from(area.width.saturating_sub(2));
+    let mut rows: Vec<(String, Style)> = Vec::new();
+    for (at, line) in message.lines().enumerate() {
+        let style = if at == 0 { Style::new().add_modifier(Modifier::BOLD) } else { Style::new() };
+        rows.extend(wrap(line, width).into_iter().map(|row| (row, style)));
+    }
+    let track = Rect { x: area.right(), width: 1, ..area };
+    let first = dialog.message_scroll.layout(area.height, track, rows.len(), None);
+    for (y, (text, style)) in (area.y..area.bottom()).zip(rows.iter().skip(first)) {
+        put(buf, area.x + 1, y, text, *style, area.right().saturating_sub(1));
+    }
+    dialog.message_rows = rows.len();
+    let hit = Hit::PushScrollbar(PushList::Message);
+    list_scrollbar(&dialog.message_scroll, rows.len(), hit, buf, ctx, hits);
+}
+
 /// Lights the selected row, more while its list has the keys, and the
 /// hovered one.
 fn highlight(
@@ -578,12 +647,19 @@ mod tests {
             since: Some("a".into()),
         };
         assert_eq!(dialog.request(), Some(all));
-        dialog.answer(Path::new("/r"), "c".into(), Some("a".into()), Ok(vec![]));
+        dialog.answer(Path::new("/r"), "c".into(), Some("a".into()), Ok(vec![]), None);
         assert!(dialog.commit_files().is_some());
+        assert_eq!(dialog.message(), None);
         // Down to the newest commit alone.
         dialog.key(KeyEvent::from(KeyCode::Down));
         let one =
             GitRequest::CommitFiles { repository: "/r".into(), commit: "c".into(), since: None };
         assert_eq!(dialog.request(), Some(one));
+        // Its whole message comes along, and shows while it is selected.
+        let message = Some("Subject\n\nBody".to_owned());
+        dialog.answer(Path::new("/r"), "c".into(), None, Ok(vec![]), message);
+        assert_eq!(dialog.message(), Some("Subject\n\nBody"));
+        dialog.key(KeyEvent::from(KeyCode::Up));
+        assert_eq!(dialog.message(), None);
     }
 }

@@ -27,7 +27,7 @@ const NOTICE_WIDTH: usize = 60;
 
 /// `line` in lines of at most `width` columns, broken between words; a
 /// leading indent is kept on each.
-fn wrap(line: &str, width: usize) -> Vec<String> {
+pub(super) fn wrap(line: &str, width: usize) -> Vec<String> {
     let indent: String = line.chars().take_while(|c| *c == ' ').collect();
     let mut lines = Vec::new();
     let mut current = String::new();

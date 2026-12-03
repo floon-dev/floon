@@ -161,6 +161,7 @@ fn answer(request: &GitRequest) -> GitReply {
         }
         GitRequest::CommitFiles { commit, since, .. } => GitReply::CommitFiles {
             files: diff::commit_files(&repository, commit, since.as_deref()),
+            message: since.is_none().then(|| diff::commit_message(&repository, commit)).flatten(),
             repository,
             commit: commit.clone(),
             since: since.clone(),

@@ -71,6 +71,15 @@ fn parent(repository: &Path, commit: &str) -> String {
         .unwrap_or_else(|_| EMPTY_TREE.to_owned())
 }
 
+/// The whole message of `commit`, without the blank lines it ends in.
+pub(crate) fn commit_message(repository: &Path, commit: &str) -> Option<String> {
+    let message = Git::new(repository)
+        .args(["log", "-1", "--no-show-signature", "--format=%B", "--end-of-options", commit, "--"])
+        .read()
+        .ok()?;
+    Some(message.trim_end().to_owned())
+}
+
 /// The files `commit` changed, against its first parent, by absolute path;
 /// with `since`, the files the commits from that one up to `commit`
 /// changed together, against the first parent of `since`.

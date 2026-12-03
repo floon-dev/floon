@@ -77,6 +77,8 @@ pub enum Movable {
 pub enum PushList {
     Commits,
     Files,
+    /// The message of the commit selected.
+    Message,
 }
 
 /// How a fold of unchanged lines in the diff viewer opens.

@@ -263,6 +263,7 @@ fn diffs_show_files_on_disk_and_in_commits() {
     commit_all(here, "both");
     let commit = git(here, &["rev-parse", "HEAD"]);
     let files = diff::commit_files(here, &commit, None).unwrap();
+    assert_eq!(diff::commit_message(here, &commit).as_deref(), Some("both"));
     assert_eq!(
         files,
         [(here.join("a.txt"), FileStatus::Modified), (here.join("new.txt"), FileStatus::Added)]
