@@ -22,7 +22,7 @@ use super::{
     diff_lines::{DiffLines, Jump},
     files::status_style,
     fill_rounded, floating_card,
-    lines::{Arms, connect, is_line},
+    lines::rule,
     list_scrollbar, panel_title, put, text_width, truncate,
 };
 use crate::{
@@ -302,30 +302,6 @@ impl DiffViewer {
     }
 }
 
-/// Draws a line of the frame from `from` to `to` (inclusive), across or
-/// down, joined to the lines it meets or crosses.
-fn rule(buf: &mut Buffer, from: Position, to: Position, ctx: &ViewContext<'_>) {
-    let across = from.y == to.y;
-    let (symbol, arms) =
-        if across { ("─", [Arms::LEFT, Arms::RIGHT]) } else { ("│", [Arms::UP, Arms::DOWN]) };
-    let cells: Vec<Position> = if across {
-        (from.x + 1..to.x).map(|x| Position::new(x, from.y)).collect()
-    } else {
-        (from.y + 1..to.y).map(|y| Position::new(from.x, y)).collect()
-    };
-    for at in cells {
-        if is_line(buf[at].symbol()) {
-            for arm in arms {
-                connect(buf, at, arm);
-            }
-        } else {
-            buf[at].set_symbol(symbol).set_style(ctx.theme.border);
-        }
-    }
-    connect(buf, from, arms[1]);
-    connect(buf, to, arms[0]);
-}
-
 /// The frame, laid out like the main area's split panes:
 ///
 /// ```text
@@ -371,15 +347,15 @@ pub fn render(
     let header = top + 1;
     let footer = bottom - 1;
     let content = Rect::new(left + 1, header + 2, right - left - 1, footer - 1 - (header + 2));
-    rule(buf, Position::new(left, header + 1), Position::new(right, header + 1), ctx);
-    rule(buf, Position::new(left, footer - 1), Position::new(right, footer - 1), ctx);
+    rule(buf, Position::new(left, header + 1), Position::new(right, header + 1), ctx.theme.border);
+    rule(buf, Position::new(left, footer - 1), Position::new(right, footer - 1), ctx.theme.border);
 
     viewer.split = 0;
     let mut diff = content;
     if viewer.entries.len() > 1 && area.width >= 70 {
         let width = (area.width / 4).clamp(26, 56);
         let split = left + width;
-        rule(buf, Position::new(split, top), Position::new(split, footer - 1), ctx);
+        rule(buf, Position::new(split, top), Position::new(split, footer - 1), ctx.theme.border);
         viewer.split = split;
         let files = Rect { width: split - content.x, ..content };
         let heading = Rect { y: header, height: 1, ..files };

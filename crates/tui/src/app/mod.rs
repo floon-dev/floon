@@ -29,7 +29,7 @@ use crate::{
     animation::{self, Animations},
     clipboard::Clipboard,
     geometry::{Divider, PanelArea, ScreenLayout},
-    hit::{DiffPane, Hit, HitMap},
+    hit::{DiffPane, Hit, HitMap, Movable, PushList},
     keys::KeyBinding,
     pointer::Pointer,
     screen_guard::ScreenGuard,
@@ -40,6 +40,7 @@ use crate::{
         dialog::Dialog,
         diff_view::DiffViewer,
         menu::Menu,
+        placement::Offset,
         push_dialog::PushDialog,
         sessions::SessionPicker,
         sidebar::ProjectList,
@@ -111,6 +112,18 @@ enum Drag {
     /// Moving the file browser's scrollbar thumb, held `grab` rows below
     /// its top.
     ToolScrollbar {
+        grab: u16,
+    },
+    /// Moving a dialog by its title, from where it was when grabbed at
+    /// `from`.
+    Move {
+        which: Movable,
+        from: Position,
+        start: Offset,
+    },
+    /// Moving a scrollbar thumb of the push dialog.
+    PushScrollbar {
+        list: PushList,
         grab: u16,
     },
     /// Moving a scrollbar thumb of the diff viewer.

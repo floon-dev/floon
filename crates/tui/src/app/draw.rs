@@ -19,10 +19,7 @@ use crate::{
     geometry::ScreenLayout,
     hit::{GitCount, Hit, HitMap, ShellButton},
     screen_guard::ScreenGuard,
-    views::{
-        self, ViewContext, diff_view::DiffViewer, empty::Starters, push_dialog::PushDialog,
-        sessions::SessionPicker,
-    },
+    views::{self, ViewContext, diff_view::DiffViewer, empty::Starters},
 };
 
 /// How long the pointer rests on an element before its tooltip shows.
@@ -133,6 +130,7 @@ impl App {
         }))
     }
 
+    #[expect(clippy::too_many_lines, reason = "draws each layer of the screen in turn")]
     pub(super) fn draw(&mut self, guard: &mut ScreenGuard) -> Result<()> {
         let size = guard.terminal().size()?;
         let screen = Rect::new(0, 0, size.width, size.height);
@@ -188,15 +186,19 @@ impl App {
                 }
                 if let Some(picker) = &self.picker {
                     cursor = views::sessions::render(picker, screen, buf, &ctx, &mut hits);
-                    shown.picker = Some(SessionPicker::area(screen));
+                    shown.picker = Some(picker.area(screen));
                 }
                 if let Some(menu) = &self.menu {
                     views::menu::render(menu, screen, buf, &ctx, &mut hits);
                     shown.menu = Some(menu.area(screen));
                 }
+                // Overlays without a text field hide the cursor beneath.
+                if push.is_some() || diff.is_some() {
+                    cursor = None;
+                }
                 if let Some(push) = &mut push {
                     views::push_dialog::render(push, screen, buf, &ctx, &mut hits);
-                    shown.push = Some(PushDialog::area(screen));
+                    shown.push = Some(push.area(screen));
                 }
                 if let Some(viewer) = &mut diff {
                     views::diff_view::render(viewer, screen, buf, &ctx, &mut hits);

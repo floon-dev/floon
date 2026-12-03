@@ -52,6 +52,33 @@ pub fn connect(buf: &mut Buffer, position: Position, arm: Arms) {
     }
 }
 
+/// Draws a line from `from` to `to` (inclusive), across or down, e.g. a
+/// divider within a card's frame, joined to the lines it meets or crosses.
+pub fn rule(buf: &mut Buffer, from: Position, to: Position, style: Style) {
+    let across = from.y == to.y;
+    let (symbol, arms) =
+        if across { ("─", [Arms::LEFT, Arms::RIGHT]) } else { ("│", [Arms::UP, Arms::DOWN]) };
+    let cells: Vec<Position> = if across {
+        (from.x + 1..to.x).map(|x| Position::new(x, from.y)).collect()
+    } else {
+        (from.y + 1..to.y).map(|y| Position::new(from.x, y)).collect()
+    };
+    for at in cells {
+        if !buf.area.contains(at) {
+            continue;
+        }
+        if is_line(buf[at].symbol()) {
+            for arm in arms {
+                connect(buf, at, arm);
+            }
+        } else {
+            buf[at].set_symbol(symbol).set_style(style);
+        }
+    }
+    connect(buf, from, arms[1]);
+    connect(buf, to, arms[0]);
+}
+
 /// Whether `symbol` is drawn with box-drawing lines only.
 #[must_use]
 pub fn is_line(symbol: &str) -> bool {

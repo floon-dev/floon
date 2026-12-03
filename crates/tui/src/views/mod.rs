@@ -19,6 +19,7 @@ pub mod menu;
 pub mod new_tab;
 pub mod panels;
 pub mod panes;
+pub mod placement;
 pub mod push_dialog;
 pub mod sessions;
 pub mod sidebar;

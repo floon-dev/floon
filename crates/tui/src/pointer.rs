@@ -17,6 +17,8 @@ pub enum Pointer {
     ResizeColumns,
     /// A horizontal divider: drag up or down.
     ResizeRows,
+    /// A dialog's title: drag to move it.
+    Move,
 }
 
 impl Pointer {
@@ -27,6 +29,7 @@ impl Pointer {
             Self::Text => "text",
             Self::ResizeColumns => "col-resize",
             Self::ResizeRows => "row-resize",
+            Self::Move => "move",
         }
     }
 

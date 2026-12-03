@@ -11,16 +11,16 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use protocol::{CommitInfo, DiffSource, FileStatus, GitRequest, PushPlan, change_place, count};
 use ratatui::{
     buffer::Buffer,
-    layout::{Margin, Rect},
+    layout::{Position, Rect},
     style::{Modifier, Style},
 };
 
 use super::{
-    Row, ViewContext, ago, centered, files::status_style, fill_rounded, floating_card, put,
-    text_width,
+    Row, ViewContext, ago, centered, files::status_style, fill_rounded, floating_card, lines::rule,
+    list_scrollbar, panel_title, placement::Offset, put, text_width, truncate,
 };
 use crate::{
-    hit::{Hit, HitMap, PushButton},
+    hit::{Hit, HitMap, Movable, PushButton, PushList},
     widgets::ListScroll,
 };
 
@@ -37,16 +37,30 @@ type CommitFiles = Result<Vec<(PathBuf, FileStatus)>, String>;
 #[derive(Debug)]
 pub struct PushDialog {
     pub plan: PushPlan,
-    /// The commit selected, and the file selected in it.
+    /// The row selected in the list of commits, and the file selected in
+    /// it. The first row is the branch, which stands for all the commits
+    /// together; the commits follow.
     commit: usize,
     file: usize,
     focus: Focus,
-    /// The files of each commit received, by commit.
-    files: HashMap<String, CommitFiles>,
-    /// Commits whose files were asked for.
-    asked: HashSet<String>,
+    /// The files of each selection received.
+    files: HashMap<Selection, CommitFiles>,
+    /// Selections whose files were asked for.
+    asked: HashSet<Selection>,
     commits_scroll: ListScroll,
     files_scroll: ListScroll,
+    /// Where the files were listed in the last frame, for the wheel.
+    files_area: Rect,
+    /// How far it was dragged from the middle of the screen.
+    pub offset: Offset,
+}
+
+/// What the files and diffs are of: a commit, or the commits from `since`
+/// up to `commit` together.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Selection {
+    commit: String,
+    since: Option<String>,
 }
 
 /// What a key or click in the dialog asks for.
@@ -74,39 +88,65 @@ impl PushDialog {
             asked: HashSet::new(),
             commits_scroll: ListScroll::default(),
             files_scroll: ListScroll::default(),
+            files_area: Rect::default(),
+            offset: Offset::default(),
         }
     }
 
+    /// Rows of the list of commits: the branch, then each commit.
+    fn rows(&self) -> usize {
+        self.plan.commits.len() + 1
+    }
+
+    /// The commit selected; none on the branch's row.
     fn selected(&self) -> Option<&CommitInfo> {
-        self.plan.commits.get(self.commit)
+        self.commit.checked_sub(1).and_then(|index| self.plan.commits.get(index))
     }
 
-    /// The files of the selected commit, once received.
+    /// What the selected row stands for: a commit, or on the branch's
+    /// row, all of them from the oldest (the list is newest first).
+    fn selection(&self) -> Option<Selection> {
+        if let Some(commit) = self.selected() {
+            return Some(Selection { commit: commit.id.clone(), since: None });
+        }
+        let (newest, oldest) = (self.plan.commits.first()?, self.plan.commits.last()?);
+        let since = (newest.id != oldest.id).then(|| oldest.id.clone());
+        Some(Selection { commit: newest.id.clone(), since })
+    }
+
+    /// The files of the selection, once received.
     fn commit_files(&self) -> Option<&CommitFiles> {
-        self.selected().and_then(|commit| self.files.get(&commit.id))
+        self.selection().and_then(|selection| self.files.get(&selection))
     }
 
-    /// The request for the files of the selected commit, the first time
-    /// they are needed.
+    /// The request for the files of the selection, the first time they
+    /// are needed.
     pub fn request(&mut self) -> Option<GitRequest> {
-        let commit = self.selected()?.id.clone();
-        if !self.asked.insert(commit.clone()) {
+        let selection = self.selection()?;
+        if !self.asked.insert(selection.clone()) {
             return None;
         }
-        Some(GitRequest::CommitFiles { repository: self.plan.repository.clone(), commit })
+        let Selection { commit, since } = selection;
+        Some(GitRequest::CommitFiles { repository: self.plan.repository.clone(), commit, since })
     }
 
-    /// Takes the files of `commit`.
-    pub fn answer(&mut self, repository: &Path, commit: String, files: CommitFiles) {
+    /// Takes the files of `commit`, or of the commits `since` it.
+    pub fn answer(
+        &mut self,
+        repository: &Path,
+        commit: String,
+        since: Option<String>,
+        files: CommitFiles,
+    ) {
         if repository == self.plan.repository {
-            self.files.insert(commit, files);
+            self.files.insert(Selection { commit, since }, files);
         }
     }
 
-    /// The changes of the selected commit, from its selected file.
+    /// The changes of the selection, from its selected file.
     #[must_use]
     pub fn diff_files(&self) -> Option<DiffFiles> {
-        let commit = self.selected()?;
+        let selection = self.selection()?;
         let Some(Ok(files)) = self.commit_files() else { return None };
         if files.is_empty() {
             return None;
@@ -116,18 +156,28 @@ impl PushDialog {
             .map(|(path, status)| {
                 let source = DiffSource::Commit {
                     repository: self.plan.repository.clone(),
-                    commit: commit.id.clone(),
+                    commit: selection.commit.clone(),
+                    since: selection.since.clone(),
                     path: path.clone(),
                 };
                 (source, *status)
             })
             .collect();
-        let title = format!("{} {}", commit.short_id(), commit.summary);
+        let title = match self.selected() {
+            Some(commit) => format!("{} {}", commit.short_id(), commit.summary),
+            None => format!(
+                "{} → {} : {} · {}",
+                self.plan.branch,
+                self.plan.remote,
+                self.plan.remote_branch,
+                count(self.plan.commits.len(), "commit")
+            ),
+        };
         Some((title, sources, self.file.min(files.len() - 1)))
     }
 
     fn select_commit(&mut self, index: usize) {
-        if index < self.plan.commits.len() && index != self.commit {
+        if index < self.rows() && index != self.commit {
             self.commit = index;
             self.file = 0;
             self.files_scroll.reset();
@@ -168,7 +218,7 @@ impl PushDialog {
         };
         match self.focus {
             Focus::Commits => {
-                let last = self.plan.commits.len().saturating_sub(1);
+                let last = self.rows().saturating_sub(1);
                 self.select_commit(self.commit.saturating_add_signed(step).min(last));
             }
             Focus::Files => {
@@ -200,24 +250,68 @@ impl PushDialog {
         }
     }
 
-    /// Scrolls the list under the pointer at `row`.
-    pub fn scroll(&mut self, row: u16, delta: isize) {
-        let files = self.files_scroll.track;
-        if files.height > 0 && (files.y..files.bottom()).contains(&row) {
+    /// Scrolls the list under the pointer at `at`.
+    pub fn scroll(&mut self, at: Position, delta: isize) {
+        if self.files_area.contains(at) {
             self.files_scroll.by(delta);
         } else {
             self.commits_scroll.by(delta);
         }
     }
 
+    fn list(&mut self, list: PushList) -> (&mut ListScroll, usize) {
+        match list {
+            PushList::Commits => {
+                let total = self.rows();
+                (&mut self.commits_scroll, total)
+            }
+            PushList::Files => {
+                let total = self.file_count();
+                (&mut self.files_scroll, total)
+            }
+        }
+    }
+
+    /// A press on a list's scrollbar at screen row `row`; returns where its
+    /// thumb is held, for dragging.
+    pub fn grab(&mut self, list: PushList, row: u16) -> Option<u16> {
+        let (scroll, total) = self.list(list);
+        scroll.grab(row, total)
+    }
+
+    pub fn drag(&mut self, list: PushList, row: u16, grab: u16) {
+        let (scroll, total) = self.list(list);
+        scroll.drag(row, grab, total);
+    }
+
+    /// Where it shows: in the middle, or where it was dragged.
     #[must_use]
-    pub fn area(screen: Rect) -> Rect {
-        let width = screen.width.saturating_sub(4).min(104);
-        let height = screen.height.saturating_sub(2).min(26);
+    pub fn area(&self, screen: Rect) -> Rect {
+        self.offset.place(Self::base_area(screen), screen)
+    }
+
+    /// Most of the screen unless dragged: commits and their files want
+    /// room.
+    #[must_use]
+    pub fn base_area(screen: Rect) -> Rect {
+        let width = (screen.width * 3 / 4).clamp(screen.width.min(60), 126);
+        let height = (screen.height * 7 / 10).clamp(screen.height.min(16), 36);
         centered(screen, width, height)
     }
 }
 
+/// The frame, divided like the diff viewer's:
+///
+/// ```text
+/// ╭ PUSH  to nestr ──────────────────────────────────╮
+/// │ main → origin : main   new branch                │
+/// ├──────────────────────┬───────────────────────────┤
+/// │ Commits 2            │ Files 62                  │
+/// │ 9fb1a73 Git panel…   ┃ changes.rs  crates/tui/…  ┃
+/// ├──────────────────────┴───────────────────────────┤
+/// │ Enter push · Tab files    Show diff  Cancel  Push │
+/// ╰──────────────────────────────────────────────────╯
+/// ```
 pub fn render(
     dialog: &mut PushDialog,
     screen: Rect,
@@ -226,42 +320,57 @@ pub fn render(
     hits: &mut HitMap,
 ) {
     hits.add(screen, Hit::Backdrop);
-    let area = PushDialog::area(screen);
-    let repository = dialog.plan.repository.file_name().unwrap_or_default().to_string_lossy();
-    let title = format!("Push commits to {repository}");
-    let inner = area.inner(Margin::new(3, 1));
-    let bold = Style::new().add_modifier(Modifier::BOLD);
-    floating_card(buf, area, (&title, inner.x, bold), ctx.theme.border, ctx.theme.surface);
+    let area = dialog.area(screen);
+    let border = ctx.theme.float_border;
+    floating_card(buf, area, ("", area.x, Style::new()), border, ctx.theme.surface);
     hits.add(area, Hit::Overlay);
-    if inner.height < 6 || inner.width < 20 {
+    hits.add(Rect { height: 1, ..area }, Hit::MoveHandle(Movable::Push));
+    let (left, right) = (area.x, area.right().saturating_sub(1));
+    let (top, bottom) = (area.y, area.bottom().saturating_sub(1));
+    let repository = dialog.plan.repository.file_name().unwrap_or_default().to_string_lossy();
+    let drawn = put(buf, left + 2, top, " PUSH ", panel_title(ctx), right);
+    put(buf, drawn.right(), top, &format!(" to {repository} "), ctx.theme.secondary, right);
+    if area.height < 10 || area.width < 30 {
         return;
     }
-    render_target(&dialog.plan, inner, buf, ctx);
+    let inner = |y: u16| Rect::new(left + 2, y, right - left - 3, 1);
+    let footer = bottom - 1;
+    let line = |buf: &mut Buffer, y: u16| {
+        rule(buf, Position::new(left, y), Position::new(right, y), ctx.theme.border);
+    };
+    line(buf, footer - 1);
 
     // The commits, and the files of the one selected: side by side where
-    // there is room, else one above the other.
-    let lists = Rect { y: inner.y + 2, height: inner.height - 4, ..inner };
-    let (commits, files) = if lists.width >= 72 {
-        let left = lists.width * 11 / 20;
+    // there is room, else one above the other; each under its heading and
+    // a line, scrolled with a scrollbar on the line to its right.
+    let lists = Rect::new(left + 1, top + 1, right - left - 1, footer - 1 - (top + 1));
+    let (commits, files) = if lists.width >= 80 {
+        let split = left + lists.width * 11 / 20;
+        line(buf, top + 2);
+        rule(buf, Position::new(split, top), Position::new(split, footer - 1), ctx.theme.border);
         (
-            Rect { width: left, ..lists },
-            Rect { x: lists.x + left + 2, width: lists.width - left - 2, ..lists },
+            Rect { width: split - lists.x, ..lists },
+            Rect { x: split + 1, width: right - split - 1, ..lists },
         )
     } else {
-        let top = lists.height / 2;
+        let middle = lists.y + lists.height / 2;
+        for y in [top + 2, middle, middle + 2] {
+            line(buf, y);
+        }
         (
-            Rect { height: top, ..lists },
-            Rect { y: lists.y + top + 1, height: lists.height - top - 1, ..lists },
+            Rect { height: middle - lists.y, ..lists },
+            Rect { y: middle + 1, height: lists.bottom() - middle - 1, ..lists },
         )
     };
+    dialog.files_area = files;
     render_commits(dialog, commits, buf, ctx, hits);
     render_files(dialog, files, buf, ctx, hits);
-    render_footer(dialog, Rect { y: inner.bottom() - 1, height: 1, ..inner }, buf, ctx, hits);
+    render_footer(dialog, inner(footer), buf, ctx, hits);
 }
 
 /// "main → origin : main", where the branch goes.
 fn render_target(plan: &PushPlan, inner: Rect, buf: &mut Buffer, ctx: &ViewContext<'_>) {
-    let right = inner.right();
+    let right = inner.right().saturating_sub(1);
     let bold = Style::new().add_modifier(Modifier::BOLD);
     let remote = Style::new().fg(ctx.theme.accent);
     let parts = [
@@ -282,8 +391,16 @@ fn render_target(plan: &PushPlan, inner: Rect, buf: &mut Buffer, ctx: &ViewConte
 
 /// A heading of a list, e.g. "Commits 3".
 fn heading(text: &str, detail: &str, area: Rect, buf: &mut Buffer, ctx: &ViewContext<'_>) {
-    let drawn = put(buf, area.x, area.y, text, ctx.theme.heading, area.right());
-    put(buf, drawn.right() + 1, area.y, detail, ctx.theme.muted, area.right());
+    let right = area.right().saturating_sub(1);
+    let drawn = put(buf, area.x + 1, area.y, text, ctx.theme.heading, right);
+    put(buf, drawn.right() + 1, area.y, detail, ctx.theme.muted, right);
+}
+
+/// The rows of a list below its heading and the line under it, and the
+/// track of its scrollbar on the line to its right.
+fn list_rows(area: Rect) -> (Rect, Rect) {
+    let rows = Rect { y: area.y + 2, height: area.height.saturating_sub(2), ..area };
+    (rows, Rect { x: rows.right(), width: 1, ..rows })
 }
 
 fn render_commits(
@@ -294,30 +411,35 @@ fn render_commits(
     hits: &mut HitMap,
 ) {
     let commits = &dialog.plan.commits;
-    heading("COMMITS", &commits.len().to_string(), area, buf, ctx);
-    let rows = Rect { y: area.y + 1, height: area.height.saturating_sub(1), ..area };
-    if commits.is_empty() {
-        let text = "None new: the branch is made on the remote";
-        put(buf, rows.x, rows.y, text, ctx.theme.muted, rows.right());
-        return;
-    }
-    let track = Rect { x: rows.right(), width: 0, ..rows };
-    let first =
-        dialog.commits_scroll.layout(rows.height, track, commits.len(), Some(dialog.commit));
+    heading("Commits", &commits.len().to_string(), area, buf, ctx);
+    let (rows, track) = list_rows(area);
+    let total = dialog.rows();
+    let first = dialog.commits_scroll.layout(rows.height, track, total, Some(dialog.commit));
     let lit = dialog.focus == Focus::Commits;
-    for (y, (index, commit)) in (rows.y..rows.bottom()).zip(commits.iter().enumerate().skip(first))
-    {
+    for (y, index) in (rows.y..rows.bottom()).zip(first..total) {
         let line = Rect::new(rows.x, y, rows.width, 1);
         let hit = Hit::PushCommit(index);
         highlight(line, index == dialog.commit, lit, hit, buf, ctx);
         hits.add(line, hit);
-        let mut row = Row::new(line, line.x + 9, line.right().saturating_sub(1));
+        // The branch first, standing for all the commits; then each,
+        // indented below it.
+        let Some(commit) = index.checked_sub(1).and_then(|index| commits.get(index)) else {
+            render_target(&dialog.plan, Rect { x: line.x + 1, ..line }, buf, ctx);
+            continue;
+        };
+        let mut row = Row::new(line, line.x + 11, line.right().saturating_sub(1));
         let when = ago(ctx.now, u64::try_from(commit.time).unwrap_or(0));
         row.detail(buf, &when, ctx.theme.muted);
         row.detail_shortened(buf, &commit.author, ctx.theme.muted, 16);
-        put(buf, line.x + 1, y, commit.short_id(), ctx.theme.muted, line.right());
+        put(buf, line.x + 3, y, commit.short_id(), ctx.theme.muted, line.right());
         row.label(buf, &commit.summary, Style::new());
     }
+    if commits.is_empty() && rows.height > 1 {
+        let text = "No new commits: only the branch is made on the remote";
+        put(buf, rows.x + 3, rows.y + 1, text, ctx.theme.muted, rows.right());
+    }
+    let hit = Hit::PushScrollbar(PushList::Commits);
+    list_scrollbar(&dialog.commits_scroll, total, hit, buf, ctx, hits);
 }
 
 fn render_files(
@@ -327,26 +449,31 @@ fn render_files(
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
 ) {
+    // How many, and of which commit.
     let detail = match dialog.commit_files() {
-        Some(Ok(files)) => count(files.len(), "file"),
+        Some(Ok(files)) => {
+            let of = dialog.selected().map_or("all commits", CommitInfo::short_id);
+            format!("{} · {of}", files.len())
+        }
         _ => String::new(),
     };
-    heading("FILES", &detail, area, buf, ctx);
-    let rows = Rect { y: area.y + 1, height: area.height.saturating_sub(1), ..area };
-    dialog.files_scroll.track = rows;
+    heading("Files", &detail, area, buf, ctx);
+    let (rows, track) = list_rows(area);
+    let message = |text: &str, style: Style, buf: &mut Buffer| {
+        put(buf, rows.x + 1, rows.y, text, style, rows.right());
+    };
     let files = match dialog.commit_files() {
         None if dialog.plan.commits.is_empty() => return,
         None => {
-            put(buf, rows.x, rows.y, "Loading…", ctx.theme.muted, rows.right());
+            message("Loading…", ctx.theme.muted, buf);
             return;
         }
         Some(Err(err)) => {
-            put(buf, rows.x, rows.y, err, Style::new().fg(ctx.theme.danger), rows.right());
+            message(err, Style::new().fg(ctx.theme.danger), buf);
             return;
         }
         Some(Ok(files)) => files.clone(),
     };
-    let track = rows;
     let first = dialog.files_scroll.layout(rows.height, track, files.len(), Some(dialog.file));
     let lit = dialog.focus == Focus::Files;
     for (y, (index, (path, status))) in
@@ -356,11 +483,20 @@ fn render_files(
         let hit = Hit::PushFile(index);
         highlight(line, index == dialog.file, lit, hit, buf, ctx);
         hits.add(line, hit);
+        // Long names and places end in an ellipsis rather than cut off.
+        let right = line.right().saturating_sub(1);
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let drawn = put(buf, line.x + 1, y, &name, status_style(*status, ctx), line.right());
-        let place = change_place(&dialog.plan.repository, path);
-        put(buf, drawn.right() + 2, y, &place, ctx.theme.muted, line.right().saturating_sub(1));
+        let name = truncate(&name, usize::from(right.saturating_sub(line.x + 1)));
+        let drawn = put(buf, line.x + 1, y, &name, status_style(*status, ctx), right);
+        let x = drawn.right() + 2;
+        if x + 3 < right {
+            let place = change_place(&dialog.plan.repository, path);
+            let place = truncate(&place, usize::from(right - x));
+            put(buf, x, y, &place, ctx.theme.muted, right);
+        }
     }
+    let hit = Hit::PushScrollbar(PushList::Files);
+    list_scrollbar(&dialog.files_scroll, files.len(), hit, buf, ctx, hits);
 }
 
 /// Lights the selected row, more while its list has the keys, and the
@@ -412,5 +548,42 @@ fn render_footer(
     let keys = "Enter push · Tab files · Ctrl+D diff · Esc cancel";
     if text_width(keys) + 2 < x.saturating_sub(row.x) {
         put(buf, row.x, row.y, keys, ctx.theme.muted, x);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn commit(id: &str) -> CommitInfo {
+        CommitInfo { id: id.into(), summary: String::new(), author: String::new(), time: 0 }
+    }
+
+    #[test]
+    fn the_branch_row_stands_for_all_commits_together() {
+        let plan = PushPlan {
+            repository: "/r".into(),
+            branch: "main".into(),
+            remote: "origin".into(),
+            remote_branch: "main".into(),
+            new_branch: false,
+            head: "c".into(),
+            commits: vec![commit("c"), commit("b"), commit("a")],
+        };
+        let mut dialog = PushDialog::new(plan);
+        // The branch is selected first: newest to oldest, together.
+        let all = GitRequest::CommitFiles {
+            repository: "/r".into(),
+            commit: "c".into(),
+            since: Some("a".into()),
+        };
+        assert_eq!(dialog.request(), Some(all));
+        dialog.answer(Path::new("/r"), "c".into(), Some("a".into()), Ok(vec![]));
+        assert!(dialog.commit_files().is_some());
+        // Down to the newest commit alone.
+        dialog.key(KeyEvent::from(KeyCode::Down));
+        let one =
+            GitRequest::CommitFiles { repository: "/r".into(), commit: "c".into(), since: None };
+        assert_eq!(dialog.request(), Some(one));
     }
 }

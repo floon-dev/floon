@@ -12,10 +12,10 @@ use ratatui::{
 
 use super::{
     Align, Row, ViewContext, ago, centered, file_size, fill_rounded, fill_row, floating_card,
-    new_tab::NewTab, put, round_ends, text_width, truncate,
+    new_tab::NewTab, placement::Offset, put, round_ends, text_width, truncate,
 };
 use crate::{
-    hit::{Hit, HitMap},
+    hit::{Hit, HitMap, Movable},
     widgets::TextInput,
 };
 
@@ -37,12 +37,20 @@ pub struct SessionPicker {
     pub scroll: usize,
     /// Row chosen with the keyboard.
     pub selected: usize,
+    /// How far it was dragged from the middle of the screen.
+    pub offset: Offset,
 }
 
 impl SessionPicker {
     #[must_use]
     pub fn new(project: ProjectId) -> Self {
-        Self { project, query: TextInput::new(""), scroll: 0, selected: 0 }
+        Self {
+            project,
+            query: TextInput::new(""),
+            scroll: 0,
+            selected: 0,
+            offset: Offset::default(),
+        }
     }
 
     /// The rows for the current search: a terminal and new sessions first
@@ -61,9 +69,16 @@ impl SessionPicker {
         self.entries(ctx).get(index).map(|entry| entry.command(self.project))
     }
 
-    /// The picker's area on `screen`.
+    /// The picker's area on `screen`: in the middle, or where it was
+    /// dragged.
     #[must_use]
-    pub fn area(screen: Rect) -> Rect {
+    pub fn area(&self, screen: Rect) -> Rect {
+        self.offset.place(Self::base_area(screen), screen)
+    }
+
+    /// The picker's area on `screen` unless dragged.
+    #[must_use]
+    pub fn base_area(screen: Rect) -> Rect {
         let width = MAX_WIDTH.min(screen.width.saturating_sub(8));
         let height = (MAX_ROWS + CHROME).min(screen.height.saturating_sub(4));
         centered(screen, width, height)
@@ -72,7 +87,7 @@ impl SessionPicker {
     /// How many rows of the list show at once.
     #[must_use]
     pub fn rows(screen: Rect) -> usize {
-        usize::from(Self::area(screen).height.saturating_sub(CHROME))
+        usize::from(Self::base_area(screen).height.saturating_sub(CHROME))
     }
 
     /// Scrolls the list by `delta` rows, within its `total`; the
@@ -129,13 +144,15 @@ pub fn render(
     hits: &mut HitMap,
 ) -> Option<Position> {
     hits.add(screen, Hit::Backdrop);
-    let area = SessionPicker::area(screen);
+    let area = picker.area(screen);
     let inner = area.inner(Margin::new(PAD_X, 1));
     let name = ctx.state.workspace.project(picker.project).map_or("", |p| p.name.as_str());
     let title = format!("New tab · {name}");
     let title_style = Style::new().add_modifier(Modifier::BOLD);
-    floating_card(buf, area, (&title, inner.x, title_style), ctx.theme.border, ctx.theme.surface);
+    let border = ctx.theme.float_border;
+    floating_card(buf, area, (&title, inner.x, title_style), border, ctx.theme.surface);
     hits.add(area, Hit::Overlay);
+    hits.add(Rect { height: 1, ..area }, Hit::MoveHandle(Movable::Picker));
     if inner.height < 4 {
         return None;
     }

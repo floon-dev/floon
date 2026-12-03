@@ -12,11 +12,14 @@ use screen::{MouseAction, MouseButton, MouseInput, Scroll};
 use super::{App, Drag};
 use crate::{
     actions::{self, Action},
-    hit::{DialogButton, Hit, PaneButton, ShellButton},
+    hit::{DialogButton, Hit, Movable, PaneButton, ShellButton},
     input::{modifiers, mouse_button},
     pointer::Pointer,
     selection::Selection,
-    views::{changes::Part, empty::Starters, menu::Menu},
+    views::{
+        changes::Part, empty::Starters, menu::Menu, placement::Offset, push_dialog::PushDialog,
+        sessions::SessionPicker,
+    },
     widgets::{ListScroll, scrollbar},
 };
 
@@ -91,7 +94,7 @@ impl App {
                 return;
             }
             if let Some(push) = &mut self.push {
-                push.scroll(mouse.row, delta);
+                push.scroll(Position::new(mouse.column, mouse.row), delta);
                 return;
             }
         }
@@ -128,6 +131,13 @@ impl App {
         mouse: MouseEvent,
     ) -> bool {
         let at = Position::new(mouse.column, mouse.row);
+        if let Some(Hit::MoveHandle(which)) = hit
+            && button == CtButton::Left
+            && let Some(start) = self.offset_of(which)
+        {
+            self.drag = Some(Drag::Move { which, from: at, start });
+            return false;
+        }
         if self.dialog.is_some() {
             return match hit {
                 Some(Hit::DialogButton(DialogButton::Confirm)) => self.confirm_dialog(),
@@ -152,6 +162,13 @@ impl App {
             return false;
         }
         if self.push.is_some() {
+            if let Some(Hit::PushScrollbar(list)) = hit
+                && let Some(push) = &mut self.push
+            {
+                self.drag =
+                    push.grab(list, mouse.row).map(|grab| Drag::PushScrollbar { list, grab });
+                return false;
+            }
             let double = self.double_click(hit);
             self.on_push_press(hit, double);
             return false;
@@ -228,6 +245,7 @@ impl App {
         double
     }
 
+    #[expect(clippy::too_many_lines, reason = "an arm for each element there is to click")]
     pub(super) fn on_left_press(&mut self, hit: Hit, mouse: MouseEvent) -> bool {
         let double = self.double_click(Some(hit));
         // The file browser keeps the keys only while clicked in.
@@ -321,9 +339,11 @@ impl App {
             | Hit::PickerRow(_)
             | Hit::Backdrop
             | Hit::Overlay
+            | Hit::MoveHandle(_)
             | Hit::DialogButton(_)
             | Hit::PushCommit(_)
             | Hit::PushFile(_)
+            | Hit::PushScrollbar(_)
             | Hit::PushButton(_)
             | Hit::DiffFile(_)
             | Hit::DiffClose
@@ -491,6 +511,18 @@ impl App {
                 let (list, total) = self.tool_list();
                 list.drag(mouse.row, grab, total);
             }
+            Some(Drag::Move { which, from, start }) => {
+                let by = (
+                    i32::from(mouse.column) - i32::from(from.x),
+                    i32::from(mouse.row) - i32::from(from.y),
+                );
+                self.move_dialog(which, start, by);
+            }
+            Some(Drag::PushScrollbar { list, grab }) => {
+                if let Some(push) = &mut self.push {
+                    push.drag(list, mouse.row, grab);
+                }
+            }
             Some(Drag::DiffScrollbar { pane, grab }) => {
                 if let Some(viewer) = &mut self.diff {
                     viewer.drag(pane, Position::new(mouse.column, mouse.row), grab);
@@ -581,6 +613,37 @@ impl App {
             && self.screens.screen(pane).is_some_and(|s| s.info().mouse_tracking)
     }
 
+    /// Where a dialog was dragged to, if it is open.
+    fn offset_of(&self, which: Movable) -> Option<Offset> {
+        match which {
+            Movable::Dialog => self.dialog.as_ref().map(|dialog| dialog.offset),
+            Movable::Push => self.push.as_ref().map(|push| push.offset),
+            Movable::Picker => self.picker.as_ref().map(|picker| picker.offset),
+        }
+    }
+
+    /// Moves a dialog by `by` cells from where its drag began, `start`.
+    fn move_dialog(&mut self, which: Movable, start: Offset, by: (i32, i32)) {
+        let screen = self.screen;
+        match which {
+            Movable::Dialog => {
+                if let Some(dialog) = &mut self.dialog {
+                    dialog.offset = start.moved(by, dialog.base_area(screen), screen);
+                }
+            }
+            Movable::Push => {
+                if let Some(push) = &mut self.push {
+                    push.offset = start.moved(by, PushDialog::base_area(screen), screen);
+                }
+            }
+            Movable::Picker => {
+                if let Some(picker) = &mut self.picker {
+                    picker.offset = start.moved(by, SessionPicker::base_area(screen), screen);
+                }
+            }
+        }
+    }
+
     /// Shows the pointer shape that fits what is under the mouse.
     pub(super) fn update_pointer(&mut self) {
         let axis = |axis: Axis| match axis {
@@ -595,12 +658,14 @@ impl App {
             (Some(Drag::Divider { divider, .. }), _) => axis(divider.axis),
             (Some(Drag::Panel(panel)), _) => side(panel.side),
             (Some(Drag::Select), _) => Pointer::Text,
+            (Some(Drag::Move { .. }), _) | (None, Some(Hit::MoveHandle(_))) => Pointer::Move,
             (
                 Some(
                     Drag::Forward(..)
                     | Drag::Scrollbar { .. }
                     | Drag::ToolScrollbar { .. }
-                    | Drag::DiffScrollbar { .. },
+                    | Drag::DiffScrollbar { .. }
+                    | Drag::PushScrollbar { .. },
                 ),
                 _,
             )
@@ -612,7 +677,8 @@ impl App {
                     | Hit::Overlay
                     | Hit::Scrollbar(_)
                     | Hit::ToolScrollbar
-                    | Hit::DiffScrollbar(_),
+                    | Hit::DiffScrollbar(_)
+                    | Hit::PushScrollbar(_),
                 ),
             ) => Pointer::Default,
             (None, Some(Hit::Divider(index))) => {

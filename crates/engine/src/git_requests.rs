@@ -159,10 +159,11 @@ fn answer(request: &GitRequest) -> GitReply {
         GitRequest::Diff { source } => {
             GitReply::Diff { source: source.clone(), diff: diff::diff(source) }
         }
-        GitRequest::CommitFiles { commit, .. } => GitReply::CommitFiles {
-            files: diff::commit_files(&repository, commit),
+        GitRequest::CommitFiles { commit, since, .. } => GitReply::CommitFiles {
+            files: diff::commit_files(&repository, commit, since.as_deref()),
             repository,
             commit: commit.clone(),
+            since: since.clone(),
         },
     }
 }

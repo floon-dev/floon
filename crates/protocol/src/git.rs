@@ -96,8 +96,14 @@ pub enum GitRequest {
     Push { plan: PushPlan },
     /// The changes of a file; answered with [`GitReply::Diff`].
     Diff { source: DiffSource },
-    /// The files a commit changed; answered with [`GitReply::CommitFiles`].
-    CommitFiles { repository: PathBuf, commit: String },
+    /// The files a commit changed, or the commits from `since` up to it
+    /// together; answered with [`GitReply::CommitFiles`].
+    CommitFiles {
+        repository: PathBuf,
+        commit: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since: Option<String>,
+    },
 }
 
 /// What a request changes, for showing that it runs and what failed.
@@ -381,6 +387,8 @@ pub enum GitReply {
     CommitFiles {
         repository: PathBuf,
         commit: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since: Option<String>,
         files: Result<Vec<(PathBuf, FileStatus)>, String>,
     },
 }
@@ -406,8 +414,16 @@ impl GitReply {
 pub enum DiffSource {
     /// A file on disk, against the last commit.
     WorkTree { repository: PathBuf, path: PathBuf },
-    /// A file as a commit changed it.
-    Commit { repository: PathBuf, commit: String, path: PathBuf },
+    /// A file as a commit changed it; with `since`, as the commits from
+    /// that one up to `commit` changed it together, e.g. all those a push
+    /// sends.
+    Commit {
+        repository: PathBuf,
+        commit: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since: Option<String>,
+        path: PathBuf,
+    },
 }
 
 impl DiffSource {

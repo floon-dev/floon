@@ -181,7 +181,7 @@ pub fn render(
         Content::Entries(_) => ("", area.x),
     };
     let title = (title, title_x, ctx.theme.heading);
-    floating_card(buf, area, title, ctx.theme.border, ctx.theme.surface);
+    floating_card(buf, area, title, ctx.theme.float_border, ctx.theme.surface);
     hits.add(area, Hit::Overlay);
 
     match &menu.content {

@@ -64,6 +64,21 @@ pub enum DiffPane {
     Columns,
 }
 
+/// The dialogs that can be moved by their title.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Movable {
+    Dialog,
+    Push,
+    Picker,
+}
+
+/// The lists of the push dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PushList {
+    Commits,
+    Files,
+}
+
 /// How a fold of unchanged lines in the diff viewer opens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Unfold {
@@ -134,6 +149,10 @@ pub enum Hit {
     /// Index into the files of the push dialog's selected commit.
     PushFile(usize),
     PushButton(PushButton),
+    /// The title row of a dialog, to drag it by.
+    MoveHandle(Movable),
+    /// The scrollbar of a list of the push dialog.
+    PushScrollbar(PushList),
     /// Index into the files of the diff viewer.
     DiffFile(usize),
     /// Closes the diff viewer.
@@ -169,7 +188,10 @@ impl Hit {
             Self::Tab(_) => "Middle-click to close · right-click for more",
             Self::PaneHeader(_) => "Double-click to rename · right-click for more",
             Self::Divider(_) | Self::PanelEdge(_) => "Drag to resize",
-            Self::Scrollbar(_) | Self::ToolScrollbar | Self::DiffScrollbar(_) => "Drag to scroll",
+            Self::Scrollbar(_)
+            | Self::ToolScrollbar
+            | Self::DiffScrollbar(_)
+            | Self::PushScrollbar(_) => "Drag to scroll",
             Self::CloseTab(_) => "Close tab",
             Self::NewTab => "New tab · middle-click for a terminal right away",
             Self::SidebarTab(_) => "Open · middle-click to close · right-click for more",
@@ -198,6 +220,7 @@ impl Hit {
             Self::DiffFile(_) => "Show its changes · double-click to open it",
             Self::PushButton(PushButton::Diff) => "Show the changes · Ctrl+D",
             Self::DiffClose => "Close · Esc",
+            Self::MoveHandle(_) => "Drag to move",
             Self::DiffFold(_, Unfold::Down) => "Show 20 more lines, below the code above",
             Self::DiffFold(_, Unfold::Up) => "Show 20 more lines, above the code below",
             Self::DiffFold(_, Unfold::All) => "Show these lines · A shows the whole file",

@@ -55,8 +55,8 @@ pub(crate) fn diff(source: &DiffSource) -> Result<FileDiff, String> {
             paths.extend(status.origins.get(source.path()).map(|from| relative(from)));
             git.arg(base).arg("--").args(paths).run()?
         }
-        DiffSource::Commit { commit, .. } => {
-            let parent = parent(repository, commit);
+        DiffSource::Commit { commit, since, .. } => {
+            let parent = parent(repository, since.as_deref().unwrap_or(commit));
             git.args([parent.as_str(), commit.as_str(), "--"]).arg(path).run()?
         }
     };
@@ -71,12 +71,15 @@ fn parent(repository: &Path, commit: &str) -> String {
         .unwrap_or_else(|_| EMPTY_TREE.to_owned())
 }
 
-/// The files `commit` changed, against its first parent, by absolute path.
+/// The files `commit` changed, against its first parent, by absolute path;
+/// with `since`, the files the commits from that one up to `commit`
+/// changed together, against the first parent of `since`.
 pub(crate) fn commit_files(
     repository: &Path,
     commit: &str,
+    since: Option<&str>,
 ) -> Result<Vec<(PathBuf, FileStatus)>, String> {
-    let parent = parent(repository, commit);
+    let parent = parent(repository, since.unwrap_or(commit));
     let output = Git::new(repository)
         .args(["diff", "--name-status", "-z", "-M", &parent, commit, "--"])
         .run()?;

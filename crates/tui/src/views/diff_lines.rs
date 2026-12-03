@@ -231,6 +231,11 @@ impl DiffLines {
         let position = self.scroll.position(total);
         // Only while there is a scrollbar; otherwise all is in view.
         let Some(thumb) = scrollbar::thumb(track.height, position) else { return };
+        // A file changed throughout, e.g. added or deleted, would mark the
+        // whole track, which tells nothing.
+        if lines.iter().all(|line| line.kind != LineKind::Context) {
+            return;
+        }
         let height = usize::from(track.height);
         let mut marks: Vec<(bool, bool)> = vec![(false, false); height];
         for (at, row) in self.rows.iter().enumerate() {

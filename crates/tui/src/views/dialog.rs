@@ -10,10 +10,10 @@ use ratatui::{
     style::{Modifier, Style},
 };
 
-use super::{ViewContext, centered, floating_card, put, text_width, truncate};
+use super::{ViewContext, centered, floating_card, placement::Offset, put, text_width, truncate};
 use crate::{
     actions::Action,
-    hit::{DialogButton, Hit, HitMap},
+    hit::{DialogButton, Hit, HitMap, Movable},
     widgets::TextInput,
 };
 
@@ -77,6 +77,8 @@ pub struct Dialog {
     pub confirm_label: String,
     pub danger: bool,
     pub on_confirm: OnConfirm,
+    /// How far it was dragged from the middle of the screen.
+    pub offset: Offset,
 }
 
 impl Dialog {
@@ -89,6 +91,7 @@ impl Dialog {
             error: None,
             confirm_label: "Rename".into(),
             danger: false,
+            offset: Offset::default(),
             on_confirm: OnConfirm::Rename(target),
         }
     }
@@ -102,6 +105,7 @@ impl Dialog {
             error: None,
             confirm_label: "Create".into(),
             danger: false,
+            offset: Offset::default(),
             on_confirm: OnConfirm::CreateProject,
         }
     }
@@ -115,6 +119,7 @@ impl Dialog {
             error: None,
             confirm_label: confirm_label.into(),
             danger: true,
+            offset: Offset::default(),
             on_confirm: OnConfirm::Perform(action),
         }
     }
@@ -137,6 +142,7 @@ impl Dialog {
             error: None,
             confirm_label: "OK".into(),
             danger: false,
+            offset: Offset::default(),
             on_confirm: OnConfirm::Close,
         }
     }
@@ -156,6 +162,7 @@ impl Dialog {
             error: None,
             confirm_label: "Create".into(),
             danger: false,
+            offset: Offset::default(),
             on_confirm: OnConfirm::NewEntry { folder: folder.to_owned(), kind },
         }
     }
@@ -177,6 +184,7 @@ impl Dialog {
             error: None,
             confirm_label: "Rename".into(),
             danger: false,
+            offset: Offset::default(),
             on_confirm: OnConfirm::RenameEntry(path.to_owned()),
         }
     }
@@ -195,8 +203,15 @@ impl Dialog {
         target.is_none_or(|target| workspace.contains(target))
     }
 
+    /// Where it shows: in the middle, or where it was dragged.
     #[must_use]
     pub fn area(&self, screen: Rect) -> Rect {
+        self.offset.place(self.base_area(screen), screen)
+    }
+
+    /// Where it shows unless dragged: in the middle of the screen.
+    #[must_use]
+    pub fn base_area(&self, screen: Rect) -> Rect {
         let content = self
             .lines
             .iter()
@@ -225,12 +240,14 @@ pub fn render(
 ) -> Option<Position> {
     hits.add(screen, Hit::Backdrop);
     let area = dialog.area(screen);
-    let border = if dialog.danger { Style::new().fg(ctx.theme.danger) } else { ctx.theme.border };
+    let border =
+        if dialog.danger { Style::new().fg(ctx.theme.danger) } else { ctx.theme.float_border };
     let inner = area.inner(Margin::new(PAD.0, PAD.1));
     let title_style = Style::new().add_modifier(Modifier::BOLD);
     let title = (dialog.title.as_str(), inner.x, title_style);
     floating_card(buf, area, title, border, ctx.theme.surface);
     hits.add(area, Hit::Overlay);
+    hits.add(Rect { height: 1, ..area }, Hit::MoveHandle(Movable::Dialog));
 
     let mut y = inner.y;
     for line in &dialog.lines {

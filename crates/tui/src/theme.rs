@@ -108,6 +108,9 @@ pub struct Theme {
     pub ignored: Style,
     /// Frames of cards.
     pub border: Style,
+    /// Frame of floating dialogs, brighter than the cards', so that they
+    /// stand out from what lies beneath.
+    pub float_border: Style,
     /// Frame of the focused card and of hovered resize gaps.
     pub border_active: Style,
     /// The active tab or row.
@@ -159,6 +162,7 @@ impl Theme {
             secondary: Style::new(),
             ignored: Style::new().fg(rgb(oklch(ignored_tone, hue::IGNORED))),
             border: Style::new().fg(Color::DarkGray),
+            float_border: Style::new().fg(Color::Gray),
             border_active: Style::new().fg(accent),
             active: Style::new().fg(accent).add_modifier(Modifier::BOLD),
             hover: Style::new().fg(accent),
@@ -182,6 +186,7 @@ impl Theme {
             muted: Style::new().fg(palette.neutral(0.55)),
             secondary: Style::new().fg(palette.neutral(0.78)),
             border: Style::new().fg(palette.neutral(0.2)),
+            float_border: Style::new().fg(palette.neutral(0.42)),
             active: Style::new().bg(palette.neutral(0.13)),
             hover: Style::new().bg(palette.neutral(0.09)),
             group: Style::new().bg(palette.neutral(0.07)),

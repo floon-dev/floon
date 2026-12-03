@@ -257,14 +257,36 @@ fn diffs_show_files_on_disk_and_in_commits() {
 
     commit_all(here, "both");
     let commit = git(here, &["rev-parse", "HEAD"]);
-    let files = diff::commit_files(here, &commit).unwrap();
+    let files = diff::commit_files(here, &commit, None).unwrap();
     assert_eq!(
         files,
         [(here.join("a.txt"), FileStatus::Modified), (here.join("new.txt"), FileStatus::Added)]
     );
     let first = git(here, &["rev-list", "--max-parents=0", "HEAD"]);
-    let source = DiffSource::Commit { repository, commit: first, path: here.join("b.txt") };
+    let source = DiffSource::Commit {
+        repository: repository.clone(),
+        commit: first,
+        since: None,
+        path: here.join("b.txt"),
+    };
     assert_eq!(diff::diff(&source).unwrap().counts(), (1, 0));
+
+    // Two commits together: the files both changed, as one change each.
+    write(here, "new.txt", "fresh\nand more\n");
+    commit_all(here, "more");
+    let head = git(here, &["rev-parse", "HEAD"]);
+    let files = diff::commit_files(here, &head, Some(&commit)).unwrap();
+    assert_eq!(
+        files,
+        [(here.join("a.txt"), FileStatus::Modified), (here.join("new.txt"), FileStatus::Added)]
+    );
+    let source = DiffSource::Commit {
+        repository,
+        commit: head,
+        since: Some(commit),
+        path: here.join("new.txt"),
+    };
+    assert_eq!(diff::diff(&source).unwrap().counts(), (2, 0));
 }
 
 #[test]
