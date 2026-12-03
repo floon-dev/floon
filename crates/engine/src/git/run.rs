@@ -25,12 +25,18 @@ pub(crate) enum Network {
 const LOCAL_TIMEOUT: Duration = Duration::from_secs(60);
 const NETWORK_TIMEOUT: Duration = Duration::from_secs(180);
 const BACKGROUND_TIMEOUT: Duration = Duration::from_secs(60);
+/// For commands that write and may run hooks, e.g. tests before a commit:
+/// stopped only when surely stuck.
+const PATIENT_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+/// How long git gets to clean up, e.g. its lock files, once asked to stop.
+const GRACE: Duration = Duration::from_secs(5);
 
 /// A git command in a work tree.
 #[derive(Debug)]
 pub(crate) struct Git {
     args: Vec<OsString>,
     network: Network,
+    patient: bool,
 }
 
 /// What a finished git command printed.
@@ -77,7 +83,7 @@ impl Git {
         ] {
             args.push(arg.into());
         }
-        Self { args, network: Network::None }
+        Self { args, network: Network::None, patient: false }
     }
 
     pub(crate) fn arg(mut self, arg: impl AsRef<OsStr>) -> Self {
@@ -92,6 +98,12 @@ impl Git {
 
     pub(crate) fn network(self, network: Network) -> Self {
         Self { network, ..self }
+    }
+
+    /// For a command that writes to the repository and may run hooks:
+    /// given time, as stopping it midway could leave locks behind.
+    pub(crate) fn patient(self) -> Self {
+        Self { patient: true, ..self }
     }
 
     fn command(&self) -> Command {
@@ -113,7 +125,9 @@ impl Git {
             .env("PAGER", "cat")
             // ssh asks for passphrases through a graphical helper, if
             // there is one, instead of the terminal.
-            .env("SSH_ASKPASS_REQUIRE", "force");
+            .env("SSH_ASKPASS_REQUIRE", "force")
+            // gpg would ask for a signing passphrase on the terminal.
+            .env_remove("GPG_TTY");
         // Its own process group, out of the terminal's foreground: a
         // program that still opens the terminal is stopped rather than
         // reading the user's keys, and the timeout ends it.
@@ -121,7 +135,10 @@ impl Git {
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
         if self.network == Network::Background {
             // Nobody is there to answer: every prompt fails right away.
-            command.env_remove("GIT_ASKPASS").env("SSH_ASKPASS", "false");
+            command
+                .env_remove("GIT_ASKPASS")
+                .env("SSH_ASKPASS", "false")
+                .env("GCM_INTERACTIVE", "never");
         }
         command
     }
@@ -130,6 +147,7 @@ impl Git {
     /// long and was stopped.
     pub(crate) fn output(&self) -> std::io::Result<Output> {
         let timeout = match self.network {
+            _ if self.patient => PATIENT_TIMEOUT,
             Network::None => LOCAL_TIMEOUT,
             Network::Interactive => NETWORK_TIMEOUT,
             Network::Background => BACKGROUND_TIMEOUT,
@@ -153,14 +171,7 @@ impl Git {
                 break status;
             }
             if started.elapsed() > timeout {
-                // The whole group: ssh and helpers too.
-                let _ = Command::new("kill")
-                    .arg("-KILL")
-                    .arg(format!("-{}", child.id()))
-                    .stderr(Stdio::null())
-                    .status();
-                let _ = child.kill();
-                let _ = child.wait();
+                stop(&mut child);
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::TimedOut,
                     format!("git took longer than {} s and was stopped", timeout.as_secs()),
@@ -189,6 +200,27 @@ impl Git {
     pub(crate) fn succeeds(&self) -> bool {
         self.output().is_ok_and(|output| output.status.success())
     }
+}
+
+/// Stops git and what it started, ssh and helpers too: asked first, so
+/// that it removes its lock files, then made to after [`GRACE`].
+fn stop(child: &mut std::process::Child) {
+    let group = format!("-{}", child.id());
+    let signal = |name: &str| {
+        let _ =
+            Command::new("kill").arg(format!("-{name}")).arg(&group).stderr(Stdio::null()).status();
+    };
+    signal("TERM");
+    let asked = Instant::now();
+    while asked.elapsed() < GRACE {
+        if child.try_wait().ok().flatten().is_some() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    signal("KILL");
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 #[cfg(test)]

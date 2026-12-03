@@ -186,7 +186,7 @@ pub(crate) fn index(root: &Path) -> Index {
                     relative.rfind('/').map_or(0, |slash| relative[..=slash].chars().count());
                 let folder = entry.file_type().is_some_and(|kind| kind.is_dir());
                 batch.found.push(Entry {
-                    relative: Utf32String::from(relative.as_str()),
+                    relative: by_chars(&relative),
                     name_start,
                     kind: if folder { EntryKind::Folder } else { EntryKind::File },
                 });
@@ -202,6 +202,17 @@ pub(crate) fn index(root: &Path) -> Index {
         truncated: count.load(Ordering::Relaxed) > MAX_ENTRIES,
         entries,
         built: Instant::now(),
+    }
+}
+
+/// `text` for matching, a unit per char: nucleo would join a letter and
+/// its combining marks into one, while names, and where they start, are
+/// counted in chars here and in the interface.
+fn by_chars(text: &str) -> Utf32String {
+    if text.is_ascii() {
+        Utf32String::from(text)
+    } else {
+        Utf32String::Unicode(text.chars().collect())
     }
 }
 
@@ -307,6 +318,21 @@ mod tests {
         let views = found("views").matches.into_iter().next().unwrap();
         assert_eq!(views.kind, EntryKind::Folder);
         assert_eq!(views.positions, [4, 5, 6, 7, 8]);
+    }
+
+    #[test]
+    fn names_below_folders_with_combining_marks_are_found() {
+        let dir = tempfile::tempdir().unwrap();
+        // "café" written with a combining accent, as macOS may store it.
+        let folder = dir.path().join("cafe\u{301}");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("menu.txt"), "").unwrap();
+        let index = Arc::new(index(dir.path()));
+        let found = find(std::slice::from_ref(&index), "menu", || false).unwrap();
+        let menu = &found.matches[0];
+        assert_eq!(menu.relative(), "cafe\u{301}/menu.txt");
+        // Positions count chars, like the interface does.
+        assert_eq!(menu.positions, [6, 7, 8, 9]);
     }
 
     #[test]

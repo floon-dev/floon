@@ -50,15 +50,55 @@ fn create_folder(path: &Path) -> io::Result<()> {
 }
 
 /// Renames `from`, never replacing what is at `to` (which
-/// [`fs::rename`] would do).
+/// [`fs::rename`] would do): where the system can, in one step, so that
+/// nothing written to `to` meanwhile is lost either.
 fn rename(from: &Path, to: &Path) -> io::Result<()> {
-    if to.symlink_metadata().is_ok() {
-        return Err(io::ErrorKind::AlreadyExists.into());
+    if let Ok(there) = to.symlink_metadata() {
+        // Only its name's case changes, on a system that ignores case.
+        if !same_entry(&from.symlink_metadata()?, &there) {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        return fs::rename(from, to);
     }
     if let Some(parent) = to.parent() {
         fs::create_dir_all(parent)?;
     }
-    fs::rename(from, to)
+    match rename_exclusive(from, to) {
+        Some(result) => result,
+        None => fs::rename(from, to),
+    }
+}
+
+/// Renames without replacing, as one step; `None` where the system or
+/// the file system cannot.
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+fn rename_exclusive(from: &Path, to: &Path) -> Option<io::Result<()>> {
+    use rustix::{
+        fs::{CWD, RenameFlags, renameat_with},
+        io::Errno,
+    };
+    match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+        Ok(()) => Some(Ok(())),
+        Err(Errno::INVAL | Errno::NOSYS | Errno::NOTSUP) => None,
+        Err(err) => Some(Err(err.into())),
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+fn rename_exclusive(_: &Path, _: &Path) -> Option<io::Result<()>> {
+    None
+}
+
+/// Whether two entries are one and the same, e.g. one name in two cases.
+#[cfg(unix)]
+fn same_entry(a: &fs::Metadata, b: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    (a.dev(), a.ino()) == (b.dev(), b.ino())
+}
+
+#[cfg(not(unix))]
+fn same_entry(_: &fs::Metadata, _: &fs::Metadata) -> bool {
+    false
 }
 
 /// Moves `path` to the trash. Where there is none (some network or

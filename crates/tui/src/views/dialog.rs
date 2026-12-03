@@ -249,8 +249,14 @@ pub fn render(
     hits.add(area, Hit::Overlay);
     hits.add(Rect { height: 1, ..area }, Hit::MoveHandle(Movable::Dialog));
 
+    // On a short screen the lines give way to the input and the buttons;
+    // an ellipsis says there was more.
+    let input_rows = if dialog.input.is_some() { 2 } else { 0 } + u16::from(dialog.error.is_some());
+    let room = usize::from(inner.height.saturating_sub(input_rows + 2));
+    let cut = dialog.lines.len() > room;
     let mut y = inner.y;
-    for line in &dialog.lines {
+    for (at, line) in dialog.lines.iter().take(room).enumerate() {
+        let line = if cut && at + 1 == room { "…" } else { line.as_str() };
         put(
             buf,
             inner.x,

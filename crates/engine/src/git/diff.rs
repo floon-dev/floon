@@ -57,7 +57,9 @@ pub(crate) fn diff(source: &DiffSource) -> Result<FileDiff, String> {
         }
         DiffSource::Commit { commit, since, .. } => {
             let parent = parent(repository, since.as_deref().unwrap_or(commit));
-            git.args([parent.as_str(), commit.as_str(), "--"]).arg(path).run()?
+            git.args(["--end-of-options", parent.as_str(), commit.as_str(), "--"])
+                .arg(path)
+                .run()?
         }
     };
     Ok(parse(&output.stdout))
@@ -66,7 +68,7 @@ pub(crate) fn diff(source: &DiffSource) -> Result<FileDiff, String> {
 /// The first parent of `commit`, or the empty tree for the first commit.
 fn parent(repository: &Path, commit: &str) -> String {
     Git::new(repository)
-        .args(["rev-parse", "--verify", "--quiet", &format!("{commit}^1")])
+        .args(["rev-parse", "--verify", "--quiet", "--end-of-options", &format!("{commit}^1")])
         .read()
         .unwrap_or_else(|_| EMPTY_TREE.to_owned())
 }
@@ -90,7 +92,7 @@ pub(crate) fn commit_files(
 ) -> Result<Vec<(PathBuf, FileStatus)>, String> {
     let parent = parent(repository, since.unwrap_or(commit));
     let output = Git::new(repository)
-        .args(["diff", "--name-status", "-z", "-M", &parent, commit, "--"])
+        .args(["diff", "--name-status", "-z", "-M", "--end-of-options", &parent, commit, "--"])
         .run()?;
     let mut fields = output.stdout.split(|byte| *byte == 0).filter(|field| !field.is_empty());
     let mut files = Vec::new();

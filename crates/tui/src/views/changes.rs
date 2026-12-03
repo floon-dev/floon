@@ -88,7 +88,7 @@ impl ChangesView {
     pub fn rebuild(&mut self, changes: &Changes) {
         changes.clone_into(&mut self.changes);
         self.inclusion.prune(&self.changes);
-        self.busy.retain(|repository, _| changes.contains_key(repository));
+        // What runs stays known while another tab shows: its reply ends it.
         self.refresh();
     }
 
@@ -194,14 +194,13 @@ impl ChangesView {
     pub fn toggle(&mut self, index: usize) {
         let Some(row) = self.list.rows.get(index).cloned() else { return };
         match row.kind {
-            ChangeRowKind::File { path, status, included } => {
-                self.inclusion.set(&path, status, !included);
+            ChangeRowKind::File { path, included, .. } => {
+                self.inclusion.set(&path, !included);
             }
             ChangeRowKind::Group { group, check, .. } if check != Check::Disabled => {
                 let tick = check != Check::All;
-                for (path, status) in ChangeList::group_files(&self.changes, &row.repository, group)
-                {
-                    self.inclusion.set(&path, status, tick);
+                for (path, _) in ChangeList::group_files(&self.changes, &row.repository, group) {
+                    self.inclusion.set(&path, tick);
                 }
             }
             _ => return,

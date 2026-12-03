@@ -6,10 +6,12 @@
 //! first; one that cannot run safely says why. Push always shows what it
 //! sends first. Commit takes the ticked files and the message typed.
 
-use std::path::Path;
+use std::{path::Path, time::Instant};
 
 use crossterm::event::KeyEvent;
-use protocol::{Command, DiffSource, GitAction, GitReply, GitRequest, Refusal, UpdatePlan, count};
+use protocol::{
+    Command, DiffSource, GitAction, GitReply, GitRequest, PushPlan, Refusal, UpdatePlan, count,
+};
 
 use super::App;
 use crate::{
@@ -89,10 +91,7 @@ impl App {
                 Err(refusal) => self.refused(&repository, GitAction::Update, &refusal),
             },
             GitReply::PushChecked { repository, result } => match result {
-                Ok(plan) => {
-                    self.push = Some(PushDialog::new(plan));
-                    self.request_commit_files();
-                }
+                Ok(plan) => self.offer_push(plan),
                 Err(Refusal::NothingToPush) => {
                     self.toast("Nothing to push: every commit is pushed", ToastKind::Info);
                 }
@@ -162,6 +161,32 @@ impl App {
         ];
         let update = Action::Command(Command::Git(GitRequest::Update { plan }));
         self.dialog = Some(Dialog::ask("Merge incoming commits?", lines, "Merge", update));
+        self.popped_up = Some(Instant::now());
+    }
+
+    /// Shows the push dialog for `plan`; while one is open, after it. A
+    /// plan for the repository shown is left: it is checked again anyway.
+    fn offer_push(&mut self, plan: PushPlan) {
+        match &self.push {
+            Some(open) if open.plan.repository == plan.repository => {}
+            Some(_) => {
+                self.waiting_pushes.retain(|waiting| waiting.repository != plan.repository);
+                self.waiting_pushes.push_back(plan);
+            }
+            None => {
+                self.push = Some(PushDialog::new(plan));
+                self.popped_up = Some(Instant::now());
+                self.request_commit_files();
+            }
+        }
+    }
+
+    /// Closes the push dialog; the next waiting one shows.
+    fn close_push(&mut self) {
+        self.push = None;
+        if let Some(plan) = self.waiting_pushes.pop_front() {
+            self.offer_push(plan);
+        }
     }
 
     /// Shows the changes of every changed file, from `path`.
@@ -248,8 +273,9 @@ impl App {
                 if let Some(push) = self.push.take() {
                     self.send_git(GitRequest::Push { plan: push.plan });
                 }
+                self.close_push();
             }
-            PushOutcome::Cancel => self.push = None,
+            PushOutcome::Cancel => self.close_push(),
             PushOutcome::Diff => {
                 if let Some((title, entries, start)) =
                     self.push.as_ref().and_then(PushDialog::diff_files)

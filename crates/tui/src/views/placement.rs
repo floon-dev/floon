@@ -20,7 +20,13 @@ impl Offset {
             let high = (low + i32::from(room) - i32::from(len)).max(low);
             u16::try_from((i32::from(start) + by).clamp(low, high)).unwrap_or(start)
         };
-        let x = shift(area.x, area.width, screen.x + 1, screen.width.saturating_sub(2), self.x);
+        // A column free on either side where there is room for it.
+        let (left, room) = if area.width + 2 <= screen.width {
+            (screen.x + 1, screen.width - 2)
+        } else {
+            (screen.x, screen.width)
+        };
+        let x = shift(area.x, area.width, left, room, self.x);
         let y = shift(area.y, area.height, screen.y, screen.height, self.y);
         Rect { x, y, ..area }
     }
@@ -51,5 +57,8 @@ mod tests {
         let far = moved.moved((500, 500), area, screen);
         assert_eq!(far.place(area, screen), Rect::new(59, 20, 40, 20));
         assert_eq!(far.moved((-1, 0), area, screen).place(area, screen).x, 58);
+        // As wide as the screen, it stays on it.
+        let wide = Rect::new(0, 10, 100, 20);
+        assert_eq!(Offset::default().place(wide, screen), wide);
     }
 }

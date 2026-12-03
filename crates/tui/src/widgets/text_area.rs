@@ -91,7 +91,7 @@ impl TextArea {
     /// Moves the cursor `delta` rows up or down, to the same column.
     fn vertical(&mut self, delta: isize) {
         let rows = self.rows(self.width.max(1));
-        let (row, column) = locate(&rows, self.cursor);
+        let (row, column) = locate(&self.chars, &rows, self.cursor);
         let Some(target) = row.checked_add_signed(delta).filter(|row| *row < rows.len()) else {
             // Past the first or last row: to its start or end.
             self.cursor = if delta < 0 { 0 } else { self.chars.len() };
@@ -157,7 +157,7 @@ impl TextArea {
         // A column stays free for the cursor at the end of a full row.
         self.width = usize::from(area.width.saturating_sub(1)).max(1);
         let rows = self.rows(self.width);
-        let (row, column) = locate(&rows, self.cursor);
+        let (row, column) = locate(&self.chars, &rows, self.cursor);
         let height = usize::from(area.height).max(1);
         if row < self.top {
             self.top = row;
@@ -178,12 +178,15 @@ fn char_width(c: char) -> usize {
     c.width().unwrap_or(0)
 }
 
-/// The row and column of the char index `cursor` among `rows`.
-fn locate(rows: &[(usize, usize)], cursor: usize) -> (usize, usize) {
+/// The row of the char index `cursor` among `rows` of `chars`, and its
+/// column on screen: wide chars take two.
+fn locate(chars: &[char], rows: &[(usize, usize)], cursor: usize) -> (usize, usize) {
     // The last row that starts at or before the cursor; a cursor at the
     // end of a wrapped row shows at the start of the next.
     let row = rows.iter().rposition(|(start, _)| *start <= cursor).unwrap_or(0);
-    (row, cursor - rows.get(row).map_or(0, |(start, _)| *start))
+    let start = rows.get(row).map_or(0, |(start, _)| *start).min(cursor);
+    let column = chars[start..cursor.min(chars.len())].iter().map(|c| char_width(*c)).sum();
+    (row, column)
 }
 
 #[cfg(test)]
@@ -225,5 +228,23 @@ mod tests {
         assert_eq!(area.value(), "ab");
         area.insert("\tc\u{7}");
         assert_eq!(area.value(), "a    cb");
+    }
+
+    #[test]
+    fn the_cursor_goes_past_wide_chars_by_their_width() {
+        let mut area = TextArea::default();
+        area.insert("日本\nabcde");
+        let mut buf = Buffer::empty(Rect::new(0, 0, 10, 3));
+        area.render(Rect::new(0, 0, 10, 3), &mut buf, Style::new());
+        area.handle_key(key(KeyCode::Up));
+        area.handle_key(key(KeyCode::End));
+        assert_eq!(
+            area.render(Rect::new(0, 0, 10, 3), &mut buf, Style::new()),
+            Position::new(4, 0)
+        );
+        // Down keeps the column on screen: after the fourth letter.
+        area.handle_key(key(KeyCode::Down));
+        area.insert("|");
+        assert_eq!(area.value(), "日本\nabcd|e");
     }
 }

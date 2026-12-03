@@ -121,6 +121,46 @@ fn updating_never_overwrites_uncommitted_changes() {
 }
 
 #[test]
+fn updating_never_replaces_ignored_files() {
+    let Some(repos) = repos() else { return };
+    let here = &repos.here;
+    std::fs::write(here.join(".git/info/exclude"), "secret.env\n").unwrap();
+    write(here, "secret.env", "MY SECRET\n");
+    push_from_there(&repos, "secret.env", "theirs\n");
+    let plan = ops::check_update(here).unwrap().expect("incoming commits");
+    assert!(ops::update(&plan).is_err());
+    assert_eq!(std::fs::read_to_string(here.join("secret.env")).unwrap(), "MY SECRET\n");
+    assert_eq!(git(here, &["rev-parse", "HEAD"]), plan.head);
+}
+
+#[test]
+fn a_merge_waits_for_staged_changes_to_be_committed() {
+    let Some(repos) = repos() else { return };
+    push_from_there(&repos, "b.txt", "theirs\n");
+    write(&repos.here, "c.txt", "mine\n");
+    commit_all(&repos.here, "mine");
+    write(&repos.here, "d.txt", "staged\n");
+    git(&repos.here, &["add", "d.txt"]);
+    assert_eq!(refusal(ops::check_update(&repos.here)), Refusal::StagedBeforeMerge);
+}
+
+#[test]
+fn a_branch_tracking_another_name_is_not_pushed_there() {
+    let Some(repos) = repos() else { return };
+    let here = &repos.here;
+    // `git switch -c feature origin/main` tracks main.
+    git(here, &["switch", "-q", "-c", "feature", "origin/main"]);
+    write(here, "f.txt", "feature\n");
+    commit_all(here, "feature");
+    let refused = refusal(ops::check_push(here));
+    let upstream = "origin/main".to_owned();
+    assert_eq!(refused, Refusal::PushElsewhere { branch: "feature".into(), upstream });
+    // Unless told to push to the upstream, as git would then.
+    git(here, &["config", "push.default", "upstream"]);
+    assert_eq!(ops::check_push(here).unwrap().remote_branch, "main");
+}
+
+#[test]
 fn diverged_branches_merge_only_without_conflicts() {
     let Some(repos) = repos() else { return };
     push_from_there(&repos, "b.txt", "theirs\n");

@@ -15,6 +15,13 @@ impl App {
         if key.kind == KeyEventKind::Release {
             return false;
         }
+        // A dialog that just popped up on its own waits a moment for Enter:
+        // the user may have been typing into a terminal.
+        if key.code == KeyCode::Enter
+            && self.popped_up.is_some_and(|at| at.elapsed() < super::POP_UP_GRACE)
+        {
+            return false;
+        }
         if self.dialog.is_some() {
             return self.on_dialog_key(key);
         }
@@ -103,6 +110,11 @@ impl App {
         }
         let browser_key = matches!(key.code, KeyCode::F(2) | KeyCode::Delete)
             && key.modifiers.difference(KeyModifiers::SHIFT).is_empty();
+        // Over the matches, the tree's selection is hidden: renaming or
+        // deleting it would act on a file the user does not see.
+        if browser_key && self.tools.files.search.showing() {
+            return true;
+        }
         if !is_list_key(key) && !browser_key {
             self.tools.focus(None);
             return false;

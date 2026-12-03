@@ -55,6 +55,9 @@ pub struct DiffLines {
     /// The change to jump to once the diff is there; `usize::MAX` for the
     /// last.
     land: Option<usize>,
+    /// The line to keep at the top once laid out again, where no change
+    /// was jumped to.
+    anchor: Option<usize>,
 }
 
 /// Where a jump to the next or previous change went.
@@ -92,8 +95,14 @@ impl DiffLines {
     pub fn toggle_whole(&mut self) {
         self.whole = !self.whole;
         self.stale = true;
-        // The change looked at stays in view.
+        // The change looked at stays in view, else the line at the top.
         self.land = self.current;
+        if self.current.is_none() {
+            self.anchor = self.rows.get(self.scroll.offset).map(|row| match *row {
+                Row::Line(index) | Row::Fold { first: index, .. } => index,
+                Row::Truncated => usize::MAX,
+            });
+        }
     }
 
     pub fn is_whole(&self) -> bool {
@@ -113,15 +122,30 @@ impl DiffLines {
     }
 
     fn go(&mut self, change: usize) {
+        let Some(row) = self.changes.get(change) else { return };
         self.current = Some(change);
-        self.scroll.offset = self.changes[change].saturating_sub(LEAD);
+        self.scroll.offset = row.saturating_sub(LEAD);
+    }
+
+    /// Whether the file's diff was not laid out yet: a jump then waits for
+    /// it rather than passing on to another file.
+    fn pending(&self) -> bool {
+        self.shown.is_none()
     }
 
     pub fn next_change(&mut self) -> Jump {
-        let at = self.scroll.offset + LEAD;
+        if self.pending() {
+            return Jump::Done;
+        }
+        // Where a jump to each change would scroll to, against where it is.
+        let at = self.scroll.offset;
         let next = match self.current {
             Some(current) => current + 1,
-            None => self.changes.iter().position(|row| *row > at).unwrap_or(usize::MAX),
+            None => self
+                .changes
+                .iter()
+                .position(|row| row.saturating_sub(LEAD) >= at)
+                .unwrap_or(usize::MAX),
         };
         if next >= self.changes.len() {
             return Jump::Beyond;
@@ -131,10 +155,13 @@ impl DiffLines {
     }
 
     pub fn previous_change(&mut self) -> Jump {
-        let at = self.scroll.offset + LEAD;
+        if self.pending() {
+            return Jump::Done;
+        }
+        let at = self.scroll.offset;
         let previous = match self.current {
             Some(current) => current.checked_sub(1),
-            None => self.changes.iter().rposition(|row| *row < at),
+            None => self.changes.iter().rposition(|row| row.saturating_sub(LEAD) < at),
         };
         let Some(previous) = previous else { return Jump::Beyond };
         self.go(previous);
@@ -154,6 +181,16 @@ impl DiffLines {
         self.digits = largest.map_or(1, |n| n.to_string().len());
         self.shown = Some(Arc::clone(diff));
         self.stale = false;
+        // The diff may have come again with fewer changes.
+        self.current = self.current.filter(|current| *current < self.changes.len());
+        if let Some(anchor) = self.anchor.take() {
+            let row = self.rows.iter().position(|row| match *row {
+                Row::Line(index) => index >= anchor,
+                Row::Fold { first, count, .. } => first + count > anchor,
+                Row::Truncated => true,
+            });
+            self.scroll.offset = row.unwrap_or(0);
+        }
         if let Some(land) = self.land.take()
             && !self.changes.is_empty()
         {
@@ -428,6 +465,50 @@ fn emphasize(line: &DiffLine, skip: usize, text_x: u16, row: Rect, buf: &mut Buf
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A diff of `lines` lines, changed at the lines given.
+    fn diff(lines: u32, changed: &[u32]) -> Arc<FileDiff> {
+        let lines = (1..=lines)
+            .map(|n| DiffLine {
+                kind: if changed.contains(&n) { LineKind::Added } else { LineKind::Context },
+                old: None,
+                new: Some(n),
+                text: format!("line {n}"),
+                changed: Vec::new(),
+            })
+            .collect();
+        let hunk = protocol::Hunk { old_start: 1, new_start: 1, context: String::new(), lines };
+        Arc::new(FileDiff { hunks: vec![hunk], ..FileDiff::default() })
+    }
+
+    #[test]
+    fn jumps_wait_for_the_diff_and_find_changes_at_the_top() {
+        let mut lines = DiffLines::default();
+        lines.arrive(false);
+        // Not there yet: the jump waits rather than leaving the file.
+        assert_eq!(lines.next_change(), Jump::Done);
+        lines.lay_out(&diff(40, &[1, 30]));
+        assert_eq!(lines.position(), Some((1, 2)));
+        // Scrolled back to the top by hand, the first change is next.
+        lines.scrolled();
+        lines.scroll.offset = 0;
+        assert_eq!(lines.next_change(), Jump::Done);
+        assert_eq!(lines.position(), Some((1, 2)));
+        assert_eq!(lines.next_change(), Jump::Done);
+        assert_eq!(lines.position(), Some((2, 2)));
+    }
+
+    #[test]
+    fn a_diff_with_fewer_changes_coming_again_does_not_go_out_of_range() {
+        let mut lines = DiffLines::default();
+        lines.arrive(true);
+        lines.lay_out(&diff(60, &[5, 20, 40]));
+        assert_eq!(lines.position(), Some((3, 3)));
+        lines.lay_out(&diff(60, &[5]));
+        assert_eq!(lines.position(), None);
+        assert_eq!(lines.previous_change(), Jump::Done);
+        assert_eq!(lines.position(), Some((1, 1)));
+    }
 
     #[test]
     fn columns_are_skipped_by_width() {

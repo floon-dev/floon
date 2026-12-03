@@ -3,7 +3,7 @@
 //! changes, unversioned files), each file by name.
 
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
 };
 
@@ -90,8 +90,10 @@ pub enum Check {
 /// files with merge conflicts never are.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Inclusion {
-    /// Files ticked the other way than by default.
-    toggled: HashSet<PathBuf>,
+    /// Files the user ticked or unticked: whether each is in. Kept as
+    /// chosen, so that a file whose status changes, e.g. added with git,
+    /// stays as ticked rather than taking the other default.
+    chosen: HashMap<PathBuf, bool>,
 }
 
 impl Inclusion {
@@ -107,22 +109,20 @@ impl Inclusion {
 
     #[must_use]
     pub fn includes(&self, path: &Path, status: FileStatus) -> bool {
-        Self::allowed(status) && Self::default_for(status) != self.toggled.contains(path)
+        Self::allowed(status)
+            && self.chosen.get(path).copied().unwrap_or_else(|| Self::default_for(status))
     }
 
     /// Ticks or unticks a file.
-    pub fn set(&mut self, path: &Path, status: FileStatus, included: bool) {
-        if included == Self::default_for(status) {
-            self.toggled.remove(path);
-        } else {
-            self.toggled.insert(path.to_owned());
-        }
+    pub fn set(&mut self, path: &Path, included: bool) {
+        self.chosen.insert(path.to_owned(), included);
     }
 
     /// Forgets the files no longer changed, so that a file changed again
     /// later starts as by default.
     pub fn prune(&mut self, changes: &Changes) {
-        self.toggled.retain(|path| changes.values().any(|status| status.files.contains_key(path)));
+        self.chosen
+            .retain(|path, _| changes.values().any(|status| status.files.contains_key(path)));
     }
 
     /// The files to commit, by repository.
@@ -279,7 +279,7 @@ pub fn change_place(repository: &Path, file: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::HashMap, sync::Arc};
+    use std::sync::Arc;
 
     use super::*;
     use crate::GitStatus;
@@ -361,12 +361,22 @@ mod tests {
             inclusion.files(&changes)[Path::new("/r")],
             [Path::new("/r/a.rs"), Path::new("/r/b.rs")]
         );
-        inclusion.set(Path::new("/r/a.rs"), Modified, false);
-        inclusion.set(Path::new("/r/new.rs"), Untracked, true);
+        inclusion.set(Path::new("/r/a.rs"), false);
+        inclusion.set(Path::new("/r/new.rs"), true);
         // Conflicts cannot be ticked.
-        inclusion.set(Path::new("/r/c.rs"), Conflicted, true);
+        inclusion.set(Path::new("/r/c.rs"), true);
         assert_eq!(
             inclusion.files(&changes)[Path::new("/r")],
+            [Path::new("/r/b.rs"), Path::new("/r/new.rs")]
+        );
+        // Added with git meanwhile, a ticked file stays ticked, and an
+        // unticked one unticked.
+        let mut added = changes.clone();
+        let files = &mut Arc::make_mut(added.get_mut(Path::new("/r")).unwrap()).files;
+        files.insert("/r/new.rs".into(), FileStatus::Added);
+        files.insert("/r/a.rs".into(), FileStatus::Added);
+        assert_eq!(
+            inclusion.files(&added)[Path::new("/r")],
             [Path::new("/r/b.rs"), Path::new("/r/new.rs")]
         );
         let list = ChangeList::build(&changes, |_, _| false, &inclusion);

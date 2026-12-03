@@ -40,6 +40,7 @@ nucleo-matcher = "0.3"
 notify-rust = { version = "4.19", default-features = false, features = ["z"] }
 portable-pty = "0.9"
 ratatui = "0.30"
+rustix = { version = "1.1", default-features = false, features = ["fs", "std"] }
 schemars = "1.2"
 self-replace = "1.5"
 semver = { version = "1.0", features = ["serde"] }

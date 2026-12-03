@@ -241,6 +241,16 @@ pub enum Refusal {
     },
     /// No remote to push to.
     NoRemote,
+    /// The branch tracks a branch of another name, or the repository's
+    /// settings push it to another remote: git itself would not push it
+    /// there without being told.
+    PushElsewhere {
+        branch: String,
+        upstream: String,
+    },
+    /// Changes are staged, which merging the incoming commits would need
+    /// out of the way.
+    StagedBeforeMerge,
     /// Updating would overwrite uncommitted changes to these files.
     WouldOverwrite {
         files: Vec<PathBuf>,
@@ -302,6 +312,14 @@ impl Refusal {
                 vec![format!("“{upstream}” is gone from the remote."), USE_A_GIT_TOOL.into()]
             }
             Self::NoRemote => vec!["The repository has no remote to push to.".into()],
+            Self::PushElsewhere { branch, upstream } => vec![
+                format!("“{branch}” tracks “{upstream}”, which has another name or remote."),
+                "Push it with a git tool, where you choose where it goes.".into(),
+            ],
+            Self::StagedBeforeMerge => vec![
+                "Incoming commits need a merge, and changes are staged.".into(),
+                "Commit or unstage them first, or use a git tool.".into(),
+            ],
             Self::WouldOverwrite { files } => {
                 let mut lines = vec!["Incoming commits change files you changed too:".into()];
                 lines.extend(file_lines(repository, files));

@@ -208,6 +208,12 @@ fn plan_update(work_tree: &Path, status: &Report, branch: String) -> Result<Upda
         return Err(Refusal::WouldOverwrite { files: sorted(overwritten) }.into());
     }
     if upstream.ahead > 0 {
+        // Git merges only with nothing staged.
+        let staged =
+            Git::new(work_tree).args(["diff", "--cached", "--quiet", "HEAD", "--"]).output();
+        if !staged.is_ok_and(|output| output.status.success()) {
+            return Err(Refusal::StagedBeforeMerge.into());
+        }
         let conflicts = merge_conflicts(work_tree, &head, &target)?;
         if !conflicts.is_empty() {
             return Err(Refusal::WouldConflict { files: sorted(conflicts) }.into());
@@ -277,7 +283,9 @@ pub(crate) fn update(plan: &UpdatePlan) -> Result<String, Stop> {
     if plan.merges() {
         let message = format!("Merge remote-tracking branch '{}'", plan.upstream);
         let merged = Git::new(work_tree)
-            .args(["merge", "--no-edit", "--no-autostash", "--no-ff", "-m", &message, &plan.target])
+            .args(["merge", "--no-edit", "--no-autostash", "--no-overwrite-ignore", "--no-ff"])
+            .args(["-m", &message, "--end-of-options", &plan.target])
+            .patient()
             .run();
         if let Err(message) = merged {
             // Not expected after the checks; nothing is left half done.
@@ -285,13 +293,18 @@ pub(crate) fn update(plan: &UpdatePlan) -> Result<String, Stop> {
                 .and_then(|repository| super::operation(&repository.git_dir))
                 .is_some()
             {
-                let _ = Git::new(work_tree).args(["merge", "--abort"]).run();
+                let _ = Git::new(work_tree).args(["merge", "--abort"]).patient().run();
             }
             return Err(Stop::Failed(message));
         }
         Ok(format!("Merged {commits} from {} into {}", plan.upstream, plan.branch))
     } else {
-        Git::new(work_tree).args(["merge", "--ff-only", "--no-autostash", &plan.target]).run()?;
+        // Ignored files are the user's too: git would replace them.
+        Git::new(work_tree)
+            .args(["merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore"])
+            .args(["--end-of-options", &plan.target])
+            .patient()
+            .run()?;
         Ok(format!("Updated {} with {commits} from {}", plan.branch, plan.upstream))
     }
 }
@@ -324,16 +337,22 @@ pub(crate) fn commit(work_tree: &Path, files: &[PathBuf], message: &str) -> Resu
     );
     // New files become known to git first; `--only` takes known files.
     if !untracked.is_empty() {
-        Git::new(work_tree).args(["add", "--"]).args(&untracked).run()?;
+        Git::new(work_tree).args(["add", "--"]).args(&untracked).patient().run()?;
     }
     let committed = Git::new(work_tree)
         .args(["commit", "--only", "--no-edit", "-m", message, "--"])
         .args(&paths)
+        // Hooks may run tests: stopping it early would leave its lock.
+        .patient()
         .run();
     if let Err(message) = committed {
         // The new files go back to how they were: untracked.
         if !untracked.is_empty() {
-            let _ = Git::new(work_tree).args(["reset", "--quiet", "--"]).args(&untracked).run();
+            let _ = Git::new(work_tree)
+                .args(["reset", "--quiet", "--"])
+                .args(&untracked)
+                .patient()
+                .run();
         }
         return Err(Stop::Failed(message));
     }
@@ -366,6 +385,18 @@ pub(crate) fn check_push(work_tree: &Path) -> Result<PushPlan, Stop> {
             let Some(remote_branch) = merge.strip_prefix("refs/heads/") else {
                 return Err(Refusal::NoRemote.into());
             };
+            // Only where git itself would push: the branch of the same
+            // name, unless told to push to the upstream; on its remote,
+            // unless pushes are set to go to another.
+            let to_upstream = config(work_tree, "push.default")
+                .is_some_and(|mode| mode == "upstream" || mode == "tracking");
+            let elsewhere = config(work_tree, &format!("branch.{branch}.pushRemote"))
+                .or_else(|| config(work_tree, "remote.pushDefault"))
+                .is_some_and(|push| push != remote);
+            if (remote_branch != branch && !to_upstream) || elsewhere {
+                let upstream = upstream.name.clone();
+                return Err(Refusal::PushElsewhere { branch, upstream }.into());
+            }
             if upstream.behind > 0 {
                 let upstream = upstream.name.clone();
                 return Err(Refusal::Behind { upstream, commits: status_behind(&status) }.into());
@@ -420,15 +451,15 @@ pub(crate) fn push(plan: &PushPlan) -> Result<String, Stop> {
     if branch != plan.branch || status.head.as_deref() != Some(plan.head.as_str()) {
         return Err(Refusal::Changed.into());
     }
-    let refspec = format!("refs/heads/{}:refs/heads/{}", plan.branch, plan.remote_branch);
-    let mut git = Git::new(work_tree).args(["push", "--porcelain"]);
-    if plan.new_branch {
-        git = git.arg("--set-upstream");
-    }
-    let output = git
+    // The commit planned, not whatever the branch is by then; nothing
+    // else: no tags, and submodules only checked.
+    let refspec = format!("{}:refs/heads/{}", plan.head, plan.remote_branch);
+    let output = Git::new(work_tree)
+        .args(["push", "--porcelain", "--no-follow-tags", "--recurse-submodules=check"])
         .arg("--end-of-options")
         .args([&plan.remote, &refspec])
         .network(Network::Interactive)
+        .patient()
         .output()
         .map_err(|err| Stop::Failed(format!("Could not run git: {err}")))?;
     if !output.status.success() {
@@ -441,6 +472,18 @@ pub(crate) fn push(plan: &PushPlan) -> Result<String, Stop> {
         return Err(Stop::Failed(output.error()));
     }
     let target = format!("{}/{}", plan.remote, plan.remote_branch);
+    if plan.new_branch {
+        // Tracked from now on, so that it can be updated and pushed.
+        let tracked = Git::new(work_tree)
+            .args(["branch", "--quiet", &format!("--set-upstream-to={target}"), &plan.branch])
+            .run();
+        if let Err(err) = tracked {
+            return Ok(format!(
+                "Pushed {} to {target}, but could not track it: {err}",
+                plan.branch
+            ));
+        }
+    }
     Ok(if plan.new_branch {
         format!("Pushed {} to {target}, a new branch", plan.branch)
     } else {

@@ -42,6 +42,9 @@ pub struct DiffViewer {
     diffs: HashMap<DiffSource, Received>,
     /// Diffs asked for and not received yet.
     asked: HashSet<DiffSource>,
+    /// Diffs of files that changed since they were asked for: shown until
+    /// they come again, so that the view stays where it is.
+    outdated: HashSet<DiffSource>,
     /// The selected file's lines.
     lines: DiffLines,
     files: ListScroll,
@@ -93,6 +96,7 @@ impl DiffViewer {
             entries,
             diffs: HashMap::new(),
             asked: HashSet::new(),
+            outdated: HashSet::new(),
             lines,
             files,
             split: 0,
@@ -103,12 +107,15 @@ impl DiffViewer {
         self.entries.get(self.selected).map(|(source, _)| source)
     }
 
-    /// The request for the selected file's diff, if it is not there yet.
+    /// The request for the selected file's diff, if it is not there yet
+    /// or changed since; one at a time for each file.
     pub fn request(&mut self) -> Option<GitRequest> {
         let source = self.source()?.clone();
-        if self.diffs.contains_key(&source) || !self.asked.insert(source.clone()) {
+        let current = self.diffs.contains_key(&source) && !self.outdated.contains(&source);
+        if current || !self.asked.insert(source.clone()) {
             return None;
         }
+        self.outdated.remove(&source);
         Some(GitRequest::Diff { source })
     }
 
@@ -119,14 +126,16 @@ impl DiffViewer {
         }
     }
 
-    /// Forgets the diffs of files on disk in `repository`, which changed;
-    /// the one shown is asked for again.
+    /// Marks the diffs of files on disk in `repository` outdated, as they
+    /// changed, those on their way too: each is asked for again when
+    /// shown, and kept on screen meanwhile.
     pub fn invalidate(&mut self, repository: &Path) {
         let stale = |source: &DiffSource| {
             matches!(source, DiffSource::WorkTree { .. }) && source.repository() == repository
         };
-        self.diffs.retain(|source, _| !stale(source));
-        self.asked.retain(|source| !stale(source));
+        let sources = self.diffs.keys().chain(&self.asked).filter(|source| stale(source));
+        let sources: Vec<DiffSource> = sources.cloned().collect();
+        self.outdated.extend(sources);
     }
 
     /// Shows the file at `index`, at its first change.
@@ -571,5 +580,20 @@ mod tests {
         // Files on disk open; deleted ones do not.
         assert_eq!(viewer.key(KeyEvent::from(KeyCode::F(4))), DiffOutcome::Open("/r/a".into()));
         assert_eq!(viewer.key(KeyEvent::from(KeyCode::Esc)), DiffOutcome::Close);
+    }
+
+    #[test]
+    fn a_diff_on_its_way_while_its_file_changed_is_asked_for_again() {
+        let mut viewer =
+            DiffViewer::new("Changes".into(), vec![(source("/r/a"), FileStatus::Modified)], 0);
+        assert!(viewer.request().is_some());
+        viewer.invalidate(Path::new("/r"));
+        // One at a time: the first comes back, then it is asked again.
+        assert_eq!(viewer.request(), None);
+        viewer.answer(source("/r/a"), Ok(FileDiff::default()));
+        assert!(viewer.diffs.contains_key(&source("/r/a")));
+        assert!(viewer.request().is_some());
+        viewer.answer(source("/r/a"), Ok(FileDiff::default()));
+        assert_eq!(viewer.request(), None);
     }
 }

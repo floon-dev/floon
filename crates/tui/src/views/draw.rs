@@ -18,7 +18,10 @@ use ratatui::{
 
 /// Writes `text` at `(x, y)` without passing `max_x`; returns the area used.
 pub fn put(buf: &mut Buffer, x: u16, y: u16, text: &str, style: Style, max_x: u16) -> Rect {
-    if x >= max_x {
+    // Nothing off the buffer: a layout that ran out of room draws less
+    // rather than failing.
+    let max_x = max_x.min(buf.area.right());
+    if x >= max_x || y < buf.area.y || y >= buf.area.bottom() || x < buf.area.x {
         return Rect::new(x, y, 0, 0);
     }
     let available = usize::from(max_x - x);
@@ -256,7 +259,9 @@ pub fn list_scrollbar(
     let hovered = ctx.hovered(hit);
     let style = if hovered { ctx.theme.border_active } else { ctx.theme.border };
     for y in track.y + thumb.start..track.y + thumb.start + thumb.len {
-        buf[(track.x, y)].set_symbol("┃").set_style(style);
+        if let Some(cell) = buf.cell_mut((track.x, y)) {
+            cell.set_symbol("┃").set_style(style);
+        }
     }
     hits.add(track, hit);
 }

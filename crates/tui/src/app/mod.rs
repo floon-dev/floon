@@ -53,6 +53,9 @@ use crate::{
 /// How long to wait for the engine to save and stop on quit.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// How long Enter waits after a dialog popped up on its own.
+const POP_UP_GRACE: Duration = Duration::from_millis(500);
+
 /// How long problems found while starting stay on screen.
 const STARTUP_PROBLEM: Duration = Duration::from_secs(10);
 
@@ -205,6 +208,11 @@ struct App {
     picker: Option<SessionPicker>,
     /// The push dialog, when open.
     push: Option<PushDialog>,
+    /// Push plans of other repositories, shown once the open one closes.
+    waiting_pushes: std::collections::VecDeque<protocol::PushPlan>,
+    /// When a dialog last opened by itself, on a reply from git: an Enter
+    /// typed for the terminal just then must not confirm it.
+    popped_up: Option<Instant>,
     /// The diff viewer, when open; over the push dialog.
     diff: Option<DiffViewer>,
     /// The whole screen as last drawn.
@@ -262,6 +270,8 @@ impl App {
             dialog: None,
             picker: None,
             push: None,
+            waiting_pushes: std::collections::VecDeque::new(),
+            popped_up: None,
             diff: None,
             screen: Rect::default(),
             selection: None,
@@ -325,7 +335,15 @@ impl App {
                 event = events.recv() => {
                     let Some(event) = event else { break false };
                     match self.on_engine_events(event, &mut events) {
-                        Some(redraw) => needs_draw |= redraw,
+                        Some(redraw) => {
+                            needs_draw |= redraw;
+                            // Lists may have changed under the pointer:
+                            // input waits for the frame showing them, so
+                            // that a click hits what is on screen.
+                            if redraw {
+                                deferred = MAX_INPUT_BATCH;
+                            }
+                        }
                         None => break false,
                     }
                 }

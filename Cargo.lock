@@ -808,6 +808,7 @@ dependencies = [
  "notify",
  "nucleo-matcher",
  "protocol",
+ "rustix",
  "serde_json",
  "store",
  "sysinfo",
