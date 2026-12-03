@@ -9,22 +9,41 @@ use crate::{Error, Release, Result, agent, managed, repository_slug, target};
 /// Archives larger than this are rejected.
 const MAX_ARCHIVE_BYTES: u64 = 200 * 1024 * 1024;
 
+/// How far an installation got, for a progress display.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// `done` bytes of the archive are in, of `total` if the server said.
+    Downloading { done: u64, total: Option<u64> },
+    /// The archive is complete, `bytes` long; its checksum is checked next.
+    Downloaded { bytes: u64 },
+    /// The checksum matched; the executable is replaced next.
+    Verified,
+}
+
 /// Replaces the running executable with `release`.
 ///
 /// The new executable takes effect on the next start; the running process
 /// keeps working. Nothing is changed unless the download is complete and its
 /// checksum matches.
 pub fn install(release: &Release) -> Result<()> {
+    install_with(release, &mut |_| {})
+}
+
+/// [`install`], telling `progress` how far it got.
+pub fn install_with(release: &Release, progress: &mut dyn FnMut(Step)) -> Result<()> {
     managed().map_err(Error::NotManaged)?;
     let target = target().ok_or(Error::UnsupportedPlatform)?;
     let archive_name = format!("{}-{target}.tar.gz", meta::APP_NAME);
     let base =
         format!("https://github.com/{}/releases/download/{}", repository_slug(), release.tag);
 
-    let archive = download(&format!("{base}/{archive_name}"))?;
-    let checksum = String::from_utf8(download(&format!("{base}/{archive_name}.sha256"))?)
-        .map_err(|_| Error::Response("checksum file is not text".into()))?;
+    let archive = download(&format!("{base}/{archive_name}"), progress)?;
+    progress(Step::Downloaded { bytes: archive.len() as u64 });
+    let checksum =
+        String::from_utf8(download(&format!("{base}/{archive_name}.sha256"), &mut |_| {})?)
+            .map_err(|_| Error::Response("checksum file is not text".into()))?;
     verify(&archive, &checksum)?;
+    progress(Step::Verified);
 
     let exe = std::env::current_exe()?;
     let dir = exe.parent().ok_or_else(|| Error::Response("executable has no folder".into()))?;
@@ -36,9 +55,23 @@ pub fn install(release: &Release) -> Result<()> {
     Ok(())
 }
 
-fn download(url: &str) -> Result<Vec<u8>> {
+fn download(url: &str, progress: &mut dyn FnMut(Step)) -> Result<Vec<u8>> {
     let mut response = agent().get(url).call()?;
-    let bytes = response.body_mut().with_config().limit(MAX_ARCHIVE_BYTES).read_to_vec()?;
+    let total = response
+        .headers()
+        .get("content-length")
+        .and_then(|value| value.to_str().ok()?.parse::<u64>().ok());
+    let mut reader = response.body_mut().with_config().limit(MAX_ARCHIVE_BYTES).reader();
+    let mut bytes = Vec::with_capacity(usize::try_from(total.unwrap_or(0)).unwrap_or(0));
+    let mut chunk = vec![0; 64 * 1024];
+    loop {
+        let read = reader.read(&mut chunk)?;
+        if read == 0 {
+            break;
+        }
+        bytes.extend_from_slice(&chunk[..read]);
+        progress(Step::Downloading { done: bytes.len() as u64, total });
+    }
     Ok(bytes)
 }
 

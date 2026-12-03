@@ -68,7 +68,6 @@ fn desktop_id(name: &str) -> String {
 }
 
 /// A `.desktop` file, the freedesktop standard used by GNOME, KDE and others.
-/// `Terminal=true` makes the desktop open it in the default terminal.
 #[cfg(not(target_os = "macos"))]
 fn location_of(name: &str) -> miette::Result<PathBuf> {
     Ok(base_dirs()?.data_dir().join("applications").join(desktop_id(name)))
@@ -87,7 +86,8 @@ fn icon_location() -> miette::Result<PathBuf> {
 fn write(path: &Path, exe: &Path) -> miette::Result<()> {
     let icon = icon_location()?;
     store::write_atomic(&icon, meta::ICON_SVG).into_diagnostic()?;
-    store::write_atomic(path, entry(exe, &icon).as_bytes()).into_diagnostic()?;
+    let entry = entry(exe, &icon, terminal::find());
+    store::write_atomic(path, entry.as_bytes()).into_diagnostic()?;
     // Best effort: desktops also notice a new entry on their own.
     let _ = std::process::Command::new("update-desktop-database")
         .arg(path.parent().unwrap_or(path))
@@ -97,25 +97,153 @@ fn write(path: &Path, exe: &Path) -> miette::Result<()> {
     Ok(())
 }
 
+/// Brings an installed entry and its icon up to date with this version,
+/// e.g. a new icon. Only an entry that starts this very executable: a
+/// build run from elsewhere leaves the user's entry alone.
+#[cfg(not(target_os = "macos"))]
+pub fn refresh() {
+    let (Ok(path), Ok(exe)) = (location(), std::env::current_exe()) else { return };
+    let Ok(current) = std::fs::read_to_string(&path) else { return };
+    if !current.contains(&format!("\"{}\"", exe.display())) {
+        return;
+    }
+    let up_to_date = icon_location()
+        .is_ok_and(|icon| std::fs::read(icon).is_ok_and(|svg| svg == meta::ICON_SVG))
+        && icon_location().is_ok_and(|icon| current == entry(&exe, &icon, terminal::find()));
+    if !up_to_date && let Err(err) = write(&path, &exe) {
+        tracing::warn!("could not update the launcher entry: {err}");
+    }
+}
+
 /// The entry's text. The icon is a full path, which every desktop finds
 /// without an icon theme cache.
+///
+/// With a terminal that can give its window floon's own class, the entry
+/// opens floon in it, and the dock shows the window as floon's, with its
+/// icon, rather than as one of the terminal's. Otherwise `Terminal=true`
+/// opens it in the desktop's default terminal.
 #[cfg(not(target_os = "macos"))]
-fn entry(exe: &Path, icon: &Path) -> String {
+fn entry(exe: &Path, icon: &Path, terminal: Option<terminal::Terminal>) -> String {
+    let exe_arg = format!("\"{}\"", exe.display());
+    let (exec, in_terminal, class) = match terminal {
+        Some(terminal) => {
+            let class = terminal::window_class();
+            let mut args = vec![terminal.program().to_owned()];
+            args.extend(terminal.args(&class));
+            args.push(exe_arg);
+            (args.join(" "), false, Some(class))
+        }
+        None => (exe_arg, true, None),
+    };
+    let class = class.map(|class| format!("StartupWMClass={class}\n")).unwrap_or_default();
     format!(
         "[Desktop Entry]\n\
          Type=Application\n\
          Name={name}\n\
          Comment={comment}\n\
-         Exec=\"{exe}\"\n\
+         Exec={exec}\n\
          Icon={icon}\n\
-         Terminal=true\n\
+         Terminal={in_terminal}\n\
          Categories=Development;\n\
-         Keywords=terminal;agents;claude;codex;\n",
+         Keywords=terminal;agents;claude;codex;\n\
+         {class}",
         name = meta::APP_DISPLAY_NAME,
         comment = meta::TAGLINE,
-        exe = exe.display(),
         icon = icon.display(),
     )
+}
+
+/// Terminals that can give a window a class of its own (on Wayland its
+/// app id), by which docks tell whose window it is.
+#[cfg(not(target_os = "macos"))]
+mod terminal {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(super) enum Terminal {
+        Ptyxis,
+        Kitty,
+        Ghostty,
+        WezTerm,
+        Alacritty,
+        Foot,
+    }
+
+    const ALL: [Terminal; 6] = [
+        Terminal::Ptyxis,
+        Terminal::Kitty,
+        Terminal::Ghostty,
+        Terminal::WezTerm,
+        Terminal::Alacritty,
+        Terminal::Foot,
+    ];
+
+    /// The class of floon's windows, e.g. `dev.floon.Floon`: a valid
+    /// application id, which GTK terminals require.
+    pub(super) fn window_class() -> String {
+        let mut name = meta::APP_NAME.chars();
+        let capital: String =
+            name.next().map(|c| c.to_uppercase().chain(name).collect()).unwrap_or_default();
+        format!("dev.{}.{capital}", meta::APP_NAME)
+    }
+
+    impl Terminal {
+        pub(super) fn program(self) -> &'static str {
+            match self {
+                Self::Ptyxis => "ptyxis",
+                Self::Kitty => "kitty",
+                Self::Ghostty => "ghostty",
+                Self::WezTerm => "wezterm",
+                Self::Alacritty => "alacritty",
+                Self::Foot => "foot",
+            }
+        }
+
+        /// The arguments before the command, for a new window of `class`.
+        pub(super) fn args(self, class: &str) -> Vec<String> {
+            match self {
+                // A separate instance, as the running one keeps its id.
+                Self::Ptyxis => {
+                    vec!["-s".into(), format!("--gapplication-app-id={class}"), "--".into()]
+                }
+                Self::Kitty => vec!["--class".into(), class.into()],
+                Self::Ghostty => vec![
+                    format!("--class={class}"),
+                    "--gtk-single-instance=false".into(),
+                    "-e".into(),
+                ],
+                Self::WezTerm => vec!["start".into(), "--class".into(), class.into(), "--".into()],
+                Self::Alacritty => vec!["--class".into(), class.into(), "-e".into()],
+                Self::Foot => vec![format!("--app-id={class}")],
+            }
+        }
+
+        /// Whether floon runs in this terminal now, by what it tells
+        /// the programs in it.
+        fn is_current(self) -> bool {
+            let set = |name: &str| std::env::var_os(name).is_some();
+            let var = |name: &str| std::env::var(name).unwrap_or_default();
+            match self {
+                Self::Ptyxis => set("PTYXIS_VERSION"),
+                Self::Kitty => set("KITTY_WINDOW_ID"),
+                Self::Ghostty => var("TERM_PROGRAM") == "ghostty",
+                Self::WezTerm => var("TERM_PROGRAM") == "WezTerm",
+                Self::Alacritty => set("ALACRITTY_WINDOW_ID"),
+                Self::Foot => var("TERM").starts_with("foot"),
+            }
+        }
+
+        fn installed(self) -> bool {
+            let Some(path) = std::env::var_os("PATH") else { return false };
+            std::env::split_paths(&path).any(|dir| dir.join(self.program()).is_file())
+        }
+    }
+
+    /// The terminal to open floon in: the one it runs in, else the first
+    /// installed one; `None` where there is none of them.
+    pub(super) fn find() -> Option<Terminal> {
+        ALL.into_iter()
+            .find(|terminal| terminal.is_current() && terminal.installed())
+            .or_else(|| ALL.into_iter().find(|terminal| terminal.installed()))
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -133,6 +261,10 @@ fn location_of(name: &str) -> miette::Result<PathBuf> {
 
 #[cfg(target_os = "macos")]
 fn remove_icon() {}
+
+/// The app bundle has nothing that changes between versions.
+#[cfg(target_os = "macos")]
+pub fn refresh() {}
 
 #[cfg(target_os = "macos")]
 fn write(path: &Path, exe: &Path) -> miette::Result<()> {
@@ -272,9 +404,22 @@ mod tests {
 
     #[test]
     fn the_entry_opens_the_app_in_a_terminal_with_its_icon() {
-        let entry = entry(Path::new("/home/u/.local/bin/floon"), Path::new("/home/u/floon.svg"));
+        let (exe, icon) = (Path::new("/home/u/.local/bin/floon"), Path::new("/home/u/floon.svg"));
+        let entry = entry(exe, icon, None);
         assert!(entry.contains("Exec=\"/home/u/.local/bin/floon\"\n"));
         assert!(entry.contains("Icon=/home/u/floon.svg\n"));
         assert!(entry.contains("Terminal=true\n"));
+        assert!(!entry.contains("StartupWMClass"));
+    }
+
+    #[test]
+    fn in_a_terminal_that_takes_a_class_the_window_is_the_apps_own() {
+        let (exe, icon) = (Path::new("/home/u/.local/bin/floon"), Path::new("/home/u/floon.svg"));
+        let entry = entry(exe, icon, Some(terminal::Terminal::Ptyxis));
+        assert!(entry.contains(
+            "Exec=ptyxis -s --gapplication-app-id=dev.floon.Floon -- \"/home/u/.local/bin/floon\"\n"
+        ));
+        assert!(entry.contains("Terminal=false\n"));
+        assert!(entry.contains("StartupWMClass=dev.floon.Floon\n"));
     }
 }

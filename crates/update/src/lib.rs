@@ -10,7 +10,7 @@ mod install;
 mod platform;
 
 pub use check::{Check, Checker};
-pub use install::install;
+pub use install::{Step, install, install_with};
 pub use platform::{Managed, managed, target};
 
 use semver::Version;

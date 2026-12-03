@@ -4,13 +4,19 @@ mod font;
 mod launcher;
 mod legacy;
 mod logging;
+mod ui;
 
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use miette::{IntoDiagnostic, WrapErr};
 use store::{Config, StateError, StateStore};
 
 #[derive(Debug, Parser)]
-#[command(name = meta::APP_NAME, version = meta::VERSION, about = meta::TAGLINE)]
+#[command(
+    name = meta::APP_NAME,
+    version = meta::VERSION,
+    about = meta::TAGLINE,
+    after_help = "Run without a command to open the workspace.",
+)]
 struct Cli {
     #[command(subcommand)]
     command: Option<CliCommand>,
@@ -18,23 +24,23 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum CliCommand {
-    /// Inspect the configuration.
+    /// Show where the configuration is, or its schema.
     Config {
         #[command(subcommand)]
         action: ConfigAction,
     },
-    /// Install the latest version.
+    /// Update floon to the latest version.
     Update {
         /// Only report whether a newer version exists.
         #[arg(long)]
         check: bool,
     },
-    /// Add or remove an entry in the desktop's application launcher.
+    /// Add floon to your apps and dock, or remove it.
     Launcher {
         #[command(subcommand)]
         action: LauncherAction,
     },
-    /// Install or remove the icon font, which gives buttons sharp icons.
+    /// Install or remove the icon font, for sharp icons.
     Font {
         #[command(subcommand)]
         action: FontAction,
@@ -69,8 +75,25 @@ enum ConfigAction {
     Schema,
 }
 
+/// The help's layout: the logo in place of the one-line description, which
+/// the logo carries.
+const HELP: &str = "{before-help}{usage-heading} {usage}\n\n{all-args}{after-help}\n";
+
+/// The command line, with floon's colors and the logo on top of `--help`.
+fn parse() -> Cli {
+    let command = Cli::command()
+        .styles(ui::help_styles())
+        .before_help(ui::logo())
+        .help_template(HELP)
+        .mut_subcommands(|sub| sub.styles(ui::help_styles()));
+    match Cli::from_arg_matches(&command.get_matches()) {
+        Ok(cli) => cli,
+        Err(err) => err.exit(),
+    }
+}
+
 fn main() -> miette::Result<()> {
-    let cli = Cli::parse();
+    let cli = parse();
     let paths = meta::Paths::resolve().into_diagnostic()?;
     let config_path = paths.config_dir().join("config.toml");
 
@@ -85,34 +108,42 @@ fn main() -> miette::Result<()> {
         }
         Some(CliCommand::Update { check }) => self_update(check),
         Some(CliCommand::Launcher { action: LauncherAction::Install { pin } }) => {
+            ui::title("launcher");
             let path = launcher::install(pin)?;
-            println!("Created {}", path.display());
+            ui::step("Added", &ui::short_path(&path));
             if pin {
-                println!("Pinned {} to the dock", meta::APP_DISPLAY_NAME);
+                ui::step("Pinned", "to the dock");
             }
+            ui::done(&format!("Start {} from your apps.", meta::APP_DISPLAY_NAME));
             Ok(())
         }
         Some(CliCommand::Launcher { action: LauncherAction::Remove }) => {
+            ui::title("launcher");
             match launcher::remove()? {
-                Some(path) => println!("Removed {}", path.display()),
-                None => println!("No launcher entry found"),
+                Some(path) => ui::step("Removed", &ui::short_path(&path)),
+                None => ui::skip("Nothing", "no launcher entry was found"),
             }
+            println!();
             Ok(())
         }
         Some(CliCommand::Font { action: FontAction::Install }) => {
+            ui::title("icon font");
             let path = font::install()?;
-            println!("Installed the icon font to {}", path.display());
-            println!(
-                "Terminals load fonts when they start: close every window of your terminal \
-                 and open it again to see the icons."
-            );
+            ui::step("Installed", &ui::short_path(&path));
+            ui::done(&format!(
+                "{}Terminals load fonts when they start: reopen your terminal to see the icons.{}",
+                ui::dim(),
+                ui::reset()
+            ));
             Ok(())
         }
         Some(CliCommand::Font { action: FontAction::Remove }) => {
+            ui::title("icon font");
             match font::remove()? {
-                Some(path) => println!("Removed {}", path.display()),
-                None => println!("The icon font is not installed"),
+                Some(path) => ui::step("Removed", &ui::short_path(&path)),
+                None => ui::skip("Nothing", "the icon font is not installed"),
             }
+            println!();
             Ok(())
         }
         None => run(&paths, config_path),
@@ -128,6 +159,7 @@ fn run(paths: &meta::Paths, config_path: std::path::PathBuf) -> miette::Result<(
         tracing::info!("former name: {done}");
     }
     font::refresh();
+    launcher::refresh();
     keep_icon(paths);
     let config = Config::load(&config_path).into_diagnostic()?;
     let store = StateStore::new(paths.state_dir().join("state.json"));
@@ -193,18 +225,47 @@ fn shut_down_on_signals(engine: engine::EngineHandle) {
 
 /// Installs the latest release, or only reports it with `check_only`.
 fn self_update(check_only: bool) -> miette::Result<()> {
+    ui::title("update");
     let release = update::latest().into_diagnostic().wrap_err("could not look for updates")?;
     let current = update::current_version();
+    let name = meta::APP_DISPLAY_NAME;
     if !release.is_newer() {
-        println!("{} {current} is up to date", meta::APP_NAME);
+        ui::step("Up to date", &format!("{name} {current} is the latest version"));
+        println!();
         return Ok(());
     }
-    println!("{} {} is available (installed: {current})", meta::APP_NAME, release.version);
+    ui::step("Found", &format!("{name} {} · you have {current}", release.version));
     if check_only {
+        ui::done(&format!(
+            "Run {}{}{} update{} to install it.",
+            ui::bold(),
+            ui::accent(),
+            meta::APP_NAME,
+            ui::reset()
+        ));
         return Ok(());
     }
-    update::install(&release).into_diagnostic().wrap_err("update failed")?;
-    println!("Updated to {}. Restart {} to use it.", release.version, meta::APP_NAME);
+    let mut bar = ui::Progress::default();
+    update::install_with(&release, &mut |step| match step {
+        update::Step::Downloading { done, total } => bar.update(done, total),
+        update::Step::Downloaded { bytes } => {
+            bar.finish();
+            ui::step("Downloaded", &ui::size(bytes));
+        }
+        update::Step::Verified => ui::step("Verified", "SHA-256 checksum"),
+    })
+    .into_diagnostic()
+    .wrap_err("update failed")?;
+    bar.finish();
+    if let Ok(exe) = std::env::current_exe() {
+        ui::step("Installed", &ui::short_path(&exe));
+    }
+    ui::done(&format!(
+        "{}{name} {} is ready{} · restart {name} to use it",
+        ui::bold(),
+        release.version,
+        ui::reset()
+    ));
     Ok(())
 }
 
