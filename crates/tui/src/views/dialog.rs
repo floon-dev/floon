@@ -292,7 +292,7 @@ pub fn render(
         let color = if dialog.danger { ctx.theme.danger } else { ctx.theme.accent };
         // The confirm button fills with its color while hovered.
         let style = match (button, ctx.hovered(hit)) {
-            (DialogButton::Confirm, true) => Style::new().bg(color).fg(ctx.theme.ink()),
+            (DialogButton::Confirm, true) => ctx.theme.filled_hover(color),
             (DialogButton::Confirm, false) if dialog.danger => ctx.theme.tint(color),
             (DialogButton::Confirm, false) => ctx.theme.selected,
             (DialogButton::Cancel, true) => ctx.theme.hover,

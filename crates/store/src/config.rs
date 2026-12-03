@@ -28,8 +28,8 @@ pub struct UiConfig {
     /// (`nestr font install`), `"icons"` always uses it, `"unicode"` uses
     /// symbols every font has.
     pub icons: IconSet,
-    /// A desktop notification when an agent needs you while the terminal
-    /// window is in the background.
+    /// A desktop notification when an agent needs you or finishes its
+    /// work while the terminal window is in the background.
     pub notifications: bool,
     /// The editor the file browser opens files in, as typed into a shell,
     /// e.g. `"micro"` or `"hx"`; the file's path follows it.

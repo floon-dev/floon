@@ -286,6 +286,20 @@ impl Theme {
             .unwrap_or_else(|| Style::new().fg(color).add_modifier(Modifier::REVERSED))
     }
 
+    /// A button filled with `color` while hovered: the fill a step towards
+    /// the text colour, the label dark and bold like the button at rest,
+    /// so it reads as lit rather than greyed.
+    #[must_use]
+    pub fn filled_hover(self, color: Color) -> Style {
+        let bold = Style::new().add_modifier(Modifier::BOLD);
+        match (self.palette, color) {
+            (Some(palette), Color::Rgb(r, g, b)) => {
+                bold.bg(rgb(mix((r, g, b), palette.foreground, 0.75))).fg(rgb(palette.background))
+            }
+            _ => bold.bg(color).fg(Color::Black),
+        }
+    }
+
     /// A background of `amount` of `color` over the terminal's background.
     fn washed(self, color: Color, amount: f32) -> Option<Style> {
         match (self.palette, color) {

@@ -195,6 +195,9 @@ struct App {
     tab_strip: TabStrip,
     /// Whether the terminal window is in front; terminals report changes.
     window_focused: bool,
+    /// Since when each agent that works has been working, to tell when it
+    /// finishes a turn.
+    working_since: HashMap<PaneId, Instant>,
     /// The window title last set.
     title: String,
     dialog: Option<Dialog>,
@@ -254,6 +257,7 @@ impl App {
             menu: None,
             tab_strip: TabStrip::default(),
             window_focused: true,
+            working_since: HashMap::new(),
             title: String::new(),
             dialog: None,
             picker: None,
@@ -413,6 +417,7 @@ impl App {
             Event::Activity { activity } => {
                 let before = std::mem::replace(&mut self.activity, activity);
                 self.notify_new_requests(&before);
+                self.notify_finished_turns(Instant::now());
                 self.update_title();
             }
             Event::Sessions { sessions } => {

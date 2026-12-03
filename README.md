@@ -69,7 +69,7 @@ versions once a day in the background and shows them in the top bar.
 [ui]
 animations = true        # always off over SSH
 icons = "auto"           # "auto": the icon font if installed; "icons"; "unicode"
-notifications = true     # desktop notification when an agent needs you
+notifications = true     # desktop notification when an agent needs you or is done
 editor = "nano"          # opens files from the file browser, e.g. "micro"
 
 [keys]

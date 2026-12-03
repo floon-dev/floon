@@ -1,9 +1,13 @@
 //! What the user's actions do: commands to the engine, dialogs to confirm
 //! or name things, the clipboard, and what the interface tells the user.
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
 
-use model::{Axis, ProjectId, Tool};
+use model::{Axis, PaneId, ProjectId, Tool};
 use protocol::{
     Activity, Command, EntryKind, FileOp, Launch, PaneInput, Snapshot, Status, ViewCommand,
 };
@@ -26,6 +30,32 @@ use crate::{
     },
 };
 
+/// How long an agent must have worked for its finishing to be told.
+const FINISHED_TURN: Duration = Duration::from_secs(10);
+
+/// The agents that stopped working and are done, not asking, after a turn
+/// of at least [`FINISHED_TURN`]; `since` keeps when each that works now
+/// started.
+fn finished_turns(
+    since: &mut HashMap<PaneId, Instant>,
+    working: &[PaneId],
+    ready: &[PaneId],
+    now: Instant,
+) -> Vec<PaneId> {
+    let mut finished = Vec::new();
+    since.retain(|pane, started| {
+        let still = working.contains(pane);
+        if !still && ready.contains(pane) && now.duration_since(*started) >= FINISHED_TURN {
+            finished.push(*pane);
+        }
+        still
+    });
+    for pane in working {
+        since.entry(*pane).or_insert(now);
+    }
+    finished
+}
+
 impl App {
     /// A desktop notification for each agent that just started asking,
     /// while the window is in the background.
@@ -40,6 +70,24 @@ impl App {
                 continue;
             }
             let title = format!("{} needs you", state.pane_label(pane));
+            desktop::notify(&title, &wording::pane_place(&state, pane).unwrap_or_default());
+        }
+    }
+
+    /// A desktop notification for each agent that finished a turn of at
+    /// least [`FINISHED_TURN`], while the window is in the background.
+    /// Shorter turns are left out: a redraw alone can look like work.
+    pub(super) fn notify_finished_turns(&mut self, now: Instant) {
+        let state = self.snapshot();
+        let working = state.panes_with(Status::Working);
+        let ready = state.panes_with(Status::Ready);
+        let finished = finished_turns(&mut self.working_since, &working, &ready, now);
+        if self.window_focused || !self.options.config.ui.notifications {
+            return;
+        }
+        let state = self.snapshot();
+        for pane in finished {
+            let title = format!("{} is done", state.pane_label(pane));
             desktop::notify(&title, &wording::pane_place(&state, pane).unwrap_or_default());
         }
     }
@@ -464,6 +512,22 @@ fn expand_home(path: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_long_turns_that_end_ready_are_told() {
+        let (long, short, asks) = (PaneId::new(), PaneId::new(), PaneId::new());
+        let start = Instant::now();
+        let mut since = HashMap::new();
+        let all = [long, short, asks];
+        assert_eq!(finished_turns(&mut since, &all, &[], start), []);
+        // A redraw later: the short one is new to work.
+        since.insert(short, start + Duration::from_secs(9));
+        let end = start + Duration::from_secs(12);
+        assert_eq!(finished_turns(&mut since, &[], &[long, short], end), [long]);
+        // The one asking now is told by its own notification; none is
+        // remembered as working any longer.
+        assert!(since.is_empty());
+    }
 
     #[test]
     fn expands_only_the_users_own_home() {

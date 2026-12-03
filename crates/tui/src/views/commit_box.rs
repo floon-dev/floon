@@ -78,7 +78,8 @@ pub fn render(
         let hit = Hit::GitButton(button);
         let style = match (button, ready, ctx.hovered(hit)) {
             (_, false, _) => ctx.theme.muted,
-            (GitButton::Commit, true, _) => ctx.theme.selected,
+            (GitButton::Commit, true, true) => ctx.theme.filled_hover(ctx.theme.accent),
+            (GitButton::Commit, true, false) => ctx.theme.selected,
             (_, true, true) => ctx.theme.hover,
             (_, true, false) => ctx.theme.button,
         };

@@ -625,7 +625,7 @@ fn render_footer(
         let hit = Hit::PushButton(button);
         x = x.saturating_sub(text_width(label));
         let style = match (button, ctx.hovered(hit)) {
-            (PushButton::Push, true) => Style::new().bg(ctx.theme.accent).fg(ctx.theme.ink()),
+            (PushButton::Push, true) => ctx.theme.filled_hover(ctx.theme.accent),
             (PushButton::Push, false) => ctx.theme.selected,
             (_, true) => ctx.theme.hover,
             (_, false) => ctx.theme.button,
