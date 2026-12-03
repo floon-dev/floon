@@ -5,7 +5,10 @@ use super::{
     ViewContext,
     text::{text_width, truncate},
 };
-use crate::hit::{Hit, HitMap, PaneButton};
+use crate::{
+    hit::{Hit, HitMap, PaneButton},
+    widgets::{ListScroll, scrollbar},
+};
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
@@ -236,6 +239,26 @@ pub fn centered(screen: Rect, width: u16, height: u16) -> Rect {
         width,
         height,
     )
+}
+
+/// The scrollbar of a list of `total` rows, e.g. in the tools panel, on
+/// its track while the list does not fit; `hit` grabs it.
+pub fn list_scrollbar(
+    list: &ListScroll,
+    total: usize,
+    hit: Hit,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
+    let track = list.track;
+    let Some(thumb) = scrollbar::thumb(track.height, list.position(total)) else { return };
+    let hovered = ctx.hovered(hit);
+    let style = if hovered { ctx.theme.border_active } else { ctx.theme.border };
+    for y in track.y + thumb.start..track.y + thumb.start + thumb.len {
+        buf[(track.x, y)].set_symbol("┃").set_style(style);
+    }
+    hits.add(track, hit);
 }
 
 /// Fills a row and rounds off its ends over `outside`.

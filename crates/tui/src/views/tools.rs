@@ -2,25 +2,73 @@
 //! active tool inside it. Files is the first tool; more follow.
 
 use model::Tool;
-use ratatui::{buffer::Buffer, layout::Rect};
+use ratatui::{
+    buffer::Buffer,
+    layout::{Position, Rect},
+};
 
-use super::{Button, ViewContext, buttons_before, card, files, panel_title, pill, pill_width};
+use super::{
+    Button, ViewContext, buttons_before, card, changes, files, panel_title, put, text_width,
+};
 use crate::{
     geometry::{PanelArea, panel_content},
     hit::{Hit, HitMap},
+    widgets::ListScroll,
 };
+
+/// The state of each tool in this interface.
+#[derive(Debug, Default)]
+pub struct ToolViews {
+    pub files: files::FileBrowser,
+    pub changes: changes::ChangesView,
+}
+
+impl ToolViews {
+    /// Whether a tool has the keys instead of the terminal.
+    #[must_use]
+    pub fn focused(&self) -> bool {
+        self.files.focused || self.changes.focused
+    }
+
+    /// Gives the keys to `tool`, or back to the terminal.
+    pub fn focus(&mut self, tool: Option<Tool>) {
+        self.files.focused = tool == Some(Tool::Files);
+        self.changes.focused = tool == Some(Tool::Git);
+        if !self.changes.focused {
+            self.changes.part = changes::Part::List;
+        }
+        if !self.files.focused {
+            self.files.search.active = false;
+        }
+    }
+
+    /// The list `tool` shows: how it is scrolled, and how many rows it has.
+    pub fn list(&mut self, tool: Tool) -> (&mut ListScroll, usize) {
+        match tool {
+            Tool::Files => self.files.list(),
+            Tool::Git => (&mut self.changes.scroll, self.changes.list.rows.len()),
+        }
+    }
+
+    /// Where a text cursor shows, while a tool's field has the keys.
+    #[must_use]
+    pub fn cursor(&self) -> Option<Position> {
+        self.files.search.cursor.filter(|_| self.files.focused).or(self.changes.text_cursor())
+    }
+}
 
 /// The name of a tool, as its tab shows it.
 #[must_use]
 pub fn tool_name(tool: Tool) -> &'static str {
     match tool {
         Tool::Files => "Files",
+        Tool::Git => "Git",
     }
 }
 
 pub fn render(
     panel: &PanelArea,
-    browser: &mut files::FileBrowser,
+    views: &mut ToolViews,
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
@@ -29,36 +77,50 @@ pub fn render(
     let content = panel_content(panel.card);
     card(buf, panel.card, "", content.x, ctx.theme.border, ctx.theme.heading);
     // The tabs, on the top border where other cards have their title: the
-    // active one a tinted pill, the others text that lights up on hover.
+    // active one like those titles, the others quieter, lighting up on
+    // hover.
     let right = content.right().saturating_sub(super::ICON_BUTTON);
     let mut x = content.x.saturating_sub(1).max(panel.card.x + 1);
     for tool in Tool::ALL {
         let label = format!(" {} ", tool_name(tool).to_uppercase());
-        if x + pill_width(&label) > right {
+        if x + text_width(&label) > right {
             break;
         }
         let hit = Hit::Tool(tool);
         let style = if tool == active {
-            panel_title(ctx).patch(ctx.theme.highlight)
+            panel_title(ctx)
         } else if ctx.hovered(hit) {
-            ctx.theme.heading.patch(ctx.theme.hover)
+            ctx.theme.heading.patch(ctx.theme.secondary)
         } else {
             ctx.theme.heading
         };
-        let area = pill(buf, x, panel.card.y, &label, style, right);
+        let area = put(buf, x, panel.card.y, &label, style, right);
         hits.add(area, hit);
         x = area.right() + 1;
     }
+    // The scrollbar lies on the card's right border, like the terminals'
+    // one beside them.
+    let track = Rect { x: panel.card.right().saturating_sub(1), width: 1, ..panel.inner };
     match active {
         Tool::Files => {
             if panel.card.width > 16 {
                 let button = Button::new(ctx.theme.icons.collapse_all, Hit::ResetFolders, ctx);
                 button.draw(buf, buttons_before(content.right(), 1), panel.card.y, ctx, hits);
             }
-            // The scrollbar lies on the card's right border, like the
-            // terminals' one beside them.
-            let track = Rect { x: panel.card.right().saturating_sub(1), width: 1, ..panel.inner };
-            files::render(browser, panel.inner, track, buf, ctx, hits);
+            files::render(&mut views.files, panel.inner, track, buf, ctx, hits);
+        }
+        Tool::Git => {
+            // Folding every group: folds while any is open, else unfolds.
+            if panel.card.width > 16 {
+                let icons = ctx.theme.icons;
+                let button = if views.changes.any_expanded() {
+                    Button::new(icons.collapse_all, Hit::ExpandChanges(false), ctx)
+                } else {
+                    Button::new(icons.expand_all, Hit::ExpandChanges(true), ctx)
+                };
+                button.draw(buf, buttons_before(content.right(), 1), panel.card.y, ctx, hits);
+            }
+            changes::render(&mut views.changes, panel.inner, track, buf, ctx, hits);
         }
     }
 }

@@ -3,7 +3,7 @@
 use model::{PanelKind, Side};
 use ratatui::{buffer::Buffer, layout::Rect};
 
-use super::{ViewContext, files, lines, sidebar, tools};
+use super::{ViewContext, lines, sidebar, tools};
 use crate::{
     geometry::ScreenLayout,
     hit::{Hit, HitMap},
@@ -15,7 +15,7 @@ use crate::{
 pub fn render(
     layout: &ScreenLayout,
     projects: &mut sidebar::ProjectList,
-    browser: &mut files::FileBrowser,
+    tool_views: &mut tools::ToolViews,
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
@@ -23,7 +23,7 @@ pub fn render(
     for panel in &layout.panels {
         match panel.kind {
             PanelKind::Projects => sidebar::render(panel, projects, buf, ctx, hits),
-            PanelKind::Tools => tools::render(panel, browser, buf, ctx, hits),
+            PanelKind::Tools => tools::render(panel, tool_views, buf, ctx, hits),
         }
         let hit = Hit::PanelEdge(panel.kind);
         let card = panel.card;

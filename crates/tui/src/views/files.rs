@@ -1,6 +1,6 @@
 //! The file browser: the folders of the active tab's terminals as a tree,
-//! like in editors. A click unfolds a folder; a double click or Enter types
-//! a file's path into the terminal. While it has the keyboard, the arrows
+//! like in editors. A click unfolds a folder; a double click or Enter opens
+//! a file in the editor. While it has the keyboard, the arrows
 //! move through it.
 
 use std::path::{Path, PathBuf};
@@ -14,16 +14,14 @@ use ratatui::{
     style::{Modifier, Style},
 };
 
-use screen::ScrollPosition;
-
 use super::{
-    ViewContext,
-    file_icons::{self, Tint},
-    fill_rounded, put,
+    ViewContext, file_icons,
+    file_search::{self, FileSearch},
+    fill_rounded, list_scrollbar, put,
 };
 use crate::{
     hit::{Hit, HitMap},
-    widgets::scrollbar,
+    widgets::ListScroll,
 };
 
 /// Columns each level of the tree is indented by.
@@ -42,16 +40,16 @@ pub struct FileBrowser {
     /// The folders last asked to be watched.
     watching: Vec<PathBuf>,
     pub selected: Option<PathBuf>,
-    /// First row shown.
-    pub scroll: usize,
-    /// Rows shown at once in the last frame, for paging.
-    page: usize,
-    /// Whether the selection moved and is to be scrolled into view.
-    reveal: bool,
+    /// An entry to select once it shows up, such as one just created.
+    pub pending: Option<PathBuf>,
+    /// How the tree is scrolled.
+    pub scroll: ListScroll,
     /// Whether keys go to the browser instead of the terminal.
     pub focused: bool,
-    /// Where the scrollbar was drawn in the last frame.
-    pub track: Rect,
+    /// The folders at the top, as last built.
+    pub roots: Vec<PathBuf>,
+    /// Finding files by name; its matches show in place of the tree.
+    pub search: FileSearch,
 }
 
 /// What a key or click asks for, beyond moving the selection.
@@ -60,10 +58,14 @@ pub enum Outcome {
     None,
     /// Unfold (`true`) or fold a folder.
     Expand(PathBuf, bool),
-    /// Type the path into the terminal.
-    Insert(PathBuf),
+    /// Open the file in the editor.
+    Open(PathBuf),
     /// Give the keyboard back to the terminal.
     Leave,
+    /// Ask for a new name of the entry.
+    Rename(PathBuf),
+    /// Ask whether to move the entry to the trash.
+    Trash(PathBuf),
 }
 
 impl FileBrowser {
@@ -77,13 +79,10 @@ impl FileBrowser {
         self.changes.retain(|work_tree, _| {
             roots.iter().any(|root| root.starts_with(work_tree) || work_tree.starts_with(root))
         });
+        let before = self.selected_index().and_then(|index| Some((index, self.row(index)?.depth)));
         self.tree = Tree::build(roots, &self.listings, &self.changes, expanded);
-        // The selection stays on its entry, or is gone with it.
-        if let Some(selected) = &self.selected
-            && self.tree.position(selected).is_none()
-        {
-            self.selected = None;
-        }
+        roots.clone_into(&mut self.roots);
+        self.follow_selection(before);
         if self.tree.folders == self.watching {
             return None;
         }
@@ -92,6 +91,38 @@ impl FileBrowser {
         // the engine lists it again then. Folders of other tabs are dropped.
         self.listings.retain(|folder, _| roots.iter().any(|root| folder.starts_with(root)));
         Some(self.watching.clone())
+    }
+
+    /// Keeps the selection on its entry after the tree changed, or moves
+    /// it, like editors do: to an entry waited for once it shows up; from
+    /// an entry folded away to its folder; from one gone from disk to the
+    /// one that took its place. `before` is where it was, and how deep.
+    fn follow_selection(&mut self, before: Option<(usize, usize)>) {
+        if self.pending.as_ref().is_some_and(|pending| self.tree.position(pending).is_some()) {
+            self.selected = self.pending.take();
+            self.scroll.reveal();
+            return;
+        }
+        let Some(selected) = self.selected.clone() else { return };
+        if self.tree.position(&selected).is_some() {
+            return;
+        }
+        let shown_folder =
+            selected.ancestors().skip(1).find_map(|folder| self.tree.position(folder));
+        let listed =
+            selected.parent().and_then(|folder| self.listings.get(folder)).is_some_and(|listing| {
+                listing.entries.iter().any(|e| Some(e.name.as_ref()) == selected.file_name())
+            });
+        self.selected = None;
+        match (shown_folder, before) {
+            // Gone: the next entry of its folder, or else the one above.
+            (Some(_), Some((index, depth))) if !listed => {
+                let next_in_folder = self.row(index).is_some_and(|row| row.depth == depth);
+                self.select(if next_in_folder { index } else { index.saturating_sub(1) });
+            }
+            (Some(folder), _) if listed => self.select(folder),
+            _ => {}
+        }
     }
 
     fn selected_index(&self) -> Option<usize> {
@@ -109,7 +140,7 @@ impl FileBrowser {
             .rposition(TreeRow::is_entry);
         if let Some(entry) = entry {
             self.selected = Some(self.tree.rows[entry].path.clone());
-            self.reveal = true;
+            self.scroll.reveal();
         }
     }
 
@@ -144,7 +175,7 @@ impl FileBrowser {
                 Outcome::Expand(row.path, expanded)
             }
         } else if double {
-            Outcome::Insert(row.path)
+            Outcome::Open(row.path)
         } else {
             Outcome::None
         }
@@ -152,7 +183,7 @@ impl FileBrowser {
 
     /// What a key does while the browser has the keyboard.
     pub fn key(&mut self, code: KeyCode) -> Outcome {
-        let page = self.page.max(1).cast_signed();
+        let page = self.scroll.page().cast_signed();
         let current =
             self.selected_index().and_then(|index| Some((index, self.row(index)?.clone())));
         match code {
@@ -163,6 +194,17 @@ impl FileBrowser {
             KeyCode::Home => self.step(isize::MIN / 2),
             KeyCode::End => self.step(isize::MAX / 2),
             KeyCode::Esc => return Outcome::Leave,
+            // The folders at the top are where terminals are; they stay.
+            KeyCode::F(2) | KeyCode::Delete => match current {
+                Some((_, row)) if row.is_entry() && !matches!(row.kind, RowKind::Root { .. }) => {
+                    return if code == KeyCode::Delete {
+                        Outcome::Trash(row.path)
+                    } else {
+                        Outcome::Rename(row.path)
+                    };
+                }
+                _ => {}
+            },
             KeyCode::Right => match current {
                 Some((_, row)) if row.is_folder() && !row.expanded() => {
                     return Outcome::Expand(row.path, true);
@@ -192,7 +234,7 @@ impl FileBrowser {
                         Outcome::Expand(row.path, expanded)
                     };
                 }
-                Some((_, row)) => return Outcome::Insert(row.path),
+                Some((_, row)) => return Outcome::Open(row.path),
                 None => self.step(1),
             },
             _ => {}
@@ -200,27 +242,50 @@ impl FileBrowser {
         Outcome::None
     }
 
-    /// How far the tree is scrolled, for its scrollbar.
-    #[must_use]
-    pub fn scroll_position(&self) -> ScrollPosition {
-        let as_rows = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
-        ScrollPosition {
-            total: as_rows(self.tree.rows.len()),
-            offset: as_rows(self.scroll),
-            visible: as_rows(self.page),
+    /// The list shown, the matches while searching or else the tree: how
+    /// it is scrolled, and how many rows it has.
+    pub fn list(&mut self) -> (&mut ListScroll, usize) {
+        if self.search.showing() {
+            let total = self.search.matches().len();
+            (&mut self.search.list, total)
+        } else {
+            (&mut self.scroll, self.tree.rows.len())
         }
     }
 
-    /// Scrolls so that the scrollbar's thumb starts `top` rows into its
-    /// track.
-    pub fn scroll_to_thumb(&mut self, top: i32) {
-        let offset = scrollbar::offset_at(self.track.height, self.scroll_position(), top);
-        self.scroll = usize::try_from(offset).unwrap_or(usize::MAX);
+    /// The folder at the top that `path` is in; the innermost one.
+    #[must_use]
+    pub fn root_containing(&self, path: &Path) -> Option<&Path> {
+        self.roots
+            .iter()
+            .filter(|root| path.starts_with(root))
+            .max_by_key(|root| root.as_os_str().len())
+            .map(PathBuf::as_path)
     }
 
-    /// Scrolls by `delta` rows; the next frame keeps it in range.
-    pub fn scroll_by(&mut self, delta: isize) {
-        self.scroll = self.scroll.saturating_add_signed(delta);
+    /// How people know `folder`: from the folder above its root, like
+    /// `nestr/src/views`.
+    #[must_use]
+    pub fn place(&self, folder: &Path) -> String {
+        let root = self
+            .tree
+            .rows
+            .iter()
+            .filter(|row| row.depth == 0 && folder.starts_with(&row.path))
+            .max_by_key(|row| row.path.as_os_str().len());
+        root.and_then(|root| folder.strip_prefix(root.path.parent()?).ok())
+            .filter(|place| !place.as_os_str().is_empty())
+            .map_or_else(|| super::display_path(folder), |place| place.display().to_string())
+    }
+
+    /// What kind of entry `path` is, as far as the tree shows it.
+    #[must_use]
+    pub fn kind_of(&self, path: &Path) -> EntryKind {
+        if let Some(found) = self.search.matches().iter().find(|found| found.path == path) {
+            return found.kind;
+        }
+        let row = self.tree.position(path).and_then(|index| self.row(index));
+        if row.is_some_and(TreeRow::is_folder) { EntryKind::Folder } else { EntryKind::File }
     }
 
     /// The root folder the row at `index` is in.
@@ -234,7 +299,8 @@ impl FileBrowser {
     }
 }
 
-/// Draws the tree in `area`, and its scrollbar in `track` while it does
+/// Draws the search field at the top of `area` and below it the tree, or
+/// the matches while searching; their scrollbar in `track` while they do
 /// not fit.
 pub fn render(
     browser: &mut FileBrowser,
@@ -244,27 +310,47 @@ pub fn render(
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
 ) {
-    let height = usize::from(area.height);
-    browser.page = height;
+    if area.height < 2 {
+        return;
+    }
+    let field = Rect { height: 1, ..area };
+    file_search::render_field(&mut browser.search, field, browser.focused, buf, ctx, hits);
+    let area = Rect { y: area.y + 1, height: area.height - 1, ..area };
+    let track = Rect { y: track.y + 1, height: track.height.saturating_sub(1), ..track };
+    if browser.search.showing() {
+        file_search::render_matches(
+            &mut browser.search,
+            area,
+            track,
+            browser.focused,
+            buf,
+            ctx,
+            hits,
+        );
+    } else {
+        render_tree(browser, area, track, buf, ctx, hits);
+    }
+    let (list, total) = browser.list();
+    list_scrollbar(list, total, Hit::ToolScrollbar, buf, ctx, hits);
+}
+
+fn render_tree(
+    browser: &mut FileBrowser,
+    area: Rect,
+    track: Rect,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
+    let selected = browser.selected_index();
+    let first = browser.scroll.layout(area.height, track, browser.tree.rows.len(), selected);
     if browser.tree.rows.is_empty() {
         put(buf, area.x + 1, area.y, "No folder to show", ctx.theme.muted, area.right());
         return;
     }
-    let total = browser.tree.rows.len();
-    if browser.reveal {
-        browser.reveal = false;
-        if let Some(index) = browser.selected_index() {
-            if index < browser.scroll {
-                browser.scroll = index;
-            } else if index >= browser.scroll + height {
-                browser.scroll = index + 1 - height;
-            }
-        }
-    }
-    browser.scroll = browser.scroll.min(total.saturating_sub(height));
-    let selected = browser.selected_index();
     let outside = ctx.theme.bar_color();
-    let rows = browser.tree.rows.iter().enumerate().skip(browser.scroll);
+    hits.add(area, Hit::FileTree);
+    let rows = browser.tree.rows.iter().enumerate().skip(first);
     for (y, (index, row)) in (area.y..area.bottom()).zip(rows) {
         let line = Rect::new(area.x, y, area.width, 1);
         let hit = Hit::FileRow(index);
@@ -278,18 +364,6 @@ pub fn render(
         }
         draw_row(row, line, buf, ctx);
         hits.add(line, hit);
-    }
-    browser.track = track;
-    if let Some(thumb) = scrollbar::thumb(track.height, browser.scroll_position()) {
-        let style = if ctx.hovered(Hit::FileScrollbar) {
-            ctx.theme.border_active
-        } else {
-            ctx.theme.border
-        };
-        for y in track.y + thumb.start..track.y + thumb.start + thumb.len {
-            buf[(track.x, y)].set_symbol("┃").set_style(style);
-        }
-        hits.add(track, Hit::FileScrollbar);
     }
 }
 
@@ -337,26 +411,28 @@ fn draw_row(row: &TreeRow, line: Rect, buf: &mut Buffer, ctx: &ViewContext<'_>) 
     };
     if icons {
         let (glyph, tint) = file_icons::icon(&row.name, kind, row.link);
-        let style = match tint {
-            _ if row.ignored => ctx.theme.ignored,
-            Tint::Plain => ctx.theme.secondary,
-            Tint::Quiet => ctx.theme.muted,
-            Tint::Color(color) => Style::new().fg(ctx.theme.project_color(color)),
-        };
+        // Like in editors, an ignored entry's name says so; its icon stays.
+        let style = tint.style(&ctx.theme);
         put(buf, x + INDENT, line.y, glyph, style, right);
     }
-    put(buf, name_x, line.y, &row.name, name_style, right);
+    let name = put(buf, name_x, line.y, &row.name, name_style, right);
+    // A folder at the top says where it is, since two may share a name.
+    if matches!(row.kind, RowKind::Root { .. }) {
+        let place = super::display_path(&row.path);
+        put(buf, name.right() + 1, line.y, &place, ctx.theme.muted, right);
+    }
 }
 
 /// How a name shows what git says about it, in the colors editors use:
 /// blue for changed, green for added, red for untracked, red and bold for
 /// conflicts.
-fn status_style(status: FileStatus, ctx: &ViewContext<'_>) -> Style {
+/// The color of a name, by what git says about it.
+pub(crate) fn status_style(status: FileStatus, ctx: &ViewContext<'_>) -> Style {
     let color = |color| Style::new().fg(ctx.theme.project_color(color));
     match status {
-        FileStatus::Modified | FileStatus::Renamed | FileStatus::Deleted => {
-            color(ProjectColor::Blue)
-        }
+        FileStatus::Modified | FileStatus::Renamed => color(ProjectColor::Blue),
+        // Grey, like in JetBrains IDEs: gone, so not to stand out.
+        FileStatus::Deleted => ctx.theme.muted,
         FileStatus::Added => color(ProjectColor::Green),
         FileStatus::Untracked => color(ProjectColor::Red),
         FileStatus::Conflicted => Style::new().fg(ctx.theme.danger).add_modifier(Modifier::BOLD),
@@ -372,13 +448,7 @@ pub fn shell_path(path: &Path, cwd: Option<&Path>) -> String {
         .and_then(|cwd| path.strip_prefix(cwd).ok())
         .filter(|relative| !relative.as_os_str().is_empty())
         .unwrap_or(path);
-    let text = shown.to_string_lossy();
-    let plain = |c: char| c.is_alphanumeric() || "_-./+:,@%=".contains(c);
-    if text.chars().all(plain) && !text.is_empty() {
-        format!("{text} ")
-    } else {
-        format!("'{}' ", text.replace('\'', r"'\''"))
-    }
+    format!("{} ", protocol::shell::quote(&shown.to_string_lossy()))
 }
 
 #[cfg(test)]
@@ -427,7 +497,7 @@ mod tests {
         // …and moves into an unfolded one.
         b.key(KeyCode::Right);
         assert_eq!(b.selected.as_deref(), Some(Path::new("/p/src/main.rs")));
-        assert_eq!(b.key(KeyCode::Enter), Outcome::Insert(PathBuf::from("/p/src/main.rs")));
+        assert_eq!(b.key(KeyCode::Enter), Outcome::Open(PathBuf::from("/p/src/main.rs")));
         // Left goes up to the folder, then folds it.
         b.key(KeyCode::Left);
         assert_eq!(b.selected.as_deref(), Some(Path::new("/p/src")));
@@ -438,13 +508,63 @@ mod tests {
     }
 
     #[test]
-    fn clicks_unfold_folders_and_double_clicks_insert_files() {
+    fn selection_follows_changes_on_disk() {
+        let mut b = browser();
+        rebuild(&mut b, &["/p/src"]);
+        // A renamed or created entry is selected once it shows up.
+        b.selected = Some(PathBuf::from("/p/src/main.rs"));
+        b.pending = Some(PathBuf::from("/p/src/lib.rs"));
+        let entry = |name: &str| FolderEntry {
+            name: name.into(),
+            kind: EntryKind::File,
+            ignored: false,
+            link: false,
+        };
+        let src = |entries| Arc::new(Folder { entries, error: None });
+        b.listings.insert(PathBuf::from("/p/src"), src(vec![entry("lib.rs")]));
+        rebuild(&mut b, &["/p/src"]);
+        assert_eq!(b.selected.as_deref(), Some(Path::new("/p/src/lib.rs")));
+        assert_eq!(b.pending, None);
+        // A deleted entry hands the selection to the one after it…
+        b.listings.insert(PathBuf::from("/p/src"), src(vec![entry("a.rs"), entry("b.rs")]));
+        rebuild(&mut b, &["/p/src"]);
+        b.selected = Some(PathBuf::from("/p/src/a.rs"));
+        b.listings.insert(PathBuf::from("/p/src"), src(vec![entry("b.rs")]));
+        rebuild(&mut b, &["/p/src"]);
+        assert_eq!(b.selected.as_deref(), Some(Path::new("/p/src/b.rs")));
+        // …or, the last one gone, to the one above.
+        b.listings.insert(PathBuf::from("/p/src"), src(vec![]));
+        rebuild(&mut b, &["/p/src"]);
+        assert_eq!(b.selected.as_deref(), Some(Path::new("/p/src")));
+        // An entry folded away hands it to its folder.
+        b.listings.insert(PathBuf::from("/p/src"), src(vec![entry("c.rs")]));
+        rebuild(&mut b, &["/p/src"]);
+        b.selected = Some(PathBuf::from("/p/src/c.rs"));
+        rebuild(&mut b, &[]);
+        assert_eq!(b.selected.as_deref(), Some(Path::new("/p/src")));
+    }
+
+    #[test]
+    fn roots_are_not_renamed_or_deleted() {
+        let mut b = browser();
+        rebuild(&mut b, &[]);
+        b.selected = Some(PathBuf::from("/p"));
+        assert_eq!(b.key(KeyCode::F(2)), Outcome::None);
+        assert_eq!(b.key(KeyCode::Delete), Outcome::None);
+        b.selected = Some(PathBuf::from("/p/a.txt"));
+        assert_eq!(b.key(KeyCode::F(2)), Outcome::Rename(PathBuf::from("/p/a.txt")));
+        assert_eq!(b.key(KeyCode::Delete), Outcome::Trash(PathBuf::from("/p/a.txt")));
+        assert_eq!(b.place(Path::new("/p/src")), "p/src");
+    }
+
+    #[test]
+    fn clicks_unfold_folders_and_double_clicks_open_files() {
         let mut b = browser();
         rebuild(&mut b, &[]);
         assert_eq!(b.click(1, false), Outcome::Expand(PathBuf::from("/p/src"), true));
         assert!(b.focused);
         assert_eq!(b.click(2, false), Outcome::None);
-        assert_eq!(b.click(2, true), Outcome::Insert(PathBuf::from("/p/a.txt")));
+        assert_eq!(b.click(2, true), Outcome::Open(PathBuf::from("/p/a.txt")));
         assert_eq!(b.root_of(2), Some(Path::new("/p")));
     }
 
@@ -468,12 +588,12 @@ mod tests {
         let mut b = browser();
         rebuild(&mut b, &["/p/src"]);
         // Four rows, two shown, on a track of two rows.
-        b.page = 2;
-        b.track = Rect::new(0, 0, 1, 2);
-        b.scroll_to_thumb(1);
-        assert_eq!(b.scroll, 2);
-        b.scroll_to_thumb(-5);
-        assert_eq!(b.scroll, 0);
+        b.scroll.layout(2, Rect::new(0, 0, 1, 2), 4, None);
+        let (list, total) = b.list();
+        list.thumb_to(1, total);
+        assert_eq!(list.offset, 2);
+        list.thumb_to(-5, total);
+        assert_eq!(list.offset, 0);
     }
 
     #[test]

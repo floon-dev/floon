@@ -17,7 +17,7 @@ use std::{
 };
 
 use model::PaneId;
-use protocol::{AgentKind, Launch};
+use protocol::AgentKind;
 use term::Screen;
 
 /// Output within this time means the agent is working.
@@ -88,18 +88,19 @@ fn cli(agent: AgentKind) -> Option<&'static Cli> {
     AGENTS.iter().find(|a| a.kind == agent).and_then(|a| a.cli.as_ref())
 }
 
-/// The shell command that carries out `launch`; `None` for an agent nestr
-/// cannot start, or a session id not plain enough to type into a shell.
-pub(crate) fn command(launch: &Launch) -> Option<String> {
-    match launch {
-        Launch::Agent { agent } => Some(cli(*agent)?.program.to_owned()),
-        Launch::Resume { agent, id } => {
-            let plain = !id.is_empty()
-                && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-            let cli = cli(*agent).filter(|_| plain)?;
-            Some(format!("{} {} {id}", cli.program, cli.resume))
-        }
-    }
+/// The command that starts a new session of `agent`, if nestr can.
+pub(crate) fn start(agent: AgentKind) -> Option<String> {
+    Some(cli(agent)?.program.to_owned())
+}
+
+/// The command that continues the session `id` of `agent`; `None` if
+/// nestr cannot start the agent, or the id is not plain enough to type
+/// into a shell.
+pub(crate) fn resume(agent: AgentKind, id: &str) -> Option<String> {
+    let plain =
+        !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    let cli = cli(agent).filter(|_| plain)?;
+    Some(format!("{} {} {id}", cli.program, cli.resume))
 }
 
 /// The session an agent's command line names, e.g. `claude --resume <id>`.
@@ -258,15 +259,13 @@ mod tests {
 
     #[test]
     fn commands_continue_sessions_but_reject_odd_ids() {
-        let resume = |agent, id: &str| command(&Launch::Resume { agent, id: id.into() });
         assert_eq!(
             resume(AgentKind::ClaudeCode, "ab-12").as_deref(),
             Some("claude --resume ab-12")
         );
         assert_eq!(resume(AgentKind::ClaudeCode, "x; rm -rf ~"), None);
-        let start = Launch::Agent { agent: AgentKind::ClaudeCode };
-        assert_eq!(command(&start).as_deref(), Some("claude"));
-        assert_eq!(command(&Launch::Agent { agent: AgentKind::Codex }), None);
+        assert_eq!(start(AgentKind::ClaudeCode).as_deref(), Some("claude"));
+        assert_eq!(start(AgentKind::Codex), None);
     }
 
     #[test]

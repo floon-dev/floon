@@ -31,11 +31,19 @@ pub struct UiConfig {
     /// A desktop notification when an agent needs you while the terminal
     /// window is in the background.
     pub notifications: bool,
+    /// The editor the file browser opens files in, as typed into a shell,
+    /// e.g. `"micro"` or `"hx"`; the file's path follows it.
+    pub editor: String,
 }
 
 impl Default for UiConfig {
     fn default() -> Self {
-        Self { animations: true, icons: IconSet::default(), notifications: true }
+        Self {
+            animations: true,
+            icons: IconSet::default(),
+            notifications: true,
+            editor: "nano".into(),
+        }
     }
 }
 

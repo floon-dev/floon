@@ -1,6 +1,9 @@
-//! Modal dialogs: rename, new project, confirmations.
+//! Modal dialogs: rename, new project, new files, confirmations.
+
+use std::path::{Path, PathBuf};
 
 use model::Target;
+use protocol::EntryKind;
 use ratatui::{
     buffer::Buffer,
     layout::{Margin, Position, Rect},
@@ -19,12 +22,48 @@ use crate::{
 /// two columns are wide, so this leaves the same space on every side.
 const PAD: (u16, u16) = (4, 2);
 
+/// Columns a notice's lines wrap at.
+const NOTICE_WIDTH: usize = 60;
+
+/// `line` in lines of at most `width` columns, broken between words; a
+/// leading indent is kept on each.
+fn wrap(line: &str, width: usize) -> Vec<String> {
+    let indent: String = line.chars().take_while(|c| *c == ' ').collect();
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    for word in line.split_whitespace() {
+        let next = if current.is_empty() {
+            format!("{indent}{word}")
+        } else {
+            format!("{current} {word}")
+        };
+        if usize::from(text_width(&next)) > width && !current.is_empty() {
+            lines.push(std::mem::replace(&mut current, format!("{indent}{word}")));
+        } else {
+            current = next;
+        }
+    }
+    if !current.is_empty() || lines.is_empty() {
+        lines.push(current);
+    }
+    lines.into_iter().map(|line| truncate(&line, width)).collect()
+}
+
 /// What confirming a dialog does.
 #[derive(Debug, Clone, PartialEq)]
 pub enum OnConfirm {
     Rename(Target),
     CreateProject,
+    /// Create a file or folder in the folder, by the name typed.
+    NewEntry {
+        folder: PathBuf,
+        kind: EntryKind,
+    },
+    /// Rename the file or folder to the name typed.
+    RenameEntry(PathBuf),
     Perform(Action),
+    /// Nothing: the dialog only tells something.
+    Close,
 }
 
 /// An open dialog.
@@ -33,6 +72,8 @@ pub struct Dialog {
     pub title: String,
     pub lines: Vec<String>,
     pub input: Option<TextInput>,
+    /// Why what was typed cannot be used, shown below it.
+    pub error: Option<String>,
     pub confirm_label: String,
     pub danger: bool,
     pub on_confirm: OnConfirm,
@@ -45,6 +86,7 @@ impl Dialog {
             title: "Rename".into(),
             lines: vec!["Leave empty to use the default name.".into()],
             input: Some(TextInput::new(current)),
+            error: None,
             confirm_label: "Rename".into(),
             danger: false,
             on_confirm: OnConfirm::Rename(target),
@@ -57,6 +99,7 @@ impl Dialog {
             title: "New project".into(),
             lines: vec!["Folder of the project:".into()],
             input: Some(TextInput::new(folder)),
+            error: None,
             confirm_label: "Create".into(),
             danger: false,
             on_confirm: OnConfirm::CreateProject,
@@ -69,9 +112,72 @@ impl Dialog {
             title: title.into(),
             lines,
             input: None,
+            error: None,
             confirm_label: confirm_label.into(),
             danger: true,
             on_confirm: OnConfirm::Perform(action),
+        }
+    }
+
+    /// Asks whether to do something that is safe, e.g. merge.
+    #[must_use]
+    pub fn ask(title: &str, lines: Vec<String>, confirm_label: &str, action: Action) -> Self {
+        Self { danger: false, ..Self::confirm(title, lines, confirm_label, action) }
+    }
+
+    /// Tells something, e.g. why an operation is not carried out; only
+    /// closes. Long lines wrap.
+    #[must_use]
+    pub fn notice(title: &str, lines: &[String]) -> Self {
+        let lines = lines.iter().flat_map(|line| wrap(line, NOTICE_WIDTH)).collect();
+        Self {
+            title: title.into(),
+            lines,
+            input: None,
+            error: None,
+            confirm_label: "OK".into(),
+            danger: false,
+            on_confirm: OnConfirm::Close,
+        }
+    }
+
+    /// Asks for the name of a new file or folder in `folder`, which
+    /// `place` names for people.
+    #[must_use]
+    pub fn new_entry(folder: &Path, kind: EntryKind, place: &str) -> Self {
+        let (title, nested) = match kind {
+            EntryKind::File => ("New file", "Names like “src/main.rs” create folders too."),
+            EntryKind::Folder => ("New folder", "Names like “a/b” create both folders."),
+        };
+        Self {
+            title: title.into(),
+            lines: vec![format!("In {place}"), nested.into()],
+            input: Some(TextInput::new("")),
+            error: None,
+            confirm_label: "Create".into(),
+            danger: false,
+            on_confirm: OnConfirm::NewEntry { folder: folder.to_owned(), kind },
+        }
+    }
+
+    /// Asks for a new name of the file or folder at `path`. A file's name
+    /// is selected up to its extension, so that typing keeps that.
+    #[must_use]
+    pub fn rename_entry(path: &Path, kind: EntryKind) -> Self {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        // `.gitignore` has no extension; `a.tar.gz` keeps `.gz` only.
+        let stem = match name.rfind('.') {
+            Some(dot) if dot > 0 && kind == EntryKind::File => name[..dot].chars().count(),
+            _ => name.chars().count(),
+        };
+        Self {
+            title: "Rename".into(),
+            lines: vec![format!("New name for “{name}”:")],
+            input: Some(TextInput::with_selection(&name, 0..stem)),
+            error: None,
+            confirm_label: "Rename".into(),
+            danger: false,
+            on_confirm: OnConfirm::RenameEntry(path.to_owned()),
         }
     }
 
@@ -80,7 +186,10 @@ impl Dialog {
     pub fn is_valid(&self, workspace: &model::Workspace) -> bool {
         let target = match &self.on_confirm {
             OnConfirm::Rename(target) => Some(*target),
-            OnConfirm::CreateProject => None,
+            OnConfirm::CreateProject
+            | OnConfirm::NewEntry { .. }
+            | OnConfirm::RenameEntry(_)
+            | OnConfirm::Close => None,
             OnConfirm::Perform(action) => action.target(),
         };
         target.is_none_or(|target| workspace.contains(target))
@@ -99,7 +208,7 @@ impl Dialog {
         let width = width.clamp(44, 68).min(screen.width);
         // The lines, the input below a blank row, then a blank row and the
         // buttons.
-        let input_rows = if self.input.is_some() { 2 } else { 0 };
+        let input_rows = if self.input.is_some() { 2 } else { 0 } + u16::from(self.error.is_some());
         let lines = u16::try_from(self.lines.len()).unwrap_or(0);
         let height = lines + input_rows + 2 + 2 * PAD.1;
         centered(screen, width, height.min(screen.height))
@@ -141,6 +250,10 @@ pub fn render(
         let field = Rect::new(inner.x, y + 1, inner.width, 1);
         buf.set_style(field, Style::new().add_modifier(Modifier::UNDERLINED));
         cursor = Some(input.render(field, buf, Style::new().add_modifier(Modifier::UNDERLINED)));
+        if let Some(error) = &dialog.error {
+            let error = truncate(error, usize::from(inner.width));
+            put(buf, inner.x, y + 2, &error, Style::new().fg(ctx.theme.danger), inner.right());
+        }
     }
 
     // Buttons, right-aligned: [Cancel] [Confirm].
@@ -149,8 +262,14 @@ pub fn render(
     let cancel = " Cancel ";
     let confirm_x = inner.right().saturating_sub(text_width(&confirm));
     let cancel_x = confirm_x.saturating_sub(text_width(cancel) + 2);
-    let buttons =
-        [(DialogButton::Cancel, cancel_x, cancel), (DialogButton::Confirm, confirm_x, &confirm)];
+    let mut buttons = vec![
+        (DialogButton::Cancel, cancel_x, cancel),
+        (DialogButton::Confirm, confirm_x, &confirm),
+    ];
+    // A notice only closes.
+    if dialog.on_confirm == OnConfirm::Close {
+        buttons.remove(0);
+    }
     for (button, x, label) in buttons {
         let hit = Hit::DialogButton(button);
         let color = if dialog.danger { ctx.theme.danger } else { ctx.theme.accent };
@@ -166,4 +285,33 @@ pub fn render(
         hits.add(drawn, hit);
     }
     cursor
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notices_wrap_long_lines_and_keep_indents() {
+        let long = "  word ".repeat(20);
+        let dialog = Dialog::notice("Could not push", &[long, String::new()]);
+        assert!(dialog.lines.len() > 2);
+        assert!(dialog.lines.iter().all(|line| text_width(line) <= 60));
+        assert!(dialog.lines[1].starts_with("  word"));
+        assert_eq!(dialog.lines.last().map(String::as_str), Some(""));
+    }
+
+    #[test]
+    fn renaming_selects_the_name_without_its_extension() {
+        let typed = |path: &str, kind| {
+            let mut dialog = Dialog::rename_entry(Path::new(path), kind);
+            let input = dialog.input.as_mut().unwrap();
+            input.insert("x");
+            input.value().to_owned()
+        };
+        assert_eq!(typed("/p/main.rs", EntryKind::File), "x.rs");
+        assert_eq!(typed("/p/a.tar.gz", EntryKind::File), "x.gz");
+        assert_eq!(typed("/p/.gitignore", EntryKind::File), "x");
+        assert_eq!(typed("/p/v1.2", EntryKind::Folder), "x");
+    }
 }

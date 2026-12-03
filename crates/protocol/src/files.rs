@@ -10,6 +10,8 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+use crate::{Operation, Upstream};
+
 /// What a folder contains, sorted for display: folders first, then files,
 /// each by name as people read them ("file2" before "file10").
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,6 +68,18 @@ pub struct GitStatus {
     /// By absolute path; a folder ends up here when nothing in it is
     /// tracked.
     pub files: HashMap<PathBuf, FileStatus>,
+    /// The branch checked out, or the short commit hash when detached.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// No branch is checked out: `branch` is a commit.
+    #[serde(default)]
+    pub detached: bool,
+    /// How the branch stands against the one it tracks, if it tracks one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream: Option<Upstream>,
+    /// What git is in the middle of, if anything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation: Option<Operation>,
 }
 
 impl GitStatus {
@@ -319,6 +333,7 @@ mod tests {
                 (PathBuf::from("/r/src/main.rs"), FileStatus::Modified),
                 (PathBuf::from("/r/new"), FileStatus::Untracked),
             ]),
+            ..GitStatus::default()
         };
         assert_eq!(status.of(Path::new("/r/src/main.rs")), Some(FileStatus::Modified));
         // Everything in an untracked folder is untracked.

@@ -30,6 +30,24 @@ Run `nestr`. Then:
   any divider or panel edge.
 - **Tabs and projects**: `+` creates one, double-click renames, right-click
   opens a menu (color, collapse, close, remove).
+- **Files** of the tab's folders are in the panel on the right: double-click
+  opens a file in the editor, right-click creates, renames or deletes (to the
+  trash). With the tree clicked, the arrows move, `F2` renames and `Del`
+  deletes. Typing there (or in the search field above it) finds files by
+  name in all folders, folded or not: `vfi` finds `src/views/files.rs`;
+  Enter opens the best match, Esc goes back to the tree.
+- **Git** is the panel's second tab: what changed in the tab's repositories,
+  grouped into merge conflicts, changes and unversioned files, with the branch
+  on top and its commits to pull (↓) and to push (↑); repositories are fetched
+  every few minutes. Double-click or Enter shows a file's diff, with the
+  changed words lit up and unchanged runs folded; F7 jumps from change to
+  change. F4 opens it.
+  Tick files (Space) and type a message to **commit** them (Alt+Enter);
+  **Update** fetches and brings in incoming commits; **Push** shows the
+  commits and their diffs before sending them. nestr only does what is safe:
+  it never forces, stashes or discards anything, refuses an update that would
+  conflict or overwrite your changes, and leaves detached heads and merges or
+  rebases in progress to your git tool.
 - **Select** text with the mouse to copy it. In programs that use the mouse
   themselves, hold Shift to select.
 - **Quit** with the button at the top right or `ctrl+q`. Layout, folders and
@@ -51,6 +69,8 @@ versions once a day in the background and shows them in the top bar.
 [ui]
 animations = true        # always off over SSH
 icons = "auto"           # "auto": the icon font if installed; "icons"; "unicode"
+notifications = true     # desktop notification when an agent needs you
+editor = "nano"          # opens files from the file browser, e.g. "micro"
 
 [keys]
 quit = "ctrl+q"          # "" disables the shortcut
@@ -75,4 +95,4 @@ cargo build --release
 
 ## License
 
-MIT OR Apache-2.0
+MIT — see [LICENSE](LICENSE).

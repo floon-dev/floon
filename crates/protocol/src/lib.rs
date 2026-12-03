@@ -9,17 +9,31 @@
 
 mod activity;
 mod agent;
+mod changes;
 mod command;
 mod event;
+mod file_op;
 mod files;
+mod git;
+mod search;
+pub mod shell;
 mod snapshot;
 
 pub use activity::{Activity, AgentActivity, AgentState, PaneActivity};
 pub use agent::{AgentKind, AgentSession, AgentSessions, Launch};
+pub use changes::{
+    ChangeGroup, ChangeList, ChangeRow, ChangeRowKind, Check, Inclusion, RowKey, change_place,
+};
 pub use command::{Command, PaneInput, ViewCommand};
 pub use event::{Event, ScreenSource};
+pub use file_op::{FileOp, NameError, entry_path};
 pub use files::{
     Changes, EntryKind, FileStatus, Folder, FolderEntry, GitStatus, Listings, RowKind, Tree,
     TreeRow, natural_order,
 };
+pub use git::{
+    CommitInfo, DiffLine, DiffSource, FileDiff, GitAction, GitReply, GitRequest, Hunk, LineKind,
+    Operation, PushPlan, Refusal, UpdatePlan, Upstream, count,
+};
+pub use search::{FileMatch, Found};
 pub use snapshot::{Snapshot, Status};

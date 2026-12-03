@@ -24,10 +24,11 @@ mod glyph {
     pub const LICENSE: &str = "\u{f495}"; // oct-law
     pub const MANIFEST: &str = "\u{f487}"; // oct-package
     pub const AGENT: &str = "\u{f4be}"; // a robot
+    pub const IGNORE: &str = "\u{f468}"; // oct-circle_slash
 
     /// Every glyph, for the test that the font has them.
     #[cfg(test)]
-    pub const ALL: [&str; 17] = [
+    pub const ALL: [&str; 18] = [
         FOLDER,
         FOLDER_LINK,
         FILE,
@@ -45,6 +46,7 @@ mod glyph {
         LICENSE,
         MANIFEST,
         AGENT,
+        IGNORE,
     ];
 }
 
@@ -58,17 +60,29 @@ pub enum Tint {
     Color(ProjectColor),
 }
 
+impl Tint {
+    /// How an icon of this tint is drawn.
+    #[must_use]
+    pub fn style(self, theme: &crate::theme::Theme) -> ratatui::style::Style {
+        match self {
+            Self::Plain => theme.secondary,
+            Self::Quiet => theme.muted,
+            Self::Color(color) => ratatui::style::Style::new().fg(theme.project_color(color)),
+        }
+    }
+}
+
 /// The icon of an entry named `name`, and its tint.
 #[must_use]
 pub fn icon(name: &str, kind: EntryKind, link: bool) -> (&'static str, Tint) {
     use ProjectColor as C;
+    let lower = name.to_ascii_lowercase();
     if kind == EntryKind::Folder {
-        return (if link { glyph::FOLDER_LINK } else { glyph::FOLDER }, Tint::Plain);
+        return (if link { glyph::FOLDER_LINK } else { glyph::FOLDER }, folder_tint(&lower));
     }
     if link {
         return (glyph::FILE_LINK, Tint::Plain);
     }
-    let lower = name.to_ascii_lowercase();
     let stem = lower.split('.').next().unwrap_or_default();
     // Files known by name.
     match lower.as_str() {
@@ -80,8 +94,11 @@ pub fn icon(name: &str, kind: EntryKind, link: bool) -> (&'static str, Tint) {
         "package-lock.json" | "go.sum" | "pnpm-lock.yaml" | "yarn.lock" => {
             return (glyph::LOCK, Tint::Quiet);
         }
-        "dockerfile" | "makefile" | "justfile" | "procfile" => {
+        "dockerfile" | "makefile" | "justfile" | "procfile" | ".editorconfig" => {
             return (glyph::CONFIG, Tint::Plain);
+        }
+        ".gitignore" | ".dockerignore" | ".npmignore" | ".prettierignore" | ".eslintignore" => {
+            return (glyph::IGNORE, Tint::Plain);
         }
         _ => {}
     }
@@ -91,12 +108,21 @@ pub fn icon(name: &str, kind: EntryKind, link: bool) -> (&'static str, Tint) {
     if ["license", "licence", "copying"].iter().any(|prefix| stem.starts_with(prefix)) {
         return (glyph::LICENSE, Tint::Quiet);
     }
-    let known = lower.rsplit_once('.').and_then(|(_, extension)| by_extension(extension));
-    match known {
-        Some(icon) => icon,
-        // Dotfiles configure something: `.gitignore`, `.env.example`.
-        None if lower.starts_with('.') => (glyph::CONFIG, Tint::Plain),
-        None => (glyph::FILE, Tint::Plain),
+    // A dot at the start makes a hidden file, not an extension: `.env`
+    // and `.nvmrc` are plain text, like any file of unknown kind.
+    let extension = lower.strip_prefix('.').unwrap_or(&lower).rsplit_once('.');
+    extension
+        .and_then(|(_, extension)| by_extension(extension))
+        .unwrap_or((glyph::FILE, Tint::Plain))
+}
+
+/// Folders whose name says what they hold, like editors mark them: tests
+/// green, installed libraries amber. The others are plain.
+fn folder_tint(lower: &str) -> Tint {
+    match lower {
+        "tests" | "test" | "spec" | "specs" | "__tests__" => Tint::Color(ProjectColor::Green),
+        "node_modules" | "vendor" => Tint::Color(ProjectColor::Amber),
+        _ => Tint::Plain,
     }
 }
 
@@ -162,8 +188,11 @@ mod tests {
         assert_eq!(file("README.md"), glyph::README);
         assert_eq!(file("CLAUDE.md"), glyph::AGENT);
         assert_eq!(file("notes.md"), glyph::MARKDOWN);
-        assert_eq!(file(".gitignore"), glyph::CONFIG);
-        assert_eq!(file(".env.example"), glyph::CONFIG);
+        assert_eq!(file(".gitignore"), glyph::IGNORE);
+        assert_eq!(file(".editorconfig"), glyph::CONFIG);
+        assert_eq!(file(".env"), glyph::FILE);
+        assert_eq!(file(".env.example"), glyph::FILE);
+        assert_eq!(file(".mcp.json"), glyph::CONFIG);
         assert_eq!(file("composer.lock"), glyph::LOCK);
         assert_eq!(file("Cargo.toml"), glyph::MANIFEST);
         assert_eq!(file("deploy.sh"), glyph::SHELL);
@@ -173,6 +202,14 @@ mod tests {
         assert_eq!(file("notes.txt"), glyph::FILE);
         assert_eq!(file(".prettierrc.cjs"), glyph::CODE);
         assert_eq!(icon("x", EntryKind::File, true).0, glyph::FILE_LINK);
+    }
+
+    #[test]
+    fn folders_known_by_name_are_tinted() {
+        let tint = |name| icon(name, EntryKind::Folder, false).1;
+        assert_eq!(tint("tests"), Tint::Color(ProjectColor::Green));
+        assert_eq!(tint("node_modules"), Tint::Color(ProjectColor::Amber));
+        assert_eq!(tint("src"), Tint::Plain);
     }
 
     #[test]

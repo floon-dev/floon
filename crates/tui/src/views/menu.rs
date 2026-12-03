@@ -128,8 +128,9 @@ impl Menu {
     pub fn area(&self, screen: Rect) -> Rect {
         let (width, height) = match &self.content {
             Content::Entries(entries) => {
-                let label_width = entries.iter().map(|e| text_width(&e.label)).max().unwrap_or(0);
-                (usize::from(label_width) + 4, entries.len() + 2)
+                let width = entries.iter().map(entry_width).max().unwrap_or(0);
+                let dividers = entries.iter().skip(1).filter(|entry| entry.divided).count();
+                (usize::from(width) + 4, entries.len() + dividers + 2)
             }
             // Rows of swatches with a blank row after each, then the name
             // of the color; padding around it all.
@@ -198,6 +199,15 @@ fn highlighted(menu: &Menu, index: usize, ctx: &ViewContext<'_>) -> bool {
     menu.lit(ctx.hover) == Some(index)
 }
 
+/// Columns an entry needs: its label, and its shortcut after a gap.
+fn entry_width(entry: &MenuEntry) -> u16 {
+    let shortcut = entry.shortcut.map_or(0, |key| text_width(key) + SHORTCUT_GAP);
+    text_width(&entry.label) + shortcut
+}
+
+/// Columns at least between a label and its shortcut.
+const SHORTCUT_GAP: u16 = 3;
+
 fn render_entries(
     menu: &Menu,
     entries: &[MenuEntry],
@@ -206,8 +216,18 @@ fn render_entries(
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
 ) {
-    for (index, (entry, y)) in entries.iter().zip(inner.y..inner.bottom()).enumerate() {
+    let mut y = inner.y;
+    for (index, entry) in entries.iter().enumerate() {
+        if entry.divided && index > 0 {
+            let line = "─".repeat(usize::from(inner.width.saturating_sub(2)));
+            put(buf, inner.x + 1, y, &line, ctx.theme.border, inner.right());
+            y += 1;
+        }
+        if y >= inner.bottom() {
+            break;
+        }
         let row = Rect::new(inner.x, y, inner.width, 1);
+        y += 1;
         let style = match (highlighted(menu, index, ctx), entry.danger) {
             (true, true) => ctx.theme.tint(ctx.theme.danger),
             (true, false) => ctx.theme.highlight,
@@ -215,7 +235,12 @@ fn render_entries(
             (false, false) => Style::new(),
         };
         buf.set_style(row, style);
-        put(buf, row.x + 1, y, &entry.label, style, row.right());
+        put(buf, row.x + 1, row.y, &entry.label, style, row.right());
+        if let Some(key) = entry.shortcut {
+            let x = row.right().saturating_sub(text_width(key) + 1);
+            let quiet = if highlighted(menu, index, ctx) { style } else { ctx.theme.muted };
+            put(buf, x, row.y, key, quiet, row.right());
+        }
         round_ends(buf, row, ctx.theme.surface_color());
         hits.add(row, Hit::MenuItem(index));
     }
@@ -272,7 +297,7 @@ mod tests {
     use super::*;
 
     fn menu(at: Position) -> Menu {
-        let entry = MenuEntry { label: "Rename…".into(), action: Action::Quit, danger: false };
+        let entry = MenuEntry::new("Rename…", Action::Quit);
         Menu::new(at, vec![entry.clone(), entry])
     }
 

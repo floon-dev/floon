@@ -12,6 +12,7 @@ publish.workspace = true
 ignore.workspace = true
 model.workspace = true
 notify.workspace = true
+nucleo-matcher.workspace = true
 protocol.workspace = true
 serde_json.workspace = true
 store.workspace = true
@@ -19,6 +20,7 @@ sysinfo.workspace = true
 term.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+trash.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

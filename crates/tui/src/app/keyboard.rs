@@ -7,7 +7,7 @@ use super::App;
 use crate::{
     actions::Action,
     input,
-    views::{empty::Starters, sessions::SessionPicker},
+    views::{empty::Starters, file_search::SearchKey, sessions::SessionPicker},
 };
 
 impl App {
@@ -17,6 +17,14 @@ impl App {
         }
         if self.dialog.is_some() {
             return self.on_dialog_key(key);
+        }
+        if self.diff.is_some() {
+            self.on_diff_key(key);
+            return false;
+        }
+        if self.push.is_some() {
+            self.on_push_key(key);
+            return false;
         }
         if self.picker.is_some() {
             self.on_picker_key(key);
@@ -52,7 +60,10 @@ impl App {
         if self.quit_key.is_some_and(|binding| binding.matches(&key)) {
             return self.perform(Action::RequestQuit);
         }
-        if self.files.focused && self.on_files_key(key) {
+        if self.tools.files.focused && self.on_files_key(key) {
+            return false;
+        }
+        if self.tools.changes.focused && self.on_changes_key(key) {
             return false;
         }
         if self.layout.panes.is_empty() {
@@ -66,29 +77,52 @@ impl App {
     }
 
     /// Keys for the file browser while it has them: it moves with the
-    /// arrows, unfolds with Enter and gives them back with Esc. Other keys,
-    /// such as typing, go back to the terminal. Returns whether it took the
-    /// key.
-    pub(super) fn on_files_key(&mut self, key: KeyEvent) -> bool {
-        let navigation = matches!(
-            key.code,
-            KeyCode::Up
-                | KeyCode::Down
-                | KeyCode::Left
-                | KeyCode::Right
-                | KeyCode::PageUp
-                | KeyCode::PageDown
-                | KeyCode::Home
-                | KeyCode::End
-                | KeyCode::Enter
-                | KeyCode::Esc
-        );
-        if !navigation || !key.modifiers.difference(KeyModifiers::SHIFT).is_empty() {
-            self.files.focused = false;
+    /// arrows, unfolds with Enter and gives them back with Esc; F2 (or
+    /// Shift+F6, like in `JetBrains` editors) renames, Delete deletes. Other
+    /// keys go back to the terminal; typing searches the files by name.
+    /// Returns whether it took the key.
+    pub(super) fn on_files_key(&mut self, mut key: KeyEvent) -> bool {
+        if key.code == KeyCode::F(6) && key.modifiers == KeyModifiers::SHIFT {
+            key = KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE);
+        }
+        match self.tools.files.search.key(key) {
+            SearchKey::Edited => {
+                self.send_file_query();
+                return true;
+            }
+            SearchKey::Taken => return true,
+            SearchKey::Open => {
+                self.open_match();
+                return true;
+            }
+            SearchKey::Close => {
+                self.tools.files.search.close();
+                return true;
+            }
+            SearchKey::Unhandled => {}
+        }
+        let browser_key = matches!(key.code, KeyCode::F(2) | KeyCode::Delete)
+            && key.modifiers.difference(KeyModifiers::SHIFT).is_empty();
+        if !is_list_key(key) && !browser_key {
+            self.tools.focus(None);
             return false;
         }
-        let outcome = self.files.key(key.code);
+        let outcome = self.tools.files.key(key.code);
         self.on_files_outcome(outcome);
+        true
+    }
+
+    /// Keys for the git panel while it has them: it moves with the arrows,
+    /// folds with Left and Right, shows changes with Enter, ticks with
+    /// Space, goes to the commit message with Tab and gives them back with
+    /// Esc. Other keys go back to the terminal. Returns whether it took the
+    /// key.
+    pub(super) fn on_changes_key(&mut self, key: KeyEvent) -> bool {
+        let Some(outcome) = self.tools.changes.key(key) else {
+            self.tools.focus(None);
+            return false;
+        };
+        self.on_changes_outcome(outcome);
         true
     }
 
@@ -112,8 +146,12 @@ impl App {
             KeyCode::Esc => self.dialog = None,
             KeyCode::Enter => return self.confirm_dialog(),
             _ => {
-                if let Some(input) = self.dialog.as_mut().and_then(|d| d.input.as_mut()) {
-                    input.handle_key(key);
+                if let Some(dialog) = &mut self.dialog
+                    && let Some(input) = &mut dialog.input
+                    && input.handle_key(key)
+                {
+                    // What was wrong is typed over.
+                    dialog.error = None;
                 }
             }
         }
@@ -169,4 +207,22 @@ impl App {
             self.engine.send(command);
         }
     }
+}
+
+/// Whether `key` moves through a list in a panel, opens or leaves it.
+fn is_list_key(key: KeyEvent) -> bool {
+    let moving = matches!(
+        key.code,
+        KeyCode::Up
+            | KeyCode::Down
+            | KeyCode::Left
+            | KeyCode::Right
+            | KeyCode::PageUp
+            | KeyCode::PageDown
+            | KeyCode::Home
+            | KeyCode::End
+            | KeyCode::Enter
+            | KeyCode::Esc
+    );
+    moving && key.modifiers.difference(KeyModifiers::SHIFT).is_empty()
 }

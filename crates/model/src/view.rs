@@ -43,10 +43,12 @@ pub enum Tool {
     /// The folders of the active tab's terminals.
     #[default]
     Files,
+    /// What changed in their repositories.
+    Git,
 }
 
 impl Tool {
-    pub const ALL: [Self; 1] = [Self::Files];
+    pub const ALL: [Self; 2] = [Self::Files, Self::Git];
 }
 
 /// A docked panel.
@@ -76,6 +78,11 @@ pub struct View {
     /// The tab shown of each project.
     #[serde(default)]
     active_tabs: BTreeMap<ProjectId, TabId>,
+    /// The tabs of each project in the order they were last shown, the
+    /// latest last: closing the shown tab goes back to the one before,
+    /// like in editors.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    recent_tabs: BTreeMap<ProjectId, Vec<TabId>>,
     /// The pane with the focus in each tab.
     #[serde(default)]
     focused: BTreeMap<TabId, PaneId>,
@@ -98,6 +105,7 @@ impl Default for View {
         Self {
             active_project: None,
             active_tabs: BTreeMap::new(),
+            recent_tabs: BTreeMap::new(),
             focused: BTreeMap::new(),
             collapsed: BTreeSet::new(),
             panels: default_panels(),
@@ -223,6 +231,9 @@ impl View {
         let (project, _) = workspace.find_tab(id).ok_or(Error::TabNotFound(id))?;
         self.active_project = Some(project.id);
         self.active_tabs.insert(project.id, id);
+        let recent = self.recent_tabs.entry(project.id).or_default();
+        recent.retain(|tab| *tab != id);
+        recent.push(id);
         Ok(())
     }
 
@@ -292,9 +303,10 @@ impl View {
     }
 
     /// Follows a change of the workspace from `before` to `after`: where a
-    /// shown project or tab went away, its neighbour shows instead (for
-    /// tabs the next one, else the one before; for projects the one before,
-    /// else the next), and what no longer exists is forgotten. Whatever
+    /// shown tab went away, the one shown before it shows again, else its
+    /// neighbour (the next one, else the one before); where a shown
+    /// project went away, the one before it, else the next. What no longer
+    /// exists is forgotten. Whatever
     /// made the change, the view needs no other care.
     pub fn follow(&mut self, before: &Workspace, after: &Workspace) {
         if let Some(shown) = self.active_project
@@ -313,7 +325,12 @@ impl View {
                 .project(project.id)
                 .map(|old| old.tabs.iter().map(|tab| tab.id).collect())
                 .unwrap_or_default();
-            match neighbour(&old, shown, Prefer::After, |id| project.tab(id).is_some()) {
+            let previous = self.recent_tabs.get(&project.id).and_then(|recent| {
+                recent.iter().rev().copied().find(|tab| project.tab(*tab).is_some())
+            });
+            let next = previous
+                .or_else(|| neighbour(&old, shown, Prefer::After, |id| project.tab(id).is_some()));
+            match next {
                 Some(tab) => self.active_tabs.insert(project.id, tab),
                 None => self.active_tabs.remove(&project.id),
             };
@@ -329,6 +346,11 @@ impl View {
         }
         self.active_tabs.retain(|project, tab| {
             workspace.project(*project).is_some_and(|project| project.tab(*tab).is_some())
+        });
+        self.recent_tabs.retain(|project, tabs| {
+            let Some(project) = workspace.project(*project) else { return false };
+            tabs.retain(|tab| project.tab(*tab).is_some());
+            !tabs.is_empty()
         });
         self.focused.retain(|tab, pane| {
             workspace.find_tab(*tab).is_some_and(|(_, tab)| tab.pane(*pane).is_some())
@@ -413,6 +435,21 @@ mod tests {
         assert_eq!(view.active_tab(&workspace).map(|t| t.id), Some(third));
         let before = workspace.clone();
         workspace.remove_tab(third).unwrap();
+        view.follow(&before, &workspace);
+        assert_eq!(view.active_tab(&workspace).map(|t| t.id), Some(first));
+    }
+
+    #[test]
+    fn closing_the_shown_tab_goes_back_to_the_one_shown_before() {
+        let (mut workspace, mut view, project) = setup();
+        let first = workspace.project(project).unwrap().tabs[0].id;
+        let second = workspace.add_tab(project, None).unwrap();
+        let opened = workspace.add_tab(project, None).unwrap();
+        view.select_tab(&workspace, second).unwrap();
+        view.select_tab(&workspace, first).unwrap();
+        view.select_tab(&workspace, opened).unwrap();
+        let before = workspace.clone();
+        workspace.remove_tab(opened).unwrap();
         view.follow(&before, &workspace);
         assert_eq!(view.active_tab(&workspace).map(|t| t.id), Some(first));
     }

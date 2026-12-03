@@ -26,6 +26,54 @@ pub enum ShellButton {
     Quit,
 }
 
+/// The buttons of the git panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GitButton {
+    Update,
+    Push,
+    Commit,
+    CommitAndPush,
+}
+
+/// The counts beside a branch in the git panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GitCount {
+    /// Commits to update with.
+    Behind,
+    /// Commits to push.
+    Ahead,
+    /// The upstream branch is gone from the remote.
+    Gone,
+}
+
+/// The buttons of the push dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PushButton {
+    Push,
+    Cancel,
+    /// Shows the changes of the selected commit.
+    Diff,
+}
+
+/// The scrolled parts of the diff viewer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DiffPane {
+    Files,
+    Lines,
+    /// The diff's lines scrolled sideways.
+    Columns,
+}
+
+/// How a fold of unchanged lines in the diff viewer opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Unfold {
+    /// Its first lines, below the code above it.
+    Down,
+    /// Its last lines, above the code below it.
+    Up,
+    All,
+}
+
 /// An interactive element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Hit {
@@ -63,10 +111,44 @@ pub enum Hit {
     Tool(Tool),
     /// Index into the file browser's rows.
     FileRow(usize),
+    /// The file browser below its rows.
+    FileTree,
+    /// The file browser's search field.
+    FileSearch,
+    /// Index into the matches of the file browser's search.
+    FileMatch(usize),
+    /// Index into the rows of the git panel.
+    ChangeRow(usize),
+    /// The git panel below its rows.
+    ChangesArea,
+    /// The box ticking a row of the git panel for the next commit.
+    ChangeCheck(usize),
+    /// The commit message of the git panel.
+    CommitMessage,
+    GitButton(GitButton),
+    /// A count beside the branch of the repository at an index of the git
+    /// panel's list; its hint says what it counts.
+    GitCount(GitCount, usize),
+    /// Index into the commits of the push dialog.
+    PushCommit(usize),
+    /// Index into the files of the push dialog's selected commit.
+    PushFile(usize),
+    PushButton(PushButton),
+    /// Index into the files of the diff viewer.
+    DiffFile(usize),
+    /// Closes the diff viewer.
+    DiffClose,
+    /// Opens unchanged lines folded in the diff viewer, by the first's
+    /// index.
+    DiffFold(usize, Unfold),
+    /// A scrollbar of the diff viewer.
+    DiffScrollbar(DiffPane),
+    /// Unfolds (`true`) or folds every group of the git panel.
+    ExpandChanges(bool),
     /// Folds every folder of the file browser.
     ResetFolders,
     /// The file browser's scrollbar.
-    FileScrollbar,
+    ToolScrollbar,
 }
 
 /// The buttons of a dialog.
@@ -87,19 +169,39 @@ impl Hit {
             Self::Tab(_) => "Middle-click to close · right-click for more",
             Self::PaneHeader(_) => "Double-click to rename · right-click for more",
             Self::Divider(_) | Self::PanelEdge(_) => "Drag to resize",
-            Self::Scrollbar(_) | Self::FileScrollbar => "Drag to scroll",
+            Self::Scrollbar(_) | Self::ToolScrollbar | Self::DiffScrollbar(_) => "Drag to scroll",
             Self::CloseTab(_) => "Close tab",
             Self::NewTab => "New tab · middle-click for a terminal right away",
             Self::SidebarTab(_) => "Open · middle-click to close · right-click for more",
             Self::NewProject => "New project",
             Self::ExpandProjects(true) => "Expand all projects",
             Self::ExpandProjects(false) => "Collapse all projects",
+            Self::ExpandChanges(true) => "Expand all groups",
+            Self::ExpandChanges(false) => "Collapse all groups",
             Self::Sessions(_) => "Start an agent, or continue one of its saved sessions",
             Self::Inbox(_) => "Jump to this terminal",
             Self::Shell(ShellButton::TogglePanel(PanelKind::Projects)) => "Show or hide projects",
             Self::Shell(ShellButton::TogglePanel(PanelKind::Tools)) => "Show or hide files",
             Self::Shell(ShellButton::Quit) => "Quit",
-            Self::FileRow(_) => "Double-click to insert the path · right-click for more",
+            Self::FileRow(_) | Self::FileMatch(_) => "Double-click to open · right-click for more",
+            Self::ChangeRow(_) => "Double-click to show the changes · right-click for more",
+            Self::ChangeCheck(_) => "Include in the commit · Space",
+            // The app names the commits and the branch.
+            Self::GitCount(GitCount::Behind, _) => "Incoming commits, to update with",
+            Self::GitCount(GitCount::Ahead, _) => "Commits to push",
+            Self::GitCount(GitCount::Gone, _) => "The branch tracked is gone from the remote",
+            Self::GitButton(GitButton::Update) => "Fetch, then bring in the incoming commits (↓)",
+            Self::GitButton(GitButton::Push) => "Push the commits made here (↑)",
+            Self::GitButton(GitButton::Commit) => "Commit the ticked files · Alt+Enter",
+            Self::GitButton(GitButton::CommitAndPush) => "Commit the ticked files, then push",
+            Self::PushFile(_) => "Double-click to show its changes",
+            Self::DiffFile(_) => "Show its changes · double-click to open it",
+            Self::PushButton(PushButton::Diff) => "Show the changes · Ctrl+D",
+            Self::DiffClose => "Close · Esc",
+            Self::DiffFold(_, Unfold::Down) => "Show 20 more lines, below the code above",
+            Self::DiffFold(_, Unfold::Up) => "Show 20 more lines, above the code below",
+            Self::DiffFold(_, Unfold::All) => "Show these lines · A shows the whole file",
+            Self::FileSearch => "Find files by name · or just type while the tree has the keys",
             Self::ResetFolders => "Collapse all folders",
             Self::Shell(ShellButton::TabsBack | ShellButton::TabsForward) => "Scroll tabs",
             Self::Shell(ShellButton::TabList) => "All tabs",
@@ -108,6 +210,11 @@ impl Hit {
             | Self::PickerRow(_)
             | Self::Starter(_)
             | Self::Tool(_)
+            | Self::FileTree
+            | Self::ChangesArea
+            | Self::CommitMessage
+            | Self::PushCommit(_)
+            | Self::PushButton(PushButton::Push | PushButton::Cancel)
             | Self::Backdrop
             | Self::Overlay
             | Self::DialogButton(_) => return None,

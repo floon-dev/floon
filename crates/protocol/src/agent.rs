@@ -36,7 +36,7 @@ impl AgentKind {
     }
 }
 
-/// What a new tab runs in its shell.
+/// What a new tab or pane runs in its shell.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "type")]
 pub enum Launch {
@@ -44,6 +44,9 @@ pub enum Launch {
     Agent { agent: AgentKind },
     /// Continues a session of [`AgentSessions`].
     Resume { agent: AgentKind, id: String },
+    /// Opens `file` in `editor`, a shell command such as `nano` or
+    /// `micro -ruler false`; the pane closes when the editor quits.
+    Edit { editor: String, file: PathBuf },
 }
 
 /// A session an agent saved, which can be continued.

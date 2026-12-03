@@ -170,6 +170,27 @@ impl Folders {
         repositories.changed.extend(repositories.followed.keys().cloned());
     }
 
+    /// Asks again what git says about the repository at `work_tree`, on
+    /// the next [`Folders::flush`], e.g. after a fetch.
+    pub(crate) fn refresh_status(&mut self, work_tree: &Path) {
+        if self.repositories.followed.contains_key(work_tree) {
+            self.repositories.changed.insert(work_tree.to_owned());
+        }
+    }
+
+    /// The repositories followed whose branch tracks another, by work tree.
+    pub(crate) fn tracking(&self) -> Vec<PathBuf> {
+        let repositories = &self.repositories;
+        repositories
+            .followed
+            .keys()
+            .filter(|work_tree| {
+                repositories.sent.get(*work_tree).is_some_and(|status| status.upstream.is_some())
+            })
+            .cloned()
+            .collect()
+    }
+
     /// Notes that `path` changed: the folder holding it, or the folder
     /// itself, is listed again on the next [`Folders::flush`].
     pub(crate) fn changed(&mut self, path: &Path) {
@@ -210,7 +231,7 @@ impl Folders {
                 let status = git::status(&work_tree)
                     .inspect_err(|err| tracing::debug!(%err, "no git status"))
                     .ok()
-                    .map(|files| GitStatus { files });
+                    .map(|parsed| parsed.status);
                 let _ = statused.send((work_tree, status));
             });
         }

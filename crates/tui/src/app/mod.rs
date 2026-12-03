@@ -2,6 +2,7 @@
 //! handling, actions and drawing live in the submodules.
 
 mod draw;
+mod git;
 mod keyboard;
 mod mouse;
 mod perform;
@@ -16,7 +17,7 @@ use std::{
 use crossterm::event::{Event as InputEvent, EventStream, MouseEvent, MouseEventKind};
 use engine::{EngineHandle, Started};
 use futures::StreamExt;
-use model::{PaneId, PanelKind, Tool, View, Workspace};
+use model::{PaneId, PanelKind, View, Workspace};
 use protocol::{Activity, AgentSessions, Command, Event, PaneInput, ScreenSource};
 use ratatui::layout::{Position, Rect};
 use screen::{CursorShape, GridSize, MouseButton};
@@ -28,19 +29,22 @@ use crate::{
     animation::{self, Animations},
     clipboard::Clipboard,
     geometry::{Divider, PanelArea, ScreenLayout},
-    hit::{Hit, HitMap},
+    hit::{DiffPane, Hit, HitMap},
     keys::KeyBinding,
     pointer::Pointer,
     screen_guard::ScreenGuard,
     selection::Selection,
     theme::{Icons, Palette, Theme},
     views::{
+        changes::Part,
         dialog::Dialog,
-        files::FileBrowser,
+        diff_view::DiffViewer,
         menu::Menu,
+        push_dialog::PushDialog,
         sessions::SessionPicker,
         sidebar::ProjectList,
         toast::{Toast, ToastKind},
+        tools::ToolViews,
         top_bar::TabStrip,
     },
 };
@@ -104,12 +108,17 @@ enum Drag {
     },
     Panel(PanelArea),
     Select,
-    /// Moving a pane's scrollbar thumb, held `grab` rows below its top.
     /// Moving the file browser's scrollbar thumb, held `grab` rows below
     /// its top.
-    FileScrollbar {
+    ToolScrollbar {
         grab: u16,
     },
+    /// Moving a scrollbar thumb of the diff viewer.
+    DiffScrollbar {
+        pane: DiffPane,
+        grab: u16,
+    },
+    /// Moving a pane's scrollbar thumb, held `grab` rows below its top.
     Scrollbar {
         pane: PaneId,
         grab: u16,
@@ -127,6 +136,8 @@ struct Shown {
     menu: Option<Rect>,
     dialog: Option<Rect>,
     picker: Option<Rect>,
+    push: Option<Rect>,
+    diff: Option<Rect>,
     /// Highest toast id drawn so far.
     toast: Option<u64>,
 }
@@ -176,11 +187,16 @@ struct App {
     dialog: Option<Dialog>,
     /// The session picker, when open.
     picker: Option<SessionPicker>,
+    /// The push dialog, when open.
+    push: Option<PushDialog>,
+    /// The diff viewer, when open; over the push dialog.
+    diff: Option<DiffViewer>,
     /// The whole screen as last drawn.
     screen: Rect,
     selection: Option<Selection>,
     project_list: ProjectList,
-    files: FileBrowser,
+    /// The tools panel's views: files, git.
+    tools: ToolViews,
     toasts: Vec<Toast>,
 
     /// Grid size last reported per pane, to resize terminals only on change.
@@ -228,10 +244,12 @@ impl App {
             title: String::new(),
             dialog: None,
             picker: None,
+            push: None,
+            diff: None,
             screen: Rect::default(),
             selection: None,
             project_list: ProjectList::default(),
-            files: FileBrowser::default(),
+            tools: ToolViews::default(),
             toasts: Vec::new(),
             pane_sizes: HashMap::new(),
             cursor_shape: None,
@@ -247,7 +265,7 @@ impl App {
         let mut input = EventStream::new();
         let mut needs_draw = true;
         self.update_title();
-        self.refresh_files();
+        self.refresh_tools();
         // Input handled since the last frame without drawing it.
         let mut deferred = 0;
         let quit = loop {
@@ -301,7 +319,7 @@ impl App {
                 () = tokio::time::sleep(animation::FRAME), if self.animations.is_running() => {
                     needs_draw = true;
                 }
-                () = tokio::time::sleep(SPINNER_FRAME), if self.agent_working() => {
+                () = tokio::time::sleep(SPINNER_FRAME), if self.agent_working() || self.tools.changes.is_busy() => {
                     needs_draw = true;
                 }
                 () = sleep_until(tooltip_due), if tooltip_due.is_some() => {
@@ -354,19 +372,30 @@ impl App {
                 self.view = view;
                 self.forget_what_is_gone();
                 self.update_title();
-                self.refresh_files();
+                self.refresh_tools();
+            }
+            Event::FilesFound { roots, query, found } => {
+                return self.tools.files.search.answer(&roots, &query, found);
             }
             Event::GitStatus { path, status } => {
-                self.files.changes.insert(path, status);
-                self.refresh_files();
+                // Files on disk changed: the diffs shown of them too.
+                if let Some(viewer) = &mut self.diff {
+                    viewer.invalidate(&path);
+                }
+                self.tools.files.changes.insert(path, status);
+                self.refresh_tools();
+                self.request_diff();
             }
+            Event::Git(reply) => self.on_git_reply(reply),
             Event::Folder { path, folder } => {
                 // Only listings of folders still shown are kept.
-                if !self.files.tree.folders.contains(&path) {
+                if !self.tools.files.tree.folders.contains(&path) {
                     return false;
                 }
-                self.files.listings.insert(path, folder);
-                self.refresh_files();
+                self.tools.files.listings.insert(path, folder);
+                // Files changed: what matches may have too.
+                self.tools.files.search.resend();
+                self.refresh_tools();
             }
             Event::Activity { activity } => {
                 let before = std::mem::replace(&mut self.activity, activity);
@@ -429,18 +458,35 @@ impl App {
     /// Rebuilds the file browser's tree from the active tab's folders, and
     /// tells the engine which folders it shows. While the browser is
     /// hidden, it shows and watches none.
-    fn refresh_files(&mut self) {
-        let shown = self.view.panel(PanelKind::Tools).is_some_and(|panel| panel.visible)
-            && self.view.tool() == Tool::Files;
+    /// Rebuilds the tools' views. While the panel shows, the folders of the
+    /// active tab are watched, whichever tool is chosen: the git panel
+    /// shows the changes of their repositories, and switching tools is
+    /// instant.
+    fn refresh_tools(&mut self) {
+        let shown = self.view.panel(PanelKind::Tools).is_some_and(|panel| panel.visible);
         let roots = if shown { self.snapshot().file_roots() } else { Vec::new() };
         if !shown {
-            self.files.focused = false;
+            self.tools.focus(None);
+            self.tools.files.search.close();
         }
         let view = Arc::clone(&self.view);
-        let watch =
-            self.files.rebuild(&roots, |folder, default| view.is_folder_expanded(folder, default));
+        let watch = self
+            .tools
+            .files
+            .rebuild(&roots, |folder, default| view.is_folder_expanded(folder, default));
         if let Some(folders) = watch {
             self.engine.send(Command::WatchFolders { folders });
+        }
+        self.tools.changes.rebuild(&self.tools.files.changes);
+        self.send_file_query();
+    }
+
+    /// Asks the engine for the matches of the file search, if it has a new
+    /// query or other folders.
+    pub(super) fn send_file_query(&mut self) {
+        let roots = self.tools.files.roots.clone();
+        if let Some(command) = self.tools.files.search.request(&roots) {
+            self.engine.send(command);
         }
     }
 
@@ -480,6 +526,14 @@ impl App {
                 } else if let Some(picker) = &mut self.picker {
                     picker.query.insert(&text);
                     picker.reset();
+                } else if self.diff.is_some() || self.push.is_some() {
+                    // Nothing to paste into.
+                } else if self.tools.changes.focused && self.tools.changes.part == Part::Message {
+                    self.tools.changes.message.insert(&text);
+                    self.tools.changes.error = None;
+                } else if self.tools.files.focused && self.tools.files.search.active {
+                    self.tools.files.search.paste(&text);
+                    self.send_file_query();
                 } else if self.menu.is_none() {
                     self.send_to_focused(PaneInput::Paste(text));
                 }

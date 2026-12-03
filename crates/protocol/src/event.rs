@@ -6,7 +6,7 @@ use model::{PaneId, View, Workspace};
 use screen::Screen;
 use serde::{Deserialize, Serialize};
 
-use crate::{Activity, AgentSessions, Folder, GitStatus};
+use crate::{Activity, AgentSessions, Folder, Found, GitReply, GitStatus};
 
 /// A notification from the engine.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -24,6 +24,11 @@ pub enum Event {
     /// What git says about the repository with the work tree `path`, one
     /// that watched folders are in; first and after every change.
     GitStatus { path: PathBuf, status: Arc<GitStatus> },
+    /// The answer to [`Command::FindFiles`](crate::Command): what matches
+    /// `query` in `roots`. Sent again when reading the folders finished.
+    FilesFound { roots: Vec<PathBuf>, query: String, found: Arc<Found> },
+    /// The answer to a [`Command::Git`](crate::Command).
+    Git(GitReply),
     /// Saved agent sessions changed.
     Sessions { sessions: Arc<AgentSessions> },
     /// A command could not be carried out.

@@ -54,7 +54,7 @@ async fn splits_closes_exited_panes_and_saves_on_shutdown() {
     let (mut workspace, mut view) = (Arc::clone(&started.workspace), Arc::clone(&started.view));
     let first = view.focused_pane(&workspace).expect("default project with a pane");
 
-    started.handle.send(Command::SplitPane { pane: first, axis: Axis::Horizontal });
+    started.handle.send(Command::SplitPane { pane: first, axis: Axis::Horizontal, launch: None });
     // The new pane gets the focus.
     wait_for(&mut started.events, &mut workspace, &mut view, |w, v| {
         panes_shown(w, v) == 2 && v.focused_pane(w) != Some(first)

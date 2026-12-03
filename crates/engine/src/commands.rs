@@ -28,7 +28,7 @@ pub(crate) fn apply(
             view.reveal_tab(workspace, tab)?;
         }
         Command::CloseTab { tab } => workspace.remove_tab(tab)?,
-        Command::SplitPane { pane, axis } => {
+        Command::SplitPane { pane, axis, launch: _ } => {
             let new = workspace.split_pane(pane, axis)?;
             view.focus_pane(workspace, new)?;
         }
@@ -36,7 +36,12 @@ pub(crate) fn apply(
         Command::ResizeSplit { tab, path, ratio } => workspace.resize_split(tab, &path, ratio)?,
         Command::Rename { target, name } => workspace.rename(target, &name)?,
         Command::View(command) => apply_view(workspace, view, command)?,
-        Command::Pane { .. } | Command::WatchFolders { .. } | Command::Shutdown => {}
+        Command::Pane { .. }
+        | Command::WatchFolders { .. }
+        | Command::File(_)
+        | Command::FindFiles { .. }
+        | Command::Git(_)
+        | Command::Shutdown => {}
     }
     Ok(())
 }
@@ -167,7 +172,7 @@ mod tests {
         let mut s = Setup::new();
         s.project("p");
         let first = s.view.focused_pane(&s.workspace).unwrap();
-        s.run(Command::SplitPane { pane: first, axis: Axis::Vertical });
+        s.run(Command::SplitPane { pane: first, axis: Axis::Vertical, launch: None });
         let second = s.view.focused_pane(&s.workspace).unwrap();
         assert_ne!(first, second);
         s.run(Command::ClosePane { pane: second });
@@ -239,7 +244,11 @@ mod tests {
                     cwd: None,
                 }),
                 3 => pick(&tabs, n).map(|tab| Command::CloseTab { tab }),
-                4 => pick(&panes, n).map(|pane| Command::SplitPane { pane, axis: Axis::Vertical }),
+                4 => pick(&panes, n).map(|pane| Command::SplitPane {
+                    pane,
+                    axis: Axis::Vertical,
+                    launch: None,
+                }),
                 5 => pick(&panes, n).map(|pane| Command::ClosePane { pane }),
                 6 => {
                     pick(&projects, n).map(|project| ViewCommand::SelectProject { project }.into())

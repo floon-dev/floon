@@ -8,7 +8,7 @@ use std::{
 };
 
 use crossterm::{cursor::SetCursorStyle, execute};
-use protocol::{Command, PaneInput, Snapshot, Status};
+use protocol::{Command, EntryKind, PaneInput, Snapshot, Status, Upstream};
 use ratatui::layout::Rect;
 use screen::{CursorShape, GridSize};
 
@@ -17,9 +17,12 @@ use crate::{
     Result,
     animation::Anim,
     geometry::ScreenLayout,
-    hit::{Hit, HitMap, ShellButton},
+    hit::{GitCount, Hit, HitMap, ShellButton},
     screen_guard::ScreenGuard,
-    views::{self, ViewContext, empty::Starters, sessions::SessionPicker},
+    views::{
+        self, ViewContext, diff_view::DiffViewer, empty::Starters, push_dialog::PushDialog,
+        sessions::SessionPicker,
+    },
 };
 
 /// How long the pointer rests on an element before its tooltip shows.
@@ -62,7 +65,11 @@ impl App {
 
     /// Whether an overlay takes the input.
     pub(super) fn modal(&self) -> bool {
-        self.dialog.is_some() || self.menu.is_some() || self.picker.is_some()
+        self.dialog.is_some()
+            || self.menu.is_some()
+            || self.picker.is_some()
+            || self.push.is_some()
+            || self.diff.is_some()
     }
 
     /// What the engine published last.
@@ -97,6 +104,30 @@ impl App {
                 Hit::Shell(ShellButton::Quit) if !quit_key.is_empty() => {
                     Some(Cow::Owned(format!("Quit · {quit_key}")))
                 }
+                // Like in VS Code, a click folds or unfolds a folder; files
+                // open on a double click, since that starts a tab.
+                Hit::FileRow(index) => {
+                    let row = self.tools.files.tree.rows.get(index).filter(|row| row.is_entry())?;
+                    Some(Cow::Borrowed(match row.expanded() {
+                        _ if !row.is_folder() => "Double-click to open · right-click for more",
+                        true => "Click to fold · right-click for more",
+                        false => "Click to unfold · right-click for more",
+                    }))
+                }
+                Hit::FileMatch(index) => {
+                    let found = self.tools.files.search.matches().get(index)?;
+                    Some(Cow::Borrowed(if found.kind == EntryKind::Folder {
+                        "Double-click to show in the tree · right-click for more"
+                    } else {
+                        "Double-click to open · right-click for more"
+                    }))
+                }
+                Hit::GitCount(count, index) => {
+                    let changes = &self.tools.changes;
+                    let (repository, _) = changes.list.repositories.get(index)?;
+                    let upstream = changes.status(repository)?.upstream.as_ref()?;
+                    Some(Cow::Owned(count_hint(count, upstream)))
+                }
                 _ => hit.hint().map(Cow::Borrowed),
             }
         }))
@@ -114,7 +145,9 @@ impl App {
         let mut animations = std::mem::take(&mut self.animations);
         let mut tab_strip = self.tab_strip;
         let mut project_list = self.project_list;
-        let mut files = std::mem::take(&mut self.files);
+        let mut tools = std::mem::take(&mut self.tools);
+        let mut push = self.push.take();
+        let mut diff = self.diff.take();
         let mut shown = Shown::default();
         let previous = std::mem::take(&mut self.shown);
         {
@@ -122,11 +155,12 @@ impl App {
             guard.terminal().draw(|frame| {
                 let buf = frame.buffer_mut();
                 buf.set_style(screen, ctx.theme.bar);
-                views::panels::render(&layout, &mut project_list, &mut files, buf, &ctx, &mut hits);
+                views::panels::render(&layout, &mut project_list, &mut tools, buf, &ctx, &mut hits);
                 // While the file browser has the keys, the terminal's
                 // cursor does not blink as if it had them.
-                cursor =
-                    views::panes::render(&layout, buf, &ctx, &mut hits).filter(|_| !files.focused);
+                cursor = views::panes::render(&layout, buf, &ctx, &mut hits)
+                    .filter(|_| !tools.focused())
+                    .or_else(|| tools.cursor());
                 views::top_bar::render(
                     layout.top_bar,
                     layout.tab_card,
@@ -160,6 +194,14 @@ impl App {
                     views::menu::render(menu, screen, buf, &ctx, &mut hits);
                     shown.menu = Some(menu.area(screen));
                 }
+                if let Some(push) = &mut push {
+                    views::push_dialog::render(push, screen, buf, &ctx, &mut hits);
+                    shown.push = Some(PushDialog::area(screen));
+                }
+                if let Some(viewer) = &mut diff {
+                    views::diff_view::render(viewer, screen, buf, &ctx, &mut hits);
+                    shown.diff = Some(DiffViewer::area(screen));
+                }
                 if let Some(dialog) = &self.dialog {
                     cursor = views::dialog::render(dialog, screen, buf, &ctx, &mut hits);
                     shown.dialog = Some(dialog.area(screen));
@@ -173,7 +215,9 @@ impl App {
                 }
             })?;
         }
-        self.files = files;
+        self.tools = tools;
+        self.push = push;
+        self.diff = diff;
         self.animations = animations;
         self.tab_strip = tab_strip;
         self.project_list = project_list;
@@ -269,6 +313,8 @@ fn animate_new(
         (Anim::Menu, shown.menu, previous.menu),
         (Anim::Dialog, shown.dialog, previous.dialog),
         (Anim::Dialog, shown.picker, previous.picker),
+        (Anim::Dialog, shown.push, previous.push),
+        (Anim::Dialog, shown.diff, previous.diff),
     ] {
         if let Some(area) = now.filter(|_| now != before) {
             animations.appear(key, area);
@@ -280,5 +326,20 @@ fn animate_new(
                 animations.slide_in(panel.kind, panel.card, panel.side, frame);
             }
         }
+    }
+}
+
+/// What a count beside a branch stands for, e.g. "2 commits to push to
+/// origin/main".
+fn count_hint(count: GitCount, upstream: &Upstream) -> String {
+    let name = &upstream.name;
+    match count {
+        GitCount::Behind => {
+            format!("{} from {name}", protocol::count(upstream.behind, "incoming commit"))
+        }
+        GitCount::Ahead => {
+            format!("{} to push to {name}", protocol::count(upstream.ahead, "commit"))
+        }
+        GitCount::Gone => format!("{name} is gone from the remote"),
     }
 }

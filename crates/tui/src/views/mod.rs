@@ -2,17 +2,24 @@
 //! areas. They read a [`ViewContext`] and draw with the primitives of
 //! [`draw`] and [`text`].
 
+pub mod changes;
+pub mod commit_box;
 mod context;
 pub mod dialog;
+pub mod diff_lines;
+pub mod diff_rows;
+pub mod diff_view;
 pub mod draw;
 pub mod empty;
 pub mod file_icons;
+pub mod file_search;
 pub mod files;
 pub mod lines;
 pub mod menu;
 pub mod new_tab;
 pub mod panels;
 pub mod panes;
+pub mod push_dialog;
 pub mod sessions;
 pub mod sidebar;
 pub mod text;
@@ -25,7 +32,8 @@ pub mod wording;
 pub use context::{ViewContext, unix_now};
 pub use draw::{
     Align, Button, ICON_BUTTON, Row, buttons_before, card, centered, fill_rounded, fill_row,
-    floating_card, panel_card, panel_title, pill, pill_width, put, round_ends, slot, widen,
+    floating_card, list_scrollbar, panel_card, panel_title, pill, pill_width, put, round_ends,
+    slot, widen,
 };
 /// Text of the pills and headings for agents asking the user something.
 pub const NEEDS_YOU: &str = "Needs you";

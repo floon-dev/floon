@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use model::{Axis, PaneId, ProjectId, TabId, Target};
-use protocol::{Command, ViewCommand};
+use protocol::{Command, EntryKind, ViewCommand};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
@@ -24,12 +24,34 @@ pub enum Action {
     ClosePane(PaneId),
     CloseTab(TabId),
     RemoveProject(ProjectId),
+    /// Open a file in the editor: in a new tab in the folder `cwd`, or in
+    /// a split beside the focused terminal.
+    Edit {
+        file: PathBuf,
+        cwd: Option<PathBuf>,
+        split: bool,
+    },
     /// Type a path into the focused terminal.
     InsertPath(PathBuf),
     /// Open a file or folder in the app the system chose for it.
     OpenWithSystem(PathBuf),
     /// Put text on the clipboard, e.g. a path.
     CopyText(String),
+    /// Ask for the name of a new file or folder in `folder`.
+    NewEntry {
+        folder: PathBuf,
+        kind: EntryKind,
+    },
+    /// Ask for a new name of a file or folder.
+    RenameEntry(PathBuf),
+    /// Ask whether to move a file or folder to the trash.
+    TrashEntry(PathBuf),
+    /// Show a file in the file browser: unfold the folders down to it and
+    /// select it.
+    ShowInFiles(PathBuf),
+    /// Shows the changes of the changed files in the diff viewer, from
+    /// this one.
+    ShowChanges(PathBuf),
     /// Quit after confirmation if programs are running.
     RequestQuit,
     Quit,
@@ -50,9 +72,15 @@ impl Action {
             Self::CloseTab(tab) => Some(Target::Tab(*tab)),
             Self::NewProject
             | Self::CopySelection
+            | Self::Edit { .. }
             | Self::InsertPath(_)
             | Self::OpenWithSystem(_)
             | Self::CopyText(_)
+            | Self::NewEntry { .. }
+            | Self::RenameEntry(_)
+            | Self::TrashEntry(_)
+            | Self::ShowInFiles(_)
+            | Self::ShowChanges(_)
             | Self::RequestQuit
             | Self::Quit => None,
         }
@@ -65,15 +93,31 @@ pub struct MenuEntry {
     pub label: String,
     pub action: Action,
     pub danger: bool,
+    /// The key that does the same, shown on the right.
+    pub shortcut: Option<&'static str>,
+    /// Starts a new group: a line is drawn above it.
+    pub divided: bool,
 }
 
 impl MenuEntry {
-    fn new(label: &str, action: Action) -> Self {
-        Self { label: label.to_owned(), action, danger: false }
+    #[must_use]
+    pub fn new(label: &str, action: Action) -> Self {
+        Self { label: label.to_owned(), action, danger: false, shortcut: None, divided: false }
     }
 
-    fn danger(label: &str, action: Action) -> Self {
+    #[must_use]
+    pub fn danger(label: &str, action: Action) -> Self {
         Self { danger: true, ..Self::new(label, action) }
+    }
+
+    #[must_use]
+    pub fn shortcut(self, key: &'static str) -> Self {
+        Self { shortcut: Some(key), ..self }
+    }
+
+    #[must_use]
+    pub fn divided(self) -> Self {
+        Self { divided: true, ..self }
     }
 }
 
@@ -119,11 +163,11 @@ pub fn split_menu(pane: PaneId) -> Vec<MenuEntry> {
     vec![
         MenuEntry::new(
             "Split right",
-            Action::Command(Command::SplitPane { pane, axis: Axis::Horizontal }),
+            Action::Command(Command::SplitPane { pane, axis: Axis::Horizontal, launch: None }),
         ),
         MenuEntry::new(
             "Split down",
-            Action::Command(Command::SplitPane { pane, axis: Axis::Vertical }),
+            Action::Command(Command::SplitPane { pane, axis: Axis::Vertical, launch: None }),
         ),
     ]
 }
@@ -143,32 +187,108 @@ pub fn pane_menu(pane: PaneId, has_selection: bool) -> Vec<MenuEntry> {
     entries
 }
 
-/// What can be done with an entry of the file browser. `root` is the
-/// folder at the top of the tree it is in, which relative paths start
-/// from; `project` is where a terminal opened in a folder goes.
+/// An entry of the file browser, as its context menu needs it.
+#[derive(Debug, Clone, Copy)]
+pub struct FileEntry<'a> {
+    pub path: &'a Path,
+    pub folder: bool,
+    /// One of the folders at the top, where terminals are: it is not
+    /// renamed or deleted from here.
+    pub root: bool,
+}
+
+/// Shortcuts of the file browser, shown in its menu.
+pub mod file_keys {
+    pub const RENAME: &str = "F2";
+    pub const DELETE: &str = "Del";
+}
+
+/// What can be done with an entry of the file browser, in groups like in
+/// editors: open, create, change, then use its path. New entries go into
+/// the folder, or beside the file. `root` is the folder at the top of the
+/// tree it is in, where its editor starts; `project` is where a terminal
+/// opened in a folder goes. Its path is inserted into the terminal
+/// (relative to it), or copied whole for elsewhere.
 #[must_use]
 pub fn file_menu(
-    path: &Path,
-    folder: bool,
+    entry: FileEntry<'_>,
     root: Option<&Path>,
     project: Option<ProjectId>,
 ) -> Vec<MenuEntry> {
-    let mut entries = vec![MenuEntry::new("Insert path", Action::InsertPath(path.to_owned()))];
-    if folder && let Some(project) = project {
-        let create = Command::CreateTab { project, launch: None, cwd: Some(path.to_owned()) };
-        entries.push(MenuEntry::new("New terminal here", Action::Command(create)));
+    let FileEntry { path, folder, .. } = entry;
+    let mut entries = Vec::new();
+    if folder {
+        if let Some(project) = project {
+            let create = Command::CreateTab { project, launch: None, cwd: Some(path.to_owned()) };
+            entries.push(MenuEntry::new("New terminal here", Action::Command(create)));
+        }
+    } else {
+        let edit =
+            |split| Action::Edit { file: path.to_owned(), cwd: root.map(Path::to_owned), split };
+        entries.push(MenuEntry::new("Open", edit(false)));
+        entries.push(MenuEntry::new("Open in split", edit(true)));
     }
+    let parent = if folder { Some(path) } else { path.parent() };
+    if let Some(parent) = parent {
+        let mut created = new_entry_menu(parent);
+        if let Some(first) = created.first_mut().filter(|_| !entries.is_empty()) {
+            first.divided = true;
+        }
+        entries.extend(created);
+    }
+    if !entry.root {
+        entries.push(
+            MenuEntry::new("Rename…", Action::RenameEntry(path.to_owned()))
+                .shortcut(file_keys::RENAME)
+                .divided(),
+        );
+        entries.push(
+            MenuEntry::danger("Delete…", Action::TrashEntry(path.to_owned()))
+                .shortcut(file_keys::DELETE),
+        );
+    }
+    let mut paths = path_entries(path);
+    paths[0].divided = true;
+    entries.extend(paths);
     entries.push(MenuEntry::new("Open with default app", Action::OpenWithSystem(path.to_owned())));
     entries
-        .push(MenuEntry::new("Copy path", Action::CopyText(path.to_string_lossy().into_owned())));
-    if let Some(relative) = root
-        .and_then(|root| path.strip_prefix(root).ok())
-        .filter(|relative| !relative.as_os_str().is_empty())
-    {
-        entries.push(MenuEntry::new(
-            "Copy relative path",
-            Action::CopyText(relative.to_string_lossy().into_owned()),
-        ));
+}
+
+/// Creating a file or folder in `folder`.
+#[must_use]
+pub fn new_entry_menu(folder: &Path) -> Vec<MenuEntry> {
+    let new = |kind| Action::NewEntry { folder: folder.to_owned(), kind };
+    vec![
+        MenuEntry::new("New file…", new(EntryKind::File)),
+        MenuEntry::new("New folder…", new(EntryKind::Folder)),
+    ]
+}
+
+/// What can be done with a changed file of the git panel; `cwd` is where
+/// its editor starts. A deleted file has only its changes to show.
+#[must_use]
+pub fn change_menu(path: &Path, deleted: bool, cwd: Option<&Path>) -> Vec<MenuEntry> {
+    let mut entries =
+        vec![MenuEntry::new("Show diff", Action::ShowChanges(path.to_owned())).shortcut("Ctrl+D")];
+    if !deleted {
+        let edit =
+            |split| Action::Edit { file: path.to_owned(), cwd: cwd.map(Path::to_owned), split };
+        entries.push(MenuEntry::new("Open", edit(false)).shortcut("F4").divided());
+        entries.push(MenuEntry::new("Open in split", edit(true)));
+        entries.push(MenuEntry::new("Show in files", Action::ShowInFiles(path.to_owned())));
     }
+    let mut paths = path_entries(path);
+    if let Some(first) = paths.first_mut().filter(|_| !entries.is_empty()) {
+        first.divided = true;
+    }
+    entries.extend(paths);
     entries
+}
+
+/// Using a path: typed into the terminal, or copied for elsewhere.
+fn path_entries(path: &Path) -> Vec<MenuEntry> {
+    vec![
+        MenuEntry::new("Insert path", Action::InsertPath(path.to_owned())),
+        MenuEntry::new("Copy path", Action::CopyText(path.to_string_lossy().into_owned())),
+    ]
 }

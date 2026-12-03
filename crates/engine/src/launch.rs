@@ -1,20 +1,44 @@
-//! Tabs that start an agent or continue one of its sessions.
+//! Tabs and panes that start a program: an agent, a session of one to
+//! continue, or an editor.
 //!
-//! The agent's command is typed into the tab's new shell once the shell
-//! drew its first output, its prompt, so it reads like typed by hand, and
-//! the shell stays when the agent quits.
+//! The command is typed into the new shell once the shell drew its first
+//! output, its prompt, so it reads like typed by hand. An agent leaves the
+//! shell behind when it quits; an editor replaces it, so that its pane
+//! closes with it, like a file closed in an editor.
 
 use std::path::PathBuf;
 
-use model::{PaneId, ProjectId};
-use protocol::{Event, Launch};
+use model::{Axis, PaneId, ProjectId, Target};
+use protocol::{Event, Launch, shell};
 use term::{KeyCode, KeyInput, Modifiers};
 
 use crate::{Engine, agents};
 
+/// The shell command that carries out `launch`; `None` for an agent nestr
+/// cannot start, or a session id not plain enough to type into a shell.
+fn command(launch: &Launch) -> Option<String> {
+    match launch {
+        Launch::Agent { agent } => agents::start(*agent),
+        Launch::Resume { agent, id } => agents::resume(*agent, id),
+        // A leading space keeps it out of the shell's history, where
+        // shells are set up so, like Ubuntu's bash.
+        Launch::Edit { editor, file } => {
+            Some(format!(" exec {editor} {}", shell::quote(&file.to_string_lossy())))
+        }
+    }
+}
+
+/// What a pane that runs `launch` is called: an editor's by its file.
+fn pane_name(launch: &Launch) -> Option<String> {
+    match launch {
+        Launch::Edit { file, .. } => Some(file.file_name()?.to_string_lossy().into_owned()),
+        Launch::Agent { .. } | Launch::Resume { .. } => None,
+    }
+}
+
 impl Engine {
-    /// Opens a tab that starts an agent or continues a session; a session
-    /// open in a pane already is focused there instead.
+    /// Opens a tab that runs `launch`; a session open in a pane already is
+    /// focused there instead.
     pub(crate) fn launch(&mut self, project: ProjectId, launch: &Launch, cwd: Option<PathBuf>) {
         let (mut workspace, mut view) = self.model();
         if let Launch::Resume { agent, id } = launch
@@ -23,7 +47,7 @@ impl Engine {
         {
             return self.replace(workspace, view);
         }
-        let Some(command) = agents::command(launch) else {
+        let Some(command) = command(launch) else {
             self.emit(Event::Error { message: "This session cannot be continued".into() });
             return;
         };
@@ -32,7 +56,7 @@ impl Engine {
             Launch::Resume { agent, id } => {
                 self.agent_sessions.find(project, *agent, id).map(|session| session.cwd.clone())
             }
-            Launch::Agent { .. } => cwd,
+            Launch::Agent { .. } | Launch::Edit { .. } => cwd,
         };
         let added = workspace
             .add_tab(project, cwd)
@@ -41,11 +65,41 @@ impl Engine {
             Ok(tab) => tab,
             Err(err) => return self.emit(Event::Error { message: err.to_string() }),
         };
-        let pane = workspace.find_tab(tab).map(|(_, tab)| tab.first_pane());
-        self.replace(workspace, view);
-        if let Some(pane) = pane {
-            self.launches.insert(pane, command);
+        let Some(pane) = workspace.find_tab(tab).map(|(_, tab)| tab.first_pane()) else { return };
+        self.start(workspace, view, pane, launch, command);
+    }
+
+    /// Splits `pane`; the new pane runs `launch`.
+    pub(crate) fn launch_split(&mut self, pane: PaneId, axis: Axis, launch: &Launch) {
+        let Some(command) = command(launch) else {
+            self.emit(Event::Error { message: "This cannot be started".into() });
+            return;
+        };
+        let (mut workspace, mut view) = self.model();
+        let split = workspace
+            .split_pane(pane, axis)
+            .and_then(|new| view.focus_pane(&workspace, new).map(|()| new));
+        match split {
+            Ok(new) => self.start(workspace, view, new, launch, command),
+            Err(err) => self.emit(Event::Error { message: err.to_string() }),
         }
+    }
+
+    /// Takes the workspace with the new `pane`, which is to run `launch`
+    /// once its shell is ready.
+    fn start(
+        &mut self,
+        mut workspace: model::Workspace,
+        view: model::View,
+        pane: PaneId,
+        launch: &Launch,
+        command: String,
+    ) {
+        if let Some(name) = pane_name(launch) {
+            let _ = workspace.rename(Target::Pane(pane), &name);
+        }
+        self.replace(workspace, view);
+        self.launches.insert(pane, command);
     }
 
     /// Types the command waiting for `pane`'s shell, which just drew its
@@ -56,7 +110,24 @@ impl Engine {
         // Enter apart: within a paste, shells take it as text.
         let enter = KeyInput::new(KeyCode::Enter, Modifiers::empty());
         if let Err(err) = terminal.paste(command).and_then(|()| terminal.send_key(enter)) {
-            tracing::warn!(%err, "could not start the agent");
+            tracing::warn!(%err, "could not start the program");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use protocol::AgentKind;
+
+    use super::*;
+
+    #[test]
+    fn editors_replace_the_shell_and_name_their_pane() {
+        let edit = Launch::Edit { editor: "nano".into(), file: "/p/it's.md".into() };
+        assert_eq!(command(&edit).as_deref(), Some(r" exec nano '/p/it'\''s.md'"));
+        assert_eq!(pane_name(&edit).as_deref(), Some("it's.md"));
+        let agent = Launch::Agent { agent: AgentKind::ClaudeCode };
+        assert_eq!(command(&agent).as_deref(), Some("claude"));
+        assert_eq!(pane_name(&agent), None);
     }
 }

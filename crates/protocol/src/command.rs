@@ -6,7 +6,7 @@ use model::{Axis, Branch, PaneId, PanelKind, ProjectColor, ProjectId, TabId, Tar
 use screen::{GridSize, KeyInput, MouseInput, Scroll};
 use serde::{Deserialize, Serialize};
 
-use crate::Launch;
+use crate::{FileOp, GitRequest, Launch};
 
 /// A request to change the workspace or the view of it, or to interact
 /// with a terminal.
@@ -38,9 +38,12 @@ pub enum Command {
     CloseTab {
         tab: TabId,
     },
+    /// Splits `pane`; the new pane runs `launch` if given.
     SplitPane {
         pane: PaneId,
         axis: Axis,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        launch: Option<Launch>,
     },
     ClosePane {
         pane: PaneId,
@@ -62,6 +65,18 @@ pub enum Command {
     WatchFolders {
         folders: Vec<PathBuf>,
     },
+    /// Creates, renames or trashes a file or folder.
+    File(FileOp),
+    /// Finds files and folders in `roots` (and below) whose path matches
+    /// `query`; answered with [`Event::FilesFound`](crate::Event). Only
+    /// the latest query is answered.
+    FindFiles {
+        roots: Vec<PathBuf>,
+        query: String,
+    },
+    /// Asks git something, or to carry out a safe operation; answered
+    /// with exactly one [`Event::Git`](crate::Event).
+    Git(GitRequest),
     /// Input for the terminal of a pane.
     Pane {
         pane: PaneId,
@@ -130,7 +145,12 @@ impl Command {
             }
             Self::Rename { target, .. } => Some(*target),
             Self::View(command) => command.target(),
-            Self::CreateProject { .. } | Self::WatchFolders { .. } | Self::Shutdown => None,
+            Self::CreateProject { .. }
+            | Self::WatchFolders { .. }
+            | Self::File(_)
+            | Self::FindFiles { .. }
+            | Self::Git(_)
+            | Self::Shutdown => None,
         }
     }
 }
@@ -179,7 +199,7 @@ mod tests {
     #[test]
     fn commands_name_their_target() {
         let pane = PaneId::new();
-        let split = Command::SplitPane { pane, axis: Axis::Vertical };
+        let split = Command::SplitPane { pane, axis: Axis::Vertical, launch: None };
         assert_eq!(split.target(), Some(Target::Pane(pane)));
         let focus = Command::from(ViewCommand::FocusPane { pane });
         assert_eq!(focus.target(), Some(Target::Pane(pane)));

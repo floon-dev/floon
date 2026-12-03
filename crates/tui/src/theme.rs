@@ -59,6 +59,8 @@ mod hue {
     pub const SUCCESS: f32 = 152.0;
     pub const ATTENTION: f32 = 58.0;
     pub const DANGER: f32 = 18.0;
+    /// Entries left out of version control, olive-amber like in editors.
+    pub const IGNORED: f32 = 66.0;
     pub const RED: f32 = 22.0;
     pub const ORANGE: f32 = 48.0;
     pub const AMBER: f32 = 72.0;
@@ -101,8 +103,8 @@ pub struct Theme {
     pub muted: Style,
     /// Text a step below the main text, e.g. tabs below their project.
     pub secondary: Style,
-    /// Entries left out of version control: quieter than text, yet easier
-    /// to read than muted labels.
+    /// Entries left out of version control: a soft olive-amber, like in
+    /// editors, that stands apart from text without shouting.
     pub ignored: Style,
     /// Frames of cards.
     pub border: Style,
@@ -146,6 +148,8 @@ impl Theme {
     pub fn new(palette: Option<Palette>) -> Self {
         let tone = if palette.is_none_or(Palette::is_dark) { DARK } else { LIGHT };
         let accent = rgb(oklch(tone, hue::ACCENT));
+        // Softer than the other hues: noticeable, not loud.
+        let ignored_tone = Tone { lightness: tone.lightness - 0.06, chroma: tone.chroma * 0.7 };
         let base = Self {
             accent,
             busy: rgb(oklch(tone, hue::SUCCESS)),
@@ -153,7 +157,7 @@ impl Theme {
             danger: rgb(oklch(tone, hue::DANGER)),
             muted: Style::new().add_modifier(Modifier::DIM),
             secondary: Style::new(),
-            ignored: Style::new().add_modifier(Modifier::DIM),
+            ignored: Style::new().fg(rgb(oklch(ignored_tone, hue::IGNORED))),
             border: Style::new().fg(Color::DarkGray),
             border_active: Style::new().fg(accent),
             active: Style::new().fg(accent).add_modifier(Modifier::BOLD),
@@ -177,7 +181,6 @@ impl Theme {
         Self {
             muted: Style::new().fg(palette.neutral(0.55)),
             secondary: Style::new().fg(palette.neutral(0.78)),
-            ignored: Style::new().fg(palette.neutral(0.64)),
             border: Style::new().fg(palette.neutral(0.2)),
             active: Style::new().bg(palette.neutral(0.13)),
             hover: Style::new().bg(palette.neutral(0.09)),
@@ -255,6 +258,22 @@ impl Theme {
     #[must_use]
     pub fn active_group(self, color: Color) -> Style {
         self.washed(color, 0.14).unwrap_or(self.group)
+    }
+
+    /// A faint background of `color`, e.g. of a line added in a diff; the
+    /// color as text where the theme cannot mix it.
+    #[must_use]
+    pub fn wash(self, color: Color, amount: f32) -> Style {
+        self.washed(color, amount).unwrap_or_else(|| Style::new().fg(color))
+    }
+
+    /// Like `wash`, for what must stand out from a washed background, e.g.
+    /// the words that changed in a changed line: without a palette to mix
+    /// it, the color is reversed onto the background instead.
+    #[must_use]
+    pub fn strong_wash(self, color: Color, amount: f32) -> Style {
+        self.washed(color, amount)
+            .unwrap_or_else(|| Style::new().fg(color).add_modifier(Modifier::REVERSED))
     }
 
     /// A background of `amount` of `color` over the terminal's background.

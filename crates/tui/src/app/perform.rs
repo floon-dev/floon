@@ -3,7 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
-use protocol::{Activity, Command, PaneInput, Snapshot, Status, ViewCommand};
+use model::{Axis, ProjectId, Tool};
+use protocol::{
+    Activity, Command, EntryKind, FileOp, Launch, PaneInput, Snapshot, Status, ViewCommand,
+};
 use ratatui::layout::Position;
 
 use super::App;
@@ -13,6 +16,7 @@ use crate::{
     hit::{Hit, ShellButton},
     views::{
         self,
+        changes::ChangeOutcome,
         dialog::{Dialog, OnConfirm},
         files::{self, Outcome},
         menu::Menu,
@@ -78,6 +82,7 @@ impl App {
     /// Carries out an action; returns whether the application should quit.
     pub(super) fn perform(&mut self, action: Action) -> bool {
         match action {
+            Action::Command(Command::Git(request)) => self.send_git(request),
             Action::Command(command) => self.engine.send(command),
             Action::Rename(target) => {
                 // Only a name the user gave is edited; an empty field goes
@@ -127,25 +132,7 @@ impl App {
                 let busy = (busy > 0).then(|| format!("{} in this tab.", still_running(busy)));
                 self.send_unless_busy(Command::CloseTab { tab }, "Close tab?", busy);
             }
-            Action::RemoveProject(project) => {
-                let Some(found) = self.workspace.project(project) else { return false };
-                let terminals = found.tabs.iter().map(|tab| tab.panes.len()).sum();
-                self.dialog = Some(Dialog::confirm(
-                    "Remove project?",
-                    vec![
-                        format!("Removes \"{}\" from {}.", found.name, meta::APP_DISPLAY_NAME),
-                        match terminals {
-                            0 => "Files are not touched.".to_owned(),
-                            1 => "Its terminal will be closed. Files are not touched.".to_owned(),
-                            _ => format!(
-                                "Its {terminals} terminals will be closed. Files are not touched."
-                            ),
-                        },
-                    ],
-                    "Remove",
-                    Action::Command(Command::RemoveProject { project }),
-                ));
-            }
+            Action::RemoveProject(project) => self.ask_to_remove(project),
             Action::RequestQuit => {
                 let state = self.snapshot();
                 let busy = self.workspace.panes().filter(|pane| state.pane_busy(pane.id)).count();
@@ -162,6 +149,7 @@ impl App {
                     Action::Quit,
                 ));
             }
+            Action::Edit { file, cwd, split } => self.edit(file, cwd, split),
             Action::InsertPath(path) => self.insert_path(&path),
             Action::OpenWithSystem(path) => {
                 if let Err(err) = desktop::open_with_system(&path) {
@@ -172,9 +160,55 @@ impl App {
                 Ok(()) => self.toast(format!("Copied {text}"), ToastKind::Info),
                 Err(err) => self.toast(format!("Copy failed: {err}"), ToastKind::Error),
             },
+            Action::NewEntry { folder, kind } => {
+                let place = self.tools.files.place(&folder);
+                self.dialog = Some(Dialog::new_entry(&folder, kind, &place));
+            }
+            Action::RenameEntry(path) => {
+                self.dialog = Some(Dialog::rename_entry(&path, self.tools.files.kind_of(&path)));
+            }
+            Action::TrashEntry(path) => self.ask_to_trash(path),
+            Action::ShowInFiles(path) => self.show_in_files(&path),
+            Action::ShowChanges(path) => self.show_changes(&path),
             Action::Quit => return true,
         }
         false
+    }
+
+    /// Asks whether to remove `project`.
+    fn ask_to_remove(&mut self, project: ProjectId) {
+        let Some(found) = self.workspace.project(project) else { return };
+        let terminals = found.tabs.iter().map(|tab| tab.panes.len()).sum();
+        self.dialog = Some(Dialog::confirm(
+            "Remove project?",
+            vec![
+                format!("Removes \"{}\" from {}.", found.name, meta::APP_DISPLAY_NAME),
+                match terminals {
+                    0 => "Files are not touched.".to_owned(),
+                    1 => "Its terminal will be closed. Files are not touched.".to_owned(),
+                    _ => {
+                        format!("Its {terminals} terminals will be closed. Files are not touched.")
+                    }
+                },
+            ],
+            "Remove",
+            Action::Command(Command::RemoveProject { project }),
+        ));
+    }
+
+    /// Asks whether to move `path` to the trash.
+    fn ask_to_trash(&mut self, path: PathBuf) {
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let (title, what) = match self.tools.files.kind_of(&path) {
+            EntryKind::Folder => ("Delete folder?", format!("“{name}” and everything in it")),
+            EntryKind::File => ("Delete file?", format!("“{name}”")),
+        };
+        let lines = vec![
+            format!("{what} will be moved to the trash,"),
+            "where it can be restored from.".into(),
+        ];
+        let trash = Action::Command(Command::File(FileOp::Trash { path }));
+        self.dialog = Some(Dialog::confirm(title, lines, "Delete", trash));
     }
 
     /// Sends `command`, or first asks to confirm it with `title` where
@@ -193,27 +227,77 @@ impl App {
         let Some(dialog) = self.dialog.take() else { return false };
         let value =
             dialog.input.as_ref().map(|input| input.value().trim().to_owned()).unwrap_or_default();
-        match dialog.on_confirm {
+        let error = match &dialog.on_confirm {
             OnConfirm::Rename(target) => {
-                self.engine.send(Command::Rename { target, name: value });
-                false
+                self.engine.send(Command::Rename { target: *target, name: value });
+                None
             }
-            OnConfirm::CreateProject => {
-                let root = expand_home(&value);
-                if !value.is_empty() && root.is_dir() {
-                    self.engine.send(Command::CreateProject { name: None, root });
-                } else {
-                    let message = if value.is_empty() {
-                        "Enter the folder of the project".to_owned()
-                    } else {
-                        format!("{value} is not a folder")
-                    };
-                    self.toast(message, ToastKind::Error);
-                    self.dialog = Some(Dialog { on_confirm: OnConfirm::CreateProject, ..dialog });
+            OnConfirm::CreateProject => self.create_project(&value).err(),
+            OnConfirm::NewEntry { folder, kind } => {
+                match protocol::entry_path(folder, &value, true, None, &self.tools.files.listings) {
+                    Ok(path) => {
+                        self.create_entry(folder, path, *kind);
+                        None
+                    }
+                    Err(err) => Some(err.to_string()),
                 }
-                false
             }
-            OnConfirm::Perform(action) => self.perform(action),
+            OnConfirm::RenameEntry(from) => self.rename_entry(from, &value).err(),
+            OnConfirm::Perform(action) => return self.perform(action.clone()),
+            OnConfirm::Close => None,
+        };
+        // What cannot be done is said in the dialog, which stays open.
+        if let Some(error) = error {
+            self.dialog = Some(Dialog { error: Some(error), ..dialog });
+        }
+        false
+    }
+
+    fn create_project(&self, folder: &str) -> Result<(), String> {
+        let root = expand_home(folder);
+        if folder.is_empty() {
+            return Err("Enter the folder of the project".to_owned());
+        }
+        if !root.is_dir() {
+            return Err(format!("{folder} is not a folder"));
+        }
+        self.engine.send(Command::CreateProject { name: None, root });
+        Ok(())
+    }
+
+    /// Renames the entry at `from` to `name` and keeps it selected.
+    fn rename_entry(&mut self, from: &Path, name: &str) -> Result<(), String> {
+        let folder = from.parent().unwrap_or(from);
+        let to = protocol::entry_path(folder, name, false, Some(from), &self.tools.files.listings)
+            .map_err(|err| err.to_string())?;
+        if to != from {
+            let rename = FileOp::Rename { from: from.to_owned(), to: to.clone() };
+            self.engine.send(Command::File(rename));
+            self.tools.files.pending = Some(to);
+        }
+        Ok(())
+    }
+
+    /// Creates the entry at `path` in `folder`, unfolds the folders down to
+    /// it and selects it once it shows. A new file opens in the editor,
+    /// like in editors.
+    fn create_entry(&mut self, folder: &Path, path: PathBuf, kind: EntryKind) {
+        let op = match kind {
+            EntryKind::File => FileOp::CreateFile { path: path.clone() },
+            EntryKind::Folder => FileOp::CreateFolder { path: path.clone() },
+        };
+        self.engine.send(Command::File(op));
+        let unfold = path.ancestors().skip(1).take_while(|above| above.starts_with(folder));
+        for above in unfold.collect::<Vec<_>>().into_iter().rev() {
+            let folder = above.to_owned();
+            self.engine.send(ViewCommand::SetFolderExpanded { folder, expanded: true }.into());
+        }
+        self.tools.files.pending = Some(path.clone());
+        self.tools.focus(Some(Tool::Files));
+        if kind == EntryKind::File {
+            let cwd = self.tools.files.root_containing(folder);
+            let cwd = cwd.map(Path::to_owned);
+            self.edit(path, cwd, false);
         }
     }
 
@@ -243,7 +327,31 @@ impl App {
         let cwd = self.workspace.find_pane(pane).map(|(_, _, pane)| pane.cwd.clone());
         let text = files::shell_path(path, cwd.as_deref());
         self.engine.send(Command::Pane { pane, input: PaneInput::Paste(text) });
-        self.files.focused = false;
+        self.tools.focus(None);
+    }
+
+    /// Opens `file` in the configured editor: in a split beside the
+    /// focused terminal, or in a new tab in the folder `cwd`, where the
+    /// file browser then shows the same.
+    pub(super) fn edit(&mut self, file: PathBuf, cwd: Option<PathBuf>, split: bool) {
+        let editor = match self.options.config.ui.editor.trim() {
+            "" => "nano".to_owned(),
+            editor => editor.to_owned(),
+        };
+        let launch = Launch::Edit { editor, file };
+        let state = self.snapshot();
+        let command = match (split, state.focused_pane(), state.active_project()) {
+            (true, Some(pane), _) => {
+                Command::SplitPane { pane, axis: Axis::Horizontal, launch: Some(launch) }
+            }
+            (_, _, Some(project)) => {
+                Command::CreateTab { project: project.id, launch: Some(launch), cwd }
+            }
+            (_, _, None) => return,
+        };
+        self.engine.send(command);
+        // The editor gets the keys.
+        self.tools.focus(None);
     }
 
     /// Carries out what a key or click in the file browser asked for.
@@ -253,8 +361,67 @@ impl App {
             Outcome::Expand(folder, expanded) => {
                 self.engine.send(ViewCommand::SetFolderExpanded { folder, expanded }.into());
             }
-            Outcome::Insert(path) => self.insert_path(&path),
-            Outcome::Leave => self.files.focused = false,
+            Outcome::Open(file) => {
+                let cwd = self.tools.files.root_containing(&file).map(Path::to_owned);
+                self.edit(file, cwd, false);
+            }
+            Outcome::Leave => self.tools.focus(None),
+            Outcome::Rename(path) => {
+                self.perform(Action::RenameEntry(path));
+            }
+            Outcome::Trash(path) => self.ask_to_trash(path),
+        }
+    }
+
+    /// Opens the selected match of the file search, and shows it in the
+    /// tree: a file in the editor, a folder unfolded. The search ends.
+    pub(super) fn open_match(&mut self) {
+        let Some(found) = self.tools.files.search.current().cloned() else { return };
+        self.tools.files.search.close();
+        self.reveal_in_tree(&found.path, found.kind);
+        if found.kind == EntryKind::File {
+            self.edit(found.path, Some(found.root), false);
+        }
+    }
+
+    /// Unfolds the tree down to `path` (a folder itself too) and selects
+    /// it once it shows.
+    fn reveal_in_tree(&mut self, path: &Path, kind: EntryKind) {
+        let Some(root) = self.tools.files.root_containing(path).map(Path::to_owned) else { return };
+        let mut folders: Vec<PathBuf> = path
+            .ancestors()
+            .skip(1)
+            .take_while(|above| above.starts_with(&root))
+            .map(Path::to_owned)
+            .collect();
+        if kind == EntryKind::Folder {
+            folders.push(path.to_owned());
+        }
+        for folder in folders {
+            self.engine.send(ViewCommand::SetFolderExpanded { folder, expanded: true }.into());
+        }
+        self.tools.files.pending = Some(path.to_owned());
+    }
+
+    /// Switches to the file browser and shows `path` in it.
+    fn show_in_files(&mut self, path: &Path) {
+        self.engine.send(ViewCommand::SelectTool { tool: Tool::Files }.into());
+        self.tools.focus(Some(Tool::Files));
+        self.reveal_in_tree(path, EntryKind::File);
+    }
+
+    /// Carries out what a key or click in the git panel asked for.
+    pub(super) fn on_changes_outcome(&mut self, outcome: ChangeOutcome) {
+        match outcome {
+            ChangeOutcome::None => {}
+            ChangeOutcome::Open(file) => {
+                let cwd = self.tools.files.root_containing(&file).map(Path::to_owned);
+                self.edit(file, cwd, false);
+            }
+            ChangeOutcome::Leave => self.tools.focus(None),
+            outcome @ (ChangeOutcome::Diff(_) | ChangeOutcome::Commit { .. }) => {
+                self.on_changes_git(&outcome);
+            }
         }
     }
 

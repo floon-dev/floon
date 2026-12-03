@@ -14,12 +14,15 @@
 mod agents;
 mod background;
 mod commands;
+mod file_ops;
 mod folders;
 mod git;
+mod git_requests;
 mod history;
 mod launch;
 mod monitor;
 mod processes;
+mod search;
 mod terminals;
 
 use std::{
@@ -38,9 +41,11 @@ use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use crate::{
     background::{Done, Worker},
     folders::{FolderChannels, Folders},
+    git_requests::{Finished, GitWork},
     history::History,
     monitor::{Monitor, Observation, Targets},
     processes::Processes,
+    search::Search,
     terminals::Terminals,
 };
 
@@ -112,6 +117,8 @@ pub fn start(saved: Saved, store: Option<StateStore>, cwd: &Path) -> Started {
     let (writer, written) = Worker::new("save", ());
     let terminals = Arc::new(Terminals::default());
     let (folders, folder_channels) = Folders::new();
+    let (search, indexed) = Search::new();
+    let (git_work, git_finished) = GitWork::new();
 
     let mut engine = Engine {
         workspace: Arc::new(workspace),
@@ -125,6 +132,8 @@ pub fn start(saved: Saved, store: Option<StateStore>, cwd: &Path) -> Started {
         scanner,
         writer,
         folders,
+        search,
+        git_work,
         activity: Arc::default(),
         agent_sessions: Arc::default(),
         launches: HashMap::new(),
@@ -144,6 +153,8 @@ pub fn start(saved: Saved, store: Option<StateStore>, cwd: &Path) -> Started {
         scans,
         written,
         folders: folder_channels,
+        indexed,
+        git_finished,
     };
     tokio::spawn(engine.run(channels));
 
@@ -164,6 +175,8 @@ struct Channels {
     scans: UnboundedReceiver<Done<History, AgentSessions>>,
     written: UnboundedReceiver<Done<(), Result<(), StateError>>>,
     folders: FolderChannels,
+    indexed: UnboundedReceiver<Arc<search::Index>>,
+    git_finished: UnboundedReceiver<Finished>,
 }
 
 struct Engine {
@@ -179,6 +192,10 @@ struct Engine {
     writer: Worker<(), Result<(), StateError>>,
     /// Folders shown in file browsers.
     folders: Folders,
+    /// Finds files in them by name.
+    search: Search,
+    /// Git operations running, and fetches.
+    git_work: GitWork,
     activity: Arc<Activity>,
     agent_sessions: Arc<AgentSessions>,
     /// Commands to type into new shells once they show their prompt.
@@ -230,7 +247,12 @@ impl Engine {
                         self.emit(Event::GitStatus { path, status });
                     }
                 }
-                Some(path) = channels.folders.changed.recv() => self.folders.changed(&path),
+                Some(path) = channels.folders.changed.recv() => {
+                    self.search.changed(&path);
+                    self.folders.changed(&path);
+                }
+                Some(index) = channels.indexed.recv() => self.search.indexed(index, &self.events),
+                Some(finished) = channels.git_finished.recv() => self.on_git_finished(finished),
                 _ = tick.tick() => self.on_tick(),
             }
         }
@@ -259,6 +281,7 @@ impl Engine {
         if self.ticks.is_multiple_of(OBSERVE_EVERY) {
             self.observe();
             self.save();
+            self.fetch_in_background();
         }
         if self.ticks.is_multiple_of(OBSERVE_EVERY * SCAN_EVERY) {
             self.scan();
@@ -273,7 +296,13 @@ impl Engine {
             Command::CreateTab { project, launch: Some(launch), cwd } => {
                 self.launch(project, &launch, cwd);
             }
+            Command::SplitPane { pane, axis, launch: Some(launch) } => {
+                self.launch_split(pane, axis, &launch);
+            }
             Command::WatchFolders { folders } => self.folders.watch(folders),
+            Command::File(op) => self.file_op(op),
+            Command::FindFiles { roots, query } => self.search.find(roots, query, &self.events),
+            Command::Git(request) => self.git(request),
             command => {
                 let (mut workspace, mut view) = self.model();
                 match commands::apply(&mut workspace, &mut view, command) {

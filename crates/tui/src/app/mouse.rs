@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyModifiers, MouseButton as CtButton, MouseEvent, MouseEventKind};
 use model::{Axis, PaneId, PanelKind, Side, Target, Tool};
-use protocol::{Command, PaneInput, ViewCommand};
+use protocol::{ChangeRowKind, Command, EntryKind, FileStatus, PaneInput, RowKind, ViewCommand};
 use ratatui::layout::{Position, Rect};
 use screen::{MouseAction, MouseButton, MouseInput, Scroll};
 
@@ -16,8 +16,8 @@ use crate::{
     input::{modifiers, mouse_button},
     pointer::Pointer,
     selection::Selection,
-    views::{empty::Starters, menu::Menu},
-    widgets::scrollbar,
+    views::{changes::Part, empty::Starters, menu::Menu},
+    widgets::{ListScroll, scrollbar},
 };
 
 /// Two clicks on the same element within this time are a double click.
@@ -51,12 +51,33 @@ impl App {
                 self.on_release(button, mouse);
                 false
             }
+            // Shift turns the wheel sideways, as in browsers.
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+                if mouse.modifiers.contains(KeyModifiers::SHIFT) && self.diff.is_some() =>
+            {
+                let up = mouse.kind == MouseEventKind::ScrollUp;
+                self.on_sideways_wheel(if up { -1 } else { 1 });
+                false
+            }
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                 let up = mouse.kind == MouseEventKind::ScrollUp;
                 self.on_wheel(if up { -1 } else { 1 }, hit, mouse);
                 false
             }
-            _ => false,
+            MouseEventKind::ScrollLeft | MouseEventKind::ScrollRight => {
+                let left = mouse.kind == MouseEventKind::ScrollLeft;
+                self.on_sideways_wheel(if left { -1 } else { 1 });
+                false
+            }
+        }
+    }
+
+    /// A wheel turned sideways scrolls the diff viewer's lines.
+    fn on_sideways_wheel(&mut self, delta: isize) {
+        if self.dialog.is_none()
+            && let Some(viewer) = &mut self.diff
+        {
+            viewer.scroll_sideways(delta * 6);
         }
     }
 
@@ -64,6 +85,16 @@ impl App {
     /// tabs on the title bar, the projects, or a terminal. Under other
     /// overlays nothing scrolls.
     fn on_wheel(&mut self, delta: isize, hit: Option<Hit>, mouse: MouseEvent) {
+        if self.dialog.is_none() {
+            if let Some(viewer) = &mut self.diff {
+                viewer.wheel(mouse.column, delta * 3);
+                return;
+            }
+            if let Some(push) = &mut self.push {
+                push.scroll(mouse.row, delta);
+                return;
+            }
+        }
         if self.picker.is_some() {
             let (total, rows) = self.picker_size();
             if let Some(picker) = &mut self.picker {
@@ -80,7 +111,7 @@ impl App {
         } else if self.layout.panel(PanelKind::Projects).is_some_and(|p| p.card.contains(at)) {
             self.project_list.scroll(delta);
         } else if self.layout.panel(PanelKind::Tools).is_some_and(|p| p.card.contains(at)) {
-            self.files.scroll_by(delta * 3);
+            self.tool_list().0.by(delta * 3);
         } else if let Some(Hit::PaneBody(pane)) = hit
             && let Some((x, y)) = self.pane_cell(pane, mouse)
         {
@@ -106,6 +137,24 @@ impl App {
                 }
                 _ => false,
             };
+        }
+        if self.diff.is_some() {
+            if let Some(Hit::DiffScrollbar(pane)) = hit
+                && let Some(viewer) = &mut self.diff
+            {
+                self.drag = viewer
+                    .grab(pane, Position::new(mouse.column, mouse.row))
+                    .map(|grab| Drag::DiffScrollbar { pane, grab });
+                return false;
+            }
+            let double = self.double_click(hit);
+            self.on_diff_press(hit, double);
+            return false;
+        }
+        if self.push.is_some() {
+            let double = self.double_click(hit);
+            self.on_push_press(hit, double);
+            return false;
         }
         if self.picker.is_some() {
             match hit {
@@ -168,16 +217,21 @@ impl App {
         }
     }
 
-    pub(super) fn on_left_press(&mut self, hit: Hit, mouse: MouseEvent) -> bool {
+    /// Whether a press on `hit` repeats the last one quickly enough to be
+    /// a double click; a third press starts over.
+    fn double_click(&mut self, hit: Option<Hit>) -> bool {
         let now = Instant::now();
-        let double =
-            self.last_click.is_some_and(|(last, at)| last == hit && now - at < DOUBLE_CLICK);
-        self.last_click = if double { None } else { Some((hit, now)) };
-        // The file browser keeps the keys only while clicked in.
-        if !matches!(hit, Hit::FileRow(_) | Hit::ResetFolders | Hit::Tool(_)) {
-            self.files.focused = false;
-        }
+        let double = hit.is_some_and(|hit| {
+            self.last_click.is_some_and(|(last, at)| last == hit && now - at < DOUBLE_CLICK)
+        });
+        self.last_click = if double { None } else { hit.map(|hit| (hit, now)) };
+        double
+    }
 
+    pub(super) fn on_left_press(&mut self, hit: Hit, mouse: MouseEvent) -> bool {
+        let double = self.double_click(Some(hit));
+        // The file browser keeps the keys only while clicked in.
+        self.focus_tools_on_press(hit);
         let action = match hit {
             Hit::PaneBody(pane) => {
                 self.press_in_pane(pane, mouse);
@@ -191,8 +245,8 @@ impl App {
                 return false;
             }
             Hit::PaneButton(pane, PaneButton::Close) => Action::ClosePane(pane),
-            Hit::FileScrollbar => {
-                self.press_file_scrollbar(mouse.row);
+            Hit::ToolScrollbar => {
+                self.press_tool_scrollbar(mouse.row);
                 return false;
             }
             Hit::Scrollbar(pane) => {
@@ -244,25 +298,122 @@ impl App {
             }
             Hit::Sessions(project) => Action::OpenSessions(project),
             Hit::Shell(button) => return self.on_shell_button(button),
-            Hit::FileRow(index) => {
-                let outcome = self.files.click(index, double);
-                self.on_files_outcome(outcome);
-                return false;
-            }
             Hit::Tool(tool) => {
-                self.files.focused = tool == Tool::Files;
+                self.tools.focus(Some(tool));
                 Action::Command(ViewCommand::SelectTool { tool }.into())
             }
             Hit::ResetFolders => Action::Command(ViewCommand::ResetFolders.into()),
+            Hit::FileRow(_)
+            | Hit::FileTree
+            | Hit::FileSearch
+            | Hit::FileMatch(_)
+            | Hit::ChangeRow(_)
+            | Hit::ChangesArea
+            | Hit::ChangeCheck(_)
+            | Hit::CommitMessage
+            | Hit::GitButton(_)
+            | Hit::GitCount(..)
+            | Hit::ExpandChanges(_) => {
+                self.on_tools_press(hit, double);
+                return false;
+            }
             Hit::MenuItem(_)
             | Hit::PickerRow(_)
             | Hit::Backdrop
             | Hit::Overlay
-            | Hit::DialogButton(_) => {
+            | Hit::DialogButton(_)
+            | Hit::PushCommit(_)
+            | Hit::PushFile(_)
+            | Hit::PushButton(_)
+            | Hit::DiffFile(_)
+            | Hit::DiffClose
+            | Hit::DiffFold(..)
+            | Hit::DiffScrollbar(_) => {
                 return false;
             }
         };
         self.perform(action)
+    }
+
+    /// A press in the tools panel's views.
+    fn on_tools_press(&mut self, hit: Hit, double: bool) {
+        match hit {
+            Hit::FileRow(_) | Hit::FileTree | Hit::FileSearch | Hit::FileMatch(_) => {
+                self.on_files_press(hit, double);
+            }
+            Hit::GitButton(button) => self.on_git_button(button),
+            Hit::ExpandChanges(expanded) => self.tools.changes.set_all_expanded(expanded),
+            _ => self.on_changes_press(hit, double),
+        }
+    }
+
+    /// The file browser keeps the keys only while clicked in, and its
+    /// search field while it or a match is.
+    fn focus_tools_on_press(&mut self, hit: Hit) {
+        let in_tools = matches!(
+            hit,
+            Hit::FileRow(_)
+                | Hit::FileTree
+                | Hit::FileSearch
+                | Hit::FileMatch(_)
+                | Hit::ChangeRow(_)
+                | Hit::ChangesArea
+                | Hit::ChangeCheck(_)
+                | Hit::CommitMessage
+                | Hit::GitButton(_)
+                | Hit::GitCount(..)
+                | Hit::ExpandChanges(_)
+                | Hit::ToolScrollbar
+                | Hit::ResetFolders
+                | Hit::Tool(_)
+        );
+        if !in_tools {
+            self.tools.focus(None);
+        }
+        if !matches!(hit, Hit::FileSearch | Hit::FileMatch(_) | Hit::ToolScrollbar) {
+            self.tools.files.search.active = false;
+        }
+    }
+
+    /// A press in the file browser: on an entry of the tree, below it, in
+    /// the search field or on a match.
+    fn on_files_press(&mut self, hit: Hit, double: bool) {
+        self.tools.focus(Some(Tool::Files));
+        match hit {
+            Hit::FileRow(index) => {
+                let outcome = self.tools.files.click(index, double);
+                self.on_files_outcome(outcome);
+            }
+            Hit::FileSearch => self.tools.files.search.active = true,
+            Hit::FileMatch(index) => {
+                self.tools.files.search.active = true;
+                self.tools.files.search.select(index);
+                if double {
+                    self.open_match();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A press in the git panel: on a row or its box, below the rows, or
+    /// in the commit message.
+    fn on_changes_press(&mut self, hit: Hit, double: bool) {
+        self.tools.focus(Some(Tool::Git));
+        let changes = &mut self.tools.changes;
+        match hit {
+            Hit::ChangeRow(index) => {
+                let outcome = changes.click(index, double);
+                self.on_changes_outcome(outcome);
+            }
+            Hit::ChangeCheck(index) => {
+                changes.part = Part::List;
+                changes.select(index);
+                changes.toggle(index);
+            }
+            Hit::CommitMessage => changes.part = Part::Message,
+            _ => changes.part = Part::List,
+        }
     }
 
     /// The buttons of the title bar.
@@ -336,9 +487,14 @@ impl App {
                 }
             }
             Some(Drag::Scrollbar { pane, grab }) => self.scroll_to(pane, mouse.row, grab),
-            Some(Drag::FileScrollbar { grab }) => {
-                let top = i32::from(mouse.row) - i32::from(self.files.track.y) - i32::from(grab);
-                self.files.scroll_to_thumb(top);
+            Some(Drag::ToolScrollbar { grab }) => {
+                let (list, total) = self.tool_list();
+                list.drag(mouse.row, grab, total);
+            }
+            Some(Drag::DiffScrollbar { pane, grab }) => {
+                if let Some(viewer) = &mut self.diff {
+                    viewer.drag(pane, Position::new(mouse.column, mouse.row), grab);
+                }
             }
             Some(Drag::Forward(..)) | None => {}
         }
@@ -394,17 +550,19 @@ impl App {
         self.scroll_to(pane, row, grab);
     }
 
-    /// Grabs the file browser's thumb, or jumps to where its track was
-    /// clicked.
-    pub(super) fn press_file_scrollbar(&mut self, row: u16) {
-        let track = self.files.track;
-        let Some(thumb) = scrollbar::thumb(track.height, self.files.scroll_position()) else {
-            return;
-        };
-        let at = row.saturating_sub(track.y);
-        let grab = if thumb.contains(at) { at - thumb.start } else { thumb.len / 2 };
-        self.drag = Some(Drag::FileScrollbar { grab });
-        self.files.scroll_to_thumb(i32::from(at) - i32::from(grab));
+    /// Grabs the thumb of the tools panel's list, or jumps to where its
+    /// track was clicked.
+    pub(super) fn press_tool_scrollbar(&mut self, row: u16) {
+        let (list, total) = self.tool_list();
+        if let Some(grab) = list.grab(row, total) {
+            self.drag = Some(Drag::ToolScrollbar { grab });
+        }
+    }
+
+    /// The list the tools panel shows, how it is scrolled and how many
+    /// rows it has.
+    pub(super) fn tool_list(&mut self) -> (&mut ListScroll, usize) {
+        self.tools.list(self.view.tool())
     }
 
     /// Scrolls so the thumb's top lies `grab` rows above `row`.
@@ -437,10 +595,25 @@ impl App {
             (Some(Drag::Divider { divider, .. }), _) => axis(divider.axis),
             (Some(Drag::Panel(panel)), _) => side(panel.side),
             (Some(Drag::Select), _) => Pointer::Text,
-            (Some(Drag::Forward(..) | Drag::Scrollbar { .. } | Drag::FileScrollbar { .. }), _)
+            (
+                Some(
+                    Drag::Forward(..)
+                    | Drag::Scrollbar { .. }
+                    | Drag::ToolScrollbar { .. }
+                    | Drag::DiffScrollbar { .. },
+                ),
+                _,
+            )
             | (
                 None,
-                None | Some(Hit::Backdrop | Hit::Overlay | Hit::Scrollbar(_) | Hit::FileScrollbar),
+                None
+                | Some(
+                    Hit::Backdrop
+                    | Hit::Overlay
+                    | Hit::Scrollbar(_)
+                    | Hit::ToolScrollbar
+                    | Hit::DiffScrollbar(_),
+                ),
             ) => Pointer::Default,
             (None, Some(Hit::Divider(index))) => {
                 self.layout.dividers.get(index).map_or(Pointer::Default, |d| axis(d.axis))
@@ -490,13 +663,45 @@ impl App {
             }
             Hit::FileRow(index) => {
                 // Right-click selects, like in editors, and leaves folding.
-                let _ = self.files.click(index, false);
-                let Some(row) = self.files.tree.rows.get(index).filter(|r| r.is_entry()) else {
+                let _ = self.tools.files.click(index, false);
+                let Some(row) = self.tools.files.tree.rows.get(index).filter(|r| r.is_entry())
+                else {
                     return;
                 };
-                let root = self.files.root_of(index);
+                let entry = actions::FileEntry {
+                    path: &row.path,
+                    folder: row.is_folder(),
+                    root: matches!(row.kind, RowKind::Root { .. }),
+                };
+                let root = self.tools.files.root_of(index);
                 let project = self.snapshot().active_project().map(|p| p.id);
-                actions::file_menu(&row.path, row.is_folder(), root, project)
+                actions::file_menu(entry, root, project)
+            }
+            Hit::FileMatch(index) => {
+                self.tools.focus(Some(Tool::Files));
+                self.tools.files.search.select(index);
+                let Some(found) = self.tools.files.search.current() else { return };
+                let entry = actions::FileEntry {
+                    path: &found.path,
+                    folder: found.kind == EntryKind::Folder,
+                    root: false,
+                };
+                let project = self.snapshot().active_project().map(|p| p.id);
+                actions::file_menu(entry, Some(&found.root), project)
+            }
+            Hit::ChangeRow(index) | Hit::ChangeCheck(index) => {
+                self.tools.focus(Some(Tool::Git));
+                let _ = self.tools.changes.click(index, false);
+                let Some(row) = self.tools.changes.list.rows.get(index) else { return };
+                let ChangeRowKind::File { path, status, .. } = &row.kind else { return };
+                let cwd = self.tools.files.root_containing(path).or(Some(&row.repository));
+                actions::change_menu(path, *status == FileStatus::Deleted, cwd)
+            }
+            // Below the entries: new ones go into the first folder.
+            Hit::FileTree => {
+                self.tools.focus(Some(Tool::Files));
+                let Some(root) = self.tools.files.tree.rows.first() else { return };
+                actions::new_entry_menu(&root.path)
             }
             _ => return,
         };
