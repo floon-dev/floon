@@ -17,7 +17,7 @@ use ratatui::{
 use super::{
     ViewContext, file_icons,
     file_search::{self, FileSearch},
-    fill_rounded, list_scrollbar, put,
+    fill_rounded, lift_text, list_scrollbar, put,
 };
 use crate::{
     hit::{Hit, HitMap},
@@ -356,13 +356,17 @@ fn render_tree(
         let hit = Hit::FileRow(index);
         if row.is_entry() {
             if selected == Some(index) {
-                let fill = if browser.focused { ctx.theme.active } else { ctx.theme.group };
+                let fill =
+                    if browser.focused { ctx.theme.highlight } else { ctx.theme.highlight_dim };
                 fill_rounded(buf, line, fill, outside);
             } else if ctx.hovered(hit) {
                 fill_rounded(buf, line, ctx.theme.hover, outside);
             }
         }
         draw_row(row, line, buf, ctx);
+        if browser.focused && row.is_entry() && selected == Some(index) {
+            lift_text(buf, line, ctx.theme.highlight);
+        }
         hits.add(line, hit);
     }
 }

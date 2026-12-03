@@ -12,7 +12,7 @@ use ratatui::{
 
 use super::{
     Align, Row, ViewContext, ago, centered, file_size, fill_rounded, fill_row, floating_card,
-    new_tab::NewTab, placement::Offset, put, round_ends, text_width, truncate,
+    lift_text, new_tab::NewTab, placement::Offset, put, round_ends, text_width, truncate,
 };
 use crate::{
     hit::{Hit, HitMap, Movable},
@@ -167,14 +167,12 @@ pub fn render(
     }
     let columns = Columns::of(ctx.state.sessions.of(picker.project));
     let outside = ctx.theme.surface_color();
-    let hovered = matches!(ctx.hover, Some(Hit::PickerRow(_)));
     let highlighted = picker.lit(ctx.hover);
     let visible = entries.iter().enumerate().skip(picker.scroll).take(usize::from(list.height));
     for (row_y, (index, entry)) in (list.y..).zip(visible) {
         let row = Rect::new(list.x, row_y, list.width, 1);
         if index == highlighted {
-            let fill = if hovered { ctx.theme.hover } else { ctx.theme.active };
-            fill_rounded(buf, row, fill, outside);
+            fill_rounded(buf, row, ctx.theme.highlight, outside);
         }
         if let NewTab::Resume(session) = entry {
             session_row(row, session, columns, buf, ctx);
@@ -183,6 +181,9 @@ pub fn render(
             let style = Style::new().fg(ctx.theme.accent);
             put(buf, row.x + 2, row.y, icon, style, row.right());
             put(buf, row.x + 5, row.y, &label, style, row.right());
+        }
+        if index == highlighted {
+            lift_text(buf, row, ctx.theme.highlight);
         }
         hits.add(row, Hit::PickerRow(index));
     }

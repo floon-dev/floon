@@ -22,8 +22,8 @@ use ratatui::{
 };
 
 use super::{
-    Button, ViewContext, commit_box, file_icons, files::status_style, fill_rounded, list_scrollbar,
-    put, text_width,
+    Button, ViewContext, commit_box, file_icons, files::status_style, fill_rounded, lift_text,
+    list_scrollbar, put, text_width,
 };
 use crate::{
     hit::{GitButton, GitCount, Hit, HitMap},
@@ -447,13 +447,16 @@ fn render_list(
         let line = Rect::new(area.x, y, area.width, 1);
         let hit = Hit::ChangeRow(index);
         if selected == Some(index) {
-            let fill = if lit { ctx.theme.active } else { ctx.theme.group };
+            let fill = if lit { ctx.theme.highlight } else { ctx.theme.highlight_dim };
             fill_rounded(buf, line, fill, outside);
         } else if ctx.hovered(hit) {
             fill_rounded(buf, line, ctx.theme.hover, outside);
         }
         hits.add(line, hit);
         draw_row(view, row, several, index, line, buf, ctx, hits);
+        if lit && selected == Some(index) {
+            lift_text(buf, line, ctx.theme.highlight);
+        }
     }
     list_scrollbar(&view.scroll, total, Hit::ToolScrollbar, buf, ctx, hits);
 }

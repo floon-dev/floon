@@ -17,8 +17,8 @@ use ratatui::{
 
 use super::{
     Row, ViewContext, ago, centered, dialog::wrap, files::status_style, fill_rounded,
-    floating_card, lines::rule, list_scrollbar, panel_title, placement::Offset, put, text_width,
-    truncate,
+    floating_card, lift_text, lines::rule, list_scrollbar, panel_title, placement::Offset, put,
+    text_width, truncate,
 };
 use crate::{
     hit::{Hit, HitMap, Movable, PushButton, PushList},
@@ -474,6 +474,7 @@ fn render_commits(
         put(buf, line.x + 3, y, commit.short_id(), ctx.theme.muted, line.right());
         row.label(buf, &commit.summary, Style::new());
     }
+    lift_selected(rows, first, dialog.commit, lit, buf, ctx);
     if commits.is_empty() && rows.height > 1 {
         let text = "No new commits: only the branch is made on the remote";
         put(buf, rows.x + 3, rows.y + 1, text, ctx.theme.muted, rows.right());
@@ -535,6 +536,7 @@ fn render_files(
             put(buf, x, y, &place, ctx.theme.muted, right);
         }
     }
+    lift_selected(rows, first, dialog.file, lit, buf, ctx);
     let hit = Hit::PushScrollbar(PushList::Files);
     list_scrollbar(&dialog.files_scroll, files.len(), hit, buf, ctx, hits);
 }
@@ -568,6 +570,24 @@ fn render_message(
     list_scrollbar(&dialog.message_scroll, rows.len(), hit, buf, ctx, hits);
 }
 
+/// The text of the selected row, of those from `first` in `rows`, in the
+/// highlight's colour while its list has the keys.
+fn lift_selected(
+    rows: Rect,
+    first: usize,
+    selected: usize,
+    lit: bool,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+) {
+    let Some(offset) = selected.checked_sub(first).and_then(|at| u16::try_from(at).ok()) else {
+        return;
+    };
+    if lit && offset < rows.height {
+        lift_text(buf, Rect { y: rows.y + offset, height: 1, ..rows }, ctx.theme.highlight);
+    }
+}
+
 /// Lights the selected row, more while its list has the keys, and the
 /// hovered one.
 fn highlight(
@@ -580,7 +600,7 @@ fn highlight(
 ) {
     let outside = ctx.theme.surface_color();
     if selected {
-        let fill = if lit { ctx.theme.active } else { ctx.theme.group };
+        let fill = if lit { ctx.theme.highlight } else { ctx.theme.highlight_dim };
         fill_rounded(buf, line, fill, outside);
     } else if ctx.hovered(hit) {
         fill_rounded(buf, line, ctx.theme.hover, outside);

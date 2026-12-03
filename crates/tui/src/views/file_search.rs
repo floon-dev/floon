@@ -13,7 +13,7 @@ use ratatui::{
     style::{Modifier, Style},
 };
 
-use super::{ViewContext, file_icons, fill_rounded, put, text_width};
+use super::{ViewContext, file_icons, fill_rounded, lift_text, put, text_width};
 use crate::{
     hit::{Hit, HitMap},
     widgets::{ListScroll, TextInput},
@@ -273,12 +273,15 @@ pub fn render_matches(
         let line = Rect::new(area.x, y, area.width, 1);
         let hit = Hit::FileMatch(index);
         if index == search.selected {
-            let fill = if focused { ctx.theme.active } else { ctx.theme.group };
+            let fill = if focused { ctx.theme.highlight } else { ctx.theme.highlight_dim };
             fill_rounded(buf, line, fill, outside);
         } else if ctx.hovered(hit) {
             fill_rounded(buf, line, ctx.theme.hover, outside);
         }
         draw_match(found, line, buf, ctx);
+        if focused && index == search.selected {
+            lift_text(buf, line, ctx.theme.highlight);
+        }
         hits.add(line, hit);
     }
 }

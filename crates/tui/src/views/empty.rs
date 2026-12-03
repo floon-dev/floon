@@ -108,7 +108,7 @@ pub fn render(
             (ctx.theme.muted, Some(ago(ctx.now, session.updated)))
         } else {
             // Buttons, a row apart; the heading of the list after them.
-            let fill = if hovered { ctx.theme.hover } else { ctx.theme.active };
+            let fill = if hovered { ctx.theme.active } else { ctx.theme.hover };
             fill_rounded(buf, row, fill, outside);
             y += 2;
             if index + 1 == starters.buttons && recent > 0 {

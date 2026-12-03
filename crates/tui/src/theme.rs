@@ -126,8 +126,11 @@ pub struct Theme {
     pub heading: Style,
     /// Surface of floating panels: menus, dialogs, toasts.
     pub surface: Style,
-    /// The highlighted entry of a menu.
+    /// The highlighted entry of a menu, and the selected row of a list
+    /// that has the keys.
     pub highlight: Style,
+    /// The selected row of a list that does not have the keys.
+    pub highlight_dim: Style,
     /// Small floating hints.
     pub tooltip: Style,
     /// Primary action (e.g. a dialog's confirm button).
@@ -171,6 +174,7 @@ impl Theme {
             heading: Style::new().add_modifier(Modifier::BOLD | Modifier::DIM),
             surface: Style::new(),
             highlight: Style::new().fg(Color::Black).bg(accent),
+            highlight_dim: Style::new().bg(Color::DarkGray),
             tooltip: Style::new().add_modifier(Modifier::REVERSED),
             selected: Style::new().fg(Color::Black).bg(accent).add_modifier(Modifier::BOLD),
             button: Style::new().fg(accent),
@@ -187,13 +191,14 @@ impl Theme {
             secondary: Style::new().fg(palette.neutral(0.78)),
             border: Style::new().fg(palette.neutral(0.2)),
             float_border: Style::new().fg(palette.neutral(0.42)),
-            active: Style::new().bg(palette.neutral(0.13)),
-            hover: Style::new().bg(palette.neutral(0.09)),
+            active: Style::new().bg(palette.neutral(0.19)),
+            hover: Style::new().bg(palette.neutral(0.15)),
             group: Style::new().bg(palette.neutral(0.07)),
             bar: Style::new().bg(palette.neutral(0.045)),
             heading: Style::new().fg(palette.neutral(0.62)).add_modifier(Modifier::BOLD),
             surface: Style::new().bg(palette.neutral(0.085)),
             highlight: Style::new().fg(foreground).bg(palette.wash(accent_rgb, 0.28)),
+            highlight_dim: Style::new().bg(palette.wash(accent_rgb, 0.15)),
             tooltip: Style::new().fg(foreground).bg(palette.neutral(0.2)),
             selected: Style::new()
                 .fg(rgb(palette.background))

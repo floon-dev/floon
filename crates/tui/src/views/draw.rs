@@ -367,6 +367,19 @@ pub fn fill_row(buf: &mut Buffer, row: Rect, style: Style) {
 /// blocks in their fill over `outside`. A cell is about half as wide as it
 /// is tall, so the row then keeps the same space to the frame at its sides
 /// as to the frame line above it, which sits half a row away.
+/// Gives the text of a row drawn on `highlight` the highlight's colour,
+/// like the selected file of the diff viewer: status colours and muted
+/// details read poorly on the accent. Guides and rounded ends keep theirs.
+pub fn lift_text(buf: &mut Buffer, row: Rect, highlight: Style) {
+    let Some(fg) = highlight.fg else { return };
+    for x in row.x + 1..row.right().saturating_sub(1) {
+        let Some(cell) = buf.cell_mut((x, row.y)) else { continue };
+        if !matches!(cell.symbol(), " " | "│") {
+            cell.set_fg(fg);
+        }
+    }
+}
+
 pub fn round_ends(buf: &mut Buffer, row: Rect, outside: Color) {
     if row.width < 2 {
         return;

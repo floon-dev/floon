@@ -33,8 +33,8 @@ pub mod wording;
 pub use context::{ViewContext, unix_now};
 pub use draw::{
     Align, Button, ICON_BUTTON, Row, buttons_before, card, centered, fill_rounded, fill_row,
-    floating_card, list_scrollbar, panel_card, panel_title, pill, pill_width, put, round_ends,
-    slot, widen,
+    floating_card, lift_text, list_scrollbar, panel_card, panel_title, pill, pill_width, put,
+    round_ends, slot, widen,
 };
 /// Text of the pills and headings for agents asking the user something.
 pub const NEEDS_YOU: &str = "Needs you";
