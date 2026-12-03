@@ -8,7 +8,7 @@ use std::{
 };
 
 use crossterm::{cursor::SetCursorStyle, execute};
-use protocol::{Command, EntryKind, PaneInput, Snapshot, Status, Upstream};
+use protocol::{Command, EntryKind, GitStatus, PaneInput, Snapshot, Status};
 use ratatui::layout::Rect;
 use screen::{CursorShape, GridSize};
 
@@ -122,8 +122,8 @@ impl App {
                 Hit::GitCount(count, index) => {
                     let changes = &self.tools.changes;
                     let (repository, _) = changes.list.repositories.get(index)?;
-                    let upstream = changes.status(repository)?.upstream.as_ref()?;
-                    Some(Cow::Owned(count_hint(count, upstream)))
+                    let status = changes.status(repository)?;
+                    Some(Cow::Owned(count_hint(count, status)?))
                 }
                 _ => hit.hint().map(Cow::Borrowed),
             }
@@ -333,9 +333,15 @@ fn animate_new(
 
 /// What a count beside a branch stands for, e.g. "2 commits to push to
 /// origin/main".
-fn count_hint(count: GitCount, upstream: &Upstream) -> String {
+fn count_hint(count: GitCount, status: &GitStatus) -> Option<String> {
+    if let Some(unpublished) = &status.unpublished {
+        let commits = protocol::count(unpublished.commits, "commit");
+        let branch = status.branch.as_deref().unwrap_or_default();
+        return Some(format!("{commits} to push to {}/{branch}", unpublished.remote));
+    }
+    let upstream = status.upstream.as_ref()?;
     let name = &upstream.name;
-    match count {
+    Some(match count {
         GitCount::Behind => {
             format!("{} from {name}", protocol::count(upstream.behind, "incoming commit"))
         }
@@ -343,5 +349,5 @@ fn count_hint(count: GitCount, upstream: &Upstream) -> String {
             format!("{} to push to {name}", protocol::count(upstream.ahead, "commit"))
         }
         GitCount::Gone => format!("{name} is gone from the remote"),
-    }
+    })
 }

@@ -33,7 +33,7 @@ pub use files::{
 };
 pub use git::{
     CommitInfo, DiffLine, DiffSource, FileDiff, GitAction, GitReply, GitRequest, Hunk, LineKind,
-    Operation, PushPlan, Refusal, UpdatePlan, Upstream, count,
+    Operation, PushPlan, Refusal, Unpublished, UpdatePlan, Upstream, count,
 };
 pub use search::{FileMatch, Found};
 pub use snapshot::{Snapshot, Status};

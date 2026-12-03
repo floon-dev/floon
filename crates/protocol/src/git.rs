@@ -30,6 +30,16 @@ pub struct Upstream {
     pub gone: bool,
 }
 
+/// A branch that tracks none yet: the commits a push would publish, as a
+/// new branch on `remote`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unpublished {
+    /// Where it would be pushed, e.g. `origin`.
+    pub remote: String,
+    /// Commits here that the remote has on no branch.
+    pub commits: usize,
+}
+
 /// An operation git is in the middle of. nestr leaves finishing it to git
 /// tools, and does nothing else in the repository meanwhile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

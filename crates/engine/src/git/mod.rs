@@ -15,7 +15,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use protocol::{FileStatus, GitStatus, Operation, Upstream};
+use protocol::{FileStatus, GitStatus, Operation, Unpublished, Upstream};
 
 pub(crate) use run::{Git, Network};
 
@@ -114,7 +114,25 @@ pub(crate) fn status(work_tree: &Path) -> std::io::Result<Report> {
         .output()?;
     let mut status = parse_status(work_tree, &output.stdout);
     status.status.operation = repository(work_tree).and_then(|r| operation(&r.git_dir));
+    status.status.unpublished = unpublished(work_tree, &status);
     Ok(status)
+}
+
+/// For a branch that tracks none, the commits pushing it would publish:
+/// those on no branch of the remote it would go to, as the push plans.
+fn unpublished(work_tree: &Path, report: &Report) -> Option<Unpublished> {
+    if report.status.upstream.is_some() || report.head.is_none() {
+        return None;
+    }
+    let remote = ops::push_remote(work_tree, report.branch()?)?;
+    let count = Git::new(work_tree)
+        .args(["rev-list", "--count", "HEAD", "--not"])
+        .arg(format!("--remotes={remote}"))
+        .arg("--")
+        .read()
+        .ok()?;
+    let commits = count.trim().parse().ok().filter(|commits| *commits > 0)?;
+    Some(Unpublished { remote, commits })
 }
 
 /// Reads `git status --porcelain=v2 -z --branch`: headers on the branch

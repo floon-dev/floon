@@ -231,6 +231,10 @@ fn a_new_branch_is_pushed_and_tracked() {
     git(here, &["checkout", "-q", "-b", "feature"]);
     write(here, "f.txt", "feature\n");
     commit_all(here, "feature");
+    // Before, its commits to push are counted though it tracks nothing.
+    let status = super::status(here).unwrap().status;
+    let unpublished = status.unpublished.unwrap();
+    assert_eq!((unpublished.remote.as_str(), unpublished.commits), ("origin", 1));
     let plan = ops::check_push(here).unwrap();
     assert!(plan.new_branch);
     assert_eq!(plan.commits.len(), 1);
@@ -238,6 +242,7 @@ fn a_new_branch_is_pushed_and_tracked() {
     assert_eq!(git(here, &["rev-parse", "--abbrev-ref", "@{upstream}"]), "origin/feature");
     // Updating it is then possible too.
     assert_eq!(ops::check_update(here).unwrap(), None);
+    assert_eq!(super::status(here).unwrap().status.unpublished, None);
 }
 
 #[test]

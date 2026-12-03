@@ -523,12 +523,15 @@ fn draw_branch(
     let name = status.and_then(|status| status.branch.as_deref()).unwrap_or("no branch");
     let bold = Style::new().add_modifier(Modifier::BOLD);
     let mut drawn = put(buf, icon.right() + 1, y, name, bold, right);
-    let Some(upstream) = status.and_then(|status| status.upstream.as_ref()) else {
-        return drawn;
-    };
-    let counts = if upstream.gone {
+    let Some(status) = status else { return drawn };
+    let counts = if let Some(unpublished) = &status.unpublished {
+        let text = format!("↑{}", unpublished.commits);
+        vec![(GitCount::Ahead, text, Style::new().fg(ctx.theme.busy))]
+    } else if let Some(upstream) = &status.upstream
+        && upstream.gone
+    {
         vec![(GitCount::Gone, "gone".to_owned(), ctx.theme.muted)]
-    } else {
+    } else if let Some(upstream) = &status.upstream {
         let mut counts = Vec::new();
         if upstream.behind > 0 {
             let text = format!("↓{}", upstream.behind);
@@ -539,6 +542,8 @@ fn draw_branch(
             counts.push((GitCount::Ahead, text, Style::new().fg(ctx.theme.busy)));
         }
         counts
+    } else {
+        Vec::new()
     };
     for (count, text, style) in counts {
         drawn = put(buf, drawn.right() + 1, y, &text, style.add_modifier(Modifier::BOLD), right);

@@ -10,7 +10,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Operation, Upstream};
+use crate::{Operation, Unpublished, Upstream};
 
 /// What a folder contains, sorted for display: folders first, then files,
 /// each by name as people read them ("file2" before "file10").
@@ -77,6 +77,9 @@ pub struct GitStatus {
     /// How the branch stands against the one it tracks, if it tracks one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upstream: Option<Upstream>,
+    /// Without an upstream, the commits a push would publish, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unpublished: Option<Unpublished>,
     /// What git is in the middle of, if anything.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operation: Option<Operation>,

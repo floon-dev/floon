@@ -396,7 +396,7 @@ fn status_behind(status: &Report) -> usize {
 
 /// Where a branch without upstream is pushed: the remote set for it, the
 /// default one, the only one, or `origin`.
-fn push_remote(work_tree: &Path, branch: &str) -> Option<String> {
+pub(super) fn push_remote(work_tree: &Path, branch: &str) -> Option<String> {
     if let Some(remote) = config(work_tree, &format!("branch.{branch}.pushRemote"))
         .or_else(|| config(work_tree, "remote.pushDefault"))
     {
