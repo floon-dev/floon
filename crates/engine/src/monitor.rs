@@ -16,7 +16,7 @@ use protocol::{Activity, AgentActivity, AgentSessions, AgentState, PaneActivity,
 use term::TerminalHandle;
 
 use crate::{
-    agents::{self, Turns},
+    agents::{self, Turn, Turns},
     git,
     processes::{Processes, Program},
     terminals::Terminals,
@@ -91,6 +91,11 @@ impl Monitor {
     /// Takes a new observation; returns the panes' current folders.
     pub(crate) fn update(&mut self, mut observation: Observation) -> HashMap<PaneId, PathBuf> {
         let cwds = std::mem::take(&mut observation.cwds);
+        for (pane, program) in &observation.programs {
+            if program.agent.is_none() {
+                self.turns.unreport(*pane);
+            }
+        }
         self.observation = observation;
         cwds
     }
@@ -136,6 +141,12 @@ impl Monitor {
     }
 
     fn agent_state(&self, pane: PaneId, terminals: &Terminals, now: Instant) -> AgentState {
+        match self.turns.reported(pane) {
+            Turn::Working => return AgentState::Working,
+            Turn::Blocked => return AgentState::NeedsInput,
+            Turn::Quiet => return AgentState::Idle,
+            Turn::Unreported => {}
+        }
         if self.turns.working(pane, now) {
             AgentState::Working
         } else if terminals.screen(pane).is_some_and(|screen| agents::asks_user(&screen)) {

@@ -4,7 +4,7 @@ use std::{sync::mpsc, time::Duration};
 
 use term::{
     Attrs, CellWidth, Color, Emulator, GhosttyEmulator, GridSize, KeyCode, KeyInput, Modifiers,
-    Screen, Scroll, SpawnSpec, TerminalEvent, TerminalSession,
+    ProgramStatus, Screen, Scroll, SpawnSpec, TerminalEvent, TerminalSession,
 };
 
 fn emulate(output: &[u8]) -> Screen {
@@ -99,7 +99,7 @@ fn session_runs_a_program_and_reports_its_exit() {
     let exit = loop {
         match rx.recv_timeout(Duration::from_secs(10)).expect("session event") {
             TerminalEvent::Exited { code } => break code,
-            TerminalEvent::ScreenChanged { .. } => {}
+            TerminalEvent::ScreenChanged { .. } | TerminalEvent::Status(_) => {}
         }
     };
     assert_eq!(exit, 3);
@@ -122,4 +122,41 @@ fn reports_and_moves_the_scroll_position() {
     assert_eq!(screen.info().scroll.offset, 2);
     assert_eq!(row_text(&screen, 0), "line 2");
     assert!(screen.info().scroll.scrolled_back());
+}
+
+#[test]
+fn programs_that_ask_may_report_their_status() {
+    let (tx, rx) = mpsc::channel();
+    // Asks, shows the answer it read, then reports that it works.
+    let script = r#"stty raw -echo
+printf '\033]7501;?\033\\'
+IFS= read -r -d '\' answer
+printf 'got %s|' "${answer:1:7}"
+printf '\033]7501;state=working:app=test\007'
+sleep 0.2"#;
+    let spec = SpawnSpec {
+        program: Some("bash".into()),
+        args: vec!["-c".into(), script.into()],
+        ..SpawnSpec::default()
+    };
+    let handle = TerminalSession::spawn(
+        &spec,
+        GridSize::new(40, 5),
+        GhosttyEmulator::factory(),
+        Box::new(move |event| {
+            let _ = tx.send(event);
+        }),
+    )
+    .unwrap();
+
+    let mut statuses = Vec::new();
+    loop {
+        match rx.recv_timeout(Duration::from_secs(10)).expect("session event") {
+            TerminalEvent::Exited { .. } => break,
+            TerminalEvent::Status(status) => statuses.push(status),
+            TerminalEvent::ScreenChanged { .. } => {}
+        }
+    }
+    assert_eq!(statuses, [ProgramStatus::Working]);
+    assert_eq!(row_text(&handle.screen(), 0), "got ]7501;?|");
 }

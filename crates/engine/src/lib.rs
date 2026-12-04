@@ -344,6 +344,11 @@ impl Engine {
                 }
                 self.emit(Event::Screen { pane });
             }
+            TerminalEvent::Status(status) => {
+                // The agent's own word: shown at once, not at the next tick.
+                self.monitor.turns.report(pane, status);
+                self.publish_activity();
+            }
             TerminalEvent::Exited { code } => {
                 tracing::info!(%pane, code, "terminal exited");
                 self.terminals.remove(pane);

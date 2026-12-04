@@ -11,6 +11,7 @@ mod error;
 mod ghostty;
 mod pty;
 mod session;
+mod status;
 
 pub use emulator::{Emulator, EmulatorFactory};
 pub use error::{Error, Result};
@@ -23,3 +24,4 @@ pub use screen::{
     TerminalColors,
 };
 pub use session::{EventSink, TerminalEvent, TerminalHandle, TerminalSession};
+pub use status::ProgramStatus;

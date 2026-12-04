@@ -16,6 +16,7 @@ use crate::{
     Emulator, EmulatorFactory, Error, GridSize, KeyInput, MouseInput, Result, Screen, Scroll,
     SpawnSpec, TerminalColors,
     pty::{self, Pty, SharedMaster},
+    status::{ProgramStatus, QUERY_REPLY, StatusMessage, StatusScanner},
 };
 
 /// Size of one read from the PTY.
@@ -34,6 +35,8 @@ pub enum TerminalEvent {
     /// program's output changed it, rather than only input, a resize or
     /// scrolling.
     ScreenChanged { output: bool },
+    /// The program reported its state (OSC 7501).
+    Status(ProgramStatus),
     /// The child process has exited.
     Exited { code: u32 },
 }
@@ -157,7 +160,8 @@ impl TerminalSession {
                     return;
                 }
             };
-            Actor { pty, emulator, screen: actor_screen, events, exited: false }.run(&rx);
+            let status = StatusScanner::default();
+            Actor { pty, emulator, screen: actor_screen, events, status, exited: false }.run(&rx);
         })?;
         ready_rx.recv().map_err(|_| Error::Terminated)??;
 
@@ -190,6 +194,7 @@ struct Actor {
     emulator: Box<dyn Emulator>,
     screen: Arc<ArcSwap<Screen>>,
     events: EventSink,
+    status: StatusScanner,
     /// Whether [`TerminalEvent::Exited`] was sent.
     exited: bool,
 }
@@ -200,6 +205,8 @@ struct Outcome {
     screen_changed: bool,
     /// Program output came in.
     output: bool,
+    /// The program's last status report.
+    status: Option<ProgramStatus>,
     closed: bool,
 }
 
@@ -231,6 +238,9 @@ impl Actor {
             if outcome.screen_changed {
                 self.publish_screen(outcome.output);
             }
+            if let Some(status) = outcome.status {
+                (self.events)(TerminalEvent::Status(status));
+            }
             if outcome.closed {
                 let code = self.pty.wait().unwrap_or(1);
                 return self.exit(code);
@@ -246,6 +256,14 @@ impl Actor {
     fn handle(&mut self, message: Message, to_child: &mut Vec<u8>, outcome: &mut Outcome) {
         match message {
             Message::Output(bytes) => {
+                let mut found = Vec::new();
+                self.status.scan(&bytes, &mut found);
+                for message in found {
+                    match message {
+                        StatusMessage::Query => to_child.extend_from_slice(QUERY_REPLY),
+                        StatusMessage::Report(status) => outcome.status = Some(status),
+                    }
+                }
                 self.emulator.feed(&bytes, to_child);
                 outcome.screen_changed = true;
                 outcome.output = true;

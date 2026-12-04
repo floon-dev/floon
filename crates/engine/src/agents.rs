@@ -18,7 +18,7 @@ use std::{
 
 use model::PaneId;
 use protocol::AgentKind;
-use term::Screen;
+use term::{ProgramStatus, Screen};
 
 /// Output within this time means the agent is working.
 const WORKING_WINDOW: Duration = Duration::from_millis(1500);
@@ -212,7 +212,8 @@ fn is_choice(line: &str) -> bool {
     digits > 0 && rest[digits..].starts_with(". ")
 }
 
-/// When each pane last produced output and received input.
+/// Whose turn it is in each pane: what the agent reports, where it does;
+/// else guessed from when the pane last produced output and received input.
 #[derive(Debug, Default)]
 pub(crate) struct Turns {
     panes: HashMap<PaneId, Times>,
@@ -222,9 +223,47 @@ pub(crate) struct Turns {
 struct Times {
     output: Option<Instant>,
     input: Option<Instant>,
+    /// The state the agent reported last (OSC 7501), e.g. Claude Code.
+    reported: Option<ProgramStatus>,
+}
+
+/// An agent's turn, as far as it is known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Turn {
+    Working,
+    /// Waiting for the user: a permission, a question, a sign-in.
+    Blocked,
+    /// Done, idle or failed.
+    Quiet,
+    /// It reports nothing: only its output tells.
+    Unreported,
 }
 
 impl Turns {
+    /// The agent's own report; `Clear` withdraws it.
+    pub(crate) fn report(&mut self, pane: PaneId, status: ProgramStatus) {
+        let reported = (status != ProgramStatus::Clear).then_some(status);
+        self.panes.entry(pane).or_default().reported = reported;
+    }
+
+    /// Forgets the report of a pane whose agent ended without withdrawing
+    /// it, e.g. when it crashed.
+    pub(crate) fn unreport(&mut self, pane: PaneId) {
+        if let Some(times) = self.panes.get_mut(&pane) {
+            times.reported = None;
+        }
+    }
+
+    /// The turn the agent reported.
+    pub(crate) fn reported(&self, pane: PaneId) -> Turn {
+        match self.panes.get(&pane).and_then(|times| times.reported) {
+            Some(ProgramStatus::Working) => Turn::Working,
+            Some(ProgramStatus::Blocked) => Turn::Blocked,
+            Some(ProgramStatus::Done | ProgramStatus::Idle | ProgramStatus::Error) => Turn::Quiet,
+            Some(ProgramStatus::Clear) | None => Turn::Unreported,
+        }
+    }
+
     pub(crate) fn output(&mut self, pane: PaneId, at: Instant) {
         self.panes.entry(pane).or_default().output = Some(at);
     }
@@ -314,6 +353,24 @@ mod tests {
         turns.input(pane, typed);
         turns.output(pane, typed + Duration::from_millis(20));
         assert!(!turns.working(pane, typed + Duration::from_millis(100)));
+    }
+
+    #[test]
+    fn what_the_agent_reports_counts_until_it_withdraws_it() {
+        let pane = PaneId::new();
+        let mut turns = Turns::default();
+        assert_eq!(turns.reported(pane), Turn::Unreported);
+        turns.report(pane, ProgramStatus::Working);
+        assert_eq!(turns.reported(pane), Turn::Working);
+        turns.report(pane, ProgramStatus::Blocked);
+        assert_eq!(turns.reported(pane), Turn::Blocked);
+        turns.report(pane, ProgramStatus::Done);
+        assert_eq!(turns.reported(pane), Turn::Quiet);
+        turns.report(pane, ProgramStatus::Clear);
+        assert_eq!(turns.reported(pane), Turn::Unreported);
+        turns.report(pane, ProgramStatus::Working);
+        turns.unreport(pane);
+        assert_eq!(turns.reported(pane), Turn::Unreported);
     }
 
     #[test]
