@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
   <title>floon</title>
-  <g transform="translate(11 -3.5) scale(4.087)">
+  <g transform="translate(-2 -17) scale(4.3)">
     <path d="M60 6 C92 6 108 32 108 58 C108 88 84 108 60 112 C36 108 12 88 12 58 C12 32 28 6 60 6 Z" fill="#FF7A5C"/>
     <ellipse cx="36" cy="32" rx="7" ry="12" transform="rotate(30 36 32)" fill="#FFFFFF" opacity="0.35"/>
     <rect x="40" y="48" width="9" height="18" rx="2.5" fill="#1A1206"/>
