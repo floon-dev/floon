@@ -25,9 +25,9 @@ jobs:
     # A job that waits for a runner fails instead of hanging for hours.
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       # Installs the tools pinned in mise.toml (Zig for libghostty-vt).
-      - uses: jdx/mise-action@v3
+      - uses: jdx/mise-action@v5
       # Installs the toolchain pinned in rust-toolchain.toml.
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2

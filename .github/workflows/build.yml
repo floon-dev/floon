@@ -12,43 +12,49 @@ env:
 
 jobs:
   build:
-    name: Build ${{ matrix.target }}
+    name: Build ${{ matrix.name }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest, cargo: zigbuild }
-          - { target: aarch64-unknown-linux-musl, os: ubuntu-latest, cargo: zigbuild }
-          - { target: x86_64-apple-darwin, os: macos-15, cargo: build }
-          - { target: aarch64-apple-darwin, os: macos-15, cargo: build }
+          - { name: x86_64-unknown-linux-musl, targets: x86_64-unknown-linux-musl, os: ubuntu-latest, cargo: zigbuild }
+          - { name: aarch64-unknown-linux-musl, targets: aarch64-unknown-linux-musl, os: ubuntu-latest, cargo: zigbuild }
+          # Both Macs on one runner: macOS runners are scarce, and one that
+          # never starts fails its whole job.
+          - { name: apple-darwin, targets: aarch64-apple-darwin x86_64-apple-darwin, os: macos-15, cargo: build }
     # macOS 15, not latest: Zig 0.15 cannot link against the macOS 26 SDK.
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       # Installs the tools pinned in mise.toml (Zig for libghostty-vt).
-      - uses: jdx/mise-action@v3
-      - run: rustup target add ${{ matrix.target }}
+      - uses: jdx/mise-action@v5
+      - run: rustup target add ${{ matrix.targets }}
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.target }}
+          key: ${{ matrix.name }}
       - if: matrix.cargo == 'zigbuild'
         run: cargo install cargo-zigbuild --locked
-      - run: cargo ${{ matrix.cargo }} --release --locked --target ${{ matrix.target }}
+      - name: Build
+        shell: bash
+        run: |
+          for target in ${{ matrix.targets }}; do
+            cargo ${{ matrix.cargo }} --release --locked --target "$target"
+          done
       - name: Package
-        id: package
         shell: bash
         run: |
           # The executable name is defined once, in crates/cli/Cargo.toml.
           app=$(cargo metadata --no-deps --format-version 1 \
             | jq -r '.packages[] | select(.name == "cli") | .targets[] | select(.kind[] == "bin") | .name')
-          archive="$app-${{ matrix.target }}.tar.gz"
           mkdir dist
-          tar -C "target/${{ matrix.target }}/release" -czf "dist/$archive" "$app"
-          (cd dist && shasum -a 256 "$archive" > "$archive.sha256")
-          echo "name=$app-${{ matrix.target }}" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+          for target in ${{ matrix.targets }}; do
+            archive="$app-$target.tar.gz"
+            tar -C "target/$target/release" -czf "dist/$archive" "$app"
+            (cd dist && shasum -a 256 "$archive" > "$archive.sha256")
+          done
+      - uses: actions/upload-artifact@v7
         with:
-          name: ${{ steps.package.outputs.name }}
+          name: build-${{ matrix.name }}
           path: dist/*
           if-no-files-found: error
