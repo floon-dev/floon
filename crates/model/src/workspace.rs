@@ -267,6 +267,32 @@ impl Workspace {
         Ok(id)
     }
 
+    /// Moves a tab to `index` among its project's tabs, counted without
+    /// it; past the end, it goes last.
+    pub fn move_tab(&mut self, id: TabId, index: usize) -> Result<()> {
+        let project = self.project_of_tab_mut(id)?;
+        let from =
+            project.tabs.iter().position(|tab| tab.id == id).ok_or(Error::TabNotFound(id))?;
+        let tab = project.tabs.remove(from);
+        let index = index.min(project.tabs.len());
+        project.tabs.insert(index, tab);
+        Ok(())
+    }
+
+    /// Moves a project to `index` among the projects, counted without it;
+    /// past the end, it goes last.
+    pub fn move_project(&mut self, id: ProjectId, index: usize) -> Result<()> {
+        let from = self
+            .projects
+            .iter()
+            .position(|project| project.id == id)
+            .ok_or(Error::ProjectNotFound(id))?;
+        let project = self.projects.remove(from);
+        let index = index.min(self.projects.len());
+        self.projects.insert(index, project);
+        Ok(())
+    }
+
     pub fn remove_tab(&mut self, id: TabId) -> Result<()> {
         let project = self.project_of_tab_mut(id)?;
         let index =
@@ -439,6 +465,38 @@ mod tests {
         assert_eq!(tab.layout, Layout::Pane(pane));
         assert_eq!(tab.panes.iter().map(|p| p.id).collect::<Vec<_>>(), vec![pane]);
         assert_eq!(ws.project(project).unwrap().tabs[0].panes.len(), 1);
+    }
+
+    #[test]
+    fn tabs_move_within_their_project() {
+        let (mut ws, project) = workspace();
+        let a = ws.project(project).unwrap().tabs[0].id;
+        let b = ws.add_tab(project, None).unwrap();
+        let c = ws.add_tab(project, None).unwrap();
+        let order = |ws: &Workspace| -> Vec<TabId> {
+            ws.project(project).unwrap().tabs.iter().map(|tab| tab.id).collect()
+        };
+        ws.move_tab(c, 0).unwrap();
+        assert_eq!(order(&ws), [c, a, b]);
+        ws.move_tab(c, 1).unwrap();
+        assert_eq!(order(&ws), [a, c, b]);
+        ws.move_tab(a, 99).unwrap();
+        assert_eq!(order(&ws), [c, b, a]);
+        assert!(ws.move_tab(TabId::new(), 0).is_err());
+    }
+
+    #[test]
+    fn projects_move() {
+        let (mut ws, a) = workspace();
+        let b = ws.add_project(None, PathBuf::from("/tmp/b"));
+        let c = ws.add_project(None, PathBuf::from("/tmp/c"));
+        let order =
+            |ws: &Workspace| -> Vec<ProjectId> { ws.projects.iter().map(|p| p.id).collect() };
+        ws.move_project(c, 0).unwrap();
+        assert_eq!(order(&ws), [c, a, b]);
+        ws.move_project(c, 99).unwrap();
+        assert_eq!(order(&ws), [a, b, c]);
+        assert!(ws.move_project(ProjectId::new(), 0).is_err());
     }
 
     #[test]

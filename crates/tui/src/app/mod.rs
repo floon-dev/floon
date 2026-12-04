@@ -17,7 +17,7 @@ use std::{
 use crossterm::event::{Event as InputEvent, EventStream, MouseEvent, MouseEventKind};
 use engine::{EngineHandle, Started};
 use futures::StreamExt;
-use model::{PaneId, PanelKind, View, Workspace};
+use model::{PaneId, PanelKind, ProjectId, TabId, View, Workspace};
 use protocol::{Activity, AgentSessions, Command, Event, PaneInput, ScreenSource};
 use ratatui::layout::{Position, Rect};
 use screen::{CursorShape, GridSize, MouseButton};
@@ -44,6 +44,7 @@ use crate::{
         push_dialog::PushDialog,
         sessions::SessionPicker,
         sidebar::ProjectList,
+        tab_switcher::TabSwitcher,
         toast::{Toast, ToastKind},
         tools::ToolViews,
         top_bar::TabStrip,
@@ -55,6 +56,10 @@ const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// How long Enter waits after a dialog popped up on its own.
 const POP_UP_GRACE: Duration = Duration::from_millis(500);
+
+/// How long the status bar says that no update is available, after the
+/// user asked.
+const UPDATE_ANSWER: Duration = Duration::from_secs(3);
 
 /// How long problems found while starting stay on screen.
 const STARTUP_PROBLEM: Duration = Duration::from_secs(10);
@@ -74,8 +79,9 @@ pub struct Options {
     pub config: Config,
     /// Watched for changes; edits apply without restart.
     pub config_path: PathBuf,
-    /// Shown at the left of the top bar, e.g. that an update is available.
-    pub notice: Option<String>,
+    /// Looks for new versions and installs them: on start where the
+    /// configuration says so, and when the user asks.
+    pub update_checker: update::Checker,
     /// Problems found while starting, shown as errors.
     pub problems: Vec<String>,
 }
@@ -97,6 +103,9 @@ pub async fn run(started: Started, mut options: Options) -> Result<()> {
     let mut app = App::new(handle, screens, (workspace, view), options, &theme);
     for problem in problems {
         app.toasts.push(Toast::new(problem, ToastKind::Error).lasting(STARTUP_PROBLEM));
+    }
+    if app.options.config.updates.check {
+        app.check_for_updates(app.options.config.updates.auto_install, false);
     }
     app.run(&mut guard, events, config_changes).await
 }
@@ -141,6 +150,26 @@ enum Drag {
     },
     /// Forwarded to the program in the pane.
     Forward(PaneId, MouseButton),
+    /// Moving a tab along the title bar, grabbed at column `from`; it moves
+    /// once the pointer went a few columns, so a click stays a click.
+    Tab {
+        tab: TabId,
+        from: u16,
+        moved: bool,
+    },
+    /// Moving a tab up or down the projects panel, grabbed at row `from`.
+    SidebarTab {
+        tab: TabId,
+        from: u16,
+        moved: bool,
+    },
+    /// Moving a project up or down the projects panel, grabbed at row
+    /// `from`, with its tabs; let go where it was, it folds or unfolds.
+    Project {
+        project: ProjectId,
+        from: u16,
+        moved: bool,
+    },
 }
 
 /// Where overlays were drawn in the last frame.
@@ -169,6 +198,8 @@ struct App {
     agent_sessions: Arc<AgentSessions>,
     options: Options,
     quit_key: Option<KeyBinding>,
+    /// Goes back to the tab shown before; opens the tab switcher.
+    switch_key: Option<KeyBinding>,
     theme: Theme,
     clipboard: Clipboard,
     animations: Animations,
@@ -206,6 +237,18 @@ struct App {
     dialog: Option<Dialog>,
     /// The session picker, when open.
     picker: Option<SessionPicker>,
+    /// The tab switcher, while the user goes through the tabs.
+    switcher: Option<TabSwitcher>,
+    /// How the check for a new version went last, for the status bar.
+    update: Option<update::Progress>,
+    /// What the check that runs tells, until it ends.
+    updates: Option<UnboundedReceiver<update::Progress>>,
+    /// Whether the check that runs was asked for by the user, who then
+    /// gets an answer even when there is nothing new.
+    update_asked: bool,
+    /// Until when the status bar says that no update is available, after
+    /// the user asked.
+    update_answered: Option<Instant>,
     /// The push dialog, when open.
     push: Option<PushDialog>,
     /// Push plans of other repositories, shown once the open one closes.
@@ -238,6 +281,7 @@ impl App {
         theme: &Theme,
     ) -> Self {
         let quit_key = parse_binding(&options.config.keys.quit);
+        let switch_key = parse_binding(&options.config.keys.switch_tab);
         let animations = Animations::new(options.config.ui.animations);
         Self {
             engine,
@@ -248,6 +292,7 @@ impl App {
             agent_sessions: Arc::default(),
             options,
             quit_key,
+            switch_key,
             theme: *theme,
             clipboard: Clipboard::new(),
             animations,
@@ -269,6 +314,11 @@ impl App {
             title: String::new(),
             dialog: None,
             picker: None,
+            switcher: None,
+            update: None,
+            updates: None,
+            update_asked: false,
+            update_answered: None,
             push: None,
             waiting_pushes: std::collections::VecDeque::new(),
             popped_up: None,
@@ -323,6 +373,7 @@ impl App {
             }
             let next_toast_expiry = self.toasts.iter().map(|t| t.until).min();
             let tooltip_due = self.tooltip_due().filter(|due| *due > Instant::now());
+            let switch_due = self.switcher.as_ref().and_then(|switcher| switcher.until);
             tokio::select! {
                 Some(event) = input.next() => {
                     let event = event?;
@@ -351,13 +402,27 @@ impl App {
                     self.reload_config();
                     needs_draw = true;
                 }
+                progress = next_update(&mut self.updates), if self.updates.is_some() => {
+                    self.on_update_progress(progress);
+                    needs_draw = true;
+                }
                 () = tokio::time::sleep(animation::FRAME), if self.animations.is_running() => {
                     needs_draw = true;
                 }
-                () = tokio::time::sleep(SPINNER_FRAME), if self.agent_working() || self.tools.changes.is_busy() => {
+                () = tokio::time::sleep(SPINNER_FRAME), if self.agent_working()
+                || self.tools.changes.is_busy()
+                || crate::views::status_bar::busy(self.update.as_ref()) => {
                     needs_draw = true;
                 }
                 () = sleep_until(tooltip_due), if tooltip_due.is_some() => {
+                    needs_draw = true;
+                }
+                () = sleep_until(self.update_answered), if self.update_answered.is_some() => {
+                    self.update_answered = None;
+                    needs_draw = true;
+                }
+                () = sleep_until(switch_due), if switch_due.is_some() => {
+                    self.choose_switched_tab();
                     needs_draw = true;
                 }
                 () = sleep_until(next_toast_expiry), if next_toast_expiry.is_some() => {
@@ -466,6 +531,9 @@ impl App {
         if self.picker.as_ref().is_some_and(|p| workspace.project(p.project).is_none()) {
             self.picker = None;
         }
+        if self.switcher.as_mut().is_some_and(|s| !s.retain_existing(&workspace)) {
+            self.switcher = None;
+        }
         // Sessions opened or closed change the picker's list.
         let (total, rows) = self.picker_size();
         if let Some(picker) = &mut self.picker {
@@ -483,6 +551,10 @@ impl App {
             Some(Drag::Scrollbar { pane, .. } | Drag::Forward(pane, _)) => {
                 workspace.find_pane(*pane).is_some()
             }
+            Some(Drag::Tab { tab, .. } | Drag::SidebarTab { tab, .. }) => {
+                workspace.find_tab(*tab).is_some()
+            }
+            Some(Drag::Project { project, .. }) => workspace.project(*project).is_some(),
             _ => true,
         };
         if !drag_valid {
@@ -526,10 +598,44 @@ impl App {
         }
     }
 
+    /// Looks for a new version on a thread of its own, and with `install`
+    /// installs it; the status bar shows how far it got. While a check
+    /// runs, another is not started.
+    pub(super) fn check_for_updates(&mut self, install: bool, asked: bool) {
+        if self.updates.is_some() {
+            return;
+        }
+        self.update_asked = asked;
+        self.update_answered = None;
+        let (sender, receiver) = mpsc::unbounded_channel();
+        let checker = self.options.update_checker.clone();
+        // Detached: an unfinished check is simply repeated on the next start.
+        let thread = std::thread::Builder::new().name("update-check".into()).spawn(move || {
+            checker.run(install, &mut |progress| drop(sender.send(progress)));
+        });
+        match thread {
+            Ok(_) => self.updates = Some(receiver),
+            Err(err) => tracing::warn!(%err, "update check not started"),
+        }
+    }
+
+    /// Shows how the update check goes; `None` once it ended.
+    fn on_update_progress(&mut self, progress: Option<update::Progress>) {
+        let Some(progress) = progress else {
+            self.updates = None;
+            return;
+        };
+        if progress == update::Progress::UpToDate && self.update_asked {
+            self.update_answered = Some(Instant::now() + UPDATE_ANSWER);
+        }
+        self.update = Some(progress);
+    }
+
     fn reload_config(&mut self) {
         match Config::load(&self.options.config_path) {
             Ok(config) if config != self.options.config => {
                 self.quit_key = parse_binding(&config.keys.quit);
+                self.switch_key = parse_binding(&config.keys.switch_tab);
                 self.animations.set_enabled(config.ui.animations);
                 self.theme = self.theme.with_icons(Icons::of(config.ui.icons));
                 self.options.config = config;
@@ -586,6 +692,15 @@ fn is_click(event: &InputEvent) -> bool {
         event,
         InputEvent::Mouse(MouseEvent { kind: MouseEventKind::Down(_) | MouseEventKind::Up(_), .. })
     )
+}
+
+async fn next_update(
+    updates: &mut Option<UnboundedReceiver<update::Progress>>,
+) -> Option<update::Progress> {
+    match updates {
+        Some(updates) => updates.recv().await,
+        None => std::future::pending().await,
+    }
 }
 
 async fn sleep_until(deadline: Option<Instant>) {

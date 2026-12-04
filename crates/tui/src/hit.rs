@@ -115,6 +115,10 @@ pub enum Hit {
     Sessions(ProjectId),
     /// Index into the session picker's rows.
     PickerRow(usize),
+    /// Index into the tab switcher's tabs.
+    SwitcherRow(usize),
+    /// How updates go, in the status bar: a click looks for one.
+    UpdateStatus,
     /// Index into the buttons shown where the project has no tab.
     Starter(usize),
     Shell(ShellButton),
@@ -204,8 +208,7 @@ impl Hit {
             Self::ExpandChanges(false) => "Collapse all groups",
             Self::Sessions(_) => "Start an agent, or continue one of its saved sessions",
             Self::Inbox(_) => "Jump to this terminal",
-            Self::Shell(ShellButton::TogglePanel(PanelKind::Projects)) => "Show or hide projects",
-            Self::Shell(ShellButton::TogglePanel(PanelKind::Tools)) => "Show or hide files",
+            Self::Shell(ShellButton::TogglePanel(_)) => "Show or hide the panel",
             Self::Shell(ShellButton::Quit) => "Quit",
             Self::FileRow(_) | Self::FileMatch(_) => "Double-click to open · right-click for more",
             Self::ChangeRow(_) => "Double-click to show the changes · right-click for more",
@@ -230,9 +233,11 @@ impl Hit {
             Self::ResetFolders => "Collapse all folders",
             Self::Shell(ShellButton::TabsBack | ShellButton::TabsForward) => "Scroll tabs",
             Self::Shell(ShellButton::TabList) => "All tabs",
+            Self::UpdateStatus => "Check for updates and install a new version",
             Self::PaneBody(_)
             | Self::MenuItem(_)
             | Self::PickerRow(_)
+            | Self::SwitcherRow(_)
             | Self::Starter(_)
             | Self::Tool(_)
             | Self::FileTree

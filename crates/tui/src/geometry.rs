@@ -97,12 +97,27 @@ pub struct PanelArea {
     pub edge: Rect,
 }
 
+/// Columns of a hidden panel's rail: a frame around its chevron.
+const RAIL_WIDTH: u16 = 3;
+
+/// Where a hidden side panel was: a slim card that brings it back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PanelRail {
+    pub kind: PanelKind,
+    pub side: Side,
+    pub area: Rect,
+}
+
 /// The app shell: title bar and cards.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ScreenLayout {
     /// App name, tabs and global buttons.
     pub top_bar: Rect,
+    /// The version, how updates go, and the quit button.
+    pub status_bar: Rect,
     pub panels: Vec<PanelArea>,
+    /// Hidden side panels, each a column at its side.
+    pub rails: Vec<PanelRail>,
     /// The card of the active tab; the active tab opens into its top border.
     pub tab_card: Rect,
     /// Inside the tab card: the panes of the active tab.
@@ -117,12 +132,19 @@ impl ScreenLayout {
         let mut layout = Self::default();
         let (top_bar, rest) = split_top(area, 1);
         layout.top_bar = top_bar;
+        let (rest, status_bar) = split_bottom(rest, 1);
+        layout.status_bar = status_bar;
 
         let mut middle =
             Rect { x: rest.x + MARGIN, width: rest.width.saturating_sub(2 * MARGIN), ..rest };
-        for panel in view.panels().iter().filter(|panel| panel.visible) {
-            if let Some((panel_area, remaining)) = dock(middle, *panel) {
-                layout.panels.push(panel_area);
+        for panel in view.panels() {
+            if panel.visible {
+                if let Some((panel_area, remaining)) = dock(middle, *panel) {
+                    layout.panels.push(panel_area);
+                    middle = remaining;
+                }
+            } else if let Some((rail, remaining)) = rail(middle, *panel) {
+                layout.rails.push(rail);
                 middle = remaining;
             }
         }
@@ -192,6 +214,23 @@ fn dock(area: Rect, panel: Panel) -> Option<(PanelArea, Rect)> {
     };
     let inner = card_inner(panel_rect);
     Some((PanelArea { kind: panel.kind, side: panel.side, card: panel_rect, inner, edge }, rest))
+}
+
+/// Places the rail of a hidden side panel at its side of `area`, with a gap
+/// to what follows; returns it and the remaining area.
+fn rail(area: Rect, panel: Panel) -> Option<(PanelRail, Rect)> {
+    let (rail, rest) = match panel.side {
+        Side::Left => {
+            let (rail, rest) = split_left(area, RAIL_WIDTH);
+            (rail, split_left(rest, GAP).1)
+        }
+        Side::Right => {
+            let (rest, rail) = split_right(area, RAIL_WIDTH);
+            (rail, split_right(rest, GAP).0)
+        }
+        Side::Top | Side::Bottom => return None,
+    };
+    Some((PanelRail { kind: panel.kind, side: panel.side, area: rail }, rest))
 }
 
 /// Lays out a layout tree, recording panes and dividers.
@@ -306,12 +345,13 @@ mod tests {
         let (ws, first, second) = workspace_with_split();
         let layout = compute(Rect::new(0, 0, 120, 40), &ws);
         assert_eq!(layout.top_bar, Rect::new(0, 0, 120, 1));
+        assert_eq!(layout.status_bar, Rect::new(0, 39, 120, 1));
         let sidebar = layout.panel(PanelKind::Projects).unwrap();
-        assert_eq!(sidebar.card, Rect::new(1, 1, 28, 39));
-        assert_eq!(sidebar.inner, Rect::new(2, 2, 26, 37));
+        assert_eq!(sidebar.card, Rect::new(1, 1, 28, 38));
+        assert_eq!(sidebar.inner, Rect::new(2, 2, 26, 36));
         let tools = layout.panel(PanelKind::Tools).unwrap();
-        assert_eq!(tools.card, Rect::new(87, 1, 32, 39));
-        assert_eq!(layout.tab_card, Rect::new(30, 1, 56, 39));
+        assert_eq!(tools.card, Rect::new(87, 1, 32, 38));
+        assert_eq!(layout.tab_card, Rect::new(30, 1, 56, 38));
         assert_eq!(layout.main, card_inner(layout.tab_card));
         let (a, b) = (layout.pane(first).unwrap(), layout.pane(second).unwrap());
         let divider = &layout.dividers[0];
@@ -320,6 +360,25 @@ mod tests {
         assert_eq!(a.header, Rect { height: 1, ..a.area });
         assert_eq!(a.body.y, a.area.y + 1);
         assert_eq!(a.body.width, a.area.width - 2 * PANE_PADDING);
+    }
+
+    #[test]
+    fn hidden_side_panels_leave_a_rail() {
+        let (ws, _, _) = workspace_with_split();
+        let mut view = View::default();
+        view.update_panel(PanelKind::Projects, Some(false), None);
+        view.update_panel(PanelKind::Tools, Some(false), None);
+        let layout = ScreenLayout::compute(Rect::new(0, 0, 120, 40), &ws, &view);
+        assert_eq!(layout.panels, []);
+        let rails: Vec<_> = layout.rails.iter().map(|rail| (rail.kind, rail.area)).collect();
+        assert_eq!(
+            rails,
+            [
+                (PanelKind::Projects, Rect::new(1, 1, 3, 38)),
+                (PanelKind::Tools, Rect::new(116, 1, 3, 38)),
+            ]
+        );
+        assert_eq!(layout.tab_card, Rect::new(5, 1, 110, 38));
     }
 
     #[test]

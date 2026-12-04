@@ -162,19 +162,11 @@ fn run(paths: &meta::Paths, config_path: std::path::PathBuf) -> miette::Result<(
     launcher::refresh();
     keep_icon(paths);
     let config = Config::load(&config_path).into_diagnostic()?;
-    let store = StateStore::new(paths.state_dir().join("state.json"));
-    // Held until the end, so a second instance cannot write over this one.
-    let _lock = store.lock().map_err(|err| match err {
-        StateError::Locked { .. } => miette::miette!(
-            help = "Use the window it runs in, or quit it first.",
-            "{} is already running",
-            meta::APP_DISPLAY_NAME
-        ),
-        err => miette::miette!("{err}"),
-    })?;
+    // Held until the end, so that no other window writes over this one's.
+    let (store, _lock) = claim_window(paths)?;
     let Restored { saved, store, problem } = restore(store);
     let cwd = std::env::current_dir().into_diagnostic()?;
-    let notice = update_notice(paths, &config.updates);
+    let update_checker = update::Checker::new(paths.state_dir());
 
     let runtime = tokio::runtime::Runtime::new()
         .into_diagnostic()
@@ -184,9 +176,36 @@ fn run(paths: &meta::Paths, config_path: std::path::PathBuf) -> miette::Result<(
             let started = engine::start(saved, store, &cwd);
             shut_down_on_signals(started.handle.clone());
             let problems = problem.into_iter().collect();
-            tui::run(started, tui::Options { config, config_path, notice, problems }).await
+            tui::run(started, tui::Options { config, config_path, update_checker, problems }).await
         })
         .into_diagnostic()
+}
+
+/// Most windows open at once; each has a workspace of its own.
+const MAX_WINDOWS: usize = 64;
+
+/// The saved workspace of the first window no other one uses: the first
+/// window's is `state.json`, the second's `state-2.json`, … So each window
+/// comes back with its own projects and tabs, like browser windows.
+fn claim_window(paths: &meta::Paths) -> miette::Result<(StateStore, store::StateLock)> {
+    for window in 1..=MAX_WINDOWS {
+        let name =
+            if window == 1 { "state.json".to_owned() } else { format!("state-{window}.json") };
+        let store = StateStore::new(paths.state_dir().join(name));
+        match store.lock() {
+            Ok(lock) => {
+                tracing::info!(window, "window started");
+                return Ok((store, lock));
+            }
+            Err(StateError::Locked { .. }) => {}
+            Err(err) => return Err(miette::miette!("{err}")),
+        }
+    }
+    Err(miette::miette!(
+        help = "Quit one of them first.",
+        "{MAX_WINDOWS} windows of {} are open already",
+        meta::APP_DISPLAY_NAME
+    ))
 }
 
 /// Keeps the app icon where notifications find it.
@@ -267,21 +286,6 @@ fn self_update(check_only: bool) -> miette::Result<()> {
         ui::reset()
     ));
     Ok(())
-}
-
-/// Starts the daily background check; returns what the last one found.
-fn update_notice(paths: &meta::Paths, config: &store::UpdateConfig) -> Option<String> {
-    if !config.check {
-        return None;
-    }
-    let checker = update::Checker::new(paths.state_dir());
-    let notice = checker.last().map(|update::Check::Available(version)| match update::managed() {
-        Ok(()) => format!("Update {version} available · run `{} update`", meta::APP_NAME),
-        Err(_) => format!("Update {version} available"),
-    });
-    // Detached: an unfinished check is simply repeated on the next start.
-    drop(checker.spawn_if_due(config.auto_install));
-    notice
 }
 
 /// What a start continues from.

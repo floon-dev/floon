@@ -1,7 +1,7 @@
 //! The projects card: projects with their tabs, and below them the agents
 //! waiting for the user.
 
-use model::{PaneId, Project, Tab, TabId};
+use model::{PaneId, PanelKind, Project, Side, Tab, TabId};
 use protocol::Status;
 use ratatui::{
     buffer::Buffer,
@@ -79,7 +79,7 @@ pub fn render(
 ) {
     panel_card(buf, panel.card, "Projects", ctx);
     if panel.card.width > 20 {
-        header_buttons(panel.card, buf, ctx, hits);
+        header_buttons(panel.card, panel.side, buf, ctx, hits);
     }
 
     let waiting = ctx.state.panes_with(Status::NeedsInput);
@@ -98,9 +98,15 @@ pub fn render(
     render_projects(list, list_state, buf, ctx, hits);
 }
 
-/// Folding all projects (collapses while any is open, else expands), and
-/// adding one.
-fn header_buttons(card: Rect, buf: &mut Buffer, ctx: &ViewContext<'_>, hits: &mut HitMap) {
+/// Folding all projects (collapses while any is open, else expands),
+/// adding one, and hiding the panel towards its `side`.
+fn header_buttons(
+    card: Rect,
+    side: Side,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
     let icons = ctx.theme.icons;
     let any_open = ctx.state.workspace.projects.iter().any(|p| ctx.state.view.is_expanded(p.id));
     let fold = if any_open {
@@ -108,7 +114,8 @@ fn header_buttons(card: Rect, buf: &mut Buffer, ctx: &ViewContext<'_>, hits: &mu
     } else {
         Button::new(icons.expand_all, Hit::ExpandProjects(true), ctx)
     };
-    let buttons = [fold, Button::new(icons.add, Hit::NewProject, ctx)];
+    let hide = super::panels::hide_button(side, PanelKind::Projects, ctx);
+    let buttons = [fold, Button::new(icons.add, Hit::NewProject, ctx), hide];
     let count = u16::try_from(buttons.len()).unwrap_or(1);
     let mut x = buttons_before(panel_content(card).right(), count);
     for button in buttons {

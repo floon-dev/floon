@@ -28,6 +28,8 @@ pub(crate) fn apply(
             view.reveal_tab(workspace, tab)?;
         }
         Command::CloseTab { tab } => workspace.remove_tab(tab)?,
+        Command::MoveTab { tab, index } => workspace.move_tab(tab, index)?,
+        Command::MoveProject { project, index } => workspace.move_project(project, index)?,
         Command::SplitPane { pane, axis, launch: _ } => {
             let new = workspace.split_pane(pane, axis)?;
             view.focus_pane(workspace, new)?;
@@ -54,6 +56,7 @@ fn apply_view(
     match command {
         ViewCommand::SelectProject { project } => view.select_project(workspace, project),
         ViewCommand::SelectTab { tab } => view.select_tab(workspace, tab),
+        ViewCommand::PreviewTab { tab } => view.preview_tab(workspace, tab),
         ViewCommand::FocusPane { pane } => view.focus_pane(workspace, pane),
         ViewCommand::RevealPane { pane } => view.reveal_pane(workspace, pane),
         ViewCommand::SetProjectExpanded { project, expanded } => {
@@ -232,34 +235,37 @@ mod tests {
                 s.workspace.projects.iter().flat_map(|p| p.tabs.iter().map(|t| t.id)).collect();
             let panes: Vec<_> = s.workspace.panes().map(|p| p.id).collect();
             let n = random(1000);
-            let command: Option<Command> = match random(11) {
-                0 if projects.len() < 6 => Some(Command::CreateProject {
-                    name: None,
-                    root: PathBuf::from(format!("/tmp/{step}")),
-                }),
-                1 => pick(&projects, n).map(|project| Command::RemoveProject { project }),
-                2 => pick(&projects, n).map(|project| Command::CreateTab {
-                    project,
-                    launch: None,
-                    cwd: None,
-                }),
-                3 => pick(&tabs, n).map(|tab| Command::CloseTab { tab }),
-                4 => pick(&panes, n).map(|pane| Command::SplitPane {
-                    pane,
-                    axis: Axis::Vertical,
-                    launch: None,
-                }),
-                5 => pick(&panes, n).map(|pane| Command::ClosePane { pane }),
-                6 => {
-                    pick(&projects, n).map(|project| ViewCommand::SelectProject { project }.into())
-                }
-                7 => pick(&tabs, n).map(|tab| ViewCommand::SelectTab { tab }.into()),
-                8 => pick(&panes, n).map(|pane| ViewCommand::FocusPane { pane }.into()),
-                9 => pick(&projects, n).map(|project| {
-                    ViewCommand::SetProjectExpanded { project, expanded: n % 2 == 0 }.into()
-                }),
-                _ => None,
-            };
+            let command: Option<Command> =
+                match random(13) {
+                    0 if projects.len() < 6 => Some(Command::CreateProject {
+                        name: None,
+                        root: PathBuf::from(format!("/tmp/{step}")),
+                    }),
+                    1 => pick(&projects, n).map(|project| Command::RemoveProject { project }),
+                    2 => pick(&projects, n).map(|project| Command::CreateTab {
+                        project,
+                        launch: None,
+                        cwd: None,
+                    }),
+                    3 => pick(&tabs, n).map(|tab| Command::CloseTab { tab }),
+                    4 => pick(&panes, n).map(|pane| Command::SplitPane {
+                        pane,
+                        axis: Axis::Vertical,
+                        launch: None,
+                    }),
+                    5 => pick(&panes, n).map(|pane| Command::ClosePane { pane }),
+                    6 => pick(&projects, n)
+                        .map(|project| ViewCommand::SelectProject { project }.into()),
+                    7 => pick(&tabs, n).map(|tab| ViewCommand::SelectTab { tab }.into()),
+                    8 => pick(&panes, n).map(|pane| ViewCommand::FocusPane { pane }.into()),
+                    9 => pick(&projects, n).map(|project| {
+                        ViewCommand::SetProjectExpanded { project, expanded: n % 2 == 0 }.into()
+                    }),
+                    10 => pick(&tabs, n).map(|tab| Command::MoveTab { tab, index: n % 4 }),
+                    11 => pick(&projects, n)
+                        .map(|project| Command::MoveProject { project, index: n % 4 }),
+                    _ => None,
+                };
             if let Some(command) = command {
                 s.try_run(command.clone())
                     .unwrap_or_else(|err| panic!("step {step}: {command:?} failed: {err}"));

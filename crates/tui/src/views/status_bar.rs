@@ -1,0 +1,132 @@
+//! The status bar at the bottom: the version, how the check for a new one
+//! goes, and the quit button.
+
+use ratatui::{
+    buffer::Buffer,
+    layout::Rect,
+    style::{Color, Modifier, Style},
+};
+use update::{Managed, Progress};
+
+use super::{Button, ICON_BUTTON, ViewContext, buttons_before, fill_row, put};
+use crate::{
+    geometry::{INSET, bar_content},
+    hit::{Hit, HitMap, ShellButton},
+};
+
+/// `just_checked`: the user asked, and the check just ended; "up to date"
+/// then reads as an answer.
+/// `quit_key` is the quit shortcut as configured, empty if none.
+pub fn render(
+    area: Rect,
+    update: Option<&Progress>,
+    just_checked: bool,
+    quit_key: &str,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
+    fill_row(buf, area, ctx.theme.bar);
+    let content = bar_content(area);
+    // The quit button, with its shortcut, ending where the panel toggles
+    // above it end: its icon right against the column of the cards' frame.
+    let quit = if quit_key.is_empty() {
+        format!("{} Quit", ctx.theme.icons.quit)
+    } else {
+        format!("{} Quit · {}", ctx.theme.icons.quit, crate::keys::label(quit_key))
+    };
+    let button = Button::new(&quit, Hit::Shell(ShellButton::Quit), ctx).hover_fg(ctx.theme.danger);
+    let right = buttons_before(content.right() + INSET - 1, 1) + ICON_BUTTON;
+    let quit_x = right.saturating_sub(button.width());
+    button.draw(buf, quit_x, area.y, ctx, hits);
+    let end = quit_x.saturating_sub(1);
+
+    let logo = Style::new().fg(LOGO_COLOR);
+    let mut x = put(buf, content.x, area.y, LOGO, logo, end).right() + 1;
+    let name = Style::new().add_modifier(Modifier::BOLD);
+    x = put(buf, x, area.y, meta::APP_DISPLAY_NAME, name, end).right() + 1;
+    x = put(buf, x, area.y, meta::VERSION, ctx.theme.muted, end).right();
+    x = put(buf, x, area.y, "  ·  ", ctx.theme.muted, end).right();
+
+    // How updates go, as a link: a click looks for one.
+    let (symbol, text, style) = match update {
+        Some(Progress::UpToDate) if just_checked => {
+            (None, "No update available".to_owned(), ctx.theme.muted)
+        }
+        Some(update) => describe(update, ctx),
+        None => (None, "Check for updates".to_owned(), ctx.theme.muted),
+    };
+    let start = x;
+    if let Some(symbol) = symbol {
+        x = put(buf, x, area.y, symbol, style, end).right() + 1;
+    }
+    let link = put(buf, x, area.y, &text, style, end);
+    hits.add(
+        Rect { x: start, width: link.right().saturating_sub(start), ..area },
+        Hit::UpdateStatus,
+    );
+}
+
+/// The logo: floon's balloon, in its color.
+const LOGO: &str = "●";
+const LOGO_COLOR: Color = Color::Rgb(255, 122, 92);
+
+/// What to say about the update: an optional symbol, the text and its
+/// style.
+fn describe(update: &Progress, ctx: &ViewContext<'_>) -> (Option<&'static str>, String, Style) {
+    let name = meta::APP_DISPLAY_NAME;
+    let accent = Style::new().fg(ctx.theme.accent);
+    let spinner = Some(ctx.spinner);
+    match update {
+        Progress::Checking => (spinner, "Checking for updates".to_owned(), ctx.theme.muted),
+        Progress::UpToDate => (None, "Up to date".to_owned(), ctx.theme.muted),
+        Progress::Available { version, why: None } => (
+            None,
+            format!(
+                "{name} {version} is available · run `{} update` to install it",
+                meta::APP_NAME
+            ),
+            accent,
+        ),
+        Progress::Available { version, why: Some(Managed::Development) } => (
+            None,
+            format!("{name} {version} is available · not installed over a development build"),
+            accent,
+        ),
+        Progress::Available { version, why: Some(Managed::Disabled) } => {
+            (None, format!("{name} {version} is available · self-update is disabled"), accent)
+        }
+        Progress::Downloading { version, percent } => {
+            let text = match percent {
+                Some(percent) => format!("Downloading {name} {version} · {percent}%"),
+                None => format!("Downloading {name} {version}"),
+            };
+            (spinner, text, accent)
+        }
+        Progress::Installing { version } => {
+            (spinner, format!("Installing {name} {version}"), accent)
+        }
+        Progress::Installed { from, to } => (
+            None,
+            format!("Updated from {from} to {to} · restart {name} to use it"),
+            Style::new().fg(ctx.theme.attention).add_modifier(Modifier::BOLD),
+        ),
+        Progress::Failed { installing: false, .. } => {
+            (None, "Could not check for updates".to_owned(), ctx.theme.muted)
+        }
+        Progress::Failed { installing: true, error } => (
+            None,
+            format!("Could not install the update: {error}"),
+            Style::new().fg(ctx.theme.danger),
+        ),
+    }
+}
+
+/// Whether the update goes on, so that its spinner turns.
+#[must_use]
+pub fn busy(update: Option<&Progress>) -> bool {
+    matches!(
+        update,
+        Some(Progress::Checking | Progress::Downloading { .. } | Progress::Installing { .. })
+    )
+}

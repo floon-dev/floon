@@ -146,7 +146,12 @@ fn entry(exe: &Path, icon: &Path, terminal: Option<terminal::Terminal>) -> Strin
          Terminal={in_terminal}\n\
          Categories=Development;\n\
          Keywords=terminal;agents;claude;codex;\n\
-         {class}",
+         Actions=new-window;\n\
+         {class}\
+         \n\
+         [Desktop Action new-window]\n\
+         Name=New Window\n\
+         Exec={exec}\n",
         name = meta::APP_DISPLAY_NAME,
         comment = meta::TAGLINE,
         icon = icon.display(),
@@ -421,5 +426,10 @@ mod tests {
         ));
         assert!(entry.contains("Terminal=false\n"));
         assert!(entry.contains("StartupWMClass=dev.floon.Floon\n"));
+        // Docks offer another window; it starts the same way.
+        let (_, action) = entry.split_once("[Desktop Action new-window]\n").unwrap();
+        assert!(entry.contains("Actions=new-window;\n"));
+        assert!(action.contains("Name=New Window\n"));
+        assert!(action.contains("Exec=ptyxis -s --gapplication-app-id=dev.floon.Floon -- "));
     }
 }

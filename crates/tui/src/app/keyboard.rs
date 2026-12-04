@@ -1,13 +1,19 @@
 //! Keys: to the focused terminal, or to the open overlay.
 
+use std::time::Instant;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use protocol::PaneInput;
+
+use protocol::ViewCommand;
 
 use super::App;
 use crate::{
     actions::Action,
     input,
-    views::{empty::Starters, file_search::SearchKey, sessions::SessionPicker},
+    views::{
+        empty::Starters, file_search::SearchKey, sessions::SessionPicker, tab_switcher::TabSwitcher,
+    },
 };
 
 impl App {
@@ -35,6 +41,9 @@ impl App {
         }
         if self.picker.is_some() {
             self.on_picker_key(key);
+            return false;
+        }
+        if self.switcher.is_some() && self.on_switcher_key(key) {
             return false;
         }
         let hover = self.pointer_hover();
@@ -67,6 +76,10 @@ impl App {
         if self.quit_key.is_some_and(|binding| binding.matches(&key)) {
             return self.perform(Action::RequestQuit);
         }
+        if self.switch_key.is_some_and(|binding| binding.matches(&key)) {
+            self.open_switcher();
+            return false;
+        }
         if self.tools.files.focused && self.on_files_key(key) {
             return false;
         }
@@ -81,6 +94,63 @@ impl App {
             self.send_to_focused(PaneInput::Key(key));
         }
         false
+    }
+
+    /// Goes back to the tab shown before, and lists the others in case
+    /// the key comes again.
+    fn open_switcher(&mut self) {
+        let Some(switcher) = TabSwitcher::open(&self.workspace, &self.view, Instant::now()) else {
+            return;
+        };
+        self.selection = None;
+        self.engine.send(ViewCommand::PreviewTab { tab: switcher.tab() }.into());
+        self.switcher = Some(switcher);
+    }
+
+    /// Keys while the tab switcher is open: its key and the arrows go
+    /// through the tabs, Enter chooses, Esc goes back to the first one.
+    /// Any other key chooses the tab shown and goes on to it. Returns
+    /// whether it took the key.
+    fn on_switcher_key(&mut self, key: KeyEvent) -> bool {
+        let Some(switcher) = &mut self.switcher else { return false };
+        let now = Instant::now();
+        let again = self.switch_key.is_some_and(|binding| binding.matches(&key));
+        let step = match key.code {
+            _ if again => Some(1),
+            KeyCode::Down | KeyCode::Tab => Some(1),
+            KeyCode::Up | KeyCode::BackTab => Some(-1),
+            _ => None,
+        };
+        if let Some(delta) = step {
+            if !again {
+                // Once the arrows move, the user takes their time.
+                switcher.until = None;
+            }
+            switcher.step(delta, now);
+            let tab = switcher.tab();
+            self.engine.send(ViewCommand::PreviewTab { tab }.into());
+            return true;
+        }
+        match key.code {
+            KeyCode::Enter => self.choose_switched_tab(),
+            KeyCode::Esc => {
+                let first = switcher.first();
+                self.switcher = None;
+                self.engine.send(ViewCommand::SelectTab { tab: first }.into());
+            }
+            _ => {
+                self.choose_switched_tab();
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Shows the tab the switcher is on for good, and closes it.
+    pub(super) fn choose_switched_tab(&mut self) {
+        if let Some(switcher) = self.switcher.take() {
+            self.engine.send(ViewCommand::SelectTab { tab: switcher.tab() }.into());
+        }
     }
 
     /// Keys for the file browser while it has them: it moves with the

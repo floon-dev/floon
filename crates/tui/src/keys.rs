@@ -84,9 +84,28 @@ impl KeyBinding {
     }
 }
 
+/// A binding as written in the configuration, for people: `"ctrl+space"`
+/// shows as `Ctrl+Space`.
+#[must_use]
+pub fn label(text: &str) -> String {
+    let words = text.trim().split('+').map(|word| {
+        let mut chars = word.chars();
+        chars.next().map_or_else(String::new, |first| {
+            first.to_uppercase().chain(chars.flat_map(char::to_lowercase)).collect()
+        })
+    });
+    words.collect::<Vec<_>>().join("+")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bindings_read_well() {
+        assert_eq!(label("ctrl+space"), "Ctrl+Space");
+        assert_eq!(label(" ALT+F6 "), "Alt+F6");
+    }
 
     #[test]
     fn parses_and_matches_combinations() {

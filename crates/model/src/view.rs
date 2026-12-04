@@ -160,6 +160,24 @@ impl View {
         self.active_tab_of(project).is_some_and(|t| t.id == tab)
     }
 
+    /// The tabs of the project shown, the one shown first, then the others
+    /// from the one shown last to the one shown longest ago; tabs never
+    /// shown come last, in their order.
+    #[must_use]
+    pub fn tabs_by_recency(&self, workspace: &Workspace) -> Vec<TabId> {
+        let Some(project) = self.active_project(workspace) else { return Vec::new() };
+        let mut tabs: Vec<TabId> =
+            self.active_tab_of(project).map(|tab| tab.id).into_iter().collect();
+        let recent = self.recent_tabs.get(&project.id).into_iter().flatten().rev().copied();
+        let all = project.tabs.iter().map(|tab| tab.id);
+        for id in recent.chain(all) {
+            if project.tab(id).is_some() && !tabs.contains(&id) {
+                tabs.push(id);
+            }
+        }
+        tabs
+    }
+
     /// The pane with the focus in `tab`, else its first one.
     #[must_use]
     pub fn focused_in(&self, tab: &Tab) -> PaneId {
@@ -234,6 +252,15 @@ impl View {
         let recent = self.recent_tabs.entry(project.id).or_default();
         recent.retain(|tab| *tab != id);
         recent.push(id);
+        Ok(())
+    }
+
+    /// Shows a tab, and its project, without counting it as shown: while
+    /// the user looks through the tabs for the one to switch to.
+    pub fn preview_tab(&mut self, workspace: &Workspace, id: TabId) -> Result<()> {
+        let (project, _) = workspace.find_tab(id).ok_or(Error::TabNotFound(id))?;
+        self.active_project = Some(project.id);
+        self.active_tabs.insert(project.id, id);
         Ok(())
     }
 
@@ -452,6 +479,34 @@ mod tests {
         workspace.remove_tab(opened).unwrap();
         view.follow(&before, &workspace);
         assert_eq!(view.active_tab(&workspace).map(|t| t.id), Some(first));
+    }
+
+    #[test]
+    fn the_shown_projects_tabs_are_ordered_by_when_they_were_shown() {
+        let (mut workspace, mut view, project) = setup();
+        let first = workspace.project(project).unwrap().tabs[0].id;
+        let second = workspace.add_tab(project, None).unwrap();
+        let third = workspace.add_tab(project, None).unwrap();
+        let other = workspace.add_project(None, PathBuf::from("/tmp/other"));
+        let elsewhere = workspace.project(other).unwrap().tabs[0].id;
+        let never = workspace.add_tab(project, None).unwrap();
+        view.select_tab(&workspace, third).unwrap();
+        view.select_tab(&workspace, elsewhere).unwrap();
+        view.select_tab(&workspace, second).unwrap();
+        // Other projects' tabs are left out.
+        assert_eq!(view.tabs_by_recency(&workspace), [second, third, first, never]);
+        // Looking through the tabs does not reorder them; choosing does.
+        view.preview_tab(&workspace, first).unwrap();
+        assert_eq!(view.tabs_by_recency(&workspace), [first, second, third, never]);
+        view.select_tab(&workspace, first).unwrap();
+        assert_eq!(view.tabs_by_recency(&workspace), [first, second, third, never]);
+        view.select_project(&workspace, other).unwrap();
+        assert_eq!(view.tabs_by_recency(&workspace), [elsewhere]);
+        view.select_project(&workspace, project).unwrap();
+        let before = workspace.clone();
+        workspace.remove_tab(second).unwrap();
+        view.follow(&before, &workspace);
+        assert_eq!(view.tabs_by_recency(&workspace), [first, third, never]);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! The tools panel: a card whose top border holds a tab per tool, and the
 //! active tool inside it. Files is the first tool; more follow.
 
-use model::Tool;
+use model::{PanelKind, Tool};
 use ratatui::{
     buffer::Buffer,
     layout::{Position, Rect},
@@ -79,7 +79,7 @@ pub fn render(
     // The tabs, on the top border where other cards have their title: the
     // active one like those titles, the others quieter, lighting up on
     // hover.
-    let right = content.right().saturating_sub(super::ICON_BUTTON);
+    let right = content.right().saturating_sub(2 * super::ICON_BUTTON);
     let mut x = content.x.saturating_sub(1).max(panel.card.x + 1);
     for tool in Tool::ALL {
         let label = format!(" {} ", tool_name(tool).to_uppercase());
@@ -101,11 +101,15 @@ pub fn render(
     // The scrollbar lies on the card's right border, like the terminals'
     // one beside them.
     let track = Rect { x: panel.card.right().saturating_sub(1), width: 1, ..panel.inner };
+    let hide = super::panels::hide_button(panel.side, PanelKind::Tools, ctx);
+    hide.draw(buf, buttons_before(content.right(), 1), panel.card.y, ctx, hits);
+    // The tool's own button before it.
+    let before_hide = content.right().saturating_sub(super::ICON_BUTTON);
     match active {
         Tool::Files => {
             if panel.card.width > 16 {
                 let button = Button::new(ctx.theme.icons.collapse_all, Hit::ResetFolders, ctx);
-                button.draw(buf, buttons_before(content.right(), 1), panel.card.y, ctx, hits);
+                button.draw(buf, buttons_before(before_hide, 1), panel.card.y, ctx, hits);
             }
             files::render(&mut views.files, panel.inner, track, buf, ctx, hits);
         }
@@ -118,7 +122,7 @@ pub fn render(
                 } else {
                     Button::new(icons.expand_all, Hit::ExpandChanges(true), ctx)
                 };
-                button.draw(buf, buttons_before(content.right(), 1), panel.card.y, ctx, hits);
+                button.draw(buf, buttons_before(before_hide, 1), panel.card.y, ctx, hits);
             }
             changes::render(&mut views.changes, panel.inner, track, buf, ctx, hits);
         }

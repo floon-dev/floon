@@ -56,6 +56,9 @@ impl App {
                 .position(|d| d.tab == divider.tab && d.path == divider.path)
                 .map(Hit::Divider),
             Some(Drag::Panel(panel)) => Some(Hit::PanelEdge(panel.kind)),
+            Some(Drag::Tab { tab, moved: true, .. }) => Some(Hit::Tab(*tab)),
+            Some(Drag::SidebarTab { tab, moved: true, .. }) => Some(Hit::SidebarTab(*tab)),
+            Some(Drag::Project { project, moved: true, .. }) => Some(Hit::Project(*project)),
             _ => None,
         }
     }
@@ -94,12 +97,18 @@ impl App {
 
     /// The hint to show by the pointer, once it rested long enough.
     pub(super) fn tooltip(&self) -> Option<Cow<'static, str>> {
-        let quit_key = &self.options.config.keys.quit;
         self.tooltip_due().filter(|due| *due <= Instant::now()).and(self.hover.and_then(|hit| {
             match hit {
-                // The quit button names its key, which the user may change.
-                Hit::Shell(ShellButton::Quit) if !quit_key.is_empty() => {
-                    Some(Cow::Owned(format!("Quit · {quit_key}")))
+                // The quit button says what it does and its key.
+                Hit::Shell(ShellButton::Quit) => None,
+                Hit::Shell(ShellButton::TogglePanel(kind)) => {
+                    let visible = self.view.panel(kind).is_some_and(|panel| panel.visible);
+                    Some(Cow::Borrowed(match (kind, visible) {
+                        (model::PanelKind::Projects, true) => "Hide projects",
+                        (model::PanelKind::Projects, false) => "Show projects",
+                        (model::PanelKind::Tools, true) => "Hide files and git",
+                        (model::PanelKind::Tools, false) => "Show files and git",
+                    }))
                 }
                 // Like in VS Code, a click folds or unfolds a folder; files
                 // open on a double click, since that starts a tab.
@@ -137,7 +146,6 @@ impl App {
         let layout = ScreenLayout::compute(screen, &self.workspace, &self.view);
         let mut hits = HitMap::default();
         let mut cursor = None;
-        let notice = self.options.notice.clone();
         let tooltip = self.tooltip();
         // Moved out while drawing, as the view context borrows the whole app.
         let mut animations = std::mem::take(&mut self.animations);
@@ -162,8 +170,16 @@ impl App {
                 views::top_bar::render(
                     layout.top_bar,
                     layout.tab_card,
-                    notice.as_deref(),
                     &mut tab_strip,
+                    buf,
+                    &ctx,
+                    &mut hits,
+                );
+                views::status_bar::render(
+                    layout.status_bar,
+                    self.update.as_ref(),
+                    self.update_answered.is_some_and(|until| until > Instant::now()),
+                    &self.options.config.keys.quit,
                     buf,
                     &ctx,
                     &mut hits,
@@ -173,7 +189,7 @@ impl App {
                     views::empty::render(&starters, layout.main, buf, &ctx, &mut hits);
                 }
                 // Toasts float above the cards' bottom border.
-                let above_bottom = Rect { height: screen.height.saturating_sub(1), ..screen };
+                let above_bottom = Rect { height: layout.status_bar.y.saturating_sub(1), ..screen };
                 for (id, area) in views::toast::render(&self.toasts, above_bottom, buf, &ctx) {
                     if previous.toast.is_none_or(|last| id > last) {
                         animations.appear(Anim::Toast(id), area);
@@ -187,6 +203,11 @@ impl App {
                 if let Some(picker) = &self.picker {
                     cursor = views::sessions::render(picker, screen, buf, &ctx, &mut hits);
                     shown.picker = Some(picker.area(screen));
+                }
+                if let Some(switcher) = &self.switcher {
+                    let key = crate::keys::label(&self.options.config.keys.switch_tab);
+                    views::tab_switcher::render(switcher, &key, screen, buf, &ctx, &mut hits);
+                    cursor = None;
                 }
                 if let Some(menu) = &self.menu {
                     views::menu::render(menu, screen, buf, &ctx, &mut hits);

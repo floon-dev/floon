@@ -38,6 +38,17 @@ pub enum Command {
     CloseTab {
         tab: TabId,
     },
+    /// Moves a project to `index` among the projects, counted without it.
+    MoveProject {
+        project: ProjectId,
+        index: usize,
+    },
+    /// Moves a tab to `index` among its project's tabs, counted without
+    /// it: 0 makes it the first; past the end, the last.
+    MoveTab {
+        tab: TabId,
+        index: usize,
+    },
     /// Splits `pane`; the new pane runs `launch` if given.
     SplitPane {
         pane: PaneId,
@@ -97,6 +108,11 @@ pub enum ViewCommand {
     SelectTab {
         tab: TabId,
     },
+    /// Shows a tab while the user looks through the tabs, without counting
+    /// it as shown; [`ViewCommand::SelectTab`] chooses one.
+    PreviewTab {
+        tab: TabId,
+    },
     FocusPane {
         pane: PaneId,
     },
@@ -138,8 +154,11 @@ impl Command {
         match self {
             Self::RemoveProject { project }
             | Self::SetProjectColor { project, .. }
+            | Self::MoveProject { project, .. }
             | Self::CreateTab { project, .. } => Some(Target::Project(*project)),
-            Self::CloseTab { tab } | Self::ResizeSplit { tab, .. } => Some(Target::Tab(*tab)),
+            Self::CloseTab { tab } | Self::MoveTab { tab, .. } | Self::ResizeSplit { tab, .. } => {
+                Some(Target::Tab(*tab))
+            }
             Self::SplitPane { pane, .. } | Self::ClosePane { pane } | Self::Pane { pane, .. } => {
                 Some(Target::Pane(*pane))
             }
@@ -163,7 +182,7 @@ impl ViewCommand {
             Self::SelectProject { project } | Self::SetProjectExpanded { project, .. } => {
                 Some(Target::Project(*project))
             }
-            Self::SelectTab { tab } => Some(Target::Tab(*tab)),
+            Self::SelectTab { tab } | Self::PreviewTab { tab } => Some(Target::Tab(*tab)),
             Self::FocusPane { pane } | Self::RevealPane { pane } => Some(Target::Pane(*pane)),
             Self::SetAllExpanded { .. }
             | Self::UpdatePanel { .. }

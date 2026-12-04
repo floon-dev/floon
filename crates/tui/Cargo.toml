@@ -24,6 +24,7 @@ terminal-colorsaurus.workspace = true
 thiserror.workspace = true
 meta.workspace = true
 tokio.workspace = true
+update.workspace = true
 tracing.workspace = true
 unicode-width = "0.2"
 

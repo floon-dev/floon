@@ -66,11 +66,17 @@ pub enum IconSet {
 pub struct KeyConfig {
     /// Opens the quit dialog, e.g. `"ctrl+q"`. Empty disables the shortcut.
     pub quit: String,
+    /// Switches to the project's tab shown before, e.g.
+    /// `"ctrl+space"`. Pressed again within a moment, it goes on to the
+    /// tabs shown before that, in a list; the tab is chosen after a short
+    /// pause, with Enter, or with Esc for the one shown at first. Empty
+    /// disables the shortcut.
+    pub switch_tab: String,
 }
 
 impl Default for KeyConfig {
     fn default() -> Self {
-        Self { quit: "ctrl+q".into() }
+        Self { quit: "ctrl+q".into(), switch_tab: "ctrl+space".into() }
     }
 }
 
@@ -78,15 +84,16 @@ impl Default for KeyConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct UpdateConfig {
-    /// Look for new versions in the background (at most once a day).
+    /// Look for new versions in the background, on every start.
     pub check: bool,
-    /// Install new versions automatically; they take effect on the next start.
+    /// Install new versions in the background; they run from the next
+    /// start.
     pub auto_install: bool,
 }
 
 impl Default for UpdateConfig {
     fn default() -> Self {
-        Self { check: true, auto_install: false }
+        Self { check: true, auto_install: true }
     }
 }
 
@@ -127,8 +134,8 @@ mod tests {
 
     #[test]
     fn partial_files_use_defaults() {
-        let config = parse("[updates]\nauto_install = true\n").unwrap();
-        assert!(config.updates.auto_install);
+        let config = parse("[updates]\nauto_install = false\n").unwrap();
+        assert!(!config.updates.auto_install);
         assert!(config.updates.check);
         assert_eq!(config.keys.quit, "ctrl+q");
     }

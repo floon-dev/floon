@@ -374,12 +374,8 @@ fn render_tree(
 fn draw_row(row: &TreeRow, line: Rect, buf: &mut Buffer, ctx: &ViewContext<'_>) {
     let depth = u16::try_from(row.depth).unwrap_or(u16::MAX);
     let right = line.right().saturating_sub(1);
-    // A guide below each folder this row is in, under its arrow.
-    for level in 0..depth {
-        let x = line.x + 1 + level * INDENT;
-        put(buf, x, line.y, "│", ctx.theme.border, right);
-    }
-    // The arrow of folders, then the icon, then the name; names line up
+    // Indented by its depth alone, without guide lines, like the trees of
+    // JetBrains IDEs. The arrow of folders, then the icon, then the name; names line up
     // whatever the entry is.
     let x = line.x + 1 + depth * INDENT;
     let icons = ctx.theme.icons.file_kinds;

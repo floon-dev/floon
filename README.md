@@ -66,13 +66,19 @@ Run `floon`. Then:
   rebases in progress to your git tool.
 - **Select** text with the mouse to copy it. In programs that use the mouse
   themselves, hold Shift to select.
+- **Switch tabs** with `ctrl+space`: it goes back to the tab shown before in
+  the same project, so pressing it again goes back and forth. Press it again
+  quickly to go further back through a list of the tabs, latest first; the
+  tab is chosen after a short pause or with Enter, and Esc goes back.
 - **Quit** with the button at the top right or `ctrl+q`. Layout, folders and
   names are saved and restored on the next start.
 
 ## Update
 
-`floon update` installs the latest release. floon also checks for new
-versions once a day in the background and shows them in the top bar.
+floon looks for a new version each time it starts and installs it in the
+background; the status bar at the bottom shows how far it got, and once it
+is installed, that a restart brings it in. `floon update` installs the
+latest release by hand.
 
 ## Configuration
 
@@ -88,10 +94,11 @@ editor = "nano"          # opens files from the file browser, e.g. "micro"
 
 [keys]
 quit = "ctrl+q"          # "" disables the shortcut
+switch_tab = "ctrl+space" # back to the tab shown before
 
 [updates]
-check = true             # daily background check
-auto_install = false     # install updates automatically (used from the next start)
+check = true             # look for a new version on every start
+auto_install = true      # install it in the background (runs from the next start)
 ```
 
 `FLOON_NO_SELF_UPDATE=1` disables self-updates.

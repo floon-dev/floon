@@ -9,7 +9,7 @@ mod check;
 mod install;
 mod platform;
 
-pub use check::{Check, Checker};
+pub use check::{Checker, Progress};
 pub use install::{Step, install, install_with};
 pub use platform::{Managed, managed, target};
 

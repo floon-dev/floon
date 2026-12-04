@@ -14,7 +14,7 @@
 
 use std::ops::Range;
 
-use model::{PanelKind, Tab, TabId};
+use model::{Tab, TabId};
 use protocol::Status;
 use ratatui::{
     buffer::Buffer,
@@ -23,8 +23,7 @@ use ratatui::{
 };
 
 use super::{
-    Button, ICON_BUTTON, ViewContext, buttons_before, fill_rounded, fill_row, put, slot,
-    text_width, truncate,
+    Button, ICON_BUTTON, ViewContext, fill_rounded, fill_row, put, slot, text_width, truncate,
 };
 use crate::{
     geometry::{INSET, bar_content},
@@ -70,20 +69,19 @@ struct TabCell<'a> {
 }
 
 /// Draws the bar above `tab_card`, with its tabs lined up over the card:
-/// any notice, the tabs, what the agents do, the panel toggles and the
-/// quit button.
+/// the tabs, what the agents do and the panel toggles.
 pub fn render(
     area: Rect,
     tab_card: Rect,
-    notice: Option<&str>,
     strip: &mut TabStrip,
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
 ) {
     fill_row(buf, area, ctx.theme.bar);
-    let left_end = notice.map_or(area.x, |notice| render_notice(area, tab_card, notice, buf, ctx));
-    let buttons_x = shell_buttons(area, buf, ctx, hits);
+    let left_end = area.x;
+    // Up to the column of the cards' right frame.
+    let buttons_x = bar_content(area).right() + INSET;
     // What the agents do, before the buttons.
     let start_min = left_end + 3;
     let end =
@@ -175,51 +173,6 @@ fn cell<'a>(index: usize, tab: &'a Tab, size: usize, ctx: &ViewContext<'_>) -> T
     let buttons = u16::try_from(tab_buttons(tab).len()).unwrap_or(0) * ICON_BUTTON;
     let width = (TAB_SIDE + marker_width + label_width + buttons + TAB_SIDE).max(TAB_MIN_WIDTH);
     TabCell { tab, label, marker, status, width }
-}
-
-/// A notice at the left end, e.g. "Update available", short of the tabs;
-/// returns where it ends.
-fn render_notice(
-    area: Rect,
-    tab_card: Rect,
-    notice: &str,
-    buf: &mut Buffer,
-    ctx: &ViewContext<'_>,
-) -> u16 {
-    let content = bar_content(area);
-    let limit = if tab_card.x > content.x + 4 { tab_card.x } else { content.right() };
-    let room = usize::from(limit.saturating_sub(content.x + 1));
-    if room <= 4 {
-        return area.x;
-    }
-    let style = Style::new().fg(ctx.theme.accent);
-    put(buf, content.x, area.y, &truncate(notice, room), style, limit).right()
-}
-
-/// The panel toggles, lit while the panel shows, and the quit button, at
-/// the right end; returns where they start.
-fn shell_buttons(area: Rect, buf: &mut Buffer, ctx: &ViewContext<'_>, hits: &mut HitMap) -> u16 {
-    let content = bar_content(area);
-    let toggles = [
-        (PanelKind::Projects, ctx.theme.icons.panel_left),
-        (PanelKind::Tools, ctx.theme.icons.panel_right),
-    ];
-    let count = u16::try_from(toggles.len()).unwrap_or(0) + 1;
-    // The last icon right against the column of the cards' right frame,
-    // flush with their edge rather than with the text inside them.
-    let buttons_x = buttons_before(content.right() + INSET - 1, count);
-    let mut x = buttons_x;
-    for (kind, symbol) in toggles {
-        let hit = Hit::Shell(ShellButton::TogglePanel(kind));
-        let visible = ctx.state.view.panel(kind).is_some_and(|panel| panel.visible);
-        let idle = if visible { ctx.theme.button } else { ctx.theme.muted };
-        x = Button::new(symbol, hit, ctx).idle(idle).draw(buf, x, area.y, ctx, hits).right();
-    }
-    let quit = Hit::Shell(ShellButton::Quit);
-    Button::new(ctx.theme.icons.quit, quit, ctx)
-        .hover_fg(ctx.theme.danger)
-        .draw(buf, x, area.y, ctx, hits);
-    buttons_x
 }
 
 /// Counts of agents waiting for the user and working, ending at `end`, the

@@ -23,6 +23,8 @@ pub mod placement;
 pub mod push_dialog;
 pub mod sessions;
 pub mod sidebar;
+pub mod status_bar;
+pub mod tab_switcher;
 pub mod text;
 pub mod toast;
 pub mod tools;

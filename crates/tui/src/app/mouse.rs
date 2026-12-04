@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyModifiers, MouseButton as CtButton, MouseEvent, MouseEventKind};
-use model::{Axis, PaneId, PanelKind, Side, Target, Tool};
+use model::{Axis, PaneId, PanelKind, ProjectId, Side, TabId, Target, Tool};
 use protocol::{ChangeRowKind, Command, EntryKind, FileStatus, PaneInput, RowKind, ViewCommand};
 use ratatui::layout::{Position, Rect};
 use screen::{MouseAction, MouseButton, MouseInput, Scroll};
@@ -25,6 +25,9 @@ use crate::{
 
 /// Two clicks on the same element within this time are a double click.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+
+/// Columns the pointer goes before a pressed tab starts moving.
+const TAB_DRAG_START: u16 = 2;
 
 impl App {
     pub(super) fn on_mouse(&mut self, mouse: MouseEvent) -> bool {
@@ -124,6 +127,27 @@ impl App {
         }
     }
 
+    /// A click while the tab switcher is open: on a tab it chooses that
+    /// one; elsewhere it chooses the tab shown and goes on. Returns whether
+    /// it took the click.
+    fn on_switcher_press(&mut self, button: CtButton, hit: Option<Hit>) -> bool {
+        match hit {
+            Some(Hit::SwitcherRow(index)) if button == CtButton::Left => {
+                if let Some(switcher) = &mut self.switcher {
+                    switcher.select(index);
+                }
+                self.choose_switched_tab();
+                true
+            }
+            Some(Hit::Overlay | Hit::SwitcherRow(_)) => true,
+            _ => {
+                self.choose_switched_tab();
+                false
+            }
+        }
+    }
+
+    #[expect(clippy::too_many_lines, reason = "each overlay takes the click first")]
     pub(super) fn on_press(
         &mut self,
         button: CtButton,
@@ -131,6 +155,9 @@ impl App {
         mouse: MouseEvent,
     ) -> bool {
         let at = Position::new(mouse.column, mouse.row);
+        if self.switcher.is_some() && self.on_switcher_press(button, hit) {
+            return false;
+        }
         if let Some(Hit::MoveHandle(which)) = hit
             && button == CtButton::Left
             && let Some(start) = self.offset_of(which)
@@ -282,7 +309,12 @@ impl App {
                 self.drag = self.layout.panel(kind).copied().map(Drag::Panel);
                 return false;
             }
-            Hit::Tab(tab) | Hit::SidebarTab(tab) => {
+            Hit::Tab(tab) => {
+                self.drag = Some(Drag::Tab { tab, from: mouse.column, moved: false });
+                Action::Command(ViewCommand::SelectTab { tab }.into())
+            }
+            Hit::SidebarTab(tab) => {
+                self.drag = Some(Drag::SidebarTab { tab, from: mouse.row, moved: false });
                 Action::Command(ViewCommand::SelectTab { tab }.into())
             }
             Hit::CloseTab(tab) => Action::CloseTab(tab),
@@ -297,20 +329,23 @@ impl App {
                 };
                 Action::Command(command)
             }
-            // A project's row expands or collapses it; its tabs' rows switch
-            // to them. Without tabs, it switches to the project, which then
-            // offers to open one.
-            Hit::Project(project) => match self.workspace.project(project) {
-                Some(found) if found.tabs.is_empty() => {
-                    Action::Command(ViewCommand::SelectProject { project }.into())
+            // A project's row expands or collapses it once let go without
+            // moving it; its tabs' rows switch to them. Without tabs, it
+            // switches to the project, which then offers to open one.
+            Hit::Project(project) => {
+                self.drag = Some(Drag::Project { project, from: mouse.row, moved: false });
+                match self.workspace.project(project) {
+                    Some(found) if found.tabs.is_empty() => {
+                        Action::Command(ViewCommand::SelectProject { project }.into())
+                    }
+                    _ => return false,
                 }
-                Some(_) => {
-                    let expanded = !self.view.is_expanded(project);
-                    Action::Command(ViewCommand::SetProjectExpanded { project, expanded }.into())
-                }
-                None => return false,
-            },
+            }
             Hit::NewProject => Action::NewProject,
+            Hit::UpdateStatus => {
+                self.check_for_updates(true, true);
+                return false;
+            }
             Hit::ExpandProjects(expanded) => {
                 Action::Command(ViewCommand::SetAllExpanded { expanded }.into())
             }
@@ -337,6 +372,7 @@ impl App {
             }
             Hit::MenuItem(_)
             | Hit::PickerRow(_)
+            | Hit::SwitcherRow(_)
             | Hit::Backdrop
             | Hit::Overlay
             | Hit::MoveHandle(_)
@@ -528,7 +564,89 @@ impl App {
                     viewer.drag(pane, Position::new(mouse.column, mouse.row), grab);
                 }
             }
+            Some(Drag::Tab { tab, from, moved }) => self.drag_tab(tab, from, moved, mouse.column),
+            Some(Drag::SidebarTab { tab, from, moved }) => {
+                self.drag_sidebar_tab(tab, from, moved, mouse.row);
+            }
+            Some(Drag::Project { project, from, moved }) => {
+                self.drag_project(project, from, moved, mouse.row);
+            }
             Some(Drag::Forward(..)) | None => {}
+        }
+    }
+
+    /// Moves the dragged tab to where the pointer is among the others, as
+    /// the pointer goes: past the middle of a neighbour, it swaps places.
+    fn drag_tab(&mut self, tab: TabId, from: u16, moved: bool, x: u16) {
+        if !moved && x.abs_diff(from) < TAB_DRAG_START {
+            return;
+        }
+        self.drag = Some(Drag::Tab { tab, from, moved: true });
+        let Some((project, _)) = self.workspace.find_tab(tab) else { return };
+        let Some(current) = project.tabs.iter().position(|t| t.id == tab) else { return };
+        let others = project.tabs.iter().map(|t| t.id).filter(|id| *id != tab);
+        // Tabs scrolled out of the strip have no place on screen: the tab
+        // goes among those shown.
+        let mut index = None;
+        for (position, other) in others.enumerate() {
+            let Some(area) = self.hits.area_of(Hit::Tab(other)) else { continue };
+            if x < area.x + area.width / 2 {
+                index = Some(position);
+                break;
+            }
+            index = Some(position + 1);
+        }
+        if let Some(index) = index
+            && index != current
+        {
+            self.engine.send(Command::MoveTab { tab, index });
+        }
+    }
+
+    /// Moves the dragged tab up or down among its project's tabs in the
+    /// projects panel, as the pointer goes over their rows.
+    fn drag_sidebar_tab(&mut self, tab: TabId, from: u16, moved: bool, y: u16) {
+        if !moved && y == from {
+            return;
+        }
+        self.drag = Some(Drag::SidebarTab { tab, from, moved: true });
+        let Some((project, _)) = self.workspace.find_tab(tab) else { return };
+        let Some(current) = project.tabs.iter().position(|t| t.id == tab) else { return };
+        let rows =
+            project.tabs.iter().filter(|t| t.id != tab).map(|other| {
+                self.hits.area_of(Hit::SidebarTab(other.id)).map(|area| (area.y, area.y))
+            });
+        if let Some(index) = drop_index(y, current, rows)
+            && index != current
+        {
+            self.engine.send(Command::MoveTab { tab, index });
+        }
+    }
+
+    /// Moves the dragged project, with its tabs, up or down among the
+    /// projects, as the pointer goes over theirs.
+    fn drag_project(&mut self, project: ProjectId, from: u16, moved: bool, y: u16) {
+        if !moved && y == from {
+            return;
+        }
+        self.drag = Some(Drag::Project { project, from, moved: true });
+        let projects = &self.workspace.projects;
+        let Some(current) = projects.iter().position(|p| p.id == project) else { return };
+        // A project's rows: its own, then its tabs' while unfolded.
+        let rows = projects.iter().filter(|p| p.id != project).map(|other| {
+            let top = self.hits.area_of(Hit::Project(other.id))?.y;
+            let bottom = other
+                .tabs
+                .iter()
+                .filter_map(|tab| self.hits.area_of(Hit::SidebarTab(tab.id)))
+                .map(|area| area.y)
+                .fold(top, u16::max);
+            Some((top, bottom))
+        });
+        if let Some(index) = drop_index(y, current, rows)
+            && index != current
+        {
+            self.engine.send(Command::MoveProject { project, index });
         }
     }
 
@@ -544,6 +662,15 @@ impl App {
             }
             // Another button let go while one is held: the drag goes on.
             drag @ Some(Drag::Forward(..)) => self.drag = drag,
+            // A project clicked, not moved: it folds or unfolds.
+            Some(Drag::Project { project, moved: false, .. })
+                if button == CtButton::Left
+                    && self.workspace.project(project).is_some_and(|p| !p.tabs.is_empty()) =>
+            {
+                let expanded = !self.view.is_expanded(project);
+                let command = ViewCommand::SetProjectExpanded { project, expanded };
+                self.perform(Action::Command(command.into()));
+            }
             _ => {}
         }
     }
@@ -658,10 +785,22 @@ impl App {
             (Some(Drag::Divider { divider, .. }), _) => axis(divider.axis),
             (Some(Drag::Panel(panel)), _) => side(panel.side),
             (Some(Drag::Select), _) => Pointer::Text,
-            (Some(Drag::Move { .. }), _) | (None, Some(Hit::MoveHandle(_))) => Pointer::Move,
+            (
+                Some(
+                    Drag::Move { .. }
+                    | Drag::Tab { moved: true, .. }
+                    | Drag::SidebarTab { moved: true, .. }
+                    | Drag::Project { moved: true, .. },
+                ),
+                _,
+            )
+            | (None, Some(Hit::MoveHandle(_))) => Pointer::Move,
             (
                 Some(
                     Drag::Forward(..)
+                    | Drag::Tab { moved: false, .. }
+                    | Drag::SidebarTab { moved: false, .. }
+                    | Drag::Project { moved: false, .. }
                     | Drag::Scrollbar { .. }
                     | Drag::ToolScrollbar { .. }
                     | Drag::DiffScrollbar { .. }
@@ -772,5 +911,48 @@ impl App {
             _ => return,
         };
         self.menu = Some(Menu::new(at, entries));
+    }
+}
+
+/// Where an item dragged up or down goes among the others: before the first
+/// one the pointer is above the middle of. `current` is its index now;
+/// `others` gives the first and last row of each other item in order, or
+/// `None` where it is out of sight. On a middle row, an item above goes
+/// below, and one below goes above, so the dragged item follows the
+/// pointer onto the row it reaches. `None` with no other item in sight.
+fn drop_index(
+    y: u16,
+    current: usize,
+    others: impl Iterator<Item = Option<(u16, u16)>>,
+) -> Option<usize> {
+    let mut index = None;
+    for (position, rows) in others.enumerate() {
+        let Some((top, bottom)) = rows else { continue };
+        let middle = top + (bottom - top) / 2;
+        if y < middle || (y == middle && position < current) {
+            return Some(position);
+        }
+        index = Some(position + 1);
+    }
+    index
+}
+
+#[cfg(test)]
+mod tests {
+    use super::drop_index;
+
+    #[test]
+    fn a_dragged_row_follows_the_pointer() {
+        // Rows 0, 1, 2: the dragged one is on row 1.
+        let others = || [Some((0, 0)), Some((2, 2))].into_iter();
+        assert_eq!(drop_index(1, 1, others()), Some(1));
+        assert_eq!(drop_index(0, 1, others()), Some(0));
+        assert_eq!(drop_index(2, 1, others()), Some(2));
+        // A taller item is passed at its middle.
+        let tall = || [Some((1, 5)), Some((6, 6))].into_iter();
+        assert_eq!(drop_index(2, 0, tall()), Some(0));
+        assert_eq!(drop_index(3, 0, tall()), Some(1));
+        assert_eq!(drop_index(9, 0, tall()), Some(2));
+        assert_eq!(drop_index(0, 0, [None].into_iter()), None);
     }
 }
