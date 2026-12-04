@@ -59,6 +59,9 @@ pub struct GhosttyEmulator {
     replies: Rc<RefCell<Vec<u8>>>,
     /// Current size, shared with the size-report effect.
     size: Rc<RefCell<GridSize>>,
+    /// The cursor and state of the last snapshot: they change without
+    /// marking the screen dirty, e.g. a cursor moving back a word.
+    shown: Option<(Option<Cursor>, ScreenInfo)>,
 }
 
 impl std::fmt::Debug for GhosttyEmulator {
@@ -98,6 +101,7 @@ impl GhosttyEmulator {
             buttons_down: 0,
             replies,
             size: shared_size,
+            shown: None,
         })
     }
 
@@ -281,7 +285,11 @@ impl Emulator for GhosttyEmulator {
     fn snapshot(&mut self) -> Result<Option<Screen>> {
         let info = self.read_info()?;
         let snapshot = self.render.update(&self.terminal)?;
-        if snapshot.dirty()? == Dirty::Clean {
+        let cursor = Self::read_cursor(&snapshot)?;
+        let unchanged = self.shown.as_ref().is_some_and(|(shown_cursor, shown_info)| {
+            *shown_cursor == cursor && *shown_info == info
+        });
+        if snapshot.dirty()? == Dirty::Clean && unchanged {
             return Ok(None);
         }
 
@@ -299,8 +307,8 @@ impl Emulator for GhosttyEmulator {
             row.set_dirty(false)?;
         }
 
-        let cursor = Self::read_cursor(&snapshot)?;
         snapshot.set_dirty(Dirty::Clean)?;
+        self.shown = Some((cursor, info.clone()));
         Ok(Some(Screen::new(size, cells, cursor, info)))
     }
 }

@@ -160,3 +160,20 @@ sleep 0.2"#;
     assert_eq!(statuses, [ProgramStatus::Working]);
     assert_eq!(row_text(&handle.screen(), 0), "got ]7501;?|");
 }
+
+#[test]
+fn a_cursor_that_only_moves_is_shown() {
+    let mut emulator = GhosttyEmulator::new(GridSize::new(20, 4)).unwrap();
+    emulator.feed(b"one two", &mut Vec::new());
+    assert!(emulator.snapshot().unwrap().is_some());
+    // Like a prompt's cursor jumping back a word, without writing anything.
+    emulator.feed(b"\x1b[3D", &mut Vec::new());
+    let screen = emulator.snapshot().unwrap().expect("the cursor moved");
+    let cursor = screen.cursor().unwrap();
+    assert_eq!((cursor.x, cursor.y), (4, 0));
+    // And when it was hidden and shows again.
+    emulator.feed(b"\x1b[?25l", &mut Vec::new());
+    assert!(emulator.snapshot().unwrap().expect("the cursor hid").cursor().is_none());
+    emulator.feed(b"\x1b[?25h", &mut Vec::new());
+    assert!(emulator.snapshot().unwrap().expect("the cursor showed").cursor().is_some());
+}
