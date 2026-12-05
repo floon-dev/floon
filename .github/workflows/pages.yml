@@ -1,11 +1,12 @@
-# Serves the installer at a short URL: https://<owner>.github.io/<repo>/install
-# (or https://<custom-domain>/install once a domain is configured for Pages).
+# Serves the website and the installer: https://floon.dev/ and
+# https://floon.dev/install (the domain is set in the repository's Pages
+# settings).
 name: Pages
 
 on:
   push:
     branches: [main]
-    paths: [install.sh, .github/workflows/pages.yml]
+    paths: [install.sh, website/**, .github/workflows/pages.yml]
   workflow_dispatch:
 
 permissions:
@@ -25,7 +26,7 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
-      - run: mkdir site && cp install.sh site/install
+      - run: cp -r website site && cp install.sh site/install
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:

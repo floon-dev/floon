@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>floon · a terminal workspace for coding agents</title>
+<meta name="description" content="A terminal workspace for coding agents: projects, tabs and split terminals in one window, restored as you left them, and a tap on the shoulder when an agent needs you.">
+<meta name="theme-color" content="#F7F5F1">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="canonical" href="https://floon.dev/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://floon.dev/">
+<meta property="og:title" content="floon · keep all your agents afloat">
+<meta property="og:description" content="A terminal workspace for coding agents, for Linux and macOS.">
+<link rel="preload" href="fonts/fredoka.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+/* Fonts are served from this site, so no visitor data goes elsewhere. */
+@font-face { font-family: 'Fredoka'; font-weight: 300 700; font-display: swap; src: url(fonts/fredoka.woff2) format('woff2'); }
+@font-face { font-family: 'Inter'; font-weight: 100 900; font-display: swap; src: url(fonts/inter.woff2) format('woff2'); }
+@font-face { font-family: 'JetBrains Mono'; font-weight: 100 800; font-display: swap; src: url(fonts/jetbrains-mono.woff2) format('woff2'); }
+
+:root {
+  --ground: #F7F5F1;
+  --card: #FFFFFF;
+  --line: #E2DDD3;
+  --ink: #16181D;
+  --text: #4A4F59;
+  --muted: #5E636D;
+  --accent: #FF7A5C;
+  /* The accent dark enough for text on the ground (4.5:1). */
+  --accent-ink: #AD533F;
+  --on-accent: #1A1206;
+  --mono: 'JetBrains Mono', ui-monospace, monospace;
+  --round: 'Fredoka', 'Inter', sans-serif;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font-family: 'Inter', system-ui, sans-serif;
+  font-size: 17px;
+  line-height: 1.6;
+}
+a { color: var(--text); text-decoration: none; }
+a:hover { color: var(--ink); }
+a:focus-visible, button:focus-visible { outline: 3px solid var(--accent-ink); outline-offset: 3px; border-radius: 6px; }
+code { font-family: var(--mono); color: var(--ink); }
+.wrap { max-width: 1120px; margin: 0 auto; padding-left: 24px; padding-right: 24px; }
+section.wrap { padding-bottom: 104px; display: flex; flex-direction: column; gap: 40px; }
+h1, h2 { margin: 0; font-family: var(--round); font-weight: 600; }
+h2 { font-size: 44px; line-height: 1.1; letter-spacing: -1px; }
+h3 { margin: 0; font-size: 19px; font-weight: 600; }
+p { margin: 0; color: var(--text); }
+.intro { display: flex; flex-direction: column; gap: 14px; max-width: 680px; }
+
+/* Header */
+header { padding-top: 24px; padding-bottom: 24px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; }
+.brand { display: flex; align-items: center; gap: 12px; color: var(--ink); }
+.brand span { font-family: var(--round); font-weight: 600; font-size: 30px; letter-spacing: -0.5px; }
+nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 28px; font-size: 15px; font-weight: 500; }
+.pill-link { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border: 1px solid var(--line); border-radius: 999px; min-height: 44px; }
+
+/* Hero */
+section.hero { padding-top: 72px; padding-bottom: 56px; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 48px 72px; }
+.hero-text { flex: 999 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 28px; }
+.facts { font-family: var(--mono); font-size: 14px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 8px 16px; }
+h1 { font-size: clamp(48px, 7vw, 84px); line-height: 1; letter-spacing: -2px; }
+h1 em { font-style: normal; color: var(--accent-ink); }
+.lead { font-size: 20px; max-width: 560px; }
+.command { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 8px 8px 8px 20px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; max-width: 600px; }
+.command code { flex: 1 1 280px; min-width: 0; font-size: 15px; overflow-x: auto; white-space: nowrap; }
+.command code span { color: var(--muted); }
+.copy { min-height: 44px; padding: 0 20px; border: 0; border-radius: 10px; background: var(--accent); color: var(--on-accent); font: 600 15px 'Inter', sans-serif; cursor: pointer; }
+.copy:hover { filter: brightness(0.95); }
+.note { font-size: 15px; color: var(--muted); }
+.note a { text-decoration: underline; }
+.mascot { flex: 1 1 280px; display: flex; justify-content: center; }
+
+/* The workspace, drawn */
+.window { background: #111318; border: 1px solid var(--ink); border-radius: 16px; overflow: hidden; box-shadow: 0 24px 60px -24px rgba(22, 24, 29, 0.35); font-family: var(--mono); font-size: 13px; line-height: 1.7; color: #C9CDD4; }
+.window .bar { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid #22262E; background: #15181D; }
+.window .dot { width: 12px; height: 12px; border-radius: 50%; background: #3A3F4A; }
+.window .tabs { flex: 1; display: flex; flex-wrap: wrap; gap: 6px 18px; padding-left: 12px; overflow: hidden; }
+.window .tab { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.window .dim { color: #7C828D; }
+.window .bright { color: #F4F1EC; }
+.window .body { display: flex; flex-wrap: wrap; min-height: 260px; }
+.window .side { flex: 1 1 200px; max-width: 240px; padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; }
+.window .side.left { border-right: 1px solid #22262E; }
+.window .side.right { border-left: 1px solid #22262E; }
+.window .heading { color: #7C828D; font-size: 11px; letter-spacing: 1px; }
+.window .row { display: flex; align-items: center; gap: 8px; padding-left: 14px; }
+.window .panes { flex: 999 1 420px; min-width: 0; display: flex; flex-wrap: wrap; }
+.window .pane { flex: 1 1 300px; min-width: 0; padding: 14px 18px; display: flex; flex-direction: column; gap: 2px; }
+.window .pane + .pane { border-left: 1px solid #22262E; }
+.window .status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; padding: 8px 16px; border-top: 1px solid #22262E; background: #15181D; }
+.window .accent { color: var(--accent); }
+.window .ask { color: #FFC247; }
+.window .ok { color: #4FC3A1; }
+.spinner { display: inline-block; width: 10px; height: 10px; border: 2px solid var(--accent); border-top-color: transparent; border-radius: 50%; animation: spin 0.9s linear infinite; }
+.waiting { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #FFC247; animation: pulse 1.6s ease-in-out infinite; }
+.idle { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #4FC3A1; }
+
+/* Cards and lists */
+.cards { display: flex; flex-wrap: wrap; gap: 20px; }
+.card { flex: 1 1 280px; padding: 28px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; display: flex; flex-direction: column; gap: 12px; }
+.card .state { display: flex; align-items: center; gap: 12px; font-family: var(--round); font-size: 24px; font-weight: 500; }
+.card p, .feature p { font-size: 16px; }
+.state .spinner { width: 16px; height: 16px; border-width: 3px; border-color: var(--accent-ink); border-top-color: transparent; }
+.state .waiting { width: 14px; height: 14px; background: #B87D00; }
+.features { display: flex; flex-wrap: wrap; gap: 40px 32px; }
+.feature { flex: 1 1 300px; display: flex; flex-direction: column; gap: 10px; }
+.feature svg { color: var(--accent-ink); }
+.agents { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 12px; font-family: var(--mono); font-size: 15px; }
+.agents li { padding: 10px 18px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); }
+kbd { font-family: var(--mono); font-size: 0.9em; padding: 1px 6px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; background: var(--card); color: var(--ink); }
+
+/* Install */
+.install { padding: clamp(28px, 5vw, 56px); background: var(--card); border: 1px solid var(--line); border-radius: 24px; display: flex; flex-wrap: wrap; gap: 40px 64px; align-items: flex-start; }
+.install-main { flex: 999 1 420px; min-width: 0; display: flex; flex-direction: column; gap: 20px; }
+.install .command { background: #F2EFE9; max-width: none; }
+.steps { flex: 1 1 300px; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 18px; font-size: 16px; color: var(--text); }
+.steps li { display: flex; gap: 14px; }
+.steps li span:first-child { font-family: var(--mono); color: var(--accent-ink); }
+
+/* Footer */
+footer { border-top: 1px solid var(--line); }
+footer .wrap { padding-top: 32px; padding-bottom: 32px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; font-size: 15px; color: var(--muted); }
+footer .brand { gap: 10px; color: var(--muted); }
+footer .brand span { font-family: inherit; font-size: 15px; font-weight: 400; letter-spacing: 0; }
+footer nav { gap: 8px 24px; font-weight: 400; }
+
+/* Motion */
+.eye { transform-box: fill-box; transform-origin: center; animation: blink 5s infinite; }
+.float { animation: float 4s ease-in-out infinite; }
+@keyframes blink { 0%, 93%, 100% { transform: scaleY(1); } 96% { transform: scaleY(0.12); } }
+@keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-10px); } }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .eye, .float, .spinner, .waiting { animation: none; }
+}
+@media (max-width: 600px) {
+  h2 { font-size: 34px; }
+  section.hero { padding-top: 32px; }
+  .mascot svg { width: 150px; height: 200px; }
+  .window .bar > .dim, .window .dot { display: none; }
+  .window .tabs { padding-left: 0; }
+  .command { padding-left: 14px; }
+  .command code { font-size: 13px; }
+}
+</style>
+</head>
+<body>
+
+<header class="wrap">
+  <a class="brand" href="#top" aria-label="floon, back to the top">
+    <svg width="27" height="36" viewBox="0 0 120 160" aria-hidden="true">
+      <path d="M60 6 C92 6 108 32 108 58 C108 88 84 108 60 112 C36 108 12 88 12 58 C12 32 28 6 60 6 Z" fill="#FF7A5C"/>
+      <rect x="40" y="48" width="9" height="18" rx="2.5" fill="#1A1206"/>
+      <rect x="71" y="48" width="9" height="18" rx="2.5" fill="#1A1206"/>
+      <path d="M51 78 Q60 85 69 78" fill="none" stroke="#1A1206" stroke-width="5" stroke-linecap="round"/>
+      <path d="M54 121 L66 121 L60 111 Z" fill="#FF7A5C"/>
+      <path d="M60 121 C52 132 68 143 60 157" fill="none" stroke="#4A4F59" stroke-width="5" stroke-linecap="round"/>
+    </svg>
+    <span>floon</span>
+  </a>
+  <nav aria-label="Main">
+    <a href="#features">Features</a>
+    <a href="#agents">Agents</a>
+    <a href="#install">Install</a>
+    <a class="pill-link" href="https://github.com/jamsouf/floon">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"/></svg>
+      GitHub
+    </a>
+  </nav>
+</header>
+
+<main id="top">
+  <section class="wrap hero" aria-label="floon">
+    <div class="hero-text">
+      <div class="facts"><span>Linux &amp; macOS</span><span aria-hidden="true">·</span><span>x86_64 &amp; ARM</span><span aria-hidden="true">·</span><span>MIT licensed</span></div>
+      <h1>Keep all your agents <em>afloat.</em></h1>
+      <p class="lead">A terminal workspace for coding agents. Projects, tabs and split terminals in one window, restored exactly as you left them, and a tap on the shoulder when an agent needs you.</p>
+      <div class="command">
+        <code><span>$ </span>curl -fsSL https://floon.dev/install | bash</code>
+        <button class="copy" type="button" data-copy="curl -fsSL https://floon.dev/install | bash">Copy</button>
+      </div>
+      <div class="note">Checks the download's SHA-256 and installs to ~/.local/bin. <a href="#install">What it does</a></div>
+    </div>
+    <div class="mascot">
+      <svg class="float" width="240" height="320" viewBox="0 0 120 160" role="img" aria-label="The floon mascot: a balloon with blinking cursor eyes">
+        <path d="M60 6 C92 6 108 32 108 58 C108 88 84 108 60 112 C36 108 12 88 12 58 C12 32 28 6 60 6 Z" fill="#FF7A5C"/>
+        <ellipse cx="36" cy="32" rx="7" ry="12" transform="rotate(30 36 32)" fill="#FFFFFF" opacity="0.4"/>
+        <rect class="eye" x="40" y="48" width="9" height="18" rx="2.5" fill="#1A1206"/>
+        <rect class="eye" x="71" y="48" width="9" height="18" rx="2.5" fill="#1A1206"/>
+        <path d="M51 78 Q60 85 69 78" fill="none" stroke="#1A1206" stroke-width="3.5" stroke-linecap="round"/>
+        <path d="M54 121 L66 121 L60 111 Z" fill="#FF7A5C"/>
+        <path d="M60 121 C52 132 68 143 60 157" fill="none" stroke="#4A4F59" stroke-width="2.5" stroke-linecap="round"/>
+      </svg>
+    </div>
+  </section>
+
+  <section class="wrap" aria-label="floon with three agents at work" style="padding-top: 0">
+    <div class="window">
+      <div class="bar">
+        <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+        <div class="tabs">
+          <span class="tab bright"><span class="spinner" aria-hidden="true"></span>1 api</span>
+          <span class="tab"><span class="waiting" aria-hidden="true"></span>2 web</span>
+          <span class="tab dim">3 docs</span>
+        </div>
+        <span class="dim">1 working · 1 needs you</span>
+      </div>
+      <div class="body">
+        <div class="side left">
+          <div class="heading">PROJECTS</div>
+          <div class="bright">▾ shop</div>
+          <div class="row"><span class="spinner" aria-hidden="true"></span>Claude Code</div>
+          <div class="row"><span class="waiting" aria-hidden="true"></span>Codex</div>
+          <div class="row"><span class="idle" aria-hidden="true"></span>Gemini CLI</div>
+          <div class="bright" style="margin-top: 8px">▸ blog</div>
+        </div>
+        <div class="panes">
+          <div class="pane">
+            <div class="dim">Claude Code · working</div>
+            <div><span class="accent">●</span> Reading src/cart/checkout.ts</div>
+            <div><span class="accent">●</span> Update(src/cart/total.ts)</div>
+            <div class="dim" style="padding-left: 16px">+ 12 − 4 lines</div>
+            <div><span class="accent">●</span> Running tests…</div>
+          </div>
+          <div class="pane">
+            <div class="dim">Codex · needs you</div>
+            <div>Allow this command?</div>
+            <div class="bright">  npm install stripe</div>
+            <div style="margin-top: 6px"><span class="ask">›</span> Yes</div>
+            <div style="padding-left: 16px">No, tell Codex what to do</div>
+          </div>
+        </div>
+        <div class="side right">
+          <div class="heading">FILES · GIT</div>
+          <div class="bright">⎇ main  ↑2</div>
+          <div>Changes  3 files</div>
+          <div class="row"><span class="ask">M</span> checkout.ts</div>
+          <div class="row"><span class="ask">M</span> total.ts</div>
+          <div class="row"><span class="ok">A</span> stripe.ts</div>
+        </div>
+      </div>
+      <div class="status">
+        <span><span class="accent">●</span> <span class="bright">floon</span> <span class="dim">0.1.6 · Up to date</span></span>
+        <span class="dim">⏻ Quit · Ctrl+Q</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap" aria-labelledby="states-title">
+    <div class="intro">
+      <h2 id="states-title">See at a glance who needs you.</h2>
+      <p>Every agent's state shows on its tab, in the projects panel and in the top bar. When floon is in the background, a desktop notification tells you an agent is waiting or done.</p>
+    </div>
+    <div class="cards">
+      <div class="card">
+        <div class="state"><span class="spinner" aria-hidden="true"></span>Working</div>
+        <p>The agent is on its turn. Go do something else.</p>
+      </div>
+      <div class="card">
+        <div class="state"><span class="waiting" aria-hidden="true"></span>Needs you</div>
+        <p>A permission or a question is waiting for your answer.</p>
+      </div>
+      <div class="card">
+        <div class="state"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#1F8A6B" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Done</div>
+        <p>The turn is over. Review the result when you're ready.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="features" class="wrap" aria-labelledby="features-title">
+    <h2 id="features-title">Everything in one window.</h2>
+    <div class="features">
+      <div class="feature">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18M12 12h9"/></svg>
+        <h3>Projects, tabs and splits</h3>
+        <p>Split any terminal from its header, drag a divider to resize, give projects colors and names, and drag tabs and projects into the order you like.</p>
+      </div>
+      <div class="feature">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3l4 4-4 4"/><path d="M21 7H9"/><path d="M7 21l-4-4 4-4"/><path d="M3 17h12"/></svg>
+        <h3>Back and forth</h3>
+        <p><kbd>Ctrl</kbd>+<kbd>Space</kbd> jumps to the tab you were just in. Press it again quickly to go further back through the project's tabs.</p>
+      </div>
+      <div class="feature">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg>
+        <h3>Back where you left off</h3>
+        <p>Layout, folders and names come back on the next start, and agents can pick up their sessions.</p>
+      </div>
+      <div class="feature">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <h3>Files, found fast</h3>
+        <p>A file tree beside your terminals. Type <code>vfi</code> and it finds src/views/files.rs.</p>
+      </div>
+      <div class="feature">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="8" r="2.5"/><path d="M6 8.5v7M18 10.5c0 4-6 3-10 6"/></svg>
+        <h3>Git that plays it safe</h3>
+        <p>See changes and word-level diffs, commit, update and push. floon never forces, stashes or discards.</p>
+      </div>
+      <div class="feature">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+        <h3>Notifications that mean it</h3>
+        <p>Claude Code tells floon its state directly, so "done" means done, not a quiet moment.</p>
+      </div>
+      <div class="feature">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="7" width="14" height="12" rx="2"/><path d="M8 3h12a2 2 0 0 1 2 2v10"/></svg>
+        <h3>As many windows as you like</h3>
+        <p>Open floon again for a second window. Each keeps its own projects and tabs, and comes back with them.</p>
+      </div>
+      <div class="feature">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+        <h3>Keeps itself up to date</h3>
+        <p>floon looks for a new version on every start and installs it in the background. The status bar shows how far it got.</p>
+      </div>
+      <div class="feature">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="3" width="12" height="18" rx="6"/><path d="M12 7v4"/></svg>
+        <h3>Mouse first</h3>
+        <p>Click, drag and right-click everything. Keyboard shortcuts are there, never required.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="agents" class="wrap" aria-labelledby="agents-title" style="gap: 28px">
+    <div class="intro">
+      <h2 id="agents-title">Bring your own agents.</h2>
+      <p>floon recognises these command-line agents in any terminal, shows their state and remembers their sessions.</p>
+    </div>
+    <ul class="agents">
+      <li>Claude Code</li>
+      <li>Codex</li>
+      <li>Gemini CLI</li>
+      <li>OpenCode</li>
+      <li>Aider</li>
+      <li>Cursor Agent</li>
+      <li>Amp</li>
+      <li>Copilot</li>
+    </ul>
+  </section>
+
+  <section id="install" class="wrap" aria-labelledby="install-title">
+    <div class="install">
+      <div class="install-main">
+        <h2 id="install-title">Up and floating in a minute.</h2>
+        <div class="command">
+          <code><span>$ </span>curl -fsSL https://floon.dev/install | bash</code>
+          <button class="copy" type="button" data-copy="curl -fsSL https://floon.dev/install | bash">Copy</button>
+        </div>
+        <p style="font-size: 16px">Then run <code>floon</code>. It keeps itself up to date from then on; <code>floon update</code> installs the newest version by hand.</p>
+      </div>
+      <ol class="steps">
+        <li><span>01</span><span>Downloads the build for your system and checks its SHA-256.</span></li>
+        <li><span>02</span><span>Installs to ~/.local/bin, nothing outside your home.</span></li>
+        <li><span>03</span><span>Offers a small icon font for sharp buttons. Your terminal font stays.</span></li>
+        <li><span>04</span><span>Offers floon in your app grid and, on GNOME, in the dock.</span></li>
+      </ol>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="brand">
+      <svg width="18" height="24" viewBox="0 0 120 160" aria-hidden="true"><path d="M60 6 C92 6 108 32 108 58 C108 88 84 108 60 112 C36 108 12 88 12 58 C12 32 28 6 60 6 Z" fill="#FF7A5C"/><path d="M54 121 L66 121 L60 111 Z" fill="#FF7A5C"/><path d="M60 121 C52 132 68 143 60 157" fill="none" stroke="#4A4F59" stroke-width="6" stroke-linecap="round"/></svg>
+      <span>floon · MIT licensed</span>
+    </div>
+    <nav aria-label="Footer">
+      <a href="https://github.com/jamsouf/floon">Source</a>
+      <a href="https://github.com/jamsouf/floon/releases">Releases</a>
+      <a href="https://github.com/jamsouf/floon/issues">Issues</a>
+    </nav>
+  </div>
+</footer>
+
+<script>
+// Copies the install command; the button says so for a moment.
+for (const button of document.querySelectorAll('button[data-copy]')) {
+  let timer;
+  button.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(button.dataset.copy);
+      button.textContent = 'Copied';
+    } catch {
+      button.textContent = 'Select and copy';
+    }
+    clearTimeout(timer);
+    timer = setTimeout(() => { button.textContent = 'Copy'; }, 1600);
+  });
+}
+</script>
+</body>
+</html>
