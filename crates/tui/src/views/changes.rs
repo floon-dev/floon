@@ -584,7 +584,8 @@ fn draw_row(
                 if *expanded { ctx.theme.icons.expanded } else { ctx.theme.icons.collapsed };
             put(buf, x, line.y, arrow, ctx.theme.muted, right);
             let x = draw_check(*check, x + INDENT, line, index, buf, ctx, hits);
-            let name = put(buf, x, line.y, group.name(), Style::new(), right);
+            let bold = Style::new().add_modifier(Modifier::BOLD);
+            let name = put(buf, x, line.y, group.name(), bold, right);
             let count = if *files == 1 { "1 file".to_owned() } else { format!("{files} files") };
             put(buf, name.right() + 1, line.y, &count, ctx.theme.muted, right);
         }
@@ -594,7 +595,8 @@ fn draw_row(
                 (_, true) => Check::All,
                 (_, false) => Check::None,
             };
-            let mut x = draw_check(check, x + indent + INDENT, line, index, buf, ctx, hits);
+            // A level in from the group: the box under the group's name.
+            let mut x = draw_check(check, x + indent + 2 * INDENT, line, index, buf, ctx, hits);
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             if ctx.theme.icons.file_kinds {
                 let (glyph, tint) = file_icons::icon(&name, EntryKind::File, false);
