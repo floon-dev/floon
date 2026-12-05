@@ -22,6 +22,7 @@ mod history;
 mod launch;
 mod monitor;
 mod processes;
+mod screenshots;
 mod search;
 mod terminals;
 
@@ -45,6 +46,7 @@ use crate::{
     history::History,
     monitor::{Monitor, Observation, Targets},
     processes::Processes,
+    screenshots::Screenshots,
     search::Search,
     terminals::Terminals,
 };
@@ -119,6 +121,7 @@ pub fn start(saved: Saved, store: Option<StateStore>, cwd: &Path) -> Started {
     let (folders, folder_channels) = Folders::new();
     let (search, indexed) = Search::new();
     let (git_work, git_finished) = GitWork::new();
+    let (screenshots, screenshot_changes) = Screenshots::new();
 
     let mut engine = Engine {
         workspace: Arc::new(workspace),
@@ -134,6 +137,7 @@ pub fn start(saved: Saved, store: Option<StateStore>, cwd: &Path) -> Started {
         folders,
         search,
         git_work,
+        screenshots,
         activity: Arc::default(),
         agent_sessions: Arc::default(),
         launches: HashMap::new(),
@@ -158,6 +162,7 @@ pub fn start(saved: Saved, store: Option<StateStore>, cwd: &Path) -> Started {
         folders: folder_channels,
         indexed,
         git_finished,
+        screenshot_changes,
     };
     tokio::spawn(engine.run(channels));
 
@@ -180,6 +185,7 @@ struct Channels {
     folders: FolderChannels,
     indexed: UnboundedReceiver<Arc<search::Index>>,
     git_finished: UnboundedReceiver<Finished>,
+    screenshot_changes: UnboundedReceiver<PathBuf>,
 }
 
 struct Engine {
@@ -199,6 +205,8 @@ struct Engine {
     search: Search,
     /// Git operations running, and fetches.
     git_work: GitWork,
+    /// Screenshots taken lately, once a user interface asks for them.
+    screenshots: Screenshots,
     activity: Arc<Activity>,
     agent_sessions: Arc<AgentSessions>,
     /// Commands to type into new shells once they show their prompt.
@@ -262,6 +270,10 @@ impl Engine {
                 }
                 Some(index) = channels.indexed.recv() => self.search.indexed(index, &self.events),
                 Some(finished) = channels.git_finished.recv() => self.on_git_finished(finished),
+                Some(path) = channels.screenshot_changes.recv() => {
+                    let list = self.screenshots.changed(path, Instant::now());
+                    self.publish_screenshots(list);
+                }
                 _ = tick.tick() => self.on_tick(),
                 () = std::future::ready(()), if !self.unstarted.is_empty() => self.start_next(),
             }
@@ -273,6 +285,12 @@ impl Engine {
         let written = self.writer.settle(&mut channels.written).await;
         self.on_written(written);
         self.shutdown();
+    }
+
+    fn publish_screenshots(&self, list: Option<Arc<Vec<protocol::Screenshot>>>) {
+        if let Some(screenshots) = list {
+            self.emit(Event::Screenshots { screenshots });
+        }
     }
 
     fn on_written(&mut self, written: Option<Result<(), StateError>>) {
@@ -288,6 +306,8 @@ impl Engine {
             self.folders.refresh_statuses();
         }
         self.folders.flush();
+        let screenshots = self.screenshots.settle(Instant::now());
+        self.publish_screenshots(screenshots);
         if self.ticks.is_multiple_of(OBSERVE_EVERY) {
             self.observe();
             self.save();
@@ -313,6 +333,11 @@ impl Engine {
             Command::File(op) => self.file_op(op),
             Command::FindFiles { roots, query } => self.search.find(roots, query, &self.events),
             Command::Git(request) => self.git(request),
+            Command::WatchScreenshots { folder } => self.screenshots.watch(folder),
+            Command::DismissScreenshot { path } => {
+                let list = self.screenshots.dismiss(&path);
+                self.publish_screenshots(list);
+            }
             command => {
                 let (mut workspace, mut view) = self.model();
                 match commands::apply(&mut workspace, &mut view, command) {

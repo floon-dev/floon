@@ -6,7 +6,7 @@ use model::{PaneId, View, Workspace};
 use screen::Screen;
 use serde::{Deserialize, Serialize};
 
-use crate::{Activity, AgentSessions, Folder, Found, GitReply, GitStatus};
+use crate::{Activity, AgentSessions, Folder, Found, GitReply, GitStatus, Screenshot};
 
 /// A notification from the engine.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -29,6 +29,9 @@ pub enum Event {
     FilesFound { roots: Vec<PathBuf>, query: String, found: Arc<Found> },
     /// The answer to a [`Command::Git`](crate::Command).
     Git(GitReply),
+    /// The screenshots taken since the engine was asked to watch for
+    /// them, the latest first; sent after every change.
+    Screenshots { screenshots: Arc<Vec<Screenshot>> },
     /// Saved agent sessions changed.
     Sessions { sessions: Arc<AgentSessions> },
     /// A command could not be carried out.

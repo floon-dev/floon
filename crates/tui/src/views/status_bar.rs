@@ -1,5 +1,5 @@
 //! The status bar at the bottom: the version, how the check for a new one
-//! goes, and the quit button.
+//! goes, and the buttons for screenshots, shortcuts and quitting.
 
 use ratatui::{
     buffer::Buffer,
@@ -15,11 +15,12 @@ use crate::{
 };
 
 /// `just_checked`: the user asked, and the check just ended; "up to date"
-/// then reads as an answer.
+/// then reads as an answer. `screenshots`: whether they show.
 pub fn render(
     area: Rect,
     update: Option<&Progress>,
     just_checked: bool,
+    screenshots: bool,
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
@@ -38,7 +39,14 @@ pub fn render(
     let button = Button::new("Shortcuts", Hit::Shell(ShellButton::Shortcuts), ctx);
     let shortcuts_x = quit_x.saturating_sub(button.width() + 2);
     button.draw(buf, shortcuts_x, area.y, ctx, hits);
-    let end = shortcuts_x.saturating_sub(1);
+    // The screenshots, lit while they show.
+    let mut button = Button::new("Screenshots", Hit::Shell(ShellButton::Screenshots), ctx);
+    if screenshots {
+        button = button.idle(Style::new().fg(ctx.theme.accent));
+    }
+    let screenshots_x = shortcuts_x.saturating_sub(button.width() + 2);
+    button.draw(buf, screenshots_x, area.y, ctx, hits);
+    let end = screenshots_x.saturating_sub(1);
 
     let logo = Style::new().fg(LOGO_COLOR);
     let mut x = put(buf, content.x, area.y, LOGO, logo, end).right() + 1;

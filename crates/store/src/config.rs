@@ -14,7 +14,18 @@ use serde::{Deserialize, Serialize};
 pub struct Config {
     pub ui: UiConfig,
     pub keys: KeyConfig,
+    pub screenshots: ScreenshotConfig,
     pub updates: UpdateConfig,
+}
+
+/// The screenshots listed to paste into terminals.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct ScreenshotConfig {
+    /// The folder screenshots are saved in, and the folders right inside
+    /// it. Empty: where the system saves them (the pictures folder on
+    /// Linux, the folder set in the screenshot app on macOS).
+    pub folder: String,
 }
 
 /// Appearance and behaviour of the user interface.
@@ -101,6 +112,9 @@ pub struct KeyConfig {
     /// Hides both side panels, or shows them if both are hidden, e.g.
     /// `"ctrl+shift+up"`. Empty disables the shortcut.
     pub toggle_sides: String,
+    /// Shows or hides the screenshots taken since floon started, to paste
+    /// them with a click, e.g. `"alt+s"`. Empty disables the shortcut.
+    pub screenshots: String,
 }
 
 impl Default for KeyConfig {
@@ -119,6 +133,7 @@ impl Default for KeyConfig {
             toggle_left: "ctrl+shift+left".into(),
             toggle_right: "ctrl+shift+right".into(),
             toggle_sides: "ctrl+shift+up".into(),
+            screenshots: "alt+s".into(),
         }
     }
 }

@@ -13,7 +13,9 @@ mod keys;
 mod pointer;
 mod screen_guard;
 mod selection;
+mod sextants;
 mod theme;
+mod thumbnails;
 mod views;
 mod widgets;
 

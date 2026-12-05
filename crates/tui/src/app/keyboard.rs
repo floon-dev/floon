@@ -131,6 +131,10 @@ impl App {
         {
             return Some(self.perform(Action::Command(ViewCommand::FocusPane { pane }.into())));
         }
+        if self.screenshots_key.is_some_and(|binding| binding.matches(&key)) {
+            self.shelf.toggle();
+            return Some(false);
+        }
         if let Some(sides) = self.panel_keys.sides(&key) {
             return Some(self.toggle_sides(sides));
         }

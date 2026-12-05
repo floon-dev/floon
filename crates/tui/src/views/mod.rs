@@ -21,6 +21,7 @@ pub mod panels;
 pub mod panes;
 pub mod placement;
 pub mod push_dialog;
+pub mod screenshots;
 pub mod sessions;
 pub mod shortcuts;
 pub mod sidebar;

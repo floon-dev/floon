@@ -127,6 +127,16 @@ impl App {
                         Cow::Owned(format!("{text} · {}", crate::keys::label(key)))
                     })
                 }
+                Hit::Shell(ShellButton::Screenshots) => {
+                    let text =
+                        if self.shelf.shown() { "Hide screenshots" } else { "Show screenshots" };
+                    let key = &self.options.config.keys.screenshots;
+                    Some(if key.is_empty() {
+                        Cow::Borrowed(text)
+                    } else {
+                        Cow::Owned(format!("{text} · {}", crate::keys::label(key)))
+                    })
+                }
                 Hit::GitCount(count, index) => {
                     let changes = &self.tools.changes;
                     let (repository, _) = changes.list.repositories.get(index)?;
@@ -178,6 +188,7 @@ impl App {
                     layout.status_bar,
                     self.update.as_ref(),
                     self.update_answered.is_some_and(|until| until > Instant::now()),
+                    self.shelf.shown(),
                     buf,
                     &ctx,
                     &mut hits,
@@ -186,10 +197,16 @@ impl App {
                     let starters = Starters::new(layout.main, &ctx);
                     views::empty::render(&starters, layout.main, buf, &ctx, &mut hits);
                 }
-                // Toasts float above the cards' bottom border.
-                let above_bottom = Rect { height: layout.status_bar.y.saturating_sub(1), ..screen };
                 // What floats above the terminals hides their cursor beneath.
                 let mut covered = Vec::new();
+                let shelf_area =
+                    views::screenshots::render(&self.shelf, layout.main, buf, &ctx, &mut hits);
+                covered.extend(shelf_area);
+                // Toasts float above the cards' bottom border, and above
+                // the screenshots.
+                let bottom =
+                    shelf_area.map_or(layout.status_bar.y.saturating_sub(1), |area| area.y);
+                let above_bottom = Rect { height: bottom, ..screen };
                 for (id, area) in views::toast::render(&self.toasts, above_bottom, buf, &ctx) {
                     covered.push(area);
                     if previous.toast.is_none_or(|last| id > last) {

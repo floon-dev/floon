@@ -199,6 +199,10 @@ impl App {
             }
             Action::Edit { file, cwd, split } => self.edit(file, cwd, split),
             Action::InsertPath(path) => self.insert_path(&path),
+            Action::PasteScreenshot { path, pane } => self.paste_screenshot(path, pane),
+            Action::DismissScreenshot(path) => {
+                self.engine.send(Command::DismissScreenshot { path });
+            }
             Action::OpenWithSystem(path) => {
                 if let Err(err) = desktop::open_with_system(&path) {
                     self.toast(format!("Cannot open {}: {err}", path.display()), ToastKind::Error);
@@ -378,6 +382,21 @@ impl App {
         self.tools.focus(None);
     }
 
+    /// Pastes a screenshot into `pane`, else the focused terminal, as
+    /// dropping its file there would: its path, which agents like Claude
+    /// Code attach as an image.
+    pub(super) fn paste_screenshot(&mut self, path: PathBuf, pane: Option<PaneId>) {
+        let Some(pane) = pane.or_else(|| self.snapshot().focused_pane()) else {
+            self.toast("Open a terminal to paste the screenshot into", ToastKind::Error);
+            return;
+        };
+        let text = files::shell_path(&path, None);
+        self.engine.send(Command::Pane { pane, input: PaneInput::Paste(text) });
+        self.shelf.mark_pasted(path);
+        self.selection = None;
+        self.tools.focus(None);
+    }
+
     /// Opens `file` in the configured editor: in a split beside the
     /// focused terminal, or in a new tab in the folder `cwd`, where the
     /// file browser then shows the same.
@@ -496,7 +515,7 @@ fn still_running(count: usize) -> String {
 /// The folder `path` names, with `~` for the home folder and without a
 /// trailing `/`, which other programs leave out of the folders they name.
 /// `~user` is not expanded.
-fn expand_home(path: &str) -> PathBuf {
+pub(super) fn expand_home(path: &str) -> PathBuf {
     let in_home = match path.strip_prefix('~') {
         Some("") => Some(""),
         Some(rest) => rest.strip_prefix('/'),

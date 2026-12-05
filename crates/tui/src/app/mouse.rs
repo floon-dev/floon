@@ -112,7 +112,11 @@ impl App {
             return;
         }
         let at = Position::new(mouse.column, mouse.row);
-        if self.layout.top_bar.contains(at) {
+        if self.shelf.area(self.layout.main).is_some_and(|area| area.contains(at)) {
+            // Scrolling through them uses them: they stay.
+            self.shelf.keep_open();
+            self.shelf.scroll(delta, self.layout.main);
+        } else if self.layout.top_bar.contains(at) {
             self.tab_strip.scroll(delta);
         } else if self.layout.panel(PanelKind::Projects).is_some_and(|p| p.card.contains(at)) {
             self.project_list.scroll(delta);
@@ -155,6 +159,11 @@ impl App {
         mouse: MouseEvent,
     ) -> bool {
         let at = Position::new(mouse.column, mouse.row);
+        // Any click on the screenshots, e.g. to paste or for their menu,
+        // keeps them from hiding by themselves.
+        if self.shelf.area(self.layout.main).is_some_and(|area| area.contains(at)) {
+            self.shelf.keep_open();
+        }
         if self.switcher.is_some() && self.on_switcher_press(button, hit) {
             return false;
         }
@@ -350,6 +359,14 @@ impl App {
                 Action::Command(ViewCommand::SetAllExpanded { expanded }.into())
             }
             Hit::Sessions(project) => Action::OpenSessions(project),
+            Hit::Screenshot(index) => match self.shelf.get(index) {
+                Some(shot) => Action::PasteScreenshot { path: shot.path.clone(), pane: None },
+                None => return false,
+            },
+            Hit::ScrollScreenshots(older) => {
+                self.shelf.scroll(if older { 1 } else { -1 }, self.layout.main);
+                return false;
+            }
             Hit::Shell(button) => return self.on_shell_button(button),
             Hit::Tool(tool) => {
                 self.tools.focus(Some(tool));
@@ -493,6 +510,10 @@ impl App {
             }
             ShellButton::TabList => {
                 self.open_tab_list();
+                return false;
+            }
+            ShellButton::Screenshots => {
+                self.shelf.toggle();
                 return false;
             }
         };
@@ -872,6 +893,10 @@ impl App {
                 let has_selection = self.selection.is_some_and(|s| s.pane == pane && !s.is_empty());
                 actions::pane_menu(pane, has_selection)
             }
+            Hit::Screenshot(index) => match self.shelf.get(index) {
+                Some(shot) => actions::screenshot_menu(&shot.path),
+                None => return,
+            },
             Hit::FileRow(index) => {
                 // Right-click selects, like in editors, and leaves folding.
                 let _ = self.tools.files.click(index, false);

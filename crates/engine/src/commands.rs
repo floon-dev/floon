@@ -43,6 +43,8 @@ pub(crate) fn apply(
         | Command::File(_)
         | Command::FindFiles { .. }
         | Command::Git(_)
+        | Command::WatchScreenshots { .. }
+        | Command::DismissScreenshot { .. }
         | Command::Shutdown => {}
     }
     Ok(())

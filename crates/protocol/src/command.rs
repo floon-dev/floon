@@ -88,6 +88,18 @@ pub enum Command {
     /// Asks git something, or to carry out a safe operation; answered
     /// with exactly one [`Event::Git`](crate::Event).
     Git(GitRequest),
+    /// Watches for screenshots in `folder`, or where the system saves
+    /// them; those taken from now on are listed in
+    /// [`Event::Screenshots`](crate::Event). Sent again with another
+    /// folder, it watches there instead and keeps the list.
+    WatchScreenshots {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        folder: Option<PathBuf>,
+    },
+    /// Takes a screenshot off the list; the file stays.
+    DismissScreenshot {
+        path: PathBuf,
+    },
     /// Input for the terminal of a pane.
     Pane {
         pane: PaneId,
@@ -169,6 +181,8 @@ impl Command {
             | Self::File(_)
             | Self::FindFiles { .. }
             | Self::Git(_)
+            | Self::WatchScreenshots { .. }
+            | Self::DismissScreenshot { .. }
             | Self::Shutdown => None,
         }
     }

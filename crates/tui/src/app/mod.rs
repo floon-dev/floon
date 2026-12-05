@@ -42,6 +42,7 @@ use crate::{
         menu::Menu,
         placement::Offset,
         push_dialog::PushDialog,
+        screenshots::Shelf,
         sessions::SessionPicker,
         sidebar::ProjectList,
         tab_switcher::TabSwitcher,
@@ -98,9 +99,10 @@ pub async fn run(started: Started, mut options: Options) -> Result<()> {
 
     // Asked before the UI takes over the terminal's input.
     let theme = Theme::new(Palette::query()).with_icons(Icons::of(options.config.ui.icons));
+    let picker = crate::thumbnails::query_picker();
     let mut guard = ScreenGuard::enter()?;
     let problems = std::mem::take(&mut options.problems);
-    let mut app = App::new(handle, screens, (workspace, view), options, &theme);
+    let mut app = App::new(handle, screens, (workspace, view), options, (&theme, picker));
     for problem in problems {
         app.toasts.push(Toast::new(problem, ToastKind::Error).lasting(STARTUP_PROBLEM));
     }
@@ -206,6 +208,10 @@ struct App {
     focus_keys: FocusKeys,
     /// Show or hide the left panel, the right one, both.
     panel_keys: PanelKeys,
+    /// Shows or hides the screenshots.
+    screenshots_key: Option<KeyBinding>,
+    /// The screenshots to paste with a click.
+    shelf: Shelf,
     theme: Theme,
     clipboard: Clipboard,
     animations: Animations,
@@ -284,13 +290,14 @@ impl App {
         screens: Arc<dyn ScreenSource>,
         (workspace, view): (Arc<Workspace>, Arc<View>),
         options: Options,
-        theme: &Theme,
+        (theme, picker): (&Theme, ratatui_image::picker::Picker),
     ) -> Self {
         let quit_key = parse_binding(&options.config.keys.quit);
         let switch_key = parse_binding(&options.config.keys.switch_tab);
         let panel_keys = PanelKeys::of(&options.config.keys);
         let tab_keys = TabKeys::of(&options.config.keys);
         let focus_keys = FocusKeys::of(&options.config.keys);
+        let screenshots_key = parse_binding(&options.config.keys.screenshots);
         let animations = Animations::new(options.config.ui.animations);
         Self {
             engine,
@@ -305,6 +312,8 @@ impl App {
             tab_keys,
             focus_keys,
             panel_keys,
+            screenshots_key,
+            shelf: Shelf::new(picker),
             theme: *theme,
             clipboard: Clipboard::new(),
             animations,
@@ -360,6 +369,7 @@ impl App {
         let mut drawn_at = Instant::now();
         self.update_title();
         self.refresh_tools();
+        self.watch_screenshots();
         // Input handled since the last frame without drawing it.
         let mut deferred = 0;
         let quit = loop {
@@ -392,6 +402,7 @@ impl App {
             let next_toast_expiry = self.toasts.iter().map(|t| t.until).min();
             let tooltip_due = self.tooltip_due().filter(|due| *due > Instant::now());
             let switch_due = self.switcher.as_ref().and_then(|switcher| switcher.until);
+            let shelf_hides = self.shelf.hide_at();
             tokio::select! {
                 Some(event) = input.next() => {
                     let event = event?;
@@ -415,6 +426,9 @@ impl App {
                         }
                         None => break false,
                     }
+                }
+                Some(made) = self.shelf.thumbnails.next() => {
+                    needs_draw |= self.shelf.thumbnails.finished(made) && self.shelf.shown();
                 }
                 Some(()) = config_changes.recv() => {
                     self.reload_config();
@@ -440,6 +454,9 @@ impl App {
                     self.update_answered = None;
                     needs_draw = true;
                 }
+                () = sleep_until(shelf_hides), if shelf_hides.is_some() => {
+                    needs_draw |= self.auto_hide_shelf();
+                }
                 () = sleep_until(switch_due), if switch_due.is_some() => {
                     self.choose_switched_tab();
                     needs_draw = true;
@@ -452,13 +469,18 @@ impl App {
             }
         };
         if quit {
-            self.engine.send(Command::Shutdown);
-            let _ = tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
-                while !matches!(events.recv().await, Some(Event::ShutdownComplete) | None) {}
-            })
-            .await;
+            self.shut_down(&mut events).await;
         }
         Ok(())
+    }
+
+    /// Tells the engine to stop, and waits a while until it saved.
+    async fn shut_down(&self, events: &mut UnboundedReceiver<Event>) {
+        self.engine.send(Command::Shutdown);
+        let _ = tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
+            while !matches!(events.recv().await, Some(Event::ShutdownComplete) | None) {}
+        })
+        .await;
     }
 
     /// Applies `first` and the events that arrived with it, so that a frame
@@ -530,6 +552,7 @@ impl App {
                     picker.clamp(total, rows);
                 }
             }
+            Event::Screenshots { screenshots } => self.shelf.update(screenshots, Instant::now()),
             Event::Screen { pane } => return self.layout.pane(pane).is_some(),
             Event::Error { message } => self.toast(message, ToastKind::Error),
             Event::ShutdownComplete => return false,
@@ -650,6 +673,22 @@ impl App {
         self.update = Some(progress);
     }
 
+    /// Hides the screenshots if they opened by themselves and were not
+    /// used; returns whether they hid.
+    fn auto_hide_shelf(&mut self) -> bool {
+        let pointed =
+            self.shelf.area(self.layout.main).is_some_and(|area| area.contains(self.pointer_at));
+        self.shelf.auto_hide(Instant::now(), pointed)
+    }
+
+    /// Asks the engine for the screenshots in the folder configured, else
+    /// where the system saves them.
+    fn watch_screenshots(&self) {
+        let folder = self.options.config.screenshots.folder.trim();
+        let folder = (!folder.is_empty()).then(|| perform::expand_home(folder));
+        self.engine.send(Command::WatchScreenshots { folder });
+    }
+
     fn reload_config(&mut self) {
         match Config::load(&self.options.config_path) {
             Ok(config) if config != self.options.config => {
@@ -658,9 +697,14 @@ impl App {
                 self.panel_keys = PanelKeys::of(&config.keys);
                 self.tab_keys = TabKeys::of(&config.keys);
                 self.focus_keys = FocusKeys::of(&config.keys);
+                self.screenshots_key = parse_binding(&config.keys.screenshots);
+                let folder_changed = config.screenshots != self.options.config.screenshots;
                 self.animations.set_enabled(config.ui.animations);
                 self.theme = self.theme.with_icons(Icons::of(config.ui.icons));
                 self.options.config = config;
+                if folder_changed {
+                    self.watch_screenshots();
+                }
                 self.toast("Configuration reloaded", ToastKind::Info);
             }
             Ok(_) => {}

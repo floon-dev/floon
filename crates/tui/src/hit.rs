@@ -25,6 +25,8 @@ pub enum ShellButton {
     TabList,
     /// The list of keyboard shortcuts.
     Shortcuts,
+    /// Shows or hides the screenshots.
+    Screenshots,
     Quit,
 }
 
@@ -176,6 +178,10 @@ pub enum Hit {
     ResetFolders,
     /// The file browser's scrollbar.
     ToolScrollbar,
+    /// Index into the screenshots.
+    Screenshot(usize),
+    /// Shows older (`true`) or newer screenshots, when not all fit.
+    ScrollScreenshots(bool),
 }
 
 /// The buttons of a dialog.
@@ -231,6 +237,9 @@ impl Hit {
             Self::Shell(ShellButton::TabsBack | ShellButton::TabsForward) => "Scroll tabs",
             Self::Shell(ShellButton::TabList) => "All tabs",
             Self::Shell(ShellButton::Shortcuts) => "Keyboard shortcuts",
+            Self::Shell(ShellButton::Screenshots) => "Show or hide screenshots",
+            Self::ScrollScreenshots(true) => "Older screenshots",
+            Self::ScrollScreenshots(false) => "Newer screenshots",
             Self::UpdateStatus => "Check for updates",
             // Rows of lists and trees say nothing: they show what they are.
             Self::Tab(_)
@@ -252,6 +261,8 @@ impl Hit {
             | Self::PushButton(PushButton::Push | PushButton::Cancel)
             | Self::Backdrop
             | Self::Overlay
+            // Its caption says what a click does.
+            | Self::Screenshot(_)
             | Self::DialogButton(_) => return None,
         })
     }

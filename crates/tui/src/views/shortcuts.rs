@@ -31,6 +31,7 @@ pub fn lines(keys: &KeyConfig) -> Vec<String> {
         configured(&keys.toggle_left, "Show or hide the projects panel"),
         configured(&keys.toggle_right, "Show or hide the files and git panel"),
         configured(&keys.toggle_sides, "Show or hide both side panels"),
+        configured(&keys.screenshots, "Show or hide screenshots to paste"),
         fixed("F2 or Shift+F6", "Rename the file selected in the tree"),
         fixed("Ctrl+D", "Show the diff of the file selected in git"),
         fixed("F7 / Shift+F7", "Next / previous change in the diff view"),

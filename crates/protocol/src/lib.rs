@@ -15,6 +15,7 @@ mod event;
 mod file_op;
 mod files;
 mod git;
+mod screenshot;
 mod search;
 pub mod shell;
 mod snapshot;
@@ -35,5 +36,6 @@ pub use git::{
     CommitInfo, DiffLine, DiffSource, FileDiff, GitAction, GitReply, GitRequest, Hunk, LineKind,
     Operation, PushPlan, Refusal, Unpublished, UpdatePlan, Upstream, count,
 };
+pub use screenshot::{MAX_SCREENSHOTS, Screenshot};
 pub use search::{FileMatch, Found};
 pub use snapshot::{Snapshot, Status};

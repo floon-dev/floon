@@ -80,6 +80,17 @@ Run `floon`. Then:
   `ctrl+shift+left` (projects), `ctrl+shift+right` (files and git) and
   `ctrl+shift+up` (both). Plain `ctrl+left` and `ctrl+right` stay with your
   terminals, to jump between words.
+- **Screenshots** you take while floon runs show as small pictures at the
+  bottom right: a click pastes one into the active terminal, as dropping its
+  file there would, so Claude Code attaches it as an image. Click several to
+  paste them all. The list opens by itself when you take a screenshot and
+  never takes the keyboard; hide or show it with `alt+s` or the button in
+  the status bar, right-click one to open or remove it. floon finds the
+  screenshot folder by itself: your pictures folder and the folders in it
+  on Linux (e.g. `~/Pictures/Screenshots`), the folder set in the
+  Screenshot app on macOS. Pictures are sharp in terminals that show images
+  (kitty, Ghostty, WezTerm, iTerm2, sixel terminals), and drawn with blocks
+  elsewhere.
 - **Shortcuts** in the status bar lists every keyboard shortcut.
 - **Quit** with the button in the status bar or `ctrl+q`. Layout, folders and
   names are saved and restored on the next start.
@@ -117,6 +128,10 @@ focus_down = "alt+down"
 toggle_left = "ctrl+shift+left"   # show or hide the left panel
 toggle_right = "ctrl+shift+right" # show or hide the right panel
 toggle_sides = "ctrl+shift+up"    # hide both side panels, or show them again
+screenshots = "alt+s"    # show or hide the screenshots to paste
+
+[screenshots]
+folder = ""              # where screenshots are saved; "" finds it by itself
 
 [updates]
 check = true             # look for a new version on every start

@@ -33,6 +33,14 @@ pub enum Action {
     },
     /// Type a path into the focused terminal.
     InsertPath(PathBuf),
+    /// Paste a screenshot into a terminal, the focused one if `None`, as
+    /// dropping its file there would.
+    PasteScreenshot {
+        path: PathBuf,
+        pane: Option<PaneId>,
+    },
+    /// Take a screenshot off the list; the file stays.
+    DismissScreenshot(PathBuf),
     /// Open a file or folder in the app the system chose for it.
     OpenWithSystem(PathBuf),
     /// Put text on the clipboard, e.g. a path.
@@ -68,12 +76,16 @@ impl Action {
             Self::ChooseColor(project)
             | Self::OpenSessions(project)
             | Self::RemoveProject(project) => Some(Target::Project(*project)),
-            Self::Paste(pane) | Self::ClosePane(pane) => Some(Target::Pane(*pane)),
+            Self::Paste(pane)
+            | Self::ClosePane(pane)
+            | Self::PasteScreenshot { pane: Some(pane), .. } => Some(Target::Pane(*pane)),
             Self::CloseTab(tab) => Some(Target::Tab(*tab)),
             Self::NewProject
             | Self::CopySelection
             | Self::Edit { .. }
             | Self::InsertPath(_)
+            | Self::PasteScreenshot { pane: None, .. }
+            | Self::DismissScreenshot(_)
             | Self::OpenWithSystem(_)
             | Self::CopyText(_)
             | Self::NewEntry { .. }
@@ -154,6 +166,17 @@ pub fn tab_menu(tab: TabId) -> Vec<MenuEntry> {
     vec![
         MenuEntry::new("Rename…", Action::Rename(Target::Tab(tab))),
         MenuEntry::danger("Close tab", Action::CloseTab(tab)),
+    ]
+}
+
+/// What to do with a screenshot.
+#[must_use]
+pub fn screenshot_menu(path: &Path) -> Vec<MenuEntry> {
+    vec![
+        MenuEntry::new("Paste", Action::PasteScreenshot { path: path.to_owned(), pane: None }),
+        MenuEntry::new("Open", Action::OpenWithSystem(path.to_owned())),
+        MenuEntry::new("Copy path", Action::CopyText(path.display().to_string())),
+        MenuEntry::new("Remove from list", Action::DismissScreenshot(path.to_owned())),
     ]
 }
 
