@@ -8,7 +8,7 @@ use std::{
 };
 
 use crossterm::{cursor::SetCursorStyle, execute};
-use protocol::{Command, EntryKind, GitStatus, PaneInput, Snapshot, Status};
+use protocol::{Command, GitStatus, PaneInput, Snapshot, Status};
 use ratatui::layout::Rect;
 use screen::{CursorShape, GridSize};
 
@@ -99,34 +99,33 @@ impl App {
     pub(super) fn tooltip(&self) -> Option<Cow<'static, str>> {
         self.tooltip_due().filter(|due| *due <= Instant::now()).and(self.hover.and_then(|hit| {
             match hit {
-                // The quit button says what it does and its key.
-                Hit::Shell(ShellButton::Quit) => None,
+                // The quit button's shortcut, if there is one.
+                Hit::Shell(ShellButton::Quit) => {
+                    let key = &self.options.config.keys.quit;
+                    (!key.is_empty())
+                        .then(|| Cow::Owned(format!("Quit · {}", crate::keys::label(key))))
+                }
                 Hit::Shell(ShellButton::TogglePanel(kind)) => {
-                    let visible = self.view.panel(kind).is_some_and(|panel| panel.visible);
-                    Some(Cow::Borrowed(match (kind, visible) {
+                    let panel = self.view.panel(kind);
+                    let visible = panel.is_some_and(|panel| panel.visible);
+                    let text = match (kind, visible) {
                         (model::PanelKind::Projects, true) => "Hide projects",
                         (model::PanelKind::Projects, false) => "Show projects",
                         (model::PanelKind::Tools, true) => "Hide files and git",
                         (model::PanelKind::Tools, false) => "Show files and git",
-                    }))
-                }
-                // Like in VS Code, a click folds or unfolds a folder; files
-                // open on a double click, since that starts a tab.
-                Hit::FileRow(index) => {
-                    let row = self.tools.files.tree.rows.get(index).filter(|row| row.is_entry())?;
-                    Some(Cow::Borrowed(match row.expanded() {
-                        _ if !row.is_folder() => "Double-click to open · right-click for more",
-                        true => "Click to fold · right-click for more",
-                        false => "Click to unfold · right-click for more",
-                    }))
-                }
-                Hit::FileMatch(index) => {
-                    let found = self.tools.files.search.matches().get(index)?;
-                    Some(Cow::Borrowed(if found.kind == EntryKind::Folder {
-                        "Double-click to show in the tree · right-click for more"
+                    };
+                    // With the shortcut of its side, if there is one.
+                    let keys = &self.options.config.keys;
+                    let key = match panel.map(|panel| panel.side) {
+                        Some(model::Side::Left) => keys.toggle_left.as_str(),
+                        Some(model::Side::Right) => keys.toggle_right.as_str(),
+                        _ => "",
+                    };
+                    Some(if key.is_empty() {
+                        Cow::Borrowed(text)
                     } else {
-                        "Double-click to open · right-click for more"
-                    }))
+                        Cow::Owned(format!("{text} · {}", crate::keys::label(key)))
+                    })
                 }
                 Hit::GitCount(count, index) => {
                     let changes = &self.tools.changes;
@@ -179,7 +178,6 @@ impl App {
                     layout.status_bar,
                     self.update.as_ref(),
                     self.update_answered.is_some_and(|until| until > Instant::now()),
-                    &self.options.config.keys.quit,
                     buf,
                     &ctx,
                     &mut hits,
@@ -190,7 +188,10 @@ impl App {
                 }
                 // Toasts float above the cards' bottom border.
                 let above_bottom = Rect { height: layout.status_bar.y.saturating_sub(1), ..screen };
+                // What floats above the terminals hides their cursor beneath.
+                let mut covered = Vec::new();
                 for (id, area) in views::toast::render(&self.toasts, above_bottom, buf, &ctx) {
+                    covered.push(area);
                     if previous.toast.is_none_or(|last| id > last) {
                         animations.appear(Anim::Toast(id), area);
                     }
@@ -198,7 +199,10 @@ impl App {
                 }
                 shown.toast = shown.toast.max(previous.toast);
                 if let Some(hint) = tooltip {
-                    views::tooltip::render(&hint, self.pointer_at, screen, buf, &ctx);
+                    covered.push(views::tooltip::render(&hint, self.pointer_at, screen, buf, &ctx));
+                }
+                if cursor.is_some_and(|at| covered.iter().any(|area| area.contains(at))) {
+                    cursor = None;
                 }
                 if let Some(picker) = &self.picker {
                     cursor = views::sessions::render(picker, screen, buf, &ctx, &mut hits);
@@ -369,6 +373,6 @@ fn count_hint(count: GitCount, status: &GitStatus) -> Option<String> {
         GitCount::Ahead => {
             format!("{} to push to {name}", protocol::count(upstream.ahead, "commit"))
         }
-        GitCount::Gone => format!("{name} is gone from the remote"),
+        GitCount::Gone => format!("{name} was deleted on the remote"),
     })
 }

@@ -80,6 +80,22 @@ impl App {
             self.open_switcher();
             return false;
         }
+        if self.new_tab_key.is_some_and(|binding| binding.matches(&key)) {
+            // Like the "+" button: the list of what to open.
+            let action = match self.snapshot().active_project() {
+                Some(project) => Action::OpenSessions(project.id),
+                None => Action::NewProject,
+            };
+            return self.perform(action);
+        }
+        if self.close_tab_key.is_some_and(|binding| binding.matches(&key)) {
+            // Asks first if something still runs in it, like its ×.
+            let tab = self.view.active_tab(&self.workspace).map(|tab| tab.id);
+            return tab.is_some_and(|tab| self.perform(Action::CloseTab(tab)));
+        }
+        if let Some(sides) = self.panel_keys.sides(&key) {
+            return self.toggle_sides(sides);
+        }
         if self.tools.files.focused && self.on_files_key(key) {
             return false;
         }
@@ -92,6 +108,27 @@ impl App {
         if let Some(key) = input::key_input(key) {
             self.selection = None;
             self.send_to_focused(PaneInput::Key(key));
+        }
+        false
+    }
+
+    /// Shows or hides the panels on `sides`: with several, hides them all
+    /// if any shows, else shows them all.
+    fn toggle_sides(&mut self, sides: &[model::Side]) -> bool {
+        let panels: Vec<_> = self
+            .view
+            .panels()
+            .iter()
+            .filter(|panel| sides.contains(&panel.side))
+            .copied()
+            .collect();
+        let visible = !panels.iter().any(|panel| panel.visible);
+        for panel in panels {
+            let update =
+                ViewCommand::UpdatePanel { kind: panel.kind, visible: Some(visible), size: None };
+            if self.perform(Action::Command(update.into())) {
+                return true;
+            }
         }
         false
     }

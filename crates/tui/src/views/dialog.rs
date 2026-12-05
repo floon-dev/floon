@@ -147,6 +147,13 @@ impl Dialog {
         }
     }
 
+    /// Lists keys and what they do: `lines` are headings, or a key and
+    /// what it does, split by a tab; the keys line up in a column.
+    #[must_use]
+    pub fn table(title: &str, lines: Vec<String>) -> Self {
+        Self { lines, confirm_label: "Close".into(), ..Self::notice(title, &[]) }
+    }
+
     /// Asks for the name of a new file or folder in `folder`, which
     /// `place` names for people.
     #[must_use]
@@ -212,10 +219,14 @@ impl Dialog {
     /// Where it shows unless dragged: in the middle of the screen.
     #[must_use]
     pub fn base_area(&self, screen: Rect) -> Rect {
+        let column = key_column(&self.lines);
         let content = self
             .lines
             .iter()
-            .map(|l| text_width(l))
+            .map(|line| match line.split_once('\t') {
+                Some((_, what)) => column + text_width(what),
+                None => text_width(line),
+            })
             .max()
             .unwrap_or(0)
             .max(text_width(&self.title));
@@ -228,6 +239,13 @@ impl Dialog {
         let height = lines + input_rows + 2 + 2 * PAD.1;
         centered(screen, width, height.min(screen.height))
     }
+}
+
+/// Where a table's second column starts: past the widest key.
+fn key_column(lines: &[String]) -> u16 {
+    let widest =
+        lines.iter().filter_map(|line| line.split_once('\t')).map(|(key, _)| text_width(key));
+    widest.max().map_or(0, |width| width + 3)
 }
 
 /// Draws the dialog; returns the cursor position of its input field.
@@ -255,8 +273,16 @@ pub fn render(
     let room = usize::from(inner.height.saturating_sub(input_rows + 2));
     let cut = dialog.lines.len() > room;
     let mut y = inner.y;
+    let column = key_column(&dialog.lines);
     for (at, line) in dialog.lines.iter().take(room).enumerate() {
         let line = if cut && at + 1 == room { "…" } else { line.as_str() };
+        if let Some((key, what)) = line.split_once('\t') {
+            let bold = Style::new().add_modifier(Modifier::BOLD);
+            put(buf, inner.x, y, key, bold, inner.right());
+            put(buf, inner.x + column, y, what, Style::new(), inner.right());
+            y += 1;
+            continue;
+        }
         put(
             buf,
             inner.x,

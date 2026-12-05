@@ -485,6 +485,12 @@ impl App {
                 self.tab_strip.scroll(if button == ShellButton::TabsBack { -1 } else { 1 });
                 return false;
             }
+            ShellButton::Shortcuts => {
+                let lines = crate::views::shortcuts::lines(&self.options.config.keys);
+                self.dialog =
+                    Some(crate::views::dialog::Dialog::table("Keyboard shortcuts", lines));
+                return false;
+            }
             ShellButton::TabList => {
                 self.open_tab_list();
                 return false;

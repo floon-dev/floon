@@ -200,6 +200,12 @@ struct App {
     quit_key: Option<KeyBinding>,
     /// Goes back to the tab shown before; opens the tab switcher.
     switch_key: Option<KeyBinding>,
+    /// Opens a new tab, like the "+" button.
+    new_tab_key: Option<KeyBinding>,
+    /// Closes the tab shown.
+    close_tab_key: Option<KeyBinding>,
+    /// Show or hide the left panel, the right one, both.
+    panel_keys: PanelKeys,
     theme: Theme,
     clipboard: Clipboard,
     animations: Animations,
@@ -282,6 +288,9 @@ impl App {
     ) -> Self {
         let quit_key = parse_binding(&options.config.keys.quit);
         let switch_key = parse_binding(&options.config.keys.switch_tab);
+        let panel_keys = PanelKeys::of(&options.config.keys);
+        let new_tab_key = parse_binding(&options.config.keys.new_tab);
+        let close_tab_key = parse_binding(&options.config.keys.close_tab);
         let animations = Animations::new(options.config.ui.animations);
         Self {
             engine,
@@ -293,6 +302,9 @@ impl App {
             options,
             quit_key,
             switch_key,
+            new_tab_key,
+            close_tab_key,
+            panel_keys,
             theme: *theme,
             clipboard: Clipboard::new(),
             animations,
@@ -636,6 +648,9 @@ impl App {
             Ok(config) if config != self.options.config => {
                 self.quit_key = parse_binding(&config.keys.quit);
                 self.switch_key = parse_binding(&config.keys.switch_tab);
+                self.panel_keys = PanelKeys::of(&config.keys);
+                self.new_tab_key = parse_binding(&config.keys.new_tab);
+                self.close_tab_key = parse_binding(&config.keys.close_tab);
                 self.animations.set_enabled(config.ui.animations);
                 self.theme = self.theme.with_icons(Icons::of(config.ui.icons));
                 self.options.config = config;
@@ -714,4 +729,36 @@ fn parse_binding(text: &str) -> Option<KeyBinding> {
         .inspect_err(|err| tracing::warn!(%err, "invalid key binding ignored"))
         .ok()
         .flatten()
+}
+
+/// The shortcuts that show or hide the side panels.
+#[derive(Debug, Clone, Copy, Default)]
+struct PanelKeys {
+    left: Option<KeyBinding>,
+    right: Option<KeyBinding>,
+    both: Option<KeyBinding>,
+}
+
+impl PanelKeys {
+    fn of(keys: &store::KeyConfig) -> Self {
+        Self {
+            left: parse_binding(&keys.toggle_left),
+            right: parse_binding(&keys.toggle_right),
+            both: parse_binding(&keys.toggle_sides),
+        }
+    }
+
+    /// The sides whose panels `key` shows or hides.
+    fn sides(self, key: &crossterm::event::KeyEvent) -> Option<&'static [model::Side]> {
+        let matches = |binding: Option<KeyBinding>| binding.is_some_and(|b| b.matches(key));
+        if matches(self.left) {
+            Some(&[model::Side::Left])
+        } else if matches(self.right) {
+            Some(&[model::Side::Right])
+        } else if matches(self.both) {
+            Some(&[model::Side::Left, model::Side::Right])
+        } else {
+            None
+        }
+    }
 }

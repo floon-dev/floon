@@ -66,11 +66,18 @@ Run `floon`. Then:
   rebases in progress to your git tool.
 - **Select** text with the mouse to copy it. In programs that use the mouse
   themselves, hold Shift to select.
+- **Open and close tabs** with `alt+n` and `alt+w`, or "+" and the ×
+  on a tab. Closing asks first while something still runs in it.
 - **Switch tabs** with `ctrl+space`: it goes back to the tab shown before in
   the same project, so pressing it again goes back and forth. Press it again
   quickly to go further back through a list of the tabs, latest first; the
   tab is chosen after a short pause or with Enter, and Esc goes back.
-- **Quit** with the button at the top right or `ctrl+q`. Layout, folders and
+- **Show or hide the side panels** with the arrow at the top of each, or
+  `ctrl+shift+left` (projects), `ctrl+shift+right` (files and git) and
+  `ctrl+shift+up` (both). Plain `ctrl+left` and `ctrl+right` stay with your
+  terminals, to jump between words.
+- **Shortcuts** in the status bar lists every keyboard shortcut.
+- **Quit** with the button in the status bar or `ctrl+q`. Layout, folders and
   names are saved and restored on the next start.
 
 ## Update
@@ -95,6 +102,11 @@ editor = "nano"          # opens files from the file browser, e.g. "micro"
 [keys]
 quit = "ctrl+q"          # "" disables the shortcut
 switch_tab = "ctrl+space" # back to the tab shown before
+new_tab = "alt+n"        # a new tab, like "+"
+close_tab = "alt+w"      # close the tab shown (asks if something runs)
+toggle_left = "ctrl+shift+left"   # show or hide the left panel
+toggle_right = "ctrl+shift+right" # show or hide the right panel
+toggle_sides = "ctrl+shift+up"    # hide both side panels, or show them again
 
 [updates]
 check = true             # look for a new version on every start

@@ -14,7 +14,7 @@ pub fn render(
     screen: Rect,
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
-) {
+) -> Rect {
     let label = format!(" {text} ");
     let width = text_width(&label).min(screen.width);
     let x = (pointer.x + 1).min(screen.right().saturating_sub(width));
@@ -24,4 +24,5 @@ pub fn render(
     let area = Rect::new(x, y, width, 1);
     Clear.render(area, buf);
     put(buf, x, y, &label, ctx.theme.tooltip, area.right());
+    area
 }

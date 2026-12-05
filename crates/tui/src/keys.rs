@@ -80,7 +80,12 @@ impl KeyBinding {
                 | KeyModifiers::ALT
                 | KeyModifiers::SUPER
                 | (self.modifiers & KeyModifiers::SHIFT));
-        code == self.code && relevant == self.modifiers
+        // Most terminals send Ctrl+Shift+T as Ctrl+T: they cannot tell
+        // Shift with Ctrl and a letter. Such a binding takes both.
+        let control_letter = matches!(self.code, KeyCode::Char(c) if c.is_ascii_alphabetic())
+            && self.modifiers.contains(KeyModifiers::CONTROL);
+        let ignored = if control_letter { KeyModifiers::SHIFT } else { KeyModifiers::NONE };
+        code == self.code && relevant.difference(ignored) == self.modifiers.difference(ignored)
     }
 }
 
@@ -116,6 +121,19 @@ mod tests {
             KeyCode::Char('q'),
             KeyModifiers::CONTROL | KeyModifiers::ALT
         )));
+    }
+
+    #[test]
+    fn control_shift_letters_take_what_terminals_send_without_shift() {
+        let new_tab = KeyBinding::parse("ctrl+shift+t").unwrap().unwrap();
+        let ctrl = KeyModifiers::CONTROL;
+        assert!(new_tab.matches(&KeyEvent::new(KeyCode::Char('t'), ctrl)));
+        assert!(new_tab.matches(&KeyEvent::new(KeyCode::Char('T'), ctrl | KeyModifiers::SHIFT)));
+        assert!(!new_tab.matches(&KeyEvent::new(KeyCode::Char('t'), KeyModifiers::ALT)));
+        // Arrows tell Shift apart.
+        let left = KeyBinding::parse("ctrl+shift+left").unwrap().unwrap();
+        assert!(left.matches(&KeyEvent::new(KeyCode::Left, ctrl | KeyModifiers::SHIFT)));
+        assert!(!left.matches(&KeyEvent::new(KeyCode::Left, ctrl)));
     }
 
     #[test]

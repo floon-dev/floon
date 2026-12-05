@@ -23,6 +23,8 @@ pub enum ShellButton {
     TabsForward,
     /// List of all tabs, when not all fit.
     TabList,
+    /// The list of keyboard shortcuts.
+    Shortcuts,
     Quit,
 }
 
@@ -188,53 +190,56 @@ impl Hit {
     #[must_use]
     pub fn hint(self) -> Option<&'static str> {
         Some(match self {
-            Self::PaneButton(_, PaneButton::Split) => "Split",
+            Self::PaneButton(_, PaneButton::Split) => "Split terminal",
             Self::PaneButton(_, PaneButton::Close) => "Close terminal",
-            Self::Project(_) => "Expand, collapse or open · right-click for more",
-            Self::Tab(_) => "Middle-click to close · right-click for more",
-            Self::PaneHeader(_) => "Double-click to rename · right-click for more",
+            Self::PaneHeader(_) => "Double-click to rename",
             Self::Divider(_) | Self::PanelEdge(_) => "Drag to resize",
             Self::Scrollbar(_)
             | Self::ToolScrollbar
             | Self::DiffScrollbar(_)
             | Self::PushScrollbar(_) => "Drag to scroll",
             Self::CloseTab(_) => "Close tab",
-            Self::NewTab => "New tab · middle-click for a terminal right away",
-            Self::SidebarTab(_) => "Open · middle-click to close · right-click for more",
+            Self::NewTab => "New tab",
             Self::NewProject => "New project",
             Self::ExpandProjects(true) => "Expand all projects",
             Self::ExpandProjects(false) => "Collapse all projects",
             Self::ExpandChanges(true) => "Expand all groups",
             Self::ExpandChanges(false) => "Collapse all groups",
-            Self::Sessions(_) => "Start an agent, or continue one of its saved sessions",
-            Self::Inbox(_) => "Jump to this terminal",
+            Self::Sessions(_) => "Start or continue an agent session",
+            Self::Inbox(_) => "Go to this terminal",
             Self::Shell(ShellButton::TogglePanel(_)) => "Show or hide the panel",
             Self::Shell(ShellButton::Quit) => "Quit",
-            Self::FileRow(_) | Self::FileMatch(_) => "Double-click to open · right-click for more",
-            Self::ChangeRow(_) => "Double-click to show the changes · right-click for more",
-            Self::ChangeCheck(_) => "Include in the commit · Space",
+            Self::ChangeCheck(_) => "Include in commit",
             // The app names the commits and the branch.
-            Self::GitCount(GitCount::Behind, _) => "Incoming commits, to update with",
+            Self::GitCount(GitCount::Behind, _) => "Incoming commits",
             Self::GitCount(GitCount::Ahead, _) => "Commits to push",
-            Self::GitCount(GitCount::Gone, _) => "The branch tracked is gone from the remote",
-            Self::GitButton(GitButton::Update) => "Fetch, then bring in the incoming commits (↓)",
-            Self::GitButton(GitButton::Push) => "Push the commits made here (↑)",
-            Self::GitButton(GitButton::Commit) => "Commit the ticked files · Alt+Enter",
-            Self::GitButton(GitButton::CommitAndPush) => "Commit the ticked files, then push",
-            Self::PushFile(_) => "Double-click to show its changes",
-            Self::DiffFile(_) => "Show its changes · double-click to open it",
-            Self::PushButton(PushButton::Diff) => "Show the changes · Ctrl+D",
+            Self::GitCount(GitCount::Gone, _) => "Branch deleted on the remote",
+            Self::GitButton(GitButton::Update) => "Get incoming commits",
+            Self::GitButton(GitButton::Push) => "Push commits",
+            Self::GitButton(GitButton::Commit) => "Commit ticked files · Alt+Enter",
+            Self::GitButton(GitButton::CommitAndPush) => "Commit ticked files and push",
+            Self::PushFile(_) => "Double-click to show the diff",
+            Self::DiffFile(_) => "Show the diff · double-click to open",
+            Self::PushButton(PushButton::Diff) => "Show the diff · Ctrl+D",
             Self::DiffClose => "Close · Esc",
             Self::MoveHandle(_) => "Drag to move",
-            Self::DiffFold(_, Unfold::Down) => "Show 20 more lines, below the code above",
-            Self::DiffFold(_, Unfold::Up) => "Show 20 more lines, above the code below",
-            Self::DiffFold(_, Unfold::All) => "Show these lines · A shows the whole file",
-            Self::FileSearch => "Find files by name · or just type while the tree has the keys",
+            Self::DiffFold(_, Unfold::Down) => "Show 20 more lines down",
+            Self::DiffFold(_, Unfold::Up) => "Show 20 more lines up",
+            Self::DiffFold(_, Unfold::All) => "Show hidden lines · A for the whole file",
+            Self::FileSearch => "Find files by name",
             Self::ResetFolders => "Collapse all folders",
             Self::Shell(ShellButton::TabsBack | ShellButton::TabsForward) => "Scroll tabs",
             Self::Shell(ShellButton::TabList) => "All tabs",
-            Self::UpdateStatus => "Check for updates and install a new version",
-            Self::PaneBody(_)
+            Self::Shell(ShellButton::Shortcuts) => "Keyboard shortcuts",
+            Self::UpdateStatus => "Check for updates",
+            // Rows of lists and trees say nothing: they show what they are.
+            Self::Tab(_)
+            | Self::SidebarTab(_)
+            | Self::Project(_)
+            | Self::FileRow(_)
+            | Self::FileMatch(_)
+            | Self::ChangeRow(_)
+            | Self::PaneBody(_)
             | Self::MenuItem(_)
             | Self::PickerRow(_)
             | Self::SwitcherRow(_)

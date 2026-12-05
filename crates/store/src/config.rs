@@ -72,11 +72,34 @@ pub struct KeyConfig {
     /// pause, with Enter, or with Esc for the one shown at first. Empty
     /// disables the shortcut.
     pub switch_tab: String,
+    /// Opens a new tab in the project shown, like its "+" button, e.g.
+    /// `"alt+n"`. Empty disables the shortcut.
+    pub new_tab: String,
+    /// Closes the tab shown, asking first if something still runs in
+    /// it, e.g. `"alt+w"`. Empty disables the shortcut.
+    pub close_tab: String,
+    /// Shows or hides the left panel, e.g. `"ctrl+shift+left"`. Empty disables
+    /// the shortcut.
+    pub toggle_left: String,
+    /// Shows or hides the right panel, e.g. `"ctrl+shift+right"`. Empty disables
+    /// the shortcut.
+    pub toggle_right: String,
+    /// Hides both side panels, or shows them if both are hidden, e.g.
+    /// `"ctrl+shift+up"`. Empty disables the shortcut.
+    pub toggle_sides: String,
 }
 
 impl Default for KeyConfig {
     fn default() -> Self {
-        Self { quit: "ctrl+q".into(), switch_tab: "ctrl+space".into() }
+        Self {
+            quit: "ctrl+q".into(),
+            switch_tab: "ctrl+space".into(),
+            new_tab: "alt+n".into(),
+            close_tab: "alt+w".into(),
+            toggle_left: "ctrl+shift+left".into(),
+            toggle_right: "ctrl+shift+right".into(),
+            toggle_sides: "ctrl+shift+up".into(),
+        }
     }
 }
 
