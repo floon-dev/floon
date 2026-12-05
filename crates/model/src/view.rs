@@ -86,6 +86,11 @@ pub struct View {
     /// The pane with the focus in each tab.
     #[serde(default)]
     focused: BTreeMap<TabId, PaneId>,
+    /// The panes of each tab in the order they last had the focus, the
+    /// latest last: closing the focused pane gives it back to the one
+    /// before.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    recent_panes: BTreeMap<TabId, Vec<PaneId>>,
     /// Projects whose tabs are hidden in the projects panel.
     #[serde(default)]
     collapsed: BTreeSet<ProjectId>,
@@ -107,6 +112,7 @@ impl Default for View {
             active_tabs: BTreeMap::new(),
             recent_tabs: BTreeMap::new(),
             focused: BTreeMap::new(),
+            recent_panes: BTreeMap::new(),
             collapsed: BTreeSet::new(),
             panels: default_panels(),
             tool: Tool::default(),
@@ -292,6 +298,9 @@ impl View {
     pub fn focus_within_tab(&mut self, workspace: &Workspace, id: PaneId) -> Result<TabId> {
         let (_, tab, _) = workspace.find_pane(id).ok_or(Error::PaneNotFound(id))?;
         self.focused.insert(tab.id, id);
+        let recent = self.recent_panes.entry(tab.id).or_default();
+        recent.retain(|pane| *pane != id);
+        recent.push(id);
         Ok(tab.id)
     }
 
@@ -332,7 +341,8 @@ impl View {
     /// Follows a change of the workspace from `before` to `after`: where a
     /// shown tab went away, the one shown before it shows again, else its
     /// neighbour (the next one, else the one before); where a shown
-    /// project went away, the one before it, else the next. What no longer
+    /// project went away, the one before it, else the next; where a
+    /// focused pane went away, the one focused before it. What no longer
     /// exists is forgotten. Whatever
     /// made the change, the view needs no other care.
     pub fn follow(&mut self, before: &Workspace, after: &Workspace) {
@@ -362,6 +372,18 @@ impl View {
                 None => self.active_tabs.remove(&project.id),
             };
         }
+        for tab in after.projects.iter().flat_map(|project| &project.tabs) {
+            let Some(focused) = self.focused.get(&tab.id).copied() else { continue };
+            if tab.pane(focused).is_some() {
+                continue;
+            }
+            let previous = self.recent_panes.get(&tab.id).and_then(|recent| {
+                recent.iter().rev().copied().find(|pane| tab.pane(*pane).is_some())
+            });
+            if let Some(pane) = previous {
+                self.focused.insert(tab.id, pane);
+            }
+        }
         self.prune(after);
     }
 
@@ -381,6 +403,11 @@ impl View {
         });
         self.focused.retain(|tab, pane| {
             workspace.find_tab(*tab).is_some_and(|(_, tab)| tab.pane(*pane).is_some())
+        });
+        self.recent_panes.retain(|tab, panes| {
+            let Some((_, tab)) = workspace.find_tab(*tab) else { return false };
+            panes.retain(|pane| tab.pane(*pane).is_some());
+            !panes.is_empty()
         });
         self.collapsed.retain(|project| workspace.project(*project).is_some());
         // Folders are remembered while a project or a terminal is in them.
@@ -546,6 +573,23 @@ mod tests {
         view.focus_pane(&workspace, split).unwrap();
         assert!(view.is_active_project(&workspace, other));
         assert_eq!(view.focused_pane(&workspace), Some(split));
+    }
+
+    #[test]
+    fn closing_the_focused_pane_focuses_the_one_focused_before() {
+        let (mut workspace, mut view, project) = setup();
+        let a = workspace.project(project).unwrap().tabs[0].panes[0].id;
+        let b = workspace.split_pane(a, Axis::Horizontal).unwrap();
+        let c = workspace.split_pane(b, Axis::Vertical).unwrap();
+        for pane in [a, c, b] {
+            view.focus_pane(&workspace, pane).unwrap();
+        }
+        for (closed, next) in [(b, c), (c, a)] {
+            let before = workspace.clone();
+            workspace.remove_pane(closed).unwrap();
+            view.follow(&before, &workspace);
+            assert_eq!(view.focused_pane(&workspace), Some(next));
+        }
     }
 
     #[test]

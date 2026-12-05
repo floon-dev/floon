@@ -26,7 +26,7 @@ mod search;
 mod terminals;
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
@@ -138,6 +138,8 @@ pub fn start(saved: Saved, store: Option<StateStore>, cwd: &Path) -> Started {
         agent_sessions: Arc::default(),
         launches: HashMap::new(),
         failed: HashSet::new(),
+        hidden: HashSet::new(),
+        unstarted: VecDeque::new(),
         ticks: 0,
         // Written back once, so that a migrated or repaired state is
         // saved in the current format.
@@ -145,6 +147,7 @@ pub fn start(saved: Saved, store: Option<StateStore>, cwd: &Path) -> Started {
         shutting_down: false,
     };
     engine.reconcile();
+    engine.show_terminals();
     let (workspace, view) = (Arc::clone(&engine.workspace), Arc::clone(&engine.view));
     let channels = Channels {
         commands,
@@ -202,6 +205,12 @@ struct Engine {
     launches: HashMap<PaneId, String>,
     /// Panes whose terminal could not start; not tried again.
     failed: HashSet<PaneId>,
+    /// Terminals told that no one sees them: they take snapshots of
+    /// their screen less often.
+    hidden: HashSet<PaneId>,
+    /// Panes of tabs not shown whose terminal starts soon, one at a time
+    /// between other work: the window shows without waiting for them.
+    unstarted: VecDeque<PaneId>,
     ticks: u32,
     /// The workspace or view changed since the last save started.
     unsaved: bool,
@@ -254,6 +263,7 @@ impl Engine {
                 Some(index) = channels.indexed.recv() => self.search.indexed(index, &self.events),
                 Some(finished) = channels.git_finished.recv() => self.on_git_finished(finished),
                 _ = tick.tick() => self.on_tick(),
+                () = std::future::ready(()), if !self.unstarted.is_empty() => self.start_next(),
             }
         }
         // Jobs still running are waited for, so the last state is written.
@@ -342,7 +352,11 @@ impl Engine {
                     self.type_launch(pane);
                     self.monitor.turns.output(pane, Instant::now());
                 }
-                self.emit(Event::Screen { pane });
+                // No one sees a hidden terminal's screen; the user
+                // interface would only wake up for nothing.
+                if !self.hidden.contains(&pane) {
+                    self.emit(Event::Screen { pane });
+                }
             }
             TerminalEvent::Status(status) => {
                 // The agent's own word: shown at once, not at the next tick.
@@ -384,6 +398,7 @@ impl Engine {
             self.reconcile();
         }
         self.view = Arc::new(view);
+        self.show_terminals();
         self.unsaved = true;
         self.emit(Event::Model {
             workspace: Arc::clone(&self.workspace),
@@ -410,9 +425,17 @@ impl Engine {
         if self.shutting_down {
             return;
         }
+        let shown = self.shown_panes();
+        self.unstarted.retain(|pane| wanted.iter().any(|(id, _)| id == pane));
         for (pane, cwd) in wanted {
-            if self.terminals.get(pane).is_none() && !self.failed.contains(&pane) {
+            if self.terminals.get(pane).is_some() || self.failed.contains(&pane) {
+                continue;
+            }
+            if shown.contains(&pane) {
+                self.unstarted.retain(|unstarted| *unstarted != pane);
                 self.spawn(pane, &cwd);
+            } else if !self.unstarted.contains(&pane) {
+                self.unstarted.push_back(pane);
             }
         }
     }
@@ -430,6 +453,56 @@ impl Engine {
                 self.failed.insert(pane);
                 self.launches.remove(&pane);
                 self.emit(Event::Error { message: format!("Could not start a terminal: {err}") });
+            }
+        }
+    }
+
+    /// The panes on display: those of the tab shown.
+    fn shown_panes(&self) -> HashSet<PaneId> {
+        self.view
+            .active_tab(&self.workspace)
+            .map(|tab| tab.panes.iter().map(|pane| pane.id).collect())
+            .unwrap_or_default()
+    }
+
+    /// Starts the next terminal waiting to.
+    fn start_next(&mut self) {
+        let Some(pane) = self.unstarted.pop_front() else { return };
+        if self.shutting_down || self.terminals.get(pane).is_some() {
+            return;
+        }
+        if let Some(cwd) = self.workspace.find_pane(pane).map(|(_, _, pane)| pane.cwd.clone()) {
+            self.spawn(pane, &cwd);
+            self.show_terminals();
+        }
+    }
+
+    /// Tells the terminals whether they are on display: those of the tab
+    /// shown. New ones start shown. A shown pane whose terminal waits to
+    /// start starts now.
+    fn show_terminals(&mut self) {
+        let shown = self.shown_panes();
+        let waiting: Vec<PaneId> =
+            self.unstarted.iter().copied().filter(|pane| shown.contains(pane)).collect();
+        for pane in waiting {
+            self.unstarted.retain(|unstarted| *unstarted != pane);
+            if let Some(cwd) = self.workspace.find_pane(pane).map(|(_, _, pane)| pane.cwd.clone()) {
+                self.spawn(pane, &cwd);
+            }
+        }
+        let handles = self.terminals.handles();
+        self.hidden.retain(|pane| handles.iter().any(|(id, _)| id == pane));
+        for (pane, terminal) in handles {
+            let hide = !shown.contains(&pane);
+            if hide != self.hidden.contains(&pane) {
+                if let Err(err) = terminal.set_shown(!hide) {
+                    tracing::debug!(%pane, %err, "terminal gone");
+                }
+                if hide {
+                    self.hidden.insert(pane);
+                } else {
+                    self.hidden.remove(&pane);
+                }
             }
         }
     }

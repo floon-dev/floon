@@ -75,9 +75,23 @@ pub struct KeyConfig {
     /// Opens a new tab in the project shown, like its "+" button, e.g.
     /// `"alt+n"`. Empty disables the shortcut.
     pub new_tab: String,
-    /// Closes the tab shown, asking first if something still runs in
-    /// it, e.g. `"alt+w"`. Empty disables the shortcut.
-    pub close_tab: String,
+    /// Closes the active terminal, and with the last one its tab; asks
+    /// first if something still runs in it, e.g. `"alt+w"`. Empty
+    /// disables the shortcut.
+    pub close_terminal: String,
+    /// Splits the active terminal, the new one to the right, e.g.
+    /// `"alt+r"`. Empty disables the shortcut.
+    pub split_right: String,
+    /// Splits the active terminal, the new one below, e.g. `"alt+d"`.
+    /// Empty disables the shortcut.
+    pub split_down: String,
+    /// Move to the split terminal on the left, right, above or below,
+    /// e.g. `"alt+left"`. Where there is none, the key goes to the
+    /// terminal, e.g. to jump between words. Empty disables the shortcut.
+    pub focus_left: String,
+    pub focus_right: String,
+    pub focus_up: String,
+    pub focus_down: String,
     /// Shows or hides the left panel, e.g. `"ctrl+shift+left"`. Empty disables
     /// the shortcut.
     pub toggle_left: String,
@@ -95,7 +109,13 @@ impl Default for KeyConfig {
             quit: "ctrl+q".into(),
             switch_tab: "ctrl+space".into(),
             new_tab: "alt+n".into(),
-            close_tab: "alt+w".into(),
+            close_terminal: "alt+w".into(),
+            split_right: "alt+r".into(),
+            split_down: "alt+d".into(),
+            focus_left: "alt+left".into(),
+            focus_right: "alt+right".into(),
+            focus_up: "alt+up".into(),
+            focus_down: "alt+down".into(),
             toggle_left: "ctrl+shift+left".into(),
             toggle_right: "ctrl+shift+right".into(),
             toggle_sides: "ctrl+shift+up".into(),

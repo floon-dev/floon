@@ -7,7 +7,7 @@ use std::{
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use arc_swap::ArcSwap;
@@ -27,13 +27,22 @@ const READ_BUFFER: usize = 64 * 1024;
 /// background keeps it open.
 const EXIT_CHECK: Duration = Duration::from_millis(500);
 
+/// How long a hidden session's output rests before its screen is taken:
+/// no one sees it, so it is taken when the program pauses, not on every
+/// chunk.
+const HIDDEN_QUIET: Duration = Duration::from_millis(100);
+
+/// The longest a hidden session's screen lags behind its output, for
+/// those that read it (e.g. whether an agent asks something).
+const HIDDEN_LAG: Duration = Duration::from_millis(500);
+
 /// Notifications from a session. They carry no payload: the receiver reads
 /// the latest state through its [`TerminalHandle`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TerminalEvent {
-    /// A new screen snapshot is available. `output` tells whether the
-    /// program's output changed it, rather than only input, a resize or
-    /// scrolling.
+    /// The screen changed. `output` tells whether the program's output
+    /// changed it, rather than only input, a resize or scrolling. While the
+    /// session is hidden, the snapshot follows a little later.
     ScreenChanged { output: bool },
     /// The program reported its state (OSC 7501).
     Status(ProgramStatus),
@@ -53,6 +62,7 @@ enum Message {
     Colors(Option<TerminalColors>),
     Resize(GridSize),
     Scroll(Scroll),
+    Shown(bool),
     Kill,
 }
 
@@ -116,6 +126,13 @@ impl TerminalHandle {
         self.send(Message::Scroll(scroll))
     }
 
+    /// Tells whether the screen is on display. A hidden session takes
+    /// snapshots only when its output pauses, and at least every half
+    /// second; shown again, it takes one at once.
+    pub fn set_shown(&self, shown: bool) -> Result<()> {
+        self.send(Message::Shown(shown))
+    }
+
     /// Terminates the child process; an [`TerminalEvent::Exited`] follows.
     pub fn kill(&self) -> Result<()> {
         self.send(Message::Kill)
@@ -161,7 +178,17 @@ impl TerminalSession {
                 }
             };
             let status = StatusScanner::default();
-            Actor { pty, emulator, screen: actor_screen, events, status, exited: false }.run(&rx);
+            Actor {
+                pty,
+                emulator,
+                screen: actor_screen,
+                events,
+                status,
+                exited: false,
+                shown: true,
+                stale_since: None,
+            }
+            .run(&rx);
         })?;
         ready_rx.recv().map_err(|_| Error::Terminated)??;
 
@@ -197,6 +224,10 @@ struct Actor {
     status: StatusScanner,
     /// Whether [`TerminalEvent::Exited`] was sent.
     exited: bool,
+    /// Whether the screen is on display.
+    shown: bool,
+    /// Since when the snapshot of a hidden session lags behind.
+    stale_since: Option<Instant>,
 }
 
 /// What a batch of messages requires afterwards.
@@ -214,9 +245,15 @@ impl Actor {
     fn run(mut self, rx: &Receiver<Message>) {
         let mut to_child = Vec::new();
         loop {
-            let first = match rx.recv_timeout(EXIT_CHECK) {
+            let wait = if self.stale_since.is_some() { HIDDEN_QUIET } else { EXIT_CHECK };
+            let first = match rx.recv_timeout(wait) {
                 Ok(first) => first,
                 Err(RecvTimeoutError::Timeout) => {
+                    // The output paused: the hidden screen catches up.
+                    if self.stale_since.is_some() {
+                        self.publish_screen(false);
+                        continue;
+                    }
                     if let Some(code) = self.pty.try_wait() {
                         return self.exit(code);
                     }
@@ -236,7 +273,14 @@ impl Actor {
                 to_child.clear();
             }
             if outcome.screen_changed {
-                self.publish_screen(outcome.output);
+                let lagging = self.stale_since.is_some_and(|since| since.elapsed() >= HIDDEN_LAG);
+                if self.shown || lagging {
+                    self.publish_screen(outcome.output);
+                } else {
+                    // Hidden: noted now, taken once the output pauses.
+                    self.stale_since.get_or_insert_with(Instant::now);
+                    (self.events)(TerminalEvent::ScreenChanged { output: outcome.output });
+                }
             }
             if let Some(status) = outcome.status {
                 (self.events)(TerminalEvent::Status(status));
@@ -297,6 +341,13 @@ impl Actor {
                 self.emulator.scroll(scroll);
                 outcome.screen_changed = true;
             }
+            Message::Shown(shown) => {
+                self.shown = shown;
+                // Shown again: the screen as it is now, at once.
+                if shown && self.stale_since.is_some() {
+                    outcome.screen_changed = true;
+                }
+            }
             Message::Kill => {
                 log_error("kill child", self.pty.kill());
                 // Done without waiting for the output to close: a job the
@@ -335,6 +386,7 @@ impl Actor {
     }
 
     fn publish_screen(&mut self, output: bool) {
+        self.stale_since = None;
         match self.emulator.snapshot() {
             Ok(Some(screen)) => {
                 self.screen.store(Arc::new(screen));

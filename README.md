@@ -66,8 +66,12 @@ Run `floon`. Then:
   rebases in progress to your git tool.
 - **Select** text with the mouse to copy it. In programs that use the mouse
   themselves, hold Shift to select.
-- **Open and close tabs** with `alt+n` and `alt+w`, or "+" and the ×
-  on a tab. Closing asks first while something still runs in it.
+- **Open tabs** with `alt+n` or "+". **Split** the active terminal with
+  `alt+r` (to the right) or `alt+d` (downwards), and **close** it with
+  `alt+w`; closing the last one closes its tab. Closing asks first while
+  something still runs. **Move** between split terminals with `alt` and
+  the arrow keys; where there is no terminal that way, the key goes to the
+  terminal, e.g. to jump between words.
 - **Switch tabs** with `ctrl+space`: it goes back to the tab shown before in
   the same project, so pressing it again goes back and forth. Press it again
   quickly to go further back through a list of the tabs, latest first; the
@@ -103,7 +107,13 @@ editor = "nano"          # opens files from the file browser, e.g. "micro"
 quit = "ctrl+q"          # "" disables the shortcut
 switch_tab = "ctrl+space" # back to the tab shown before
 new_tab = "alt+n"        # a new tab, like "+"
-close_tab = "alt+w"      # close the tab shown (asks if something runs)
+split_right = "alt+r"    # split the active terminal to the right
+split_down = "alt+d"     # split the active terminal downwards
+close_terminal = "alt+w" # close the active terminal; the last one closes its tab
+focus_left = "alt+left"  # move to the split terminal on the left (likewise
+focus_right = "alt+right" # right, up and down); without one there, the key
+focus_up = "alt+up"      # goes to the terminal
+focus_down = "alt+down"
 toggle_left = "ctrl+shift+left"   # show or hide the left panel
 toggle_right = "ctrl+shift+right" # show or hide the right panel
 toggle_sides = "ctrl+shift+up"    # hide both side panels, or show them again

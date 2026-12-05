@@ -177,3 +177,32 @@ fn a_cursor_that_only_moves_is_shown() {
     emulator.feed(b"\x1b[?25h", &mut Vec::new());
     assert!(emulator.snapshot().unwrap().expect("the cursor showed").cursor().is_some());
 }
+
+#[test]
+fn snapshots_after_partial_redraws_match_a_fresh_emulator() {
+    // A status block redrawn in place, line by line, like agents do; then
+    // scrolling, colors and a resize.
+    let steps: [&[u8]; 6] = [
+        b"one\r\ntwo\r\nthree\r\nfour",
+        b"\x1b[2A\r\x1b[2K\x1b[31mTWO\x1b[0m",
+        b"\x1b[1B\r\x1b[2Kthree again",
+        b"\r\n\r\nfive\r\nsix",
+        b"\x1b[H\x1b[2Ktop",
+        b"\x1b[2J\x1b[Hcleared",
+    ];
+    let mut live = GhosttyEmulator::new(GridSize::new(20, 4)).unwrap();
+    let mut fed = Vec::new();
+    for step in steps {
+        live.feed(step, &mut Vec::new());
+        fed.extend_from_slice(step);
+        let screen = live.snapshot().unwrap().expect("each step changes the screen");
+        assert_eq!(screen, emulate(&fed), "after {:?}", String::from_utf8_lossy(step));
+    }
+    live.resize(GridSize::new(12, 3)).unwrap();
+    live.feed(b"!", &mut Vec::new());
+    let mut fresh = GhosttyEmulator::new(GridSize::new(20, 4)).unwrap();
+    fresh.feed(&fed, &mut Vec::new());
+    fresh.resize(GridSize::new(12, 3)).unwrap();
+    fresh.feed(b"!", &mut Vec::new());
+    assert_eq!(live.snapshot().unwrap(), fresh.snapshot().unwrap());
+}

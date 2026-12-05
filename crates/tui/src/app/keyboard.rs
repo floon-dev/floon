@@ -3,11 +3,11 @@
 use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use protocol::PaneInput;
+use protocol::{Command, PaneInput};
 
 use protocol::ViewCommand;
 
-use super::App;
+use super::{App, TabKey};
 use crate::{
     actions::Action,
     input,
@@ -73,28 +73,8 @@ impl App {
             }
             return false;
         }
-        if self.quit_key.is_some_and(|binding| binding.matches(&key)) {
-            return self.perform(Action::RequestQuit);
-        }
-        if self.switch_key.is_some_and(|binding| binding.matches(&key)) {
-            self.open_switcher();
-            return false;
-        }
-        if self.new_tab_key.is_some_and(|binding| binding.matches(&key)) {
-            // Like the "+" button: the list of what to open.
-            let action = match self.snapshot().active_project() {
-                Some(project) => Action::OpenSessions(project.id),
-                None => Action::NewProject,
-            };
-            return self.perform(action);
-        }
-        if self.close_tab_key.is_some_and(|binding| binding.matches(&key)) {
-            // Asks first if something still runs in it, like its ×.
-            let tab = self.view.active_tab(&self.workspace).map(|tab| tab.id);
-            return tab.is_some_and(|tab| self.perform(Action::CloseTab(tab)));
-        }
-        if let Some(sides) = self.panel_keys.sides(&key) {
-            return self.toggle_sides(sides);
+        if let Some(quit) = self.on_shortcut(key) {
+            return quit;
         }
         if self.tools.files.focused && self.on_files_key(key) {
             return false;
@@ -110,6 +90,51 @@ impl App {
             self.send_to_focused(PaneInput::Key(key));
         }
         false
+    }
+
+    /// The shortcuts that work anywhere: `None` if `key` is none of them,
+    /// else whether to quit.
+    fn on_shortcut(&mut self, key: KeyEvent) -> Option<bool> {
+        if self.quit_key.is_some_and(|binding| binding.matches(&key)) {
+            return Some(self.perform(Action::RequestQuit));
+        }
+        if self.switch_key.is_some_and(|binding| binding.matches(&key)) {
+            self.open_switcher();
+            return Some(false);
+        }
+        if let Some(tab_key) = self.tab_keys.of_key(&key) {
+            let focused = self.snapshot().focused_pane();
+            let action = match tab_key {
+                // Like the "+" button: the list of what to open.
+                TabKey::NewTab => match self.snapshot().active_project() {
+                    Some(project) => Action::OpenSessions(project.id),
+                    None => Action::NewProject,
+                },
+                // Like the terminal's ×: asks first if something still runs
+                // in it; the last one closes its tab.
+                TabKey::CloseTerminal => match focused {
+                    Some(pane) => Action::ClosePane(pane),
+                    None => return Some(false),
+                },
+                TabKey::Split(axis) => match focused {
+                    Some(pane) => Action::Command(Command::SplitPane { pane, axis, launch: None }),
+                    None => return Some(false),
+                },
+            };
+            return Some(self.perform(action));
+        }
+        // Only where a terminal lies that way: else the key goes on to
+        // the terminal, where Alt+arrows often jump between words.
+        if let Some(side) = self.focus_keys.side(&key)
+            && let Some(from) = self.snapshot().focused_pane()
+            && let Some(pane) = crate::geometry::neighbor(&self.layout.panes, from, side)
+        {
+            return Some(self.perform(Action::Command(ViewCommand::FocusPane { pane }.into())));
+        }
+        if let Some(sides) = self.panel_keys.sides(&key) {
+            return Some(self.toggle_sides(sides));
+        }
+        None
     }
 
     /// Shows or hides the panels on `sides`: with several, hides them all

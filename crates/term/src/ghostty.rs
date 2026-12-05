@@ -62,6 +62,9 @@ pub struct GhosttyEmulator {
     /// The cursor and state of the last snapshot: they change without
     /// marking the screen dirty, e.g. a cursor moving back a word.
     shown: Option<(Option<Cursor>, ScreenInfo)>,
+    /// The cells of the last snapshot, row by row: rows that did not change
+    /// since are not read again.
+    last_cells: Vec<Cell>,
 }
 
 impl std::fmt::Debug for GhosttyEmulator {
@@ -102,6 +105,7 @@ impl GhosttyEmulator {
             replies,
             size: shared_size,
             shown: None,
+            last_cells: Vec::new(),
         })
     }
 
@@ -295,21 +299,38 @@ impl Emulator for GhosttyEmulator {
 
         let size =
             GridSize { cols: snapshot.cols()?, rows: snapshot.rows()?, ..*self.size.borrow() };
-        let mut cells = Vec::with_capacity(usize::from(size.cols) * usize::from(size.rows));
+        let cols = usize::from(size.cols);
+        let len = cols * usize::from(size.rows);
+        // Only the rows that changed are read again, unless everything did.
+        let full = snapshot.dirty()? == Dirty::Full || self.last_cells.len() != len;
+        if full {
+            self.last_cells.clear();
+            self.last_cells.resize(len, Cell::default());
+        }
         let mut text = String::new();
-
         let mut rows = self.rows.update(&snapshot)?;
+        let mut y = 0;
         while let Some(row) = rows.next() {
-            let mut row_cells = self.cells.update(row)?;
-            while let Some(cell) = row_cells.next() {
-                cells.push(read_cell(cell, &mut text)?);
+            if full || row.dirty()? {
+                let start = y * cols;
+                let mut x = 0;
+                let mut row_cells = self.cells.update(row)?;
+                while let Some(cell) = row_cells.next() {
+                    if x < cols
+                        && let Some(slot) = self.last_cells.get_mut(start + x)
+                    {
+                        *slot = read_cell(cell, &mut text)?;
+                    }
+                    x += 1;
+                }
+                row.set_dirty(false)?;
             }
-            row.set_dirty(false)?;
+            y += 1;
         }
 
         snapshot.set_dirty(Dirty::Clean)?;
         self.shown = Some((cursor, info.clone()));
-        Ok(Some(Screen::new(size, cells, cursor, info)))
+        Ok(Some(Screen::new(size, self.last_cells.clone(), cursor, info)))
     }
 }
 

@@ -200,10 +200,10 @@ struct App {
     quit_key: Option<KeyBinding>,
     /// Goes back to the tab shown before; opens the tab switcher.
     switch_key: Option<KeyBinding>,
-    /// Opens a new tab, like the "+" button.
-    new_tab_key: Option<KeyBinding>,
-    /// Closes the tab shown.
-    close_tab_key: Option<KeyBinding>,
+    /// Open tabs, split and close terminals.
+    tab_keys: TabKeys,
+    /// Move between split terminals.
+    focus_keys: FocusKeys,
     /// Show or hide the left panel, the right one, both.
     panel_keys: PanelKeys,
     theme: Theme,
@@ -289,8 +289,8 @@ impl App {
         let quit_key = parse_binding(&options.config.keys.quit);
         let switch_key = parse_binding(&options.config.keys.switch_tab);
         let panel_keys = PanelKeys::of(&options.config.keys);
-        let new_tab_key = parse_binding(&options.config.keys.new_tab);
-        let close_tab_key = parse_binding(&options.config.keys.close_tab);
+        let tab_keys = TabKeys::of(&options.config.keys);
+        let focus_keys = FocusKeys::of(&options.config.keys);
         let animations = Animations::new(options.config.ui.animations);
         Self {
             engine,
@@ -302,8 +302,8 @@ impl App {
             options,
             quit_key,
             switch_key,
-            new_tab_key,
-            close_tab_key,
+            tab_keys,
+            focus_keys,
             panel_keys,
             theme: *theme,
             clipboard: Clipboard::new(),
@@ -353,6 +353,11 @@ impl App {
     ) -> Result<()> {
         let mut input = EventStream::new();
         let mut needs_draw = true;
+        // When the last frame was drawn: animations and spinners draw the
+        // next one a fixed time after it. A deadline, not a sleep started
+        // anew on each pass, which events arriving often would postpone
+        // for good.
+        let mut drawn_at = Instant::now();
         self.update_title();
         self.refresh_tools();
         // Input handled since the last frame without drawing it.
@@ -380,6 +385,7 @@ impl App {
                     }
                 }
                 self.draw(guard)?;
+                drawn_at = Instant::now();
                 needs_draw = false;
                 deferred = 0;
             }
@@ -418,10 +424,11 @@ impl App {
                     self.on_update_progress(progress);
                     needs_draw = true;
                 }
-                () = tokio::time::sleep(animation::FRAME), if self.animations.is_running() => {
+                () = tokio::time::sleep_until((drawn_at + animation::FRAME).into()),
+                    if self.animations.is_running() => {
                     needs_draw = true;
                 }
-                () = tokio::time::sleep(SPINNER_FRAME), if self.agent_working()
+                () = tokio::time::sleep_until((drawn_at + SPINNER_FRAME).into()), if self.agent_working()
                 || self.tools.changes.is_busy()
                 || crate::views::status_bar::busy(self.update.as_ref()) => {
                     needs_draw = true;
@@ -649,8 +656,8 @@ impl App {
                 self.quit_key = parse_binding(&config.keys.quit);
                 self.switch_key = parse_binding(&config.keys.switch_tab);
                 self.panel_keys = PanelKeys::of(&config.keys);
-                self.new_tab_key = parse_binding(&config.keys.new_tab);
-                self.close_tab_key = parse_binding(&config.keys.close_tab);
+                self.tab_keys = TabKeys::of(&config.keys);
+                self.focus_keys = FocusKeys::of(&config.keys);
                 self.animations.set_enabled(config.ui.animations);
                 self.theme = self.theme.with_icons(Icons::of(config.ui.icons));
                 self.options.config = config;
@@ -729,6 +736,72 @@ fn parse_binding(text: &str) -> Option<KeyBinding> {
         .inspect_err(|err| tracing::warn!(%err, "invalid key binding ignored"))
         .ok()
         .flatten()
+}
+
+/// What a shortcut does to tabs and terminals.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TabKey {
+    NewTab,
+    CloseTerminal,
+    Split(model::Axis),
+}
+
+/// The shortcuts that open tabs, split and close terminals.
+#[derive(Debug, Clone, Copy, Default)]
+struct TabKeys {
+    new_tab: Option<KeyBinding>,
+    close_terminal: Option<KeyBinding>,
+    split_right: Option<KeyBinding>,
+    split_down: Option<KeyBinding>,
+}
+
+impl TabKeys {
+    fn of(keys: &store::KeyConfig) -> Self {
+        Self {
+            new_tab: parse_binding(&keys.new_tab),
+            close_terminal: parse_binding(&keys.close_terminal),
+            split_right: parse_binding(&keys.split_right),
+            split_down: parse_binding(&keys.split_down),
+        }
+    }
+
+    fn of_key(self, key: &crossterm::event::KeyEvent) -> Option<TabKey> {
+        let matches = |binding: Option<KeyBinding>| binding.is_some_and(|b| b.matches(key));
+        if matches(self.new_tab) {
+            Some(TabKey::NewTab)
+        } else if matches(self.close_terminal) {
+            Some(TabKey::CloseTerminal)
+        } else if matches(self.split_right) {
+            Some(TabKey::Split(model::Axis::Horizontal))
+        } else if matches(self.split_down) {
+            Some(TabKey::Split(model::Axis::Vertical))
+        } else {
+            None
+        }
+    }
+}
+
+/// The shortcuts that move between split terminals.
+#[derive(Debug, Clone, Copy)]
+struct FocusKeys([(Option<KeyBinding>, model::Side); 4]);
+
+impl FocusKeys {
+    fn of(keys: &store::KeyConfig) -> Self {
+        Self([
+            (parse_binding(&keys.focus_left), model::Side::Left),
+            (parse_binding(&keys.focus_right), model::Side::Right),
+            (parse_binding(&keys.focus_up), model::Side::Top),
+            (parse_binding(&keys.focus_down), model::Side::Bottom),
+        ])
+    }
+
+    /// The direction `key` moves in.
+    fn side(self, key: &crossterm::event::KeyEvent) -> Option<model::Side> {
+        self.0
+            .into_iter()
+            .find(|(binding, _)| binding.is_some_and(|b| b.matches(key)))
+            .map(|(_, side)| side)
+    }
 }
 
 /// The shortcuts that show or hide the side panels.

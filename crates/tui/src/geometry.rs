@@ -307,6 +307,41 @@ fn split_bottom(area: Rect, height: u16) -> (Rect, Rect) {
     split_top(area, area.height - height)
 }
 
+/// The pane beside `from` in the direction `side`: of the panes past its
+/// edge that line up with it, the nearest, then the one sharing the most of
+/// its edge. `None` at the edge of the tab.
+#[must_use]
+pub fn neighbor(panes: &[PaneArea], from: PaneId, side: Side) -> Option<PaneId> {
+    let origin = panes.iter().find(|pane| pane.pane == from)?.area;
+    let span = |a: u16, a_len: u16, b: u16, b_len: u16| {
+        (a + a_len).min(b + b_len).saturating_sub(a.max(b))
+    };
+    panes
+        .iter()
+        .filter(|pane| pane.pane != from)
+        .filter_map(|pane| {
+            let area = pane.area;
+            let (distance, overlap) = match side {
+                Side::Left if area.right() <= origin.x => {
+                    (origin.x - area.right(), span(origin.y, origin.height, area.y, area.height))
+                }
+                Side::Right if area.x >= origin.right() => {
+                    (area.x - origin.right(), span(origin.y, origin.height, area.y, area.height))
+                }
+                Side::Top if area.bottom() <= origin.y => {
+                    (origin.y - area.bottom(), span(origin.x, origin.width, area.x, area.width))
+                }
+                Side::Bottom if area.y >= origin.bottom() => {
+                    (area.y - origin.bottom(), span(origin.x, origin.width, area.x, area.width))
+                }
+                _ => return None,
+            };
+            (overlap > 0).then_some((distance, std::cmp::Reverse(overlap), pane.pane))
+        })
+        .min_by_key(|(distance, overlap, _)| (*distance, *overlap))
+        .map(|(_, _, pane)| pane)
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -397,5 +432,27 @@ mod tests {
         let layout = compute(Rect::new(0, 0, 30, 10), &ws);
         assert_eq!(layout.panels, Vec::new());
         assert_eq!(layout.tab_card.width, 30 - 2 * MARGIN);
+    }
+
+    #[test]
+    fn neighbors_are_the_panes_beside_and_lined_up() {
+        // a | b
+        //   | c
+        let pane = |x, y, width, height| PaneArea {
+            pane: PaneId::new(),
+            area: Rect::new(x, y, width, height),
+            header: Rect::default(),
+            body: Rect::default(),
+            scrollbar: Rect::default(),
+        };
+        let panes = [pane(0, 0, 40, 20), pane(41, 0, 40, 10), pane(41, 11, 40, 9)];
+        let [a, b, c] = [panes[0].pane, panes[1].pane, panes[2].pane];
+        assert_eq!(neighbor(&panes, a, Side::Right), Some(b));
+        assert_eq!(neighbor(&panes, c, Side::Left), Some(a));
+        assert_eq!(neighbor(&panes, b, Side::Bottom), Some(c));
+        assert_eq!(neighbor(&panes, c, Side::Top), Some(b));
+        assert_eq!(neighbor(&panes, a, Side::Left), None);
+        assert_eq!(neighbor(&panes, b, Side::Right), None);
+        assert_eq!(neighbor(&panes, a, Side::Top), None);
     }
 }
