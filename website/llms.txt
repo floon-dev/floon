@@ -24,7 +24,7 @@ What it does:
 
 - [Website](https://floon.dev/): what floon does, with screenshots
 - [Source code](https://github.com/floon-dev/floon): the repository on GitHub
-- [README](https://github.com/floon-dev/floon/blob/main/README.md): install, use, update, configuration and building from source
+- [README](https://github.com/floon-dev/floon/blob/main/README.md): install, configuration and building from source
 - [Install script](https://floon.dev/install.txt): the script the install command runs
 - [Releases](https://github.com/floon-dev/floon/releases): versions and release notes
 
