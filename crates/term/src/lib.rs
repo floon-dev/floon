@@ -16,7 +16,7 @@ mod status;
 pub use emulator::{Emulator, EmulatorFactory};
 pub use error::{Error, Result};
 pub use ghostty::GhosttyEmulator;
-pub use pty::SpawnSpec;
+pub use pty::{SpawnSpec, capture};
 // The plain data the sessions take and give, re-exported for their users.
 pub use screen::{
     Attrs, Cell, CellWidth, Color, Cursor, CursorShape, GridSize, KeyCode, KeyInput, Modifiers,

@@ -22,6 +22,7 @@ mod codex;
 mod gemini;
 mod opencode;
 mod recognised;
+mod search_path;
 
 use std::{
     collections::HashMap,
@@ -159,10 +160,11 @@ fn option_value(command: &[String], options: &[&str]) -> Option<String> {
     None
 }
 
-/// The agents floon can start whose program is on the `PATH`. Reads the
-/// file system: call it from a background worker.
+/// The agents floon can start whose program is on the `PATH` of the
+/// user's shell. Reads the file system and, the first time, starts the
+/// shell: call it from a background worker.
 pub(crate) fn installed() -> Vec<AgentKind> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = search_path::get();
     all()
         .filter(|agent| {
             agent.program().is_some_and(|program| {

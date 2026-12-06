@@ -3,7 +3,8 @@
 use std::{
     io::{Read, Write},
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, mpsc},
+    time::{Duration, Instant},
 };
 
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
@@ -118,6 +119,41 @@ impl Pty {
     }
 }
 
+/// Runs `spec` in a terminal of its own, where a shell started as
+/// interactive has the terminal to itself, and returns what it printed;
+/// `None` if it could not start or did not end within `timeout`, when it
+/// is stopped. Blocks: call it off the user interface's thread.
+#[must_use]
+pub fn capture(spec: &SpawnSpec, timeout: Duration) -> Option<String> {
+    let (mut pty, streams) = Pty::spawn(spec, GridSize::new(200, 50)).ok()?;
+    drop(streams.input);
+    let (sender, receiver) = mpsc::channel();
+    let mut output = streams.output;
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let mut chunk = [0; 4096];
+        // Ends at EOF, or with an error once the program and its terminal
+        // are gone.
+        while let Ok(read @ 1..) = output.read(&mut chunk) {
+            out.extend_from_slice(&chunk[..read]);
+        }
+        let _ = sender.send(out);
+    });
+    let started = Instant::now();
+    while pty.try_wait().is_none() {
+        if started.elapsed() >= timeout {
+            let _ = pty.kill();
+            let _ = pty.wait();
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Closing the terminal ends the reader.
+    drop(pty);
+    let out = receiver.recv_timeout(Duration::from_secs(1)).ok()?;
+    Some(String::from_utf8_lossy(&out).into_owned())
+}
+
 /// Process id of the foreground process group of the terminal (the program
 /// the user currently interacts with).
 pub(crate) fn foreground_pid(master: &SharedMaster) -> Option<u32> {
@@ -151,4 +187,31 @@ fn pty_size(size: GridSize) -> PtySize {
 #[expect(clippy::needless_pass_by_value, reason = "used as map_err adapter")]
 fn pty_error(err: impl ToString) -> Error {
     Error::Pty(err.to_string())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    fn sh(script: &str) -> SpawnSpec {
+        SpawnSpec {
+            program: Some("sh".into()),
+            args: vec!["-c".into(), script.into()],
+            ..SpawnSpec::default()
+        }
+    }
+
+    #[test]
+    fn captures_what_a_program_prints_in_its_own_terminal() {
+        let out = capture(&sh("echo one; test -t 0 && echo terminal"), Duration::from_secs(5));
+        let out = out.expect("sh ran");
+        assert!(out.contains("one") && out.contains("terminal"), "{out:?}");
+    }
+
+    #[test]
+    fn a_program_that_does_not_end_is_stopped() {
+        let started = Instant::now();
+        assert_eq!(capture(&sh("sleep 30"), Duration::from_millis(300)), None);
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
 }
