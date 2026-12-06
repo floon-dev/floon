@@ -6,7 +6,7 @@
 set -euo pipefail
 
 tag=${1:?usage: release-notes.sh <tag>}
-repository=${GITHUB_REPOSITORY:-jamsouf/floon}
+repository=${GITHUB_REPOSITORY:-floon-dev/floon}
 previous=$(git describe --tags --abbrev=0 --match 'v*.*.*' "$tag^" 2>/dev/null || true)
 
 if [ -z "$previous" ]; then

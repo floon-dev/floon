@@ -1,0 +1,20 @@
+/* The demo shop, drawn to read well as a small picture. */
+* { box-sizing: border-box; margin: 0; }
+html { background: #fbf9f6; }
+body { font: 13px/1.4 system-ui, sans-serif; color: #1c1d22; width: 576px; height: 378px; overflow: hidden; }
+header { display: flex; align-items: center; gap: 18px; height: 46px; padding: 0 22px; background: #fff; border-bottom: 1px solid #e9e4dc; }
+.logo { display: flex; align-items: center; gap: 7px; font-size: 16px; font-weight: 700; }
+.logo::before { content: ""; width: 15px; height: 15px; border-radius: 50%; background: #f26b4e; }
+nav { display: flex; gap: 14px; color: #6d6a66; }
+.bag { margin-left: auto; padding: 4px 11px; border-radius: 99px; background: #1c1d22; color: #fff; font-weight: 600; }
+main { padding: 18px 22px; }
+h1 { font-size: 21px; line-height: 1.2; margin-bottom: 12px; }
+.muted { color: #6d6a66; }
+.tile { display: grid; place-items: center; border-radius: 10px; }
+.tile svg { width: 58%; height: 58%; }
+.peach { background: #ffdccf; } .sky { background: #d7e6ff; } .leaf { background: #dcefd2; } .sun { background: #ffeab3; }
+.button { display: block; padding: 9px 14px; border-radius: 9px; background: #f26b4e; color: #fff; font-weight: 700; text-align: center; }
+.field { height: 34px; padding: 7px 10px; border: 1.5px solid #d9d3ca; border-radius: 8px; background: #fff; }
+.card { padding: 14px 16px; border: 1px solid #e9e4dc; border-radius: 12px; background: #fff; }
+.row { display: flex; justify-content: space-between; padding: 4px 0; }
+.total { margin-top: 6px; padding-top: 9px; border-top: 1px solid #e9e4dc; font-size: 16px; font-weight: 700; }

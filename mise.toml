@@ -1,2 +1,20 @@
 [tools]
 zig = "0.15.2"
+# Builds the website's CSS (website/src/site.css → styles.css).
+"github:tailwindlabs/tailwindcss" = "4.3.5"
+
+[tasks.website]
+description = "Builds the website's CSS"
+run = "tailwindcss -i website/src/site.css -o website/styles.css --minify"
+
+[tasks.website-watch]
+description = "Builds the website's CSS on every change"
+run = "tailwindcss -i website/src/site.css -o website/styles.css --watch"
+
+[tasks.website-dev]
+description = "Serves the website on http://127.0.0.1:8000, rebuilt and reloaded on every change"
+run = """
+tailwindcss -i website/src/site.css -o website/styles.css --watch=always &
+trap 'kill $!' EXIT
+python3 website/dev.py
+"""

@@ -15,7 +15,7 @@ mouse; keyboard shortcuts are optional.
 Linux and macOS (x86_64 and ARM):
 
 ```sh
-curl -fsSL https://jamsouf.github.io/floon/install | bash
+curl -fsSL https://floon.dev/install | bash
 ```
 
 The script verifies the download's SHA-256 checksum and installs to
@@ -33,7 +33,7 @@ icon, so it starts from the app grid in your default terminal; on GNOME
 `FLOON_ADD_LAUNCHER` and `FLOON_PIN_DOCK`, or later run
 `floon launcher install [--pin]` (`floon launcher remove` takes it away).
 Release archives also carry build provenance attestations:
-`gh attestation verify <archive> --repo jamsouf/floon`.
+`gh attestation verify <archive> --repo floon-dev/floon`.
 
 floon was called nestr before. Its first start under the new name takes
 over nestr's configuration, saved workspace, icon font and launcher entry.

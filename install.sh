@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs the latest release:
 #
-#   curl -fsSL https://jamsouf.github.io/floon/install | bash
+#   curl -fsSL https://floon.dev/install | bash
 #
 # Environment:
 #   FLOON_VERSION       version to install, e.g. 0.2.0 (default: latest)
@@ -21,7 +21,7 @@ set -eu
 
 # Product identity; keep in sync with crates/meta and crates/cli/Cargo.toml.
 APP="floon"
-REPO="jamsouf/floon"
+REPO="floon-dev/floon"
 TAGLINE="Terminal workspace for coding agents"
 
 # ── Output ───────────────────────────────────────────────────────────────
