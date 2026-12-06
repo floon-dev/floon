@@ -1,0 +1,47 @@
+<!doctype html>
+<!-- The picture that links to floon.dev show (Open Graph), 1200 × 630,
+     drawn at twice that. hero.webp is shown at half its pixels, so each of
+     its pixels is one pixel of the picture and the text stays sharp.
+     Not deployed: og.sh draws it into ../img/og.png. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>floon · the picture for links</title>
+<style>
+  @font-face { font-family: 'Fredoka'; font-weight: 300 700; src: url(../fonts/fredoka.woff2) format('woff2'); }
+  @font-face { font-family: 'Inter'; font-weight: 100 900; src: url(../fonts/inter.woff2) format('woff2'); }
+  @font-face { font-family: 'JetBrains Mono'; font-weight: 100 800; src: url(../fonts/jetbrains-mono.woff2) format('woff2'); }
+  * { box-sizing: border-box; margin: 0; }
+  body { position: relative; width: 1200px; height: 630px; overflow: hidden; background: #F7F5F1; color: #16181D; font-family: 'Inter', sans-serif; }
+  .text { position: absolute; top: 92px; left: 72px; width: 520px; }
+  .logo { display: flex; align-items: center; gap: 16px; font: 600 54px/1 'Fredoka', sans-serif; letter-spacing: -0.5px; }
+  h1 { margin-top: 62px; font: 600 68px/1.04 'Fredoka', sans-serif; letter-spacing: -2px; }
+  h1 em { color: #FF7A5C; font-style: normal; white-space: nowrap; }
+  p { margin-top: 34px; color: #4A4F59; font: 500 25px/1.4 'JetBrains Mono', monospace; }
+  .window { position: absolute; top: 96px; left: 628px; width: 1284px; overflow: hidden; border: 2px solid #16181D; border-radius: 22px; background: #15181D; box-shadow: 0 34px 70px -26px rgba(22, 24, 29, 0.6); }
+  .bar { display: flex; gap: 10px; padding: 15px 20px; border-bottom: 1px solid #22262E; }
+  .bar span { width: 15px; height: 15px; border-radius: 50%; background: #3A3F4A; }
+  .window img { display: block; width: 1280px; height: auto; }
+</style>
+</head>
+<body>
+  <div class="text">
+    <div class="logo">
+      <svg width="58" height="60" viewBox="0 0 120 124">
+        <path d="M60 6 C92 6 108 32 108 58 C108 88 84 108 60 112 C36 108 12 88 12 58 C12 32 28 6 60 6 Z" fill="#FF7A5C"/>
+        <rect x="40" y="48" width="9" height="18" rx="2.5" fill="#1A1206"/>
+        <rect x="71" y="48" width="9" height="18" rx="2.5" fill="#1A1206"/>
+        <path d="M51 78 Q60 85 69 78" fill="none" stroke="#1A1206" stroke-width="5" stroke-linecap="round"/>
+        <path d="M54 121 L66 121 L60 111 Z" fill="#FF7A5C"/>
+      </svg>
+      floon
+    </div>
+    <h1>The terminal workspace for <em>coding agents.</em></h1>
+    <p>Linux · macOS · open source</p>
+  </div>
+  <div class="window">
+    <div class="bar"><span></span><span></span><span></span></div>
+    <img src="../img/hero.webp" alt="">
+  </div>
+</body>
+</html>

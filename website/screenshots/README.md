@@ -35,6 +35,12 @@ prints go into the `width` and `height` of the `<img>`.
 
 ## What else is here
 
+- `og.sh` draws `og.html` into `website/img/og.png`, the picture that
+  links to floon.dev show where they are shared. Run it again when the
+  headline or `hero.webp` changes.
+- `icons.sh` draws `website/favicon.svg` as `favicon.ico` and
+  `apple-touch-icon.png`, for browsers and phones that take no SVG. Run
+  it again when the favicon changes.
 - `make-sessions.py` holds a few short Claude Code conversations in the
   shop and dates them back, for the session picker.
 - `theme-shot.sh <palette> <dark|light> <name>` takes a picture in

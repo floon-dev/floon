@@ -1,0 +1,34 @@
+# floon
+
+> floon is a terminal workspace for coding agents, for Linux and macOS. It organizes your work into projects, tabs and split terminals in one terminal window, and shows what Claude Code, Codex, Gemini CLI and OpenCode are doing in each of them. Free and open source, MIT licensed.
+
+floon runs inside your own terminal emulator. Everything works with the mouse; keyboard shortcuts are optional.
+
+Install:
+
+    curl -fsSL https://floon.dev/install | bash
+
+The script downloads the build for your system, verifies its SHA-256 checksum and installs to `~/.local/bin`, without sudo. Then run `floon`. It keeps itself up to date; `floon update` does it by hand.
+
+What it does:
+
+- Agent state: every tab shows whether its agent is working, needs you or is done. A count in the top bar and desktop notifications tell you when an agent waits for you or has finished.
+- Needs you: one list of all agents that wait for an answer; a click takes you to the tab.
+- Screenshots: floon lists your screenshots as thumbnails and pastes them into the agent's terminal with a click.
+- Review: a git panel with the changed files, a diff view for each file, commit, push and update. floon never forces, stashes or discards anything.
+- Sessions: a new tab lists the sessions your agents saved for the project, to resume one or start a new one.
+- Restore: projects, tabs and splits are back when you start floon again, with their folders, names and colors.
+- Everyday terminal: projects with colors, tabs, split terminals, a file tree with fast file search, and a tab switcher. floon takes its colors from your terminal's color scheme, dark or light.
+
+## Links
+
+- [Website](https://floon.dev/): what floon does, with screenshots
+- [Source code](https://github.com/floon-dev/floon): the repository on GitHub
+- [README](https://github.com/floon-dev/floon/blob/main/README.md): install, use, update, configuration and building from source
+- [Install script](https://floon.dev/install.txt): the script the install command runs
+- [Releases](https://github.com/floon-dev/floon/releases): versions and release notes
+
+## Optional
+
+- [Protocol](https://github.com/floon-dev/floon/blob/main/docs/protocol.md): the protocol for other interfaces to floon
+- [License](https://github.com/floon-dev/floon/blob/main/LICENSE): MIT

@@ -34,9 +34,13 @@ jobs:
       # sources themselves are not served.
       - run: |
           mkdir site
-          cp -r website/index.html website/favicon.svg website/fonts website/img site/
+          cp -r website/index.html website/favicon.svg website/favicon.ico website/apple-touch-icon.png \
+            website/robots.txt website/sitemap.xml website/llms.txt website/fonts website/img site/
           tailwindcss -i website/src/site.css -o site/styles.css --minify
           cp install.sh site/install
+          # The same script to read in a browser: the name without an ending
+          # is served as a download, a .txt as text.
+          cp install.sh site/install.txt
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:

@@ -98,5 +98,6 @@
     .js .reveal.in .string { clip-path: inset(0); }
     .js .reveal .pop { opacity: 0; scale: 0.8; transition: opacity 0.3s 0.6s, scale 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) 0.6s; }
     .js .reveal.in .pop { opacity: 1; scale: 1; }
+    .js .reveal .pop.later { transition-delay: 0.85s; }
   }
 }

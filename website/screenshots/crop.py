@@ -48,12 +48,10 @@ CUTS = {
     "state-working": ("hero-14", 5, 8, 31, 8),
     "state-needs-you": ("hero-14", 5, 5, 31, 5),
     "state-done": ("hero-14", 5, 11, 31, 11),
-    "counter": ("hero-14", 130, 1, 160, 1),
 
     # 02 Answer. Claude Code asks; the list of everyone who waits; a
     # screenshot pasted into the prompt with a click.
     "question": ("needs-you", 34, 20, 125, 44),
-    "inbox": ("hero-14", 2, 42, 32, 43),
     "screenshots": ("shots-prompt", 4, 10, 107, 29),
 
     # 03 Review. A file's changes, the git panel and its commit box.
@@ -73,8 +71,11 @@ CUTS = {
     # Three terminals in one tab, the side panels folded away.
     "splits": ("splits", None),
     "menu": ("menu-project", 5, 3, 41, 14),
+    # The files panel alone, as a tree and with a search; the left part of
+    # the tab switcher's box, without the terminal behind it.
+    "tree": ("files-tree", 124, 2, 156, 15),
     "search": ("q-ctt", 124, 2, 156, 15),
-    "switcher": ("switcher", 34, 1, 115, 19),
+    "switcher": ("switcher", 49, 13, 85, 19),
 }
 
 # name: the screenshots put into the capture before it is cut, the newest
