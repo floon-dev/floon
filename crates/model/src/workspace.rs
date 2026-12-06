@@ -22,7 +22,7 @@ pub enum Error {
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// Something that can be renamed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Target {
     Project(ProjectId),
@@ -31,7 +31,7 @@ pub enum Target {
 }
 
 /// Accent colors for projects, in order around the color wheel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ProjectColor {
     Red,
@@ -114,7 +114,7 @@ impl ProjectColor {
 }
 
 /// One terminal.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Pane {
     pub id: PaneId,
     /// Name given by the user; otherwise the UI shows the running program.
@@ -125,7 +125,7 @@ pub struct Pane {
 }
 
 /// A group of panes arranged in a layout.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Tab {
     pub id: TabId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -157,7 +157,7 @@ impl Tab {
 }
 
 /// A project: a named directory with its tabs.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Project {
     pub id: ProjectId,
     pub name: String,
@@ -184,7 +184,7 @@ impl Project {
 /// interface looks at it (focus, active tabs, panels) is its [`View`].
 ///
 /// [`View`]: crate::View
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Workspace {
     pub projects: Vec<Project>,
 }

@@ -10,7 +10,7 @@ use crate::{FileOp, GitRequest, Launch};
 
 /// A request to change the workspace or the view of it, or to interact
 /// with a terminal.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case", tag = "type")]
 pub enum Command {
     CreateProject {
@@ -111,7 +111,7 @@ pub enum Command {
 
 /// A change of the sender's [`View`](model::View): what it shows, not
 /// what the workspace contains.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case", tag = "action")]
 pub enum ViewCommand {
     SelectProject {
@@ -214,7 +214,7 @@ impl From<ViewCommand> for Command {
 }
 
 /// Input for a single terminal.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PaneInput {
     Key(KeyInput),

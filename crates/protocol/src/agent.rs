@@ -6,7 +6,19 @@ use model::ProjectId;
 use serde::{Deserialize, Serialize};
 
 /// A coding agent the engine recognises by its process.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentKind {
     ClaudeCode,
@@ -49,7 +61,7 @@ impl AgentKind {
 }
 
 /// What a new tab or pane runs in its shell.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case", tag = "type")]
 pub enum Launch {
     /// A new session of an agent.
@@ -62,7 +74,7 @@ pub enum Launch {
 }
 
 /// A session an agent saved, which can be continued.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AgentSession {
     pub agent: AgentKind,
     /// The agent's own id of the session.
@@ -81,7 +93,7 @@ pub struct AgentSession {
 }
 
 /// Saved agent sessions by project, and the agents that can start new ones.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AgentSessions {
     /// Agents the engine can start that are installed.
     pub installed: Vec<AgentKind>,

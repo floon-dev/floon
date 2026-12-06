@@ -19,6 +19,7 @@ mod screenshot;
 mod search;
 pub mod shell;
 mod snapshot;
+pub mod wire;
 
 pub use activity::{Activity, AgentActivity, AgentState, PaneActivity};
 pub use agent::{AgentKind, AgentSession, AgentSessions, Launch};

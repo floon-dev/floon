@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 pub const MAX_SCREENSHOTS: usize = 12;
 
 /// A screenshot: an image file that appeared in a screenshot folder.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Screenshot {
     pub path: PathBuf,
     /// When the file was last written.

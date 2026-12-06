@@ -13,7 +13,7 @@ use crate::Listings;
 /// A change on disk. The engine reports failures as
 /// [`Event::Error`](crate::Event); file browsers see the result in the
 /// listings of the folders they watch.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case", tag = "op")]
 pub enum FileOp {
     /// Creates an empty file, and the folders leading to it. Fails if it

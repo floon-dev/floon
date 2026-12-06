@@ -17,7 +17,7 @@ use crate::FileStatus;
 
 /// How the checked-out branch stands against the branch it tracks, as of
 /// the last fetch.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Upstream {
     /// The branch tracked, e.g. `origin/main`.
     pub name: String,
@@ -32,7 +32,7 @@ pub struct Upstream {
 
 /// A branch that tracks none yet: the commits a push would publish, as a
 /// new branch on `remote`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Unpublished {
     /// Where it would be pushed, e.g. `origin`.
     pub remote: String,
@@ -42,7 +42,7 @@ pub struct Unpublished {
 
 /// An operation git is in the middle of. floon leaves finishing it to git
 /// tools, and does nothing else in the repository meanwhile.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Operation {
     Merge,
@@ -67,7 +67,7 @@ impl Operation {
 }
 
 /// A commit, as lists show it.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct CommitInfo {
     /// The full hash.
     pub id: String,
@@ -87,7 +87,7 @@ impl CommitInfo {
 }
 
 /// What the user asks of git.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case", tag = "request")]
 pub enum GitRequest {
     /// Fetches, then checks whether and how the branch can be updated with
@@ -117,7 +117,7 @@ pub enum GitRequest {
 }
 
 /// What a request changes, for showing that it runs and what failed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum GitAction {
     Update,
@@ -177,7 +177,7 @@ impl GitRequest {
 
 /// How to bring in incoming commits, as checked: safe to carry out as long
 /// as the branch and its upstream are still where they were.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct UpdatePlan {
     pub repository: PathBuf,
     pub branch: String,
@@ -205,7 +205,7 @@ impl UpdatePlan {
 }
 
 /// What pushing would send, as checked.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PushPlan {
     pub repository: PathBuf,
     pub branch: String,
@@ -222,7 +222,7 @@ pub struct PushPlan {
 
 /// Why floon does not carry out an operation. Each is one a full git tool
 /// deals with better, or that needs something done first.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case", tag = "refusal")]
 pub enum Refusal {
     /// No branch is checked out.
@@ -376,7 +376,7 @@ pub fn count(n: usize, noun: &str) -> String {
 }
 
 /// The engine's answer to a [`GitRequest`]: exactly one per request.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case", tag = "reply")]
 pub enum GitReply {
     /// How the branch can be updated: `Ok(None)` when it is up to date.
@@ -440,7 +440,7 @@ impl GitReply {
 }
 
 /// Whose changes a diff shows.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case", tag = "of")]
 pub enum DiffSource {
     /// A file on disk, against the last commit.
@@ -475,7 +475,7 @@ impl DiffSource {
 }
 
 /// The changes of one file, in hunks of lines.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct FileDiff {
     /// Where it was before, if it moved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -503,7 +503,7 @@ impl FileDiff {
 }
 
 /// Changed lines and the unchanged ones around them.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Hunk {
     pub old_start: u32,
     pub new_start: u32,
@@ -512,7 +512,7 @@ pub struct Hunk {
     pub lines: Vec<DiffLine>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct DiffLine {
     pub kind: LineKind,
     /// Its number before, if it was there.
@@ -527,7 +527,7 @@ pub struct DiffLine {
     pub changed: Vec<(u32, u32)>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum LineKind {
     Context,

@@ -1,0 +1,2387 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ServerMessage",
+  "description": "A message from floon to a client.",
+  "oneOf": [
+    {
+      "description": "The answer to a [`Hello`] floon can speak with.",
+      "type": "object",
+      "properties": {
+        "welcome": {
+          "type": "object",
+          "properties": {
+            "floon": {
+              "description": "floon's version.",
+              "type": "string"
+            },
+            "protocol": {
+              "description": "The protocol both use: the client's own.",
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "revision": {
+              "description": "floon's [`PROTOCOL_REVISION`]: the additions to its newest\nprotocol it knows.",
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "protocol",
+            "revision",
+            "floon"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "welcome"
+      ]
+    },
+    {
+      "description": "The answer to a [`Hello`] floon cannot speak with; the connection\nends after it.",
+      "type": "object",
+      "properties": {
+        "refused": {
+          "type": "object",
+          "properties": {
+            "newest": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "oldest": {
+              "description": "The protocol versions floon speaks.",
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "reason": {
+              "description": "What to update: floon, or the client.",
+              "$ref": "#/$defs/Refusal"
+            }
+          },
+          "required": [
+            "reason",
+            "oldest",
+            "newest"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "refused"
+      ]
+    },
+    {
+      "description": "Something changed; see [`Event`]. [`Event::Screen`] is not sent:\n[`ServerMessage::Screen`] carries the screen itself.",
+      "type": "object",
+      "properties": {
+        "event": {
+          "$ref": "#/$defs/Event"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "event"
+      ]
+    },
+    {
+      "description": "The screen of a pane the client watches.",
+      "type": "object",
+      "properties": {
+        "screen": {
+          "type": "object",
+          "properties": {
+            "pane": {
+              "$ref": "#/$defs/PaneId"
+            },
+            "screen": {
+              "$ref": "#/$defs/Screen"
+            }
+          },
+          "required": [
+            "pane",
+            "screen"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "screen"
+      ]
+    }
+  ],
+  "$defs": {
+    "Activity": {
+      "description": "Activity of all panes and projects.",
+      "type": "object",
+      "properties": {
+        "branches": {
+          "description": "Git branch of each project's root folder.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "panes": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/PaneActivity"
+          }
+        }
+      },
+      "required": [
+        "panes",
+        "branches"
+      ]
+    },
+    "AgentActivity": {
+      "description": "An agent running in a pane.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/AgentKind"
+        },
+        "session": {
+          "description": "Id of the session it works on, where known: from its command line,\nor the session in its folder that changed since it started.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/AgentState"
+        }
+      },
+      "required": [
+        "kind",
+        "state"
+      ]
+    },
+    "AgentKind": {
+      "description": "A coding agent the engine recognises by its process.",
+      "type": "string",
+      "enum": [
+        "claude_code",
+        "codex",
+        "gemini",
+        "open_code",
+        "aider",
+        "cursor_agent",
+        "amp",
+        "copilot"
+      ]
+    },
+    "AgentSession": {
+      "description": "A session an agent saved, which can be continued.",
+      "type": "object",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentKind"
+        },
+        "branch": {
+          "description": "Git branch it last worked on, if the agent records it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cwd": {
+          "description": "Folder it runs in.",
+          "type": "string"
+        },
+        "id": {
+          "description": "The agent's own id of the session.",
+          "type": "string"
+        },
+        "size": {
+          "description": "Size of the agent's record of it, in bytes: how long it ran.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
+        "title": {
+          "description": "The agent's title for it, or else its first prompt.",
+          "type": "string"
+        },
+        "updated": {
+          "description": "Last change, in seconds since the Unix epoch.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "agent",
+        "id",
+        "title",
+        "cwd",
+        "updated"
+      ]
+    },
+    "AgentSessions": {
+      "description": "Saved agent sessions by project, and the agents that can start new ones.",
+      "type": "object",
+      "properties": {
+        "installed": {
+          "description": "Agents the engine can start that are installed.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AgentKind"
+          }
+        },
+        "projects": {
+          "description": "Sessions in each project's folder, most recent first; those open in\na pane included, see [`AgentActivity::session`].",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/AgentSession"
+            }
+          }
+        }
+      },
+      "required": [
+        "installed",
+        "projects"
+      ]
+    },
+    "AgentState": {
+      "description": "What an agent is doing.",
+      "oneOf": [
+        {
+          "description": "Quiet: done with its turn, nothing asked.",
+          "type": "string",
+          "const": "idle"
+        },
+        {
+          "description": "Producing output on its own.",
+          "type": "string",
+          "const": "working"
+        },
+        {
+          "description": "Asking the user something, e.g. a permission or a choice.",
+          "type": "string",
+          "const": "needs_input"
+        }
+      ]
+    },
+    "Attrs": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "bold",
+          "faint",
+          "italic",
+          "underline",
+          "blink",
+          "inverse",
+          "invisible",
+          "strikethrough"
+        ]
+      },
+      "uniqueItems": true
+    },
+    "Axis": {
+      "description": "Direction in which a split divides its area.",
+      "oneOf": [
+        {
+          "description": "Children side by side, divided by a vertical line.",
+          "type": "string",
+          "const": "horizontal"
+        },
+        {
+          "description": "Children stacked, divided by a horizontal line.",
+          "type": "string",
+          "const": "vertical"
+        }
+      ]
+    },
+    "Cell": {
+      "description": "One grid cell.",
+      "type": "object",
+      "properties": {
+        "attrs": {
+          "$ref": "#/$defs/Attrs"
+        },
+        "bg": {
+          "$ref": "#/$defs/Color"
+        },
+        "fg": {
+          "$ref": "#/$defs/Color"
+        },
+        "symbol": {
+          "description": "Grapheme cluster; empty for a blank cell.",
+          "type": "string"
+        },
+        "width": {
+          "$ref": "#/$defs/CellWidth"
+        }
+      },
+      "required": [
+        "symbol",
+        "width",
+        "fg",
+        "bg",
+        "attrs"
+      ]
+    },
+    "CellWidth": {
+      "description": "How many columns a cell occupies.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "narrow"
+          ]
+        },
+        {
+          "description": "First half of a double-width character.",
+          "type": "string",
+          "const": "wide"
+        },
+        {
+          "description": "Second half of a double-width character; must not be drawn.",
+          "type": "string",
+          "const": "spacer"
+        }
+      ]
+    },
+    "Color": {
+      "description": "A cell color. `Default` and `Indexed` stay symbolic so that the renderer\ncan apply the theme of the outer terminal or of the pane.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "default"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "indexed": {
+              "type": "integer",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "indexed"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "rgb": {
+              "type": "array",
+              "maxItems": 3,
+              "minItems": 3,
+              "prefixItems": [
+                {
+                  "type": "integer",
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0
+                },
+                {
+                  "type": "integer",
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0
+                },
+                {
+                  "type": "integer",
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "rgb"
+          ]
+        }
+      ]
+    },
+    "CommitInfo": {
+      "description": "A commit, as lists show it.",
+      "type": "object",
+      "properties": {
+        "author": {
+          "type": "string"
+        },
+        "id": {
+          "description": "The full hash.",
+          "type": "string"
+        },
+        "summary": {
+          "description": "The first line of its message.",
+          "type": "string"
+        },
+        "time": {
+          "description": "When it was made, in seconds since the Unix epoch.",
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "id",
+        "summary",
+        "author",
+        "time"
+      ]
+    },
+    "Cursor": {
+      "description": "Visible cursor in viewport coordinates.",
+      "type": "object",
+      "properties": {
+        "blinking": {
+          "type": "boolean"
+        },
+        "shape": {
+          "$ref": "#/$defs/CursorShape"
+        },
+        "x": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "y": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "shape",
+        "blinking"
+      ]
+    },
+    "CursorShape": {
+      "description": "Cursor shape requested by the running program.",
+      "type": "string",
+      "enum": [
+        "block",
+        "bar",
+        "underline"
+      ]
+    },
+    "DiffLine": {
+      "type": "object",
+      "properties": {
+        "changed": {
+          "description": "The parts of a changed line that differ from the line it replaced\nor that replaced it, as byte ranges of `text`; empty where the whole\nline changed.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            ]
+          }
+        },
+        "kind": {
+          "$ref": "#/$defs/LineKind"
+        },
+        "new": {
+          "description": "Its number after, if it is there.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "old": {
+          "description": "Its number before, if it was there.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "text"
+      ]
+    },
+    "DiffSource": {
+      "description": "Whose changes a diff shows.",
+      "oneOf": [
+        {
+          "description": "A file on disk, against the last commit.",
+          "type": "object",
+          "properties": {
+            "of": {
+              "type": "string",
+              "const": "work_tree"
+            },
+            "path": {
+              "type": "string"
+            },
+            "repository": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "of",
+            "repository",
+            "path"
+          ]
+        },
+        {
+          "description": "A file as a commit changed it; with `since`, as the commits from\nthat one up to `commit` changed it together, e.g. all those a push\nsends.",
+          "type": "object",
+          "properties": {
+            "commit": {
+              "type": "string"
+            },
+            "of": {
+              "type": "string",
+              "const": "commit"
+            },
+            "path": {
+              "type": "string"
+            },
+            "repository": {
+              "type": "string"
+            },
+            "since": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "of",
+            "repository",
+            "commit",
+            "path"
+          ]
+        }
+      ]
+    },
+    "EntryKind": {
+      "type": "string",
+      "enum": [
+        "folder",
+        "file"
+      ]
+    },
+    "Event": {
+      "description": "A notification from the engine.",
+      "oneOf": [
+        {
+          "description": "The workspace or the receiver's view of it changed; carries both,\ncomplete, so that they never disagree.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "model"
+            },
+            "view": {
+              "$ref": "#/$defs/View"
+            },
+            "workspace": {
+              "$ref": "#/$defs/Workspace"
+            }
+          },
+          "required": [
+            "type",
+            "workspace",
+            "view"
+          ]
+        },
+        {
+          "description": "The screen of a pane changed; read it through a [`ScreenSource`].",
+          "type": "object",
+          "properties": {
+            "pane": {
+              "$ref": "#/$defs/PaneId"
+            },
+            "type": {
+              "type": "string",
+              "const": "screen"
+            }
+          },
+          "required": [
+            "type",
+            "pane"
+          ]
+        },
+        {
+          "description": "Programs in panes started or stopped.",
+          "type": "object",
+          "properties": {
+            "activity": {
+              "$ref": "#/$defs/Activity"
+            },
+            "type": {
+              "type": "string",
+              "const": "activity"
+            }
+          },
+          "required": [
+            "type",
+            "activity"
+          ]
+        },
+        {
+          "description": "What a watched folder contains, first and after every change.",
+          "type": "object",
+          "properties": {
+            "folder": {
+              "$ref": "#/$defs/Folder"
+            },
+            "path": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "folder"
+            }
+          },
+          "required": [
+            "type",
+            "path",
+            "folder"
+          ]
+        },
+        {
+          "description": "What git says about the repository with the work tree `path`, one\nthat watched folders are in; first and after every change.",
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "status": {
+              "$ref": "#/$defs/GitStatus"
+            },
+            "type": {
+              "type": "string",
+              "const": "git_status"
+            }
+          },
+          "required": [
+            "type",
+            "path",
+            "status"
+          ]
+        },
+        {
+          "description": "The answer to [`Command::FindFiles`](crate::Command): what matches\n`query` in `roots`. Sent again when reading the folders finished.",
+          "type": "object",
+          "properties": {
+            "found": {
+              "$ref": "#/$defs/Found"
+            },
+            "query": {
+              "type": "string"
+            },
+            "roots": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "files_found"
+            }
+          },
+          "required": [
+            "type",
+            "roots",
+            "query",
+            "found"
+          ]
+        },
+        {
+          "description": "The answer to a [`Command::Git`](crate::Command).",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "git"
+            }
+          },
+          "$ref": "#/$defs/GitReply",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "The screenshots taken since the engine was asked to watch for\nthem, the latest first; sent after every change.",
+          "type": "object",
+          "properties": {
+            "screenshots": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Screenshot"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "screenshots"
+            }
+          },
+          "required": [
+            "type",
+            "screenshots"
+          ]
+        },
+        {
+          "description": "Saved agent sessions changed.",
+          "type": "object",
+          "properties": {
+            "sessions": {
+              "$ref": "#/$defs/AgentSessions"
+            },
+            "type": {
+              "type": "string",
+              "const": "sessions"
+            }
+          },
+          "required": [
+            "type",
+            "sessions"
+          ]
+        },
+        {
+          "description": "A command could not be carried out.",
+          "type": "object",
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "error"
+            }
+          },
+          "required": [
+            "type",
+            "message"
+          ]
+        },
+        {
+          "description": "All terminals are stopped and the workspace and view are saved.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "shutdown_complete"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
+    "FileDiff": {
+      "description": "The changes of one file, in hunks of lines.",
+      "type": "object",
+      "properties": {
+        "binary": {
+          "description": "A binary file: no lines to show.",
+          "type": "boolean",
+          "default": false
+        },
+        "hunks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Hunk"
+          }
+        },
+        "old_path": {
+          "description": "Where it was before, if it moved.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "truncated": {
+          "description": "Too long to show whole: only its start is here.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "hunks"
+      ]
+    },
+    "FileMatch": {
+      "description": "A file or folder that matches.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/EntryKind"
+        },
+        "path": {
+          "type": "string"
+        },
+        "positions": {
+          "description": "Where the query matched: char indices into the path relative to\n`root`, ascending.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "root": {
+          "description": "The searched folder it is in.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "root",
+        "kind",
+        "positions"
+      ]
+    },
+    "FileStatus": {
+      "description": "How a file differs from what git last committed.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "modified"
+          ]
+        },
+        {
+          "description": "New, and added to the index.",
+          "type": "string",
+          "const": "added"
+        },
+        {
+          "description": "New, and not added.",
+          "type": "string",
+          "const": "untracked"
+        },
+        {
+          "description": "Moved or renamed, maybe changed too.",
+          "type": "string",
+          "const": "renamed"
+        },
+        {
+          "description": "Gone from the folder, so not shown.",
+          "type": "string",
+          "const": "deleted"
+        },
+        {
+          "description": "Changed on both sides of a merge.",
+          "type": "string",
+          "const": "conflicted"
+        }
+      ]
+    },
+    "Folder": {
+      "description": "What a folder contains, sorted for display: folders first, then files,\neach by name as people read them (\"file2\" before \"file10\").",
+      "type": "object",
+      "properties": {
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FolderEntry"
+          }
+        },
+        "error": {
+          "description": "Why the folder could not be read, e.g. that access is denied.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "entries"
+      ]
+    },
+    "FolderEntry": {
+      "type": "object",
+      "properties": {
+        "ignored": {
+          "description": "Left out of version control, e.g. by `.gitignore`.",
+          "type": "boolean",
+          "default": false
+        },
+        "kind": {
+          "$ref": "#/$defs/EntryKind"
+        },
+        "link": {
+          "description": "A symbolic link to what `kind` says.",
+          "type": "boolean",
+          "default": false
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "kind"
+      ]
+    },
+    "Found": {
+      "description": "The best matches of a query.",
+      "type": "object",
+      "properties": {
+        "indexing": {
+          "description": "Some folder is still being read; more may match soon.",
+          "type": "boolean",
+          "default": false
+        },
+        "matches": {
+          "description": "Best first; at most a few hundred.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FileMatch"
+          }
+        },
+        "total": {
+          "description": "How many entries matched in all.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "truncated": {
+          "description": "Some folder holds too much to be searched completely.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "matches",
+        "total"
+      ]
+    },
+    "GitAction": {
+      "description": "What a request changes, for showing that it runs and what failed.",
+      "type": "string",
+      "enum": [
+        "update",
+        "commit",
+        "push"
+      ]
+    },
+    "GitReply": {
+      "description": "The engine's answer to a [`GitRequest`]: exactly one per request.",
+      "oneOf": [
+        {
+          "description": "How the branch can be updated: `Ok(None)` when it is up to date.",
+          "type": "object",
+          "properties": {
+            "reply": {
+              "type": "string",
+              "const": "update_checked"
+            },
+            "repository": {
+              "type": "string"
+            },
+            "result": {
+              "$ref": "#/$defs/Result_of_Nullable_UpdatePlan_or_Refusal"
+            }
+          },
+          "required": [
+            "reply",
+            "repository",
+            "result"
+          ]
+        },
+        {
+          "description": "What pushing would send.",
+          "type": "object",
+          "properties": {
+            "reply": {
+              "type": "string",
+              "const": "push_checked"
+            },
+            "repository": {
+              "type": "string"
+            },
+            "result": {
+              "$ref": "#/$defs/Result_of_PushPlan_or_Refusal"
+            }
+          },
+          "required": [
+            "reply",
+            "repository",
+            "result"
+          ]
+        },
+        {
+          "description": "An update, commit or push was carried out; `summary` says what it\ndid, e.g. \"Pushed 2 commits to origin/main\".",
+          "type": "object",
+          "properties": {
+            "action": {
+              "$ref": "#/$defs/GitAction"
+            },
+            "reply": {
+              "type": "string",
+              "const": "done"
+            },
+            "repository": {
+              "type": "string"
+            },
+            "summary": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "reply",
+            "repository",
+            "action",
+            "summary"
+          ]
+        },
+        {
+          "description": "It was not carried out, for a reason found right before.",
+          "type": "object",
+          "properties": {
+            "action": {
+              "$ref": "#/$defs/GitAction"
+            },
+            "refusal": {
+              "$ref": "#/$defs/Refusal2"
+            },
+            "reply": {
+              "type": "string",
+              "const": "refused"
+            },
+            "repository": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "reply",
+            "repository",
+            "action",
+            "refusal"
+          ]
+        },
+        {
+          "description": "Git failed; `message` is what it said.",
+          "type": "object",
+          "properties": {
+            "action": {
+              "$ref": "#/$defs/GitAction"
+            },
+            "message": {
+              "type": "string"
+            },
+            "reply": {
+              "type": "string",
+              "const": "failed"
+            },
+            "repository": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "reply",
+            "repository",
+            "action",
+            "message"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "diff": {
+              "$ref": "#/$defs/Result_of_FileDiff_or_string"
+            },
+            "reply": {
+              "type": "string",
+              "const": "diff"
+            },
+            "source": {
+              "$ref": "#/$defs/DiffSource"
+            }
+          },
+          "required": [
+            "reply",
+            "source",
+            "diff"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "commit": {
+              "type": "string"
+            },
+            "files": {
+              "$ref": "#/$defs/Result_of_Array_of_Tuple_of_string_and_FileStatus_or_string"
+            },
+            "message": {
+              "description": "The commit's whole message, for one commit alone.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reply": {
+              "type": "string",
+              "const": "commit_files"
+            },
+            "repository": {
+              "type": "string"
+            },
+            "since": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "reply",
+            "repository",
+            "commit",
+            "files"
+          ]
+        }
+      ]
+    },
+    "GitStatus": {
+      "description": "What git says about the files of one repository that differ from its\nlast commit.",
+      "type": "object",
+      "properties": {
+        "branch": {
+          "description": "The branch checked out, or the short commit hash when detached.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "detached": {
+          "description": "No branch is checked out: `branch` is a commit.",
+          "type": "boolean",
+          "default": false
+        },
+        "files": {
+          "description": "By absolute path; a folder ends up here when nothing in it is\ntracked.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/FileStatus"
+          }
+        },
+        "operation": {
+          "description": "What git is in the middle of, if anything.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Operation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unpublished": {
+          "description": "Without an upstream, the commits a push would publish, if any.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Unpublished"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "upstream": {
+          "description": "How the branch stands against the one it tracks, if it tracks one.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Upstream"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "files"
+      ]
+    },
+    "GridSize": {
+      "description": "Size of a terminal grid in cells, plus the pixel size of one cell\n(needed for image protocols and size reports; `0` means unknown).",
+      "type": "object",
+      "properties": {
+        "cell_height_px": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "cell_width_px": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "cols": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "rows": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "required": [
+        "cols",
+        "rows",
+        "cell_width_px",
+        "cell_height_px"
+      ]
+    },
+    "Hunk": {
+      "description": "Changed lines and the unchanged ones around them.",
+      "type": "object",
+      "properties": {
+        "context": {
+          "description": "The line git names it by, e.g. the function it is in.",
+          "type": "string"
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DiffLine"
+          }
+        },
+        "new_start": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "old_start": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "old_start",
+        "new_start",
+        "context",
+        "lines"
+      ]
+    },
+    "Layout": {
+      "description": "A layout tree: either a single pane or a split into two sub-layouts.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "pane": {
+              "$ref": "#/$defs/PaneId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "pane"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "split": {
+              "$ref": "#/$defs/Split"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "split"
+          ]
+        }
+      ]
+    },
+    "LineKind": {
+      "type": "string",
+      "enum": [
+        "context",
+        "added",
+        "removed"
+      ]
+    },
+    "Operation": {
+      "description": "An operation git is in the middle of. floon leaves finishing it to git\ntools, and does nothing else in the repository meanwhile.",
+      "type": "string",
+      "enum": [
+        "merge",
+        "rebase",
+        "cherry_pick",
+        "revert",
+        "bisect"
+      ]
+    },
+    "Pane": {
+      "description": "One terminal.",
+      "type": "object",
+      "properties": {
+        "cwd": {
+          "description": "Working directory to start in (kept up to date while running).",
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/$defs/PaneId"
+        },
+        "name": {
+          "description": "Name given by the user; otherwise the UI shows the running program.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "cwd"
+      ]
+    },
+    "PaneActivity": {
+      "description": "What the program in a pane is doing.",
+      "type": "object",
+      "properties": {
+        "agent": {
+          "description": "The foreground program is a coding agent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentActivity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "branch": {
+          "description": "Git branch of the pane's folder.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "busy": {
+          "description": "A program other than the shell runs in the foreground.",
+          "type": "boolean"
+        },
+        "program": {
+          "description": "Name of the foreground program, e.g. `bash` or `claude`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "program",
+        "busy"
+      ]
+    },
+    "PaneId": {
+      "description": "Identifies a pane (one terminal).",
+      "type": "string"
+    },
+    "Panel": {
+      "description": "A docked panel.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/PanelKind"
+        },
+        "side": {
+          "$ref": "#/$defs/Side"
+        },
+        "size": {
+          "description": "Width (left/right) or height (top/bottom) in cells.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "visible": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "side",
+        "size",
+        "visible"
+      ]
+    },
+    "PanelKind": {
+      "description": "The panels around the main area.",
+      "oneOf": [
+        {
+          "description": "Projects and their terminals.",
+          "type": "string",
+          "const": "projects"
+        },
+        {
+          "description": "Tools for the active tab, such as its files; one [`Tool`] at a time.",
+          "type": "string",
+          "const": "tools"
+        }
+      ]
+    },
+    "Project": {
+      "description": "A project: a named directory with its tabs.",
+      "type": "object",
+      "properties": {
+        "color": {
+          "$ref": "#/$defs/ProjectColor"
+        },
+        "id": {
+          "$ref": "#/$defs/ProjectId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "root": {
+          "type": "string"
+        },
+        "tabs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Tab"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "root",
+        "color",
+        "tabs"
+      ]
+    },
+    "ProjectColor": {
+      "description": "Accent colors for projects, in order around the color wheel.",
+      "type": "string",
+      "enum": [
+        "red",
+        "orange",
+        "amber",
+        "yellow",
+        "lime",
+        "green",
+        "emerald",
+        "teal",
+        "cyan",
+        "sky",
+        "blue",
+        "indigo",
+        "violet",
+        "purple",
+        "fuchsia",
+        "pink"
+      ]
+    },
+    "ProjectId": {
+      "description": "Identifies a project.",
+      "type": "string"
+    },
+    "PushPlan": {
+      "description": "What pushing would send, as checked.",
+      "type": "object",
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "commits": {
+          "description": "The commits sent, newest first; at most a few hundred.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CommitInfo"
+          }
+        },
+        "head": {
+          "description": "Where the branch was when checked.",
+          "type": "string"
+        },
+        "new_branch": {
+          "description": "The remote has no such branch yet: it is created and tracked.",
+          "type": "boolean"
+        },
+        "remote": {
+          "type": "string"
+        },
+        "remote_branch": {
+          "description": "The branch pushed to on the remote.",
+          "type": "string"
+        },
+        "repository": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "repository",
+        "branch",
+        "remote",
+        "remote_branch",
+        "new_branch",
+        "head",
+        "commits"
+      ]
+    },
+    "Refusal": {
+      "description": "Why floon refused a client.",
+      "oneOf": [
+        {
+          "description": "The client speaks a protocol newer than floon's: floon needs an\nupdate.",
+          "type": "string",
+          "const": "floon_too_old"
+        },
+        {
+          "description": "The client speaks a protocol floon no longer speaks: the client\nneeds an update.",
+          "type": "string",
+          "const": "client_too_old"
+        }
+      ]
+    },
+    "Refusal2": {
+      "description": "Why floon does not carry out an operation. Each is one a full git tool\ndeals with better, or that needs something done first.",
+      "oneOf": [
+        {
+          "description": "No branch is checked out.",
+          "type": "object",
+          "properties": {
+            "refusal": {
+              "type": "string",
+              "const": "detached"
+            }
+          },
+          "required": [
+            "refusal"
+          ]
+        },
+        {
+          "description": "Git is in the middle of something.",
+          "type": "object",
+          "properties": {
+            "operation": {
+              "$ref": "#/$defs/Operation"
+            },
+            "refusal": {
+              "type": "string",
+              "const": "in_progress"
+            }
+          },
+          "required": [
+            "refusal",
+            "operation"
+          ]
+        },
+        {
+          "description": "The branch tracks no other.",
+          "type": "object",
+          "properties": {
+            "branch": {
+              "type": "string"
+            },
+            "refusal": {
+              "type": "string",
+              "const": "no_upstream"
+            }
+          },
+          "required": [
+            "refusal",
+            "branch"
+          ]
+        },
+        {
+          "description": "The branch it tracks is gone from the remote.",
+          "type": "object",
+          "properties": {
+            "refusal": {
+              "type": "string",
+              "const": "upstream_gone"
+            },
+            "upstream": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "refusal",
+            "upstream"
+          ]
+        },
+        {
+          "description": "No remote to push to.",
+          "type": "object",
+          "properties": {
+            "refusal": {
+              "type": "string",
+              "const": "no_remote"
+            }
+          },
+          "required": [
+            "refusal"
+          ]
+        },
+        {
+          "description": "The branch tracks a branch of another name, or the repository's\nsettings push it to another remote: git itself would not push it\nthere without being told.",
+          "type": "object",
+          "properties": {
+            "branch": {
+              "type": "string"
+            },
+            "refusal": {
+              "type": "string",
+              "const": "push_elsewhere"
+            },
+            "upstream": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "refusal",
+            "branch",
+            "upstream"
+          ]
+        },
+        {
+          "description": "Changes are staged, which merging the incoming commits would need\nout of the way.",
+          "type": "object",
+          "properties": {
+            "refusal": {
+              "type": "string",
+              "const": "staged_before_merge"
+            }
+          },
+          "required": [
+            "refusal"
+          ]
+        },
+        {
+          "description": "Updating would overwrite uncommitted changes to these files.",
+          "type": "object",
+          "properties": {
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "refusal": {
+              "type": "string",
+              "const": "would_overwrite"
+            }
+          },
+          "required": [
+            "refusal",
+            "files"
+          ]
+        },
+        {
+          "description": "Merging the incoming commits would conflict in these files.",
+          "type": "object",
+          "properties": {
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "refusal": {
+              "type": "string",
+              "const": "would_conflict"
+            }
+          },
+          "required": [
+            "refusal",
+            "files"
+          ]
+        },
+        {
+          "description": "Files with unresolved conflicts.",
+          "type": "object",
+          "properties": {
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "refusal": {
+              "type": "string",
+              "const": "unmerged"
+            }
+          },
+          "required": [
+            "refusal",
+            "files"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "refusal": {
+              "type": "string",
+              "const": "nothing_to_commit"
+            }
+          },
+          "required": [
+            "refusal"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "refusal": {
+              "type": "string",
+              "const": "empty_message"
+            }
+          },
+          "required": [
+            "refusal"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "refusal": {
+              "type": "string",
+              "const": "nothing_to_push"
+            }
+          },
+          "required": [
+            "refusal"
+          ]
+        },
+        {
+          "description": "The remote has commits that are not here: a push would be rejected.",
+          "type": "object",
+          "properties": {
+            "commits": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "refusal": {
+              "type": "string",
+              "const": "behind"
+            },
+            "upstream": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "refusal",
+            "upstream",
+            "commits"
+          ]
+        },
+        {
+          "description": "The repository changed since it was checked.",
+          "type": "object",
+          "properties": {
+            "refusal": {
+              "type": "string",
+              "const": "changed"
+            }
+          },
+          "required": [
+            "refusal"
+          ]
+        },
+        {
+          "description": "The git installed is too old for a check.",
+          "type": "object",
+          "properties": {
+            "refusal": {
+              "type": "string",
+              "const": "old_git"
+            }
+          },
+          "required": [
+            "refusal"
+          ]
+        }
+      ]
+    },
+    "Result_of_Array_of_Tuple_of_string_and_FileStatus_or_string": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "Ok": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/FileStatus"
+                  }
+                ]
+              }
+            }
+          },
+          "required": [
+            "Ok"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "Err": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "Err"
+          ]
+        }
+      ]
+    },
+    "Result_of_FileDiff_or_string": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "Ok": {
+              "$ref": "#/$defs/FileDiff"
+            }
+          },
+          "required": [
+            "Ok"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "Err": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "Err"
+          ]
+        }
+      ]
+    },
+    "Result_of_Nullable_UpdatePlan_or_Refusal": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "Ok": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/UpdatePlan"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "Ok"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "Err": {
+              "$ref": "#/$defs/Refusal2"
+            }
+          },
+          "required": [
+            "Err"
+          ]
+        }
+      ]
+    },
+    "Result_of_PushPlan_or_Refusal": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "Ok": {
+              "$ref": "#/$defs/PushPlan"
+            }
+          },
+          "required": [
+            "Ok"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "Err": {
+              "$ref": "#/$defs/Refusal2"
+            }
+          },
+          "required": [
+            "Err"
+          ]
+        }
+      ]
+    },
+    "Screen": {
+      "description": "Immutable snapshot of the visible terminal viewport.\n\nRead from elsewhere (another process), it is checked: one cell for each\nof `cols × rows`, neither of them 0.",
+      "type": "object",
+      "properties": {
+        "cells": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Cell"
+          }
+        },
+        "cursor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Cursor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "info": {
+          "$ref": "#/$defs/ScreenInfo"
+        },
+        "size": {
+          "$ref": "#/$defs/GridSize"
+        }
+      },
+      "required": [
+        "size",
+        "cells",
+        "info"
+      ]
+    },
+    "ScreenInfo": {
+      "description": "State of the running program that matters to the user interface.",
+      "type": "object",
+      "properties": {
+        "alternate_screen": {
+          "description": "The program uses the alternate screen (full-screen applications).",
+          "type": "boolean"
+        },
+        "mouse_tracking": {
+          "description": "The program wants mouse events.",
+          "type": "boolean"
+        },
+        "scroll": {
+          "description": "Where the viewport is in the scrollback.",
+          "$ref": "#/$defs/ScrollPosition"
+        },
+        "title": {
+          "description": "Window title set by the program (OSC 0/2); empty if none.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "mouse_tracking",
+        "alternate_screen",
+        "scroll"
+      ]
+    },
+    "Screenshot": {
+      "description": "A screenshot: an image file that appeared in a screenshot folder.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "taken": {
+          "description": "When the file was last written.",
+          "$ref": "#/$defs/SystemTime"
+        }
+      },
+      "required": [
+        "path",
+        "taken"
+      ]
+    },
+    "ScrollPosition": {
+      "description": "Position of the viewport within the scrollback, in rows.",
+      "type": "object",
+      "properties": {
+        "offset": {
+          "description": "First visible row.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "total": {
+          "description": "Rows of history plus the screen.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "visible": {
+          "description": "Visible rows.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "total",
+        "offset",
+        "visible"
+      ]
+    },
+    "Side": {
+      "description": "Screen edge a panel is docked to.",
+      "type": "string",
+      "enum": [
+        "left",
+        "right",
+        "top",
+        "bottom"
+      ]
+    },
+    "Split": {
+      "description": "Two layouts sharing an area.",
+      "type": "object",
+      "properties": {
+        "axis": {
+          "$ref": "#/$defs/Axis"
+        },
+        "first": {
+          "$ref": "#/$defs/Layout"
+        },
+        "ratio": {
+          "description": "Share of the first child, between [`Split::MIN_RATIO`] and [`Split::MAX_RATIO`].",
+          "type": "number",
+          "format": "float"
+        },
+        "second": {
+          "$ref": "#/$defs/Layout"
+        }
+      },
+      "required": [
+        "axis",
+        "ratio",
+        "first",
+        "second"
+      ]
+    },
+    "SystemTime": {
+      "type": "object",
+      "properties": {
+        "nanos_since_epoch": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "secs_since_epoch": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "secs_since_epoch",
+        "nanos_since_epoch"
+      ]
+    },
+    "Tab": {
+      "description": "A group of panes arranged in a layout.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/TabId"
+        },
+        "layout": {
+          "$ref": "#/$defs/Layout"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "panes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Pane"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "layout",
+        "panes"
+      ]
+    },
+    "TabId": {
+      "description": "Identifies a tab.",
+      "type": "string"
+    },
+    "Tool": {
+      "description": "What the tools panel shows.",
+      "oneOf": [
+        {
+          "description": "The folders of the active tab's terminals.",
+          "type": "string",
+          "const": "files"
+        },
+        {
+          "description": "What changed in their repositories.",
+          "type": "string",
+          "const": "git"
+        }
+      ]
+    },
+    "Unpublished": {
+      "description": "A branch that tracks none yet: the commits a push would publish, as a\nnew branch on `remote`.",
+      "type": "object",
+      "properties": {
+        "commits": {
+          "description": "Commits here that the remote has on no branch.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "remote": {
+          "description": "Where it would be pushed, e.g. `origin`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "remote",
+        "commits"
+      ]
+    },
+    "UpdatePlan": {
+      "description": "How to bring in incoming commits, as checked: safe to carry out as long\nas the branch and its upstream are still where they were.",
+      "type": "object",
+      "properties": {
+        "ahead": {
+          "description": "Local commits not pushed yet: with some, updating merges.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "behind": {
+          "description": "How many commits come in.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "branch": {
+          "type": "string"
+        },
+        "head": {
+          "description": "Where the branch was when checked.",
+          "type": "string"
+        },
+        "incoming": {
+          "description": "The commits coming in, newest first; at most a few dozen.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CommitInfo"
+          }
+        },
+        "repository": {
+          "type": "string"
+        },
+        "target": {
+          "description": "Where the upstream was when checked: what is brought in.",
+          "type": "string"
+        },
+        "upstream": {
+          "description": "The branch tracked, e.g. `origin/main`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repository",
+        "branch",
+        "upstream",
+        "head",
+        "target",
+        "incoming",
+        "behind",
+        "ahead"
+      ]
+    },
+    "Upstream": {
+      "description": "How the checked-out branch stands against the branch it tracks, as of\nthe last fetch.",
+      "type": "object",
+      "properties": {
+        "ahead": {
+          "description": "Commits here that it lacks: to push.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "behind": {
+          "description": "Commits there that are not here: to update with.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "gone": {
+          "description": "Tracked, but gone from the remote.",
+          "type": "boolean",
+          "default": false
+        },
+        "name": {
+          "description": "The branch tracked, e.g. `origin/main`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "ahead",
+        "behind"
+      ]
+    },
+    "View": {
+      "description": "One user interface's view of a [`Workspace`].\n\nIt refers to the workspace by id only, so it never contradicts it:\nwhatever it names that no longer exists is ignored, and a tab without a\nchosen pane focuses its first one.",
+      "type": "object",
+      "properties": {
+        "active_project": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProjectId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "active_tabs": {
+          "description": "The tab shown of each project.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/TabId"
+          },
+          "default": {}
+        },
+        "collapsed": {
+          "description": "Projects whose tabs are hidden in the projects panel.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ProjectId"
+          },
+          "uniqueItems": true
+        },
+        "focused": {
+          "description": "The pane with the focus in each tab.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/PaneId"
+          },
+          "default": {}
+        },
+        "folders": {
+          "description": "Folders of the file browser unfolded or folded by the user; others\nare as by default.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "default": {}
+        },
+        "panels": {
+          "type": "array",
+          "default": [
+            {
+              "kind": "projects",
+              "side": "left",
+              "size": 28,
+              "visible": true
+            },
+            {
+              "kind": "tools",
+              "side": "right",
+              "size": 32,
+              "visible": true
+            }
+          ],
+          "items": {
+            "$ref": "#/$defs/Panel"
+          }
+        },
+        "recent_panes": {
+          "description": "The panes of each tab in the order they last had the focus, the\nlatest last: closing the focused pane gives it back to the one\nbefore.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/PaneId"
+            }
+          }
+        },
+        "recent_tabs": {
+          "description": "The tabs of each project in the order they were last shown, the\nlatest last: closing the shown tab goes back to the one before,\nlike in editors.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/TabId"
+            }
+          }
+        },
+        "tool": {
+          "description": "What the tools panel shows.",
+          "$ref": "#/$defs/Tool",
+          "default": "files"
+        }
+      }
+    },
+    "Workspace": {
+      "description": "The projects with their tabs and panes: the document the user arranged,\npersisted between runs and the same for every user interface. How each\ninterface looks at it (focus, active tabs, panels) is its [`View`].\n\n[`View`]: crate::View",
+      "type": "object",
+      "properties": {
+        "projects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Project"
+          }
+        }
+      },
+      "required": [
+        "projects"
+      ]
+    }
+  }
+}

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::EntryKind;
 
 /// The best matches of a query.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Found {
     /// Best first; at most a few hundred.
     pub matches: Vec<FileMatch>,
@@ -24,7 +24,7 @@ pub struct Found {
 }
 
 /// A file or folder that matches.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct FileMatch {
     pub path: PathBuf,
     /// The searched folder it is in.

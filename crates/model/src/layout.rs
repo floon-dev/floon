@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::PaneId;
 
 /// Direction in which a split divides its area.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Axis {
     /// Children side by side, divided by a vertical line.
@@ -15,7 +15,7 @@ pub enum Axis {
 }
 
 /// Child of a split.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Branch {
     First,
@@ -26,7 +26,7 @@ pub enum Branch {
 pub type SplitPath = Vec<Branch>;
 
 /// A layout tree: either a single pane or a split into two sub-layouts.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Layout {
     Pane(PaneId),
@@ -34,7 +34,7 @@ pub enum Layout {
 }
 
 /// Two layouts sharing an area.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Split {
     pub axis: Axis,
     /// Share of the first child, between [`Split::MIN_RATIO`] and [`Split::MAX_RATIO`].

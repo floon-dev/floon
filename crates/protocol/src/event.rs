@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::{Activity, AgentSessions, Folder, Found, GitReply, GitStatus, Screenshot};
 
 /// A notification from the engine.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case", tag = "type")]
 pub enum Event {
     /// The workspace or the receiver's view of it changed; carries both,

@@ -14,7 +14,7 @@ use crate::{Operation, Unpublished, Upstream};
 
 /// What a folder contains, sorted for display: folders first, then files,
 /// each by name as people read them ("file2" before "file10").
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Folder {
     pub entries: Vec<FolderEntry>,
     /// Why the folder could not be read, e.g. that access is denied.
@@ -22,7 +22,7 @@ pub struct Folder {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct FolderEntry {
     pub name: String,
     pub kind: EntryKind,
@@ -34,7 +34,7 @@ pub struct FolderEntry {
     pub link: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum EntryKind {
     Folder,
@@ -45,7 +45,7 @@ pub enum EntryKind {
 pub type Listings = HashMap<PathBuf, Arc<Folder>>;
 
 /// How a file differs from what git last committed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FileStatus {
     Modified,
@@ -63,7 +63,7 @@ pub enum FileStatus {
 
 /// What git says about the files of one repository that differ from its
 /// last commit.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct GitStatus {
     /// By absolute path; a folder ends up here when nothing in it is
     /// tracked.

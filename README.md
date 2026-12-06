@@ -151,6 +151,12 @@ mise install
 cargo build --release
 ```
 
+## Other interfaces
+
+A mobile and a desktop app are planned, in repositories of their own.
+They talk to floon through its protocol: see
+[docs/protocol.md](docs/protocol.md).
+
 ## License
 
 MIT — see [LICENSE](LICENSE).

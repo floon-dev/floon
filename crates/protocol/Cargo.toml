@@ -10,10 +10,9 @@ publish.workspace = true
 
 [dependencies]
 model.workspace = true
+schemars.workspace = true
 screen.workspace = true
 serde.workspace = true
-
-[dev-dependencies]
 serde_json.workspace = true
 
 [lints]

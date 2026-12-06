@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 /// Size of a terminal grid in cells, plus the pixel size of one cell
 /// (needed for image protocols and size reports; `0` means unknown).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct GridSize {
     pub cols: u16,
     pub rows: u16,
@@ -35,7 +35,10 @@ impl GridSize {
 
 /// A cell color. `Default` and `Indexed` stay symbolic so that the renderer
 /// can apply the theme of the outer terminal or of the pane.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum Color {
     #[default]
     Default,
@@ -45,7 +48,7 @@ pub enum Color {
 
 bitflags::bitflags! {
     /// Text attributes of a cell.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
     pub struct Attrs: u16 {
         const BOLD = 1 << 0;
         const FAINT = 1 << 1;
@@ -59,7 +62,10 @@ bitflags::bitflags! {
 }
 
 /// How many columns a cell occupies.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum CellWidth {
     #[default]
     Narrow,
@@ -70,9 +76,10 @@ pub enum CellWidth {
 }
 
 /// One grid cell.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Cell {
     /// Grapheme cluster; empty for a blank cell.
+    #[schemars(with = "String")]
     pub symbol: CompactString,
     pub width: CellWidth,
     pub fg: Color,
@@ -81,7 +88,10 @@ pub struct Cell {
 }
 
 /// Cursor shape requested by the running program.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum CursorShape {
     #[default]
     Block,
@@ -90,7 +100,7 @@ pub enum CursorShape {
 }
 
 /// Visible cursor in viewport coordinates.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Cursor {
     pub x: u16,
     pub y: u16,
@@ -99,7 +109,7 @@ pub struct Cursor {
 }
 
 /// State of the running program that matters to the user interface.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ScreenInfo {
     /// Window title set by the program (OSC 0/2); empty if none.
     pub title: String,
@@ -112,7 +122,9 @@ pub struct ScreenInfo {
 }
 
 /// Position of the viewport within the scrollback, in rows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema,
+)]
 pub struct ScrollPosition {
     /// Rows of history plus the screen.
     pub total: u64,
@@ -137,12 +149,39 @@ impl ScrollPosition {
 }
 
 /// Immutable snapshot of the visible terminal viewport.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// Read from elsewhere (another process), it is checked: one cell for each
+/// of `cols × rows`, neither of them 0.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(try_from = "ScreenData")]
 pub struct Screen {
     size: GridSize,
     cells: Vec<Cell>,
     cursor: Option<Cursor>,
     info: ScreenInfo,
+}
+
+/// A [`Screen`] as read, before it is checked.
+#[derive(Deserialize, schemars::JsonSchema)]
+#[schemars(rename = "Screen")]
+struct ScreenData {
+    size: GridSize,
+    cells: Vec<Cell>,
+    cursor: Option<Cursor>,
+    info: ScreenInfo,
+}
+
+impl TryFrom<ScreenData> for Screen {
+    type Error = String;
+
+    fn try_from(data: ScreenData) -> Result<Self, Self::Error> {
+        let GridSize { cols, rows, .. } = data.size;
+        let expected = usize::from(cols) * usize::from(rows);
+        if cols == 0 || rows == 0 || data.cells.len() != expected {
+            return Err(format!("{} cells for a screen of {cols} × {rows}", data.cells.len()));
+        }
+        Ok(Self { size: data.size, cells: data.cells, cursor: data.cursor, info: data.info })
+    }
 }
 
 impl Screen {
@@ -219,7 +258,9 @@ impl Screen {
 }
 
 /// An RGB color.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, schemars::JsonSchema,
+)]
 pub struct Rgb {
     pub r: u8,
     pub g: u8,
@@ -246,7 +287,7 @@ impl Rgb {
 
 /// Colors of a terminal theme: default foreground/background, cursor and the
 /// 16 ANSI colors. Programs see these when they query the terminal colors.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct TerminalColors {
     pub foreground: Rgb,
     pub background: Rgb,

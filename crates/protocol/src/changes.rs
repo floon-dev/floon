@@ -12,7 +12,19 @@ use serde::{Deserialize, Serialize};
 use crate::{Changes, FileStatus, natural_order};
 
 /// A group of changed files.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum ChangeGroup {
     /// Changed on both sides of a merge; first, as it blocks the rest.

@@ -2,7 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 /// A key, independent of the UI toolkit and the emulator backend.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum KeyCode {
     /// A character as produced by the keyboard layout (already shifted).
     Char(char),
@@ -26,7 +27,7 @@ pub enum KeyCode {
 
 bitflags::bitflags! {
     /// Modifier keys held during a key press.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
     pub struct Modifiers: u8 {
         const SHIFT = 1 << 0;
         const ALT = 1 << 1;
@@ -36,7 +37,7 @@ bitflags::bitflags! {
 }
 
 /// A key press to be delivered to the program running in a terminal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct KeyInput {
     pub code: KeyCode,
     pub modifiers: Modifiers,
@@ -50,7 +51,8 @@ impl KeyInput {
 }
 
 /// Mouse buttons a program can receive.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum MouseButton {
     Left,
     Middle,
@@ -58,7 +60,8 @@ pub enum MouseButton {
 }
 
 /// What happened with the mouse.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum MouseAction {
     Press(MouseButton),
     Release(MouseButton),
@@ -71,7 +74,7 @@ pub enum MouseAction {
 }
 
 /// A mouse event in cell coordinates relative to the terminal grid.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct MouseInput {
     pub action: MouseAction,
     pub x: u16,

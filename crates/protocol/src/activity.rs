@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::AgentKind;
 
 /// What an agent is doing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentState {
     /// Quiet: done with its turn, nothing asked.
@@ -20,7 +20,7 @@ pub enum AgentState {
 }
 
 /// An agent running in a pane.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AgentActivity {
     pub kind: AgentKind,
     pub state: AgentState,
@@ -30,7 +30,7 @@ pub struct AgentActivity {
 }
 
 /// What the program in a pane is doing.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PaneActivity {
     /// Name of the foreground program, e.g. `bash` or `claude`.
     pub program: String,
@@ -43,7 +43,7 @@ pub struct PaneActivity {
 }
 
 /// Activity of all panes and projects.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Activity {
     pub panes: HashMap<PaneId, PaneActivity>,
     /// Git branch of each project's root folder.

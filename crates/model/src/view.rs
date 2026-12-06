@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::{Error, PaneId, Project, ProjectId, Result, Tab, TabId, Workspace};
 
 /// Screen edge a panel is docked to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Side {
     Left,
@@ -26,7 +26,19 @@ pub enum Side {
 }
 
 /// The panels around the main area.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum PanelKind {
     /// Projects and their terminals.
@@ -37,7 +49,9 @@ pub enum PanelKind {
 }
 
 /// What the tools panel shows.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Tool {
     /// The folders of the active tab's terminals.
@@ -52,7 +66,7 @@ impl Tool {
 }
 
 /// A docked panel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Panel {
     pub kind: PanelKind,
     pub side: Side,
@@ -71,7 +85,7 @@ impl Panel {
 /// It refers to the workspace by id only, so it never contradicts it:
 /// whatever it names that no longer exists is ignored, and a tab without a
 /// chosen pane focuses its first one.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct View {
     #[serde(default)]
     active_project: Option<ProjectId>,
