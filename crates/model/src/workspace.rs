@@ -256,6 +256,13 @@ impl Workspace {
         Ok(())
     }
 
+    /// Moves the project to the folder `root`, e.g. after the folder was
+    /// renamed. New tabs start there; open terminals stay where they are.
+    pub fn set_project_root(&mut self, id: ProjectId, root: PathBuf) -> Result<()> {
+        self.project_mut(id)?.root = root;
+        Ok(())
+    }
+
     // ---- tabs ----------------------------------------------------------
 
     /// Adds a tab with one pane in `cwd`, or in the project root.

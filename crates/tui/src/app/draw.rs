@@ -137,6 +137,18 @@ impl App {
                         Cow::Owned(format!("{text} · {}", crate::keys::label(key)))
                     })
                 }
+                // A project's folder, which nothing else shows, and where
+                // it leads if it is a link.
+                Hit::Project(project) => {
+                    let root = &self.workspace.project(project)?.root;
+                    let shown = views::display_path(root);
+                    Some(Cow::Owned(match std::fs::canonicalize(root) {
+                        Ok(real) if real != *root => {
+                            format!("{shown} → {}", views::display_path(&real))
+                        }
+                        _ => shown,
+                    }))
+                }
                 Hit::GitCount(count, index) => {
                     let changes = &self.tools.changes;
                     let (repository, _) = changes.list.repositories.get(index)?;

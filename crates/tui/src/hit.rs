@@ -117,6 +117,8 @@ pub enum Hit {
     Inbox(PaneId),
     /// Opens the session picker of a project.
     Sessions(ProjectId),
+    /// Says that a project's folder is missing; asks for another.
+    MissingFolder(ProjectId),
     /// Index into the session picker's rows.
     PickerRow(usize),
     /// Index into the tab switcher's tabs.
@@ -212,6 +214,9 @@ impl Hit {
             Self::ExpandChanges(true) => "Expand all groups",
             Self::ExpandChanges(false) => "Collapse all groups",
             Self::Sessions(_) => "Start or continue an agent session",
+            // The app names the folder.
+            Self::Project(_) => "The project's folder",
+            Self::MissingFolder(_) => "The project's folder is gone: choose where it is now",
             Self::Inbox(_) => "Go to this terminal",
             Self::Shell(ShellButton::TogglePanel(_)) => "Show or hide the panel",
             Self::Shell(ShellButton::Quit) => "Quit",
@@ -244,7 +249,6 @@ impl Hit {
             // Rows of lists and trees say nothing: they show what they are.
             Self::Tab(_)
             | Self::SidebarTab(_)
-            | Self::Project(_)
             | Self::FileRow(_)
             | Self::FileMatch(_)
             | Self::ChangeRow(_)

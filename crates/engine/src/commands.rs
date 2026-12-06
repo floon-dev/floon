@@ -23,6 +23,7 @@ pub(crate) fn apply(
         Command::SetProjectColor { project, color } => {
             workspace.set_project_color(project, color)?;
         }
+        Command::SetProjectRoot { project, root } => workspace.set_project_root(project, root)?,
         Command::CreateTab { project, cwd, .. } => {
             let tab = workspace.add_tab(project, cwd)?;
             view.reveal_tab(workspace, tab)?;
@@ -143,6 +144,25 @@ mod tests {
         // Opening a tab in another project switches there.
         assert_eq!(s.view.active_project(&s.workspace).unwrap().id, a);
         assert_eq!(s.shown_tab(), Some(tab));
+    }
+
+    #[test]
+    fn a_project_moved_to_another_folder_opens_new_tabs_there() {
+        let mut s = Setup::new();
+        let p = s.project("nestr");
+        let old = s.tab(p);
+        let root = PathBuf::from("/tmp/floon");
+        s.run(Command::SetProjectRoot { project: p, root: root.clone() });
+        let new = s.tab(p);
+        let cwd = |tab| {
+            s.workspace
+                .find_tab(tab)
+                .and_then(|(_, tab)| tab.panes.first())
+                .map(|pane| pane.cwd.clone())
+        };
+        assert_eq!(cwd(new), Some(root));
+        // Open terminals stay where they are.
+        assert_eq!(cwd(old), Some(PathBuf::from("/tmp/nestr")));
     }
 
     #[test]

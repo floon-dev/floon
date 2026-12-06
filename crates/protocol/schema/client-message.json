@@ -154,6 +154,27 @@
           ]
         },
         {
+          "description": "Moves a project to another folder, e.g. after its folder was\nrenamed: new tabs start there, the tools and saved sessions follow;\nopen terminals stay where they are. Refused unless `root` is a\nfolder.",
+          "type": "object",
+          "properties": {
+            "project": {
+              "$ref": "#/$defs/ProjectId"
+            },
+            "root": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "set_project_root"
+            }
+          },
+          "required": [
+            "type",
+            "project",
+            "root"
+          ]
+        },
+        {
           "description": "Opens a tab in the project: a shell, or one that starts an agent or\ncontinues an agent's session. A session open in a tab already is\nfocused there instead.",
           "type": "object",
           "properties": {

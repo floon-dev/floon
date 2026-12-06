@@ -125,6 +125,14 @@
             "type": "string"
           }
         },
+        "missing": {
+          "description": "Projects whose folder does not exist, e.g. as it was renamed or\nmoved: their terminals start in the home folder.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProjectId"
+          },
+          "uniqueItems": true
+        },
         "panes": {
           "type": "object",
           "additionalProperties": {

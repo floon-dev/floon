@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use model::Target;
+use model::{ProjectId, Target};
 use protocol::EntryKind;
 use ratatui::{
     buffer::Buffer,
@@ -54,6 +54,8 @@ pub(super) fn wrap(line: &str, width: usize) -> Vec<String> {
 pub enum OnConfirm {
     Rename(Target),
     CreateProject,
+    /// Move the project to the folder typed.
+    ChangeFolder(ProjectId),
     /// Create a file or folder in the folder, by the name typed.
     NewEntry {
         folder: PathBuf,
@@ -107,6 +109,21 @@ impl Dialog {
             danger: false,
             offset: Offset::default(),
             on_confirm: OnConfirm::CreateProject,
+        }
+    }
+
+    /// Asks for another folder of the project `name`, now `folder`.
+    #[must_use]
+    pub fn change_folder(project: ProjectId, name: &str, folder: &str) -> Self {
+        Self {
+            title: "Change folder".into(),
+            lines: vec![
+                format!("Folder of {name}:"),
+                "New terminals start there; open ones stay where they are.".into(),
+            ],
+            on_confirm: OnConfirm::ChangeFolder(project),
+            confirm_label: "Change".into(),
+            ..Self::new_project(folder)
         }
     }
 
@@ -201,6 +218,7 @@ impl Dialog {
     pub fn is_valid(&self, workspace: &model::Workspace) -> bool {
         let target = match &self.on_confirm {
             OnConfirm::Rename(target) => Some(*target),
+            OnConfirm::ChangeFolder(project) => Some(Target::Project(*project)),
             OnConfirm::CreateProject
             | OnConfirm::NewEntry { .. }
             | OnConfirm::RenameEntry(_)

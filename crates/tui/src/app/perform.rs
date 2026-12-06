@@ -146,6 +146,12 @@ impl App {
                     .map_or_else(|| "~".to_owned(), |(_, _, pane)| views::display_path(&pane.cwd));
                 self.dialog = Some(Dialog::new_project(&folder));
             }
+            Action::ChangeFolder(project) => {
+                if let Some(project) = self.workspace.project(project) {
+                    let folder = views::display_path(&project.root);
+                    self.dialog = Some(Dialog::change_folder(project.id, &project.name, &folder));
+                }
+            }
             Action::ChooseColor(project) => {
                 let at = self.below(Hit::Project(project), 4);
                 if let Some(current) = self.workspace.project(project).map(|p| p.color) {
@@ -284,7 +290,12 @@ impl App {
                 self.engine.send(Command::Rename { target: *target, name: value });
                 None
             }
-            OnConfirm::CreateProject => self.create_project(&value).err(),
+            OnConfirm::CreateProject => project_folder(&value)
+                .map(|root| self.engine.send(Command::CreateProject { name: None, root }))
+                .err(),
+            OnConfirm::ChangeFolder(project) => project_folder(&value)
+                .map(|root| self.engine.send(Command::SetProjectRoot { project: *project, root }))
+                .err(),
             OnConfirm::NewEntry { folder, kind } => {
                 match protocol::entry_path(folder, &value, true, None, &self.tools.files.listings) {
                     Ok(path) => {
@@ -303,18 +314,6 @@ impl App {
             self.dialog = Some(Dialog { error: Some(error), ..dialog });
         }
         false
-    }
-
-    fn create_project(&self, folder: &str) -> Result<(), String> {
-        let root = expand_home(folder);
-        if folder.is_empty() {
-            return Err("Enter the folder of the project".to_owned());
-        }
-        if !root.is_dir() {
-            return Err(format!("{folder} is not a folder"));
-        }
-        self.engine.send(Command::CreateProject { name: None, root });
-        Ok(())
     }
 
     /// Renames the entry at `from` to `name` and keeps it selected.
@@ -510,6 +509,15 @@ fn still_running(count: usize) -> String {
     } else {
         format!("{count} programs are still running")
     }
+}
+
+/// The folder of a project, as typed; why it cannot be one otherwise.
+fn project_folder(folder: &str) -> Result<PathBuf, String> {
+    if folder.is_empty() {
+        return Err("Enter the folder of the project".to_owned());
+    }
+    let root = expand_home(folder);
+    if root.is_dir() { Ok(root) } else { Err(format!("{folder} is not a folder")) }
 }
 
 /// The folder `path` names, with `~` for the home folder and without a

@@ -45,7 +45,8 @@ Run `floon`. Then:
 - **Split** a terminal with the buttons in its header, **resize** by dragging
   any divider or panel edge.
 - **Tabs and projects**: `+` creates one, double-click renames, right-click
-  opens a menu (color, collapse, close, remove).
+  opens a menu (color, collapse, close, remove; for a project also the
+  folder, e.g. after you renamed it). Hover a project to see its folder.
 - **Files** of the tab's folders are in the panel on the right: double-click
   opens a file in the editor, right-click creates, renames or deletes (to the
   trash). With the tree clicked, the arrows move, `F2` renames and `Del`

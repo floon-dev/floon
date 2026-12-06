@@ -1,12 +1,15 @@
-//! What the main area shows while the active project has no terminal:
-//! buttons to open one or start an agent, and the recent sessions to
-//! continue. Each has a key; Enter opens a terminal.
+//! What the main area shows while the active project has no terminal: the
+//! project's folder, buttons to open one or start an agent, and the recent
+//! sessions to continue. Each has a key; Enter opens a terminal.
 
 use model::ProjectId;
 use protocol::Command;
 use ratatui::{buffer::Buffer, layout::Rect, style::Style};
 
-use super::{Row, ViewContext, ago, centered, fill_rounded, new_tab::NewTab, put, text_width};
+use super::{
+    Row, ViewContext, ago, centered, display_path, fill_rounded, new_tab::NewTab, put, text_width,
+    truncate,
+};
 use crate::hit::{Hit, HitMap};
 
 /// Saved sessions offered at most.
@@ -14,6 +17,8 @@ const RECENT: usize = 5;
 /// Widest the buttons get.
 const WIDTH: u16 = 48;
 const MESSAGE: &str = "No terminal open";
+/// Rows above the buttons: the message, the folder, and a blank row.
+const HEAD: u16 = 3;
 
 /// The entries offered in an area, and their keys: as many recent sessions
 /// as fit. Drawing and key handling build it from the same area, so that a
@@ -35,9 +40,9 @@ impl<'a> Starters<'a> {
         let Some(project) = ctx.state.active_project().map(|p| p.id) else { return none };
         let starts = NewTab::starts(&ctx.state);
         let buttons = starts.len();
-        // The message and a blank row, each button and a blank row, then
-        // a heading and the sessions.
-        let fixed = 2 + 2 * buttons;
+        // The message, the folder and a blank row, each button and a blank
+        // row, then a heading and the sessions.
+        let fixed = usize::from(HEAD) + 2 * buttons;
         if usize::from(area.height) < fixed || area.width < 24 {
             return none;
         }
@@ -87,13 +92,27 @@ pub fn render(
         return;
     }
     let recent = starters.entries.len() - starters.buttons;
-    let rows = 2 + 2 * starters.buttons + if recent > 0 { 1 + recent } else { 0 };
+    let rows = usize::from(HEAD) + 2 * starters.buttons + if recent > 0 { 1 + recent } else { 0 };
     let block = centered(area, WIDTH.min(area.width.saturating_sub(4)), clamp(rows));
-    let message_x = area.x + area.width.saturating_sub(text_width(MESSAGE)) / 2;
-    put(buf, message_x, block.y, MESSAGE, ctx.theme.muted, area.right());
+    let middle = |text: &str| area.x + area.width.saturating_sub(text_width(text)) / 2;
+    put(buf, middle(MESSAGE), block.y, MESSAGE, ctx.theme.muted, area.right());
+    // Where new terminals start; said when it is gone, with a way to fix it.
+    if let Some(project) = starters.project.and_then(|id| ctx.state.workspace.project(id)) {
+        let folder = display_path(&project.root);
+        let width = usize::from(area.width.saturating_sub(4));
+        if ctx.state.folder_missing(project.id) {
+            let text = truncate(&format!("{folder} is missing · Change folder…"), width);
+            let style = Style::new().fg(ctx.theme.attention);
+            let drawn = put(buf, middle(&text), block.y + 1, &text, style, area.right());
+            hits.add(drawn, Hit::MissingFolder(project.id));
+        } else {
+            let text = truncate(&folder, width);
+            put(buf, middle(&text), block.y + 1, &text, ctx.theme.secondary, area.right());
+        }
+    }
 
     let outside = ctx.theme.terminal_color();
-    let mut y = block.y + 2;
+    let mut y = block.y + HEAD;
     for (index, (entry, key)) in starters.entries.iter().enumerate() {
         let row = Rect { y, height: 1, ..block };
         let hit = Hit::Starter(index);

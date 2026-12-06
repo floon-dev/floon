@@ -217,7 +217,9 @@ fn project_row(
 ) {
     let hit = Hit::Project(project.id);
     let sessions_hit = Hit::Sessions(project.id);
-    let hovered = ctx.hovered(hit) || ctx.hovered(sessions_hit);
+    let hovered = ctx.hovered(hit)
+        || ctx.hovered(sessions_hit)
+        || ctx.hovered(Hit::MissingFolder(project.id));
     let active = ctx.state.view.is_active_project(ctx.state.workspace, project.id);
     // A band across the row heads the project's group of tabs; the active
     // project's is washed in its color.
@@ -259,7 +261,13 @@ fn project_row(
     let button = ((hovered || active) && ctx.state.offers_agents(project.id))
         .then(|| sessions_text(project, ctx));
     let button_width = button.as_deref().map_or(0, |text| text_width(text) + 2);
-    if let Some(branch) = ctx.state.project_branch(project.id) {
+    if ctx.state.folder_missing(project.id) {
+        // In place of the branch, which a missing folder has none of.
+        let style = Style::new().fg(ctx.theme.attention);
+        if let Some(area) = text.detail(buf, "missing", style) {
+            hits.add(area, Hit::MissingFolder(project.id));
+        }
+    } else if let Some(branch) = ctx.state.project_branch(project.id) {
         // The button and the gap before the branch; the label's gap.
         let button_room = if button_width > 0 { button_width + 1 } else { 0 };
         let max = text.label_end().saturating_sub(row.x + NAME + name_width + 1 + button_room);

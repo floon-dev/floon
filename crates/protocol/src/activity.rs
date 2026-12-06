@@ -1,6 +1,6 @@
 //! What runs in the terminals, as the engine observes it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use model::{PaneId, ProjectId};
 use serde::{Deserialize, Serialize};
@@ -48,6 +48,10 @@ pub struct Activity {
     pub panes: HashMap<PaneId, PaneActivity>,
     /// Git branch of each project's root folder.
     pub branches: HashMap<ProjectId, String>,
+    /// Projects whose folder does not exist, e.g. as it was renamed or
+    /// moved: their terminals start in the home folder.
+    #[serde(default, skip_serializing_if = "HashSet::is_empty")]
+    pub missing: HashSet<ProjectId>,
 }
 
 impl Activity {

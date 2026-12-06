@@ -49,6 +49,8 @@ pub(crate) struct Observation {
     pub cwds: HashMap<PaneId, PathBuf>,
     pub pane_branches: HashMap<PaneId, String>,
     pub project_branches: HashMap<ProjectId, String>,
+    /// Projects whose folder does not exist.
+    pub missing: HashSet<ProjectId>,
 }
 
 /// Observes the targets; blocking.
@@ -68,7 +70,19 @@ pub(crate) fn observe(processes: &mut Processes, targets: &Targets) -> Observati
         .iter()
         .filter_map(|(project, root)| git::branch(root).map(|branch| (*project, branch)))
         .collect();
-    Observation { programs: sample.programs, cwds: sample.cwds, pane_branches, project_branches }
+    let missing = targets
+        .projects
+        .iter()
+        .filter(|(_, root)| !root.is_dir())
+        .map(|(project, _)| *project)
+        .collect();
+    Observation {
+        programs: sample.programs,
+        cwds: sample.cwds,
+        pane_branches,
+        project_branches,
+        missing,
+    }
 }
 
 /// The saved session an agent works on.
@@ -139,7 +153,14 @@ impl Monitor {
                 (*pane, activity)
             })
             .collect();
-        Activity { panes, branches: observation.project_branches.clone() }
+        // Projects removed since are left out too.
+        let missing = observation
+            .missing
+            .iter()
+            .filter(|project| workspace.projects.iter().any(|p| p.id == **project))
+            .copied()
+            .collect();
+        Activity { panes, branches: observation.project_branches.clone(), missing }
     }
 
     /// What the agent tells of its state, through its handler; else what

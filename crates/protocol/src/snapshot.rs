@@ -194,6 +194,13 @@ impl<'a> Snapshot<'a> {
         self.activity.pane_with_session(session.agent, &session.id)
     }
 
+    /// Whether `project`'s folder does not exist: its new terminals start
+    /// in the home folder.
+    #[must_use]
+    pub fn folder_missing(&self, project: ProjectId) -> bool {
+        self.activity.missing.contains(&project)
+    }
+
     /// Whether a new tab of `project` can start an agent or continue a
     /// saved session.
     #[must_use]
@@ -268,7 +275,7 @@ mod tests {
                     ..PaneActivity::default()
                 },
             )]),
-            branches: HashMap::new(),
+            ..Activity::default()
         };
         let mut sessions = AgentSessions::default();
         sessions.projects.insert(project, vec![session("a", "Fix login"), session("b", "Docs")]);

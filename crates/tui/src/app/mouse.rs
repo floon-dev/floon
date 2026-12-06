@@ -364,6 +364,7 @@ impl App {
                 Action::Command(ViewCommand::SetAllExpanded { expanded }.into())
             }
             Hit::Sessions(project) => Action::OpenSessions(project),
+            Hit::MissingFolder(project) => Action::ChangeFolder(project),
             Hit::Screenshot(index) => match self.shelf.get(index) {
                 Some(shot) => Action::PasteScreenshot { path: shot.path.clone(), pane: None },
                 None => return false,

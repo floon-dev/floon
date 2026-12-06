@@ -24,6 +24,14 @@ pub enum Command {
         project: ProjectId,
         color: ProjectColor,
     },
+    /// Moves a project to another folder, e.g. after its folder was
+    /// renamed: new tabs start there, the tools and saved sessions follow;
+    /// open terminals stay where they are. Refused unless `root` is a
+    /// folder.
+    SetProjectRoot {
+        project: ProjectId,
+        root: PathBuf,
+    },
     /// Opens a tab in the project: a shell, or one that starts an agent or
     /// continues an agent's session. A session open in a tab already is
     /// focused there instead.
@@ -166,6 +174,7 @@ impl Command {
         match self {
             Self::RemoveProject { project }
             | Self::SetProjectColor { project, .. }
+            | Self::SetProjectRoot { project, .. }
             | Self::MoveProject { project, .. }
             | Self::CreateTab { project, .. } => Some(Target::Project(*project)),
             Self::CloseTab { tab } | Self::MoveTab { tab, .. } | Self::ResizeSplit { tab, .. } => {

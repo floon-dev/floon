@@ -16,6 +16,8 @@ pub enum Action {
     NewProject,
     /// Open the color menu of a project.
     ChooseColor(ProjectId),
+    /// Ask for another folder of a project, e.g. after it was renamed.
+    ChangeFolder(ProjectId),
     /// Open the session picker of a project.
     OpenSessions(ProjectId),
     CopySelection,
@@ -74,6 +76,7 @@ impl Action {
             Self::Command(command) => command.target(),
             Self::Rename(target) => Some(*target),
             Self::ChooseColor(project)
+            | Self::ChangeFolder(project)
             | Self::OpenSessions(project)
             | Self::RemoveProject(project) => Some(Target::Project(*project)),
             Self::Paste(pane)
@@ -143,6 +146,7 @@ pub fn project_menu(project: ProjectId) -> Vec<MenuEntry> {
         MenuEntry::new("Agent sessions…", Action::OpenSessions(project)),
         MenuEntry::new("Rename…", Action::Rename(Target::Project(project))),
         MenuEntry::new("Color…", Action::ChooseColor(project)),
+        MenuEntry::new("Change folder…", Action::ChangeFolder(project)),
         MenuEntry::danger("Remove project", Action::RemoveProject(project)),
     ]
 }

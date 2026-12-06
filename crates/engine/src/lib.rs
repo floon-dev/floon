@@ -334,8 +334,14 @@ impl Engine {
     }
 
     fn execute(&mut self, command: Command) {
-        let new_project = matches!(command, Command::CreateProject { .. });
+        let new_folder =
+            matches!(command, Command::CreateProject { .. } | Command::SetProjectRoot { .. });
         match command {
+            Command::SetProjectRoot { root, .. } if !root.is_dir() => {
+                let message = format!("{} is not a folder", root.display());
+                self.emit(Event::Error { message });
+                return;
+            }
             Command::Pane { pane, input } => self.send_to_pane(pane, input),
             Command::CreateTab { project, launch: Some(launch), cwd } => {
                 self.launch(project, &launch, cwd);
@@ -360,8 +366,10 @@ impl Engine {
                 }
             }
         }
-        if new_project {
+        if new_folder {
             self.scan();
+            // Its branch, and whether the folder exists, show at once.
+            self.observe();
         }
     }
 
