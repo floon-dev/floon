@@ -40,21 +40,39 @@ impl Agent for Claude {
     }
 
     fn sessions(&self, folders: &[PathBuf], files: &mut SessionFiles) -> Vec<AgentSession> {
-        let paths = folders.iter().filter_map(|folder| sessions_dir(folder));
-        paths
-            .flat_map(|dir| session_files(&dir, "jsonl"))
-            .filter_map(|path| {
-                files.read(&path, |head, tail, updated| parse(&path, head, tail, updated))
-            })
-            .collect()
+        config_dir().map_or_else(Vec::new, |config| sessions_in(&config, folders, files))
     }
 }
 
-/// Where Claude Code keeps the sessions of `folder`.
-fn sessions_dir(folder: &Path) -> Option<PathBuf> {
-    let base = std::env::var_os("CLAUDE_CONFIG_DIR")
+/// Where Claude Code keeps its configuration and sessions.
+fn config_dir() -> Option<PathBuf> {
+    std::env::var_os("CLAUDE_CONFIG_DIR")
         .map(PathBuf::from)
-        .or_else(|| std::env::home_dir().map(|home| home.join(".claude")))?;
+        .or_else(|| std::env::home_dir().map(|home| home.join(".claude")))
+}
+
+/// The sessions of `folders` in the configuration folder `config`. A
+/// session belongs to the folder Claude Code keeps it under, where
+/// `claude --resume` lists it; the folder it records can lead elsewhere:
+/// one renamed since, or one the session went into.
+fn sessions_in(config: &Path, folders: &[PathBuf], files: &mut SessionFiles) -> Vec<AgentSession> {
+    let mut found = Vec::new();
+    for folder in folders {
+        let dir = sessions_dir(config, folder);
+        for path in session_files(&dir, "jsonl") {
+            let read = files.read(&path, |head, tail, updated| parse(&path, head, tail, updated));
+            let Some(mut session) = read else { continue };
+            if sessions_dir(config, &session.cwd) != dir {
+                session.cwd.clone_from(folder);
+            }
+            found.push(session);
+        }
+    }
+    found
+}
+
+/// Where Claude Code keeps the sessions of `folder`.
+fn sessions_dir(config: &Path, folder: &Path) -> PathBuf {
     // Without a trailing `/`, as Claude names it.
     let folder: PathBuf = folder.components().collect();
     let name: String = folder
@@ -62,7 +80,7 @@ fn sessions_dir(folder: &Path) -> Option<PathBuf> {
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
-    Some(base.join("projects").join(name))
+    config.join("projects").join(name)
 }
 
 /// A session: titles near the end, folder and first prompt near the start.
@@ -235,9 +253,34 @@ mod tests {
 
     #[test]
     fn folders_are_named_after_the_path() {
-        let dir = sessions_dir(Path::new("/home/me/allaoui.com")).unwrap();
-        assert!(dir.ends_with("projects/-home-me-allaoui-com"));
-        let dir = sessions_dir(Path::new("/home/me/")).unwrap();
-        assert!(dir.ends_with("projects/-home-me"));
+        let config = Path::new("/c");
+        let dir = sessions_dir(config, Path::new("/home/me/allaoui.com"));
+        assert_eq!(dir, Path::new("/c/projects/-home-me-allaoui-com"));
+        let dir = sessions_dir(config, Path::new("/home/me/"));
+        assert_eq!(dir, Path::new("/c/projects/-home-me"));
+    }
+
+    #[test]
+    fn sessions_belong_to_the_folder_they_are_kept_under() {
+        let config = tempfile::tempdir().unwrap();
+        let dir = sessions_dir(config.path(), Path::new("/code/floon"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let session = |cwd: &str| {
+            format!(r#"{{"type":"user","message":{{"content":"hi"}},"cwd":"{cwd}"}}"#) + "\n"
+        };
+        // Started before the folder was renamed, and one that went into a
+        // folder below.
+        std::fs::write(dir.join("renamed.jsonl"), session("/code/nestr")).unwrap();
+        std::fs::write(dir.join("below.jsonl"), session("/code/floon/src")).unwrap();
+        std::fs::write(dir.join("here.jsonl"), session("/code/floon")).unwrap();
+        let mut files = SessionFiles::default();
+        let folders = [PathBuf::from("/code/floon")];
+        let mut found = sessions_in(config.path(), &folders, &mut files);
+        found.sort_by(|a, b| a.id.cmp(&b.id));
+        let cwds: Vec<_> = found.iter().map(|s| (s.id.as_str(), s.cwd.to_str().unwrap())).collect();
+        assert_eq!(
+            cwds,
+            [("below", "/code/floon"), ("here", "/code/floon"), ("renamed", "/code/floon")]
+        );
     }
 }
