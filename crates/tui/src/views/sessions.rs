@@ -267,7 +267,9 @@ fn session_row(
     } else {
         text.column(buf, WHEN_WIDTH, &ago(ctx.now, session.updated), muted, Align::Right);
     }
-    text.column(buf, SIZE_WIDTH, &file_size(session.size), muted, Align::Right);
+    // Agents that keep sessions in a database tell no size.
+    let size = if session.size > 0 { file_size(session.size) } else { String::new() };
+    text.column(buf, SIZE_WIDTH, &size, muted, Align::Right);
     if columns.branch > 0 {
         let branch = session
             .branch

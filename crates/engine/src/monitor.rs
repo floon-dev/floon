@@ -12,11 +12,13 @@ use std::{
 };
 
 use model::{PaneId, ProjectId, Workspace};
-use protocol::{Activity, AgentActivity, AgentSessions, AgentState, PaneActivity, ScreenSource};
+use protocol::{
+    Activity, AgentActivity, AgentKind, AgentSessions, AgentState, PaneActivity, ScreenSource,
+};
 use term::TerminalHandle;
 
 use crate::{
-    agents::{self, Turn, Turns},
+    agents::{self, Signs, Turns},
     git,
     processes::{Processes, Program},
     terminals::Terminals,
@@ -125,7 +127,7 @@ impl Monitor {
             .map(|(pane, program)| {
                 let agent = program.agent.map(|kind| AgentActivity {
                     kind,
-                    state: self.agent_state(*pane, terminals, now),
+                    state: self.agent_state(*pane, kind, terminals, now),
                     session: session_ids.remove(pane),
                 });
                 let activity = PaneActivity {
@@ -140,16 +142,25 @@ impl Monitor {
         Activity { panes, branches: observation.project_branches.clone() }
     }
 
-    fn agent_state(&self, pane: PaneId, terminals: &Terminals, now: Instant) -> AgentState {
-        match self.turns.reported(pane) {
-            Turn::Working => return AgentState::Working,
-            Turn::Blocked => return AgentState::NeedsInput,
-            Turn::Quiet => return AgentState::Idle,
-            Turn::Unreported => {}
-        }
-        if self.turns.working(pane, now) {
+    /// What the agent tells of its state, through its handler; else what
+    /// its screen shows.
+    fn agent_state(
+        &self,
+        pane: PaneId,
+        kind: AgentKind,
+        terminals: &Terminals,
+        now: Instant,
+    ) -> AgentState {
+        let screen = terminals.screen(pane);
+        let signs = Signs {
+            reported: self.turns.reported(pane),
+            title: screen.as_ref().map_or("", |screen| screen.info().title.as_str()),
+        };
+        if let Some(state) = agents::of(kind).state(&signs) {
+            state
+        } else if self.turns.working(pane, now) {
             AgentState::Working
-        } else if terminals.screen(pane).is_some_and(|screen| agents::asks_user(&screen)) {
+        } else if screen.is_some_and(|screen| agents::asks_user(&screen)) {
             AgentState::NeedsInput
         } else {
             AgentState::Idle
@@ -219,7 +230,7 @@ impl Monitor {
 
 #[cfg(test)]
 mod tests {
-    use protocol::{AgentKind, AgentSession};
+    use protocol::AgentSession;
 
     use super::*;
 

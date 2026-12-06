@@ -20,6 +20,18 @@ pub enum AgentKind {
 }
 
 impl AgentKind {
+    /// Every agent floon knows.
+    pub const ALL: [Self; 8] = [
+        Self::ClaudeCode,
+        Self::Codex,
+        Self::Gemini,
+        Self::OpenCode,
+        Self::Aider,
+        Self::CursorAgent,
+        Self::Amp,
+        Self::Copilot,
+    ];
+
     /// Product name for display.
     #[must_use]
     pub fn name(self) -> &'static str {

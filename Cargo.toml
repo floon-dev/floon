@@ -45,6 +45,8 @@ ratatui = "0.30"
 # Thumbnails drawn with kitty graphics, sixel or iTerm2 images where the
 # terminal shows them, else with half blocks.
 ratatui-image = { version = "12", default-features = false, features = ["crossterm"] }
+# SQLite built in: some agents keep their sessions in a database.
+rusqlite = { version = "0.43", features = ["bundled"] }
 rustix = { version = "1.1", default-features = false, features = ["fs", "std"] }
 schemars = "1.2"
 self-replace = "1.5"

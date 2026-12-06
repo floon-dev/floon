@@ -1,111 +1,148 @@
-//! Coding agents: how to recognise them, start them and continue their
-//! sessions, and telling whose turn it is.
+//! Coding agents, each with its own handler: an [`Agent`] knows how to
+//! recognise its agent's process, start it, continue its sessions, read
+//! the sessions it saved and tell whose turn it is.
 //!
-//! Everything floon knows about an agent's program is in [`AGENTS`].
+//! The engine asks agents only through [`Agent`], one strategy per agent;
+//! [`of`] gives the handler of each [`AgentKind`]. A new agent is a new
+//! handler and a line in [`of`], which the compiler asks for.
+//!
 //! An agent is recognised by its process: the executable name, or for
 //! agents running on an interpreter (`node`, `python`, …) by the script.
-//! It is working while its screen keeps changing on its own; output right
-//! after the user's own input (the echo of typing, the redraw after a
-//! resize or a click) is a reaction and does not count.
-//! Once the screen rests, the agent either asks the user something (a
-//! permission, a choice), recognised by the prompt at the bottom of its
-//! screen, or is simply idle.
+//! Whose turn it is, the agent tells where it can: most report their state
+//! (OSC 7501: Claude Code, Codex, `OpenCode`), some show it in the window
+//! title (Gemini CLI). An agent that tells nothing is working while its
+//! screen keeps changing on its own; output right after the user's own
+//! input (the echo of typing, the redraw after a resize or a click) is a
+//! reaction and does not count. Once the screen rests, the agent either
+//! asks the user something (a permission, a choice), recognised by the
+//! prompt at the bottom of its screen, or is simply idle.
+
+mod claude;
+mod codex;
+mod gemini;
+mod opencode;
+mod recognised;
 
 use std::{
     collections::HashMap,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
 use model::PaneId;
-use protocol::AgentKind;
+use protocol::{AgentKind, AgentSession, AgentState};
 use term::{ProgramStatus, Screen};
 
-/// Output within this time means the agent is working.
-const WORKING_WINDOW: Duration = Duration::from_millis(1500);
+use crate::history::SessionFiles;
 
-/// Output this soon after user input is a reaction to it.
-const ECHO_WINDOW: Duration = Duration::from_millis(400);
+/// What floon knows about one coding agent. Everything but recognising
+/// the process is optional: an agent floon only recognises is still shown
+/// with its state, guessed from its screen.
+pub(crate) trait Agent: Sync {
+    fn kind(&self) -> AgentKind;
 
-/// What floon knows about an agent's program.
-struct Agent {
-    kind: AgentKind,
-    /// Executable names.
-    names: &'static [&'static str],
-    /// Parts of the script path of agents run by an interpreter.
-    markers: &'static [&'static str],
-    /// How to start the agent and continue its sessions; only for agents
-    /// whose saved sessions [`crate::history`] lists.
-    cli: Option<Cli>,
+    /// Its executable names, lowercase.
+    fn names(&self) -> &'static [&'static str];
+
+    /// Parts of its script's path, where an interpreter runs it.
+    fn markers(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    /// The program that starts a new session; `None` if floon does not
+    /// start the agent.
+    fn program(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// The command that continues the session `id`, which is plain enough
+    /// to type into a shell.
+    fn resume(&self, _id: &str) -> Option<String> {
+        None
+    }
+
+    /// The session its command line names, e.g. `claude --resume <id>`.
+    fn session_argument(&self, _command: &[String]) -> Option<String> {
+        None
+    }
+
+    /// Its state, as far as the agent tells it; `None` where it tells
+    /// nothing, and its screen has to be read. Agents that report their
+    /// state (OSC 7501) need nothing else.
+    fn state(&self, signs: &Signs<'_>) -> Option<AgentState> {
+        signs.reported()
+    }
+
+    /// The sessions it saved that ran in one of `folders` and can be
+    /// continued. Agents that keep a file per session read them through
+    /// `files`, which reads each once and again only when it changes.
+    /// Reads the file system: called from a background worker.
+    fn sessions(&self, _folders: &[PathBuf], _files: &mut SessionFiles) -> Vec<AgentSession> {
+        Vec::new()
+    }
 }
 
-/// The command line of an agent.
-struct Cli {
-    /// The program to run.
-    program: &'static str,
-    /// The option that continues a session: `<program> <resume> <id>`.
-    resume: &'static str,
-    /// Options followed by the id of the session the agent works on.
-    session_options: &'static [&'static str],
+/// The handler of `kind`.
+pub(crate) fn of(kind: AgentKind) -> &'static dyn Agent {
+    match kind {
+        AgentKind::ClaudeCode => &claude::Claude,
+        AgentKind::Codex => &codex::Codex,
+        AgentKind::Gemini => &gemini::Gemini,
+        AgentKind::OpenCode => &opencode::OpenCode,
+        AgentKind::Aider => &recognised::AIDER,
+        AgentKind::CursorAgent => &recognised::CURSOR_AGENT,
+        AgentKind::Amp => &recognised::AMP,
+        AgentKind::Copilot => &recognised::COPILOT,
+    }
 }
 
-const AGENTS: [Agent; 8] = [
-    Agent {
-        kind: AgentKind::ClaudeCode,
-        names: &["claude"],
-        markers: &["claude-code", "@anthropic-ai"],
-        cli: Some(Cli {
-            program: "claude",
-            resume: "--resume",
-            session_options: &["--resume", "-r", "--session-id"],
-        }),
-    },
-    Agent { kind: AgentKind::Codex, names: &["codex"], markers: &["@openai/codex"], cli: None },
-    Agent {
-        kind: AgentKind::Gemini,
-        names: &["gemini"],
-        markers: &["gemini-cli", "@google/gemini"],
-        cli: None,
-    },
-    Agent { kind: AgentKind::OpenCode, names: &["opencode"], markers: &["opencode"], cli: None },
-    Agent { kind: AgentKind::Aider, names: &["aider"], markers: &["aider"], cli: None },
-    Agent {
-        kind: AgentKind::CursorAgent,
-        names: &["cursor-agent"],
-        markers: &["cursor-agent"],
-        cli: None,
-    },
-    Agent { kind: AgentKind::Amp, names: &["amp"], markers: &["@sourcegraph/amp"], cli: None },
-    Agent {
-        kind: AgentKind::Copilot,
-        names: &["copilot"],
-        markers: &["@github/copilot"],
-        cli: None,
-    },
-];
+/// The handlers of all agents.
+pub(crate) fn all() -> impl Iterator<Item = &'static dyn Agent> {
+    AgentKind::ALL.into_iter().map(of)
+}
 
-/// The command line of `agent`, if floon can start it.
-fn cli(agent: AgentKind) -> Option<&'static Cli> {
-    AGENTS.iter().find(|a| a.kind == agent).and_then(|a| a.cli.as_ref())
+/// What an agent's terminal shows of its state.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Signs<'a> {
+    /// The state it reported last (OSC 7501).
+    pub reported: Option<ProgramStatus>,
+    /// Its window title (OSC 0 and 2).
+    pub title: &'a str,
+}
+
+impl Signs<'_> {
+    /// The state the agent reported.
+    pub(crate) fn reported(&self) -> Option<AgentState> {
+        Some(match self.reported? {
+            ProgramStatus::Working => AgentState::Working,
+            ProgramStatus::Blocked => AgentState::NeedsInput,
+            ProgramStatus::Done | ProgramStatus::Idle | ProgramStatus::Error => AgentState::Idle,
+            ProgramStatus::Clear => return None,
+        })
+    }
 }
 
 /// The command that starts a new session of `agent`, if floon can.
 pub(crate) fn start(agent: AgentKind) -> Option<String> {
-    Some(cli(agent)?.program.to_owned())
+    of(agent).program().map(str::to_owned)
 }
 
 /// The command that continues the session `id` of `agent`; `None` if
-/// floon cannot start the agent, or the id is not plain enough to type
-/// into a shell.
+/// floon cannot, or the id is not plain enough to type into a shell.
 pub(crate) fn resume(agent: AgentKind, id: &str) -> Option<String> {
     let plain =
         !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    let cli = cli(agent).filter(|_| plain)?;
-    Some(format!("{} {} {id}", cli.program, cli.resume))
+    plain.then(|| of(agent).resume(id)).flatten()
 }
 
-/// The session an agent's command line names, e.g. `claude --resume <id>`.
+/// The session an agent's command line names.
 pub(crate) fn session_argument(agent: AgentKind, command: &[String]) -> Option<String> {
-    let options = cli(agent)?.session_options;
+    of(agent).session_argument(command)
+}
+
+/// The value of the first of `options` in `command`: `--option value` or
+/// `--option=value`.
+fn option_value(command: &[String], options: &[&str]) -> Option<String> {
     let mut args = command.iter().map(String::as_str);
     while let Some(arg) = args.next() {
         let value = if options.contains(&arg) {
@@ -126,16 +163,44 @@ pub(crate) fn session_argument(agent: AgentKind, command: &[String]) -> Option<S
 /// file system: call it from a background worker.
 pub(crate) fn installed() -> Vec<AgentKind> {
     let path = std::env::var_os("PATH").unwrap_or_default();
-    AGENTS
-        .iter()
+    all()
         .filter(|agent| {
-            agent.cli.as_ref().is_some_and(|cli| {
-                std::env::split_paths(&path).any(|dir| dir.join(cli.program).is_file())
+            agent.program().is_some_and(|program| {
+                std::env::split_paths(&path).any(|dir| dir.join(program).is_file())
             })
         })
-        .map(|agent| agent.kind)
+        .map(Agent::kind)
         .collect()
 }
+
+/// Programs that run agents written as scripts.
+const INTERPRETERS: [&str; 5] = ["node", "bun", "deno", "python", "python3"];
+
+/// The agent a process runs, from its name and command line.
+pub(crate) fn detect(name: &str, command: &[String]) -> Option<AgentKind> {
+    let name = name.to_ascii_lowercase();
+    if let Some(agent) = all().find(|agent| agent.names().contains(&name.as_str())) {
+        return Some(agent.kind());
+    }
+    let interpreter = INTERPRETERS.iter().any(|i| name == *i || name.starts_with("python3."));
+    if !interpreter {
+        return None;
+    }
+    let script = command.iter().skip(1).find(|arg| !arg.starts_with('-'))?.to_ascii_lowercase();
+    let stem = Path::new(&script).file_stem()?.to_string_lossy().into_owned();
+    all()
+        .find(|agent| {
+            agent.names().contains(&stem.as_str())
+                || agent.markers().iter().any(|m| script.contains(m))
+        })
+        .map(Agent::kind)
+}
+
+/// Output within this time means the agent is working.
+const WORKING_WINDOW: Duration = Duration::from_millis(1500);
+
+/// Output this soon after user input is a reaction to it.
+const ECHO_WINDOW: Duration = Duration::from_millis(400);
 
 /// Lines with text at the bottom of the screen where a pending prompt
 /// shows. Prompts answered earlier have scrolled further up.
@@ -163,29 +228,6 @@ const QUESTIONS: [&str; 14] = [
 /// Pointers agents draw in front of the chosen option of a list.
 const POINTERS: [char; 4] = ['❯', '›', '▶', '→'];
 
-/// Programs that run agents written as scripts.
-const INTERPRETERS: [&str; 5] = ["node", "bun", "deno", "python", "python3"];
-
-/// The agent a process runs, from its name and command line.
-pub(crate) fn detect(name: &str, command: &[String]) -> Option<AgentKind> {
-    let name = name.to_ascii_lowercase();
-    if let Some(agent) = AGENTS.iter().find(|agent| agent.names.contains(&name.as_str())) {
-        return Some(agent.kind);
-    }
-    let interpreter = INTERPRETERS.iter().any(|i| name == *i || name.starts_with("python3."));
-    if !interpreter {
-        return None;
-    }
-    let script = command.iter().skip(1).find(|arg| !arg.starts_with('-'))?.to_ascii_lowercase();
-    let stem = std::path::Path::new(&script).file_stem()?.to_string_lossy().into_owned();
-    AGENTS
-        .iter()
-        .find(|agent| {
-            agent.names.contains(&stem.as_str()) || agent.markers.iter().any(|m| script.contains(m))
-        })
-        .map(|agent| agent.kind)
-}
-
 /// Whether an agent's screen shows a prompt that asks the user.
 pub(crate) fn asks_user(screen: &Screen) -> bool {
     let size = screen.size();
@@ -212,8 +254,8 @@ fn is_choice(line: &str) -> bool {
     digits > 0 && rest[digits..].starts_with(". ")
 }
 
-/// Whose turn it is in each pane: what the agent reports, where it does;
-/// else guessed from when the pane last produced output and received input.
+/// What each pane's agent reported, and when the pane last produced
+/// output and received input, for agents that report nothing.
 #[derive(Debug, Default)]
 pub(crate) struct Turns {
     panes: HashMap<PaneId, Times>,
@@ -223,20 +265,8 @@ pub(crate) struct Turns {
 struct Times {
     output: Option<Instant>,
     input: Option<Instant>,
-    /// The state the agent reported last (OSC 7501), e.g. Claude Code.
+    /// The state the agent reported last (OSC 7501).
     reported: Option<ProgramStatus>,
-}
-
-/// An agent's turn, as far as it is known.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Turn {
-    Working,
-    /// Waiting for the user: a permission, a question, a sign-in.
-    Blocked,
-    /// Done, idle or failed.
-    Quiet,
-    /// It reports nothing: only its output tells.
-    Unreported,
 }
 
 impl Turns {
@@ -254,14 +284,9 @@ impl Turns {
         }
     }
 
-    /// The turn the agent reported.
-    pub(crate) fn reported(&self, pane: PaneId) -> Turn {
-        match self.panes.get(&pane).and_then(|times| times.reported) {
-            Some(ProgramStatus::Working) => Turn::Working,
-            Some(ProgramStatus::Blocked) => Turn::Blocked,
-            Some(ProgramStatus::Done | ProgramStatus::Idle | ProgramStatus::Error) => Turn::Quiet,
-            Some(ProgramStatus::Clear) | None => Turn::Unreported,
-        }
+    /// The state the agent reported, unless it withdrew it.
+    pub(crate) fn reported(&self, pane: PaneId) -> Option<ProgramStatus> {
+        self.panes.get(&pane).and_then(|times| times.reported)
     }
 
     pub(crate) fn output(&mut self, pane: PaneId, at: Instant) {
@@ -292,8 +317,15 @@ impl Turns {
 mod tests {
     use super::*;
 
-    fn args(list: &[&str]) -> Vec<String> {
+    pub(super) fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn every_agent_has_its_own_handler() {
+        for kind in AgentKind::ALL {
+            assert_eq!(of(kind).kind(), kind);
+        }
     }
 
     #[test]
@@ -304,22 +336,19 @@ mod tests {
         );
         assert_eq!(resume(AgentKind::ClaudeCode, "x; rm -rf ~"), None);
         assert_eq!(start(AgentKind::ClaudeCode).as_deref(), Some("claude"));
-        assert_eq!(start(AgentKind::Codex), None);
+        assert_eq!(start(AgentKind::Codex).as_deref(), Some("codex"));
+        assert_eq!(start(AgentKind::Aider), None);
     }
 
     #[test]
-    fn command_lines_name_the_session() {
-        let claude = AgentKind::ClaudeCode;
-        assert_eq!(
-            session_argument(claude, &args(&["claude", "--resume", "ab-1"])).as_deref(),
-            Some("ab-1")
-        );
-        assert_eq!(
-            session_argument(claude, &args(&["node", "cli.js", "--resume=ab"])).as_deref(),
-            Some("ab")
-        );
-        assert_eq!(session_argument(claude, &args(&["claude", "-c"])), None);
+    fn options_are_read_with_and_without_an_equals_sign() {
+        let options = ["--resume", "-r"];
+        assert_eq!(option_value(&args(&["x", "-r", "ab"]), &options).as_deref(), Some("ab"));
+        assert_eq!(option_value(&args(&["x", "--resume=ab"]), &options).as_deref(), Some("ab"));
+        assert_eq!(option_value(&args(&["x", "--resume", "-c"]), &options), None);
+        assert_eq!(option_value(&args(&["x", "-c"]), &options), None);
     }
+
     #[test]
     fn agents_are_recognised_by_name_and_script() {
         assert_eq!(detect("claude", &[]), Some(AgentKind::ClaudeCode));
@@ -330,11 +359,24 @@ mod tests {
             detect("node", &args(&["node", "--inspect", "/x/gemini"])),
             Some(AgentKind::Gemini)
         );
+        let gemini =
+            args(&["node", "--max-old-space-size=8192", "/n/@google/gemini-cli/bundle/gemini.js"]);
+        assert_eq!(detect("node", &gemini), Some(AgentKind::Gemini));
         assert_eq!(detect("node", &args(&["node", "server.js"])), None);
         assert_eq!(
             detect("python3.12", &args(&["python3.12", "/bin/aider"])),
             Some(AgentKind::Aider)
         );
+    }
+
+    #[test]
+    fn reports_tell_the_state_until_withdrawn() {
+        let signs = |reported| Signs { reported, title: "" };
+        assert_eq!(signs(Some(ProgramStatus::Working)).reported(), Some(AgentState::Working));
+        assert_eq!(signs(Some(ProgramStatus::Blocked)).reported(), Some(AgentState::NeedsInput));
+        assert_eq!(signs(Some(ProgramStatus::Done)).reported(), Some(AgentState::Idle));
+        assert_eq!(signs(Some(ProgramStatus::Clear)).reported(), None);
+        assert_eq!(signs(None).reported(), None);
     }
 
     #[test]
@@ -359,18 +401,14 @@ mod tests {
     fn what_the_agent_reports_counts_until_it_withdraws_it() {
         let pane = PaneId::new();
         let mut turns = Turns::default();
-        assert_eq!(turns.reported(pane), Turn::Unreported);
-        turns.report(pane, ProgramStatus::Working);
-        assert_eq!(turns.reported(pane), Turn::Working);
+        assert_eq!(turns.reported(pane), None);
         turns.report(pane, ProgramStatus::Blocked);
-        assert_eq!(turns.reported(pane), Turn::Blocked);
-        turns.report(pane, ProgramStatus::Done);
-        assert_eq!(turns.reported(pane), Turn::Quiet);
+        assert_eq!(turns.reported(pane), Some(ProgramStatus::Blocked));
         turns.report(pane, ProgramStatus::Clear);
-        assert_eq!(turns.reported(pane), Turn::Unreported);
+        assert_eq!(turns.reported(pane), None);
         turns.report(pane, ProgramStatus::Working);
         turns.unreport(pane);
-        assert_eq!(turns.reported(pane), Turn::Unreported);
+        assert_eq!(turns.reported(pane), None);
     }
 
     #[test]

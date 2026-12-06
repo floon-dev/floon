@@ -75,22 +75,24 @@ impl Processes {
             true,
             ProcessRefreshKind::nothing()
                 .with_cwd(UpdateKind::Always)
-                .with_cmd(UpdateKind::OnlyIfNotSet),
+                // Read every time: a program that execs another keeps its
+                // id, e.g. `env node gemini`, or a shell starting a command.
+                .with_cmd(UpdateKind::Always),
         );
 
         for (pane, handle) in sessions {
             let shell = handle.child_pid();
             let foreground = handle.foreground_pid().or(shell);
             let process = foreground.and_then(|pid| system.process(Pid::from_u32(pid)));
-            let name = process
-                .map(|process| process.name().to_string_lossy().into_owned())
-                .unwrap_or_default();
             let busy = foreground.is_some() && foreground != shell;
             let command: Vec<String> = process
                 .filter(|_| busy)
                 .map(|process| {
                     process.cmd().iter().map(|arg| arg.to_string_lossy().into_owned()).collect()
                 })
+                .unwrap_or_default();
+            let name = process
+                .map(|process| program_name(&process.name().to_string_lossy(), &command))
                 .unwrap_or_default();
             let agent = crate::agents::detect(&name, &command).filter(|_| busy);
             let session = agent.and_then(|agent| crate::agents::session_argument(agent, &command));
@@ -105,5 +107,33 @@ impl Processes {
             }
         }
         sample
+    }
+}
+
+/// The name of a program: the kernel's (`comm`), but the one it was started
+/// as where that is a thread's name. Node 24 names its main thread
+/// `MainThread`, which the kernel then reports for every Node program,
+/// e.g. Gemini CLI.
+fn program_name(kernel: &str, command: &[String]) -> String {
+    let started = command
+        .first()
+        .and_then(|arg| std::path::Path::new(arg).file_name())
+        .map(|name| name.to_string_lossy().into_owned());
+    match started {
+        Some(started) if kernel == "MainThread" && !started.is_empty() => started,
+        _ => kernel.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn node_programs_are_named_as_started() {
+        let gemini = ["/n/bin/node".to_owned(), "/n/bin/gemini".to_owned()];
+        assert_eq!(program_name("MainThread", &gemini), "node");
+        assert_eq!(program_name("vim", &["vim".to_owned()]), "vim");
+        assert_eq!(program_name("MainThread", &[]), "MainThread");
     }
 }
