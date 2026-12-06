@@ -222,6 +222,9 @@ pub struct FileEntry<'a> {
     /// One of the folders at the top, where terminals are: it is not
     /// renamed or deleted from here.
     pub root: bool,
+    /// A file of text, for the editor; else it opens in the app the
+    /// system chose for it.
+    pub text: bool,
 }
 
 /// Shortcuts of the file browser, shown in its menu.
@@ -249,11 +252,13 @@ pub fn file_menu(
             let create = Command::CreateTab { project, launch: None, cwd: Some(path.to_owned()) };
             entries.push(MenuEntry::new("New terminal here", Action::Command(create)));
         }
-    } else {
+    } else if entry.text {
         let edit =
             |split| Action::Edit { file: path.to_owned(), cwd: root.map(Path::to_owned), split };
         entries.push(MenuEntry::new("Open", edit(false)));
         entries.push(MenuEntry::new("Open in split", edit(true)));
+    } else {
+        entries.push(MenuEntry::new("Open", Action::OpenWithSystem(path.to_owned())));
     }
     let parent = if folder { Some(path) } else { path.parent() };
     if let Some(parent) = parent {
@@ -277,7 +282,10 @@ pub fn file_menu(
     let mut paths = path_entries(path);
     paths[0].divided = true;
     entries.extend(paths);
-    entries.push(MenuEntry::new("Open with default app", Action::OpenWithSystem(path.to_owned())));
+    if folder || entry.text {
+        entries
+            .push(MenuEntry::new("Open with default app", Action::OpenWithSystem(path.to_owned())));
+    }
     entries
 }
 

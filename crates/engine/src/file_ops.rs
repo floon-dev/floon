@@ -35,6 +35,20 @@ fn apply(op: &FileOp) -> Result<(), String> {
     })
 }
 
+/// Whether `path` holds text, for an editor, rather than an image or
+/// another binary file, for the app the system chose for it. Like git, a
+/// zero byte near the start says binary. What cannot be read counts as
+/// text: the editor then says why.
+#[must_use]
+pub fn is_text(path: &Path) -> bool {
+    use io::Read;
+    let mut start = Vec::with_capacity(8000);
+    match fs::File::open(path).and_then(|file| file.take(8000).read_to_end(&mut start)) {
+        Ok(_) => !start.contains(&0),
+        Err(_) => true,
+    }
+}
+
 fn create_file(path: &Path) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -133,5 +147,20 @@ mod tests {
         assert!(apply(&FileOp::Rename { from: renamed.clone(), to: file.clone() }).is_err());
         assert_eq!(fs::read_to_string(&file).unwrap(), "keep");
         assert!(renamed.is_file());
+    }
+
+    #[test]
+    fn binary_files_are_told_from_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = dir.path().join("notes.md");
+        fs::write(&text, "# Notes\nÄpfel\n").unwrap();
+        let image = dir.path().join("logo.png");
+        fs::write(&image, b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR").unwrap();
+        let empty = dir.path().join("empty");
+        fs::write(&empty, "").unwrap();
+        assert!(is_text(&text));
+        assert!(!is_text(&image));
+        assert!(is_text(&empty));
+        assert!(is_text(&dir.path().join("gone.txt")));
     }
 }

@@ -51,6 +51,8 @@ use crate::{
     terminals::Terminals,
 };
 
+pub use file_ops::is_text;
+
 /// How often agent states are updated.
 const TICK: Duration = Duration::from_millis(250);
 

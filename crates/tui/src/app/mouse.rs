@@ -914,6 +914,7 @@ impl App {
                     path: &row.path,
                     folder: row.is_folder(),
                     root: matches!(row.kind, RowKind::Root { .. }),
+                    text: row.is_folder() || engine::is_text(&row.path),
                 };
                 let root = self.tools.files.root_of(index);
                 let project = self.snapshot().active_project().map(|p| p.id);
@@ -927,6 +928,7 @@ impl App {
                     path: &found.path,
                     folder: found.kind == EntryKind::Folder,
                     root: false,
+                    text: found.kind == EntryKind::Folder || engine::is_text(&found.path),
                 };
                 let project = self.snapshot().active_project().map(|p| p.id);
                 actions::file_menu(entry, Some(&found.root), project)

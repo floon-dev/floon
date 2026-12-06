@@ -398,8 +398,13 @@ impl App {
 
     /// Opens `file` in the configured editor: in a split beside the
     /// focused terminal, or in a new tab in the folder `cwd`, where the
-    /// file browser then shows the same.
+    /// file browser then shows the same. An image or another file that is
+    /// not text opens in the app the system chose for it instead.
     pub(super) fn edit(&mut self, file: PathBuf, cwd: Option<PathBuf>, split: bool) {
+        if !engine::is_text(&file) {
+            self.perform(Action::OpenWithSystem(file));
+            return;
+        }
         let editor = match self.options.config.ui.editor.trim() {
             "" => "nano".to_owned(),
             editor => editor.to_owned(),
