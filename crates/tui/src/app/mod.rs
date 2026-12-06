@@ -605,9 +605,6 @@ impl App {
         self.pane_sizes.retain(|pane, _| workspace.find_pane(*pane).is_some());
     }
 
-    /// Rebuilds the file browser's tree from the active tab's folders, and
-    /// tells the engine which folders it shows. While the browser is
-    /// hidden, it shows and watches none.
     /// Rebuilds the tools' views. While the panel shows, the folders of the
     /// active tab are watched, whichever tool is chosen: the git panel
     /// shows the changes of their repositories, and switching tools is

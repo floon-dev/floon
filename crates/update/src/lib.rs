@@ -41,6 +41,9 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 pub struct Release {
     pub version: Version,
     tag: String,
+    /// Whether its archive for this platform is published: builds are
+    /// uploaded one by one, and one may have failed.
+    built: bool,
 }
 
 impl Release {
@@ -62,6 +65,12 @@ pub fn latest() -> Result<Release> {
     #[derive(serde::Deserialize)]
     struct GithubRelease {
         tag_name: String,
+        #[serde(default)]
+        assets: Vec<Asset>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Asset {
+        name: String,
     }
 
     let url = format!("https://api.github.com/repos/{}/releases/latest", repository_slug());
@@ -73,7 +82,14 @@ pub fn latest() -> Result<Release> {
     let release: GithubRelease = response.body_mut().read_json()?;
     let version = Version::parse(release.tag_name.trim_start_matches('v'))
         .map_err(|err| Error::Response(format!("tag {}: {err}", release.tag_name)))?;
-    Ok(Release { version, tag: release.tag_name })
+    let archive = target().map(archive_name);
+    let built = release.assets.iter().any(|asset| Some(&asset.name) == archive.as_ref());
+    Ok(Release { version, tag: release.tag_name, built })
+}
+
+/// The name of a release's archive for `target`.
+pub(crate) fn archive_name(target: &str) -> String {
+    format!("{}-{target}.tar.gz", meta::APP_NAME)
 }
 
 /// `owner/name` of the repository.

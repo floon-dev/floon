@@ -23,6 +23,8 @@ use nucleo_matcher::{
 use protocol::{EntryKind, Event, FileMatch, Found};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
+use crate::background::unwinding;
+
 /// Matches sent at most; nobody reads further down.
 const LIMIT: usize = 200;
 /// Entries indexed at most per folder, so that searching from the home
@@ -88,12 +90,19 @@ impl Search {
         // Indexes of folders no longer searched are dropped.
         self.indexes.retain(|root, _| searched.contains(root));
         for root in &searched {
-            let stale =
-                self.indexes.get(root).is_none_or(|index| index.built.elapsed() > STALE_AFTER);
+            // Read again once something in it changed, or after a while,
+            // for changes that were not seen.
+            let changed = self.changed.remove(root);
+            let stale = changed
+                || self.indexes.get(root).is_none_or(|index| index.built.elapsed() > STALE_AFTER);
             if stale && self.building.insert(root.clone()) {
                 let (root, built) = (root.clone(), self.built.clone());
                 tokio::task::spawn_blocking(move || {
-                    let _ = built.send(Arc::new(index(&root)));
+                    // One that could not be read is empty until it is due again.
+                    let index = unwinding("search index", || index(&root)).unwrap_or_else(|| {
+                        Index { root, entries: Vec::new(), truncated: false, built: Instant::now() }
+                    });
+                    let _ = built.send(Arc::new(index));
                 });
             }
         }

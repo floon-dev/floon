@@ -98,8 +98,9 @@ impl Engine {
         if let Some(name) = pane_name(launch) {
             let _ = workspace.rename(Target::Pane(pane), &name);
         }
-        self.replace(workspace, view);
+        // Before the terminal starts: one that cannot start forgets it.
         self.launches.insert(pane, command);
+        self.replace(workspace, view);
     }
 
     /// Types the command waiting for `pane`'s shell, which just drew its

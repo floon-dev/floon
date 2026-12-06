@@ -368,10 +368,6 @@ pub fn fill_row(buf: &mut Buffer, row: Rect, style: Style) {
     buf.set_style(row, style);
 }
 
-/// Rounds off a filled row inside a frame: its end cells become half
-/// blocks in their fill over `outside`. A cell is about half as wide as it
-/// is tall, so the row then keeps the same space to the frame at its sides
-/// as to the frame line above it, which sits half a row away.
 /// Gives the text of a row drawn on `highlight` the highlight's colour,
 /// like the selected file of the diff viewer: status colours and muted
 /// details read poorly on the accent. Guides and rounded ends keep theirs.
@@ -385,6 +381,10 @@ pub fn lift_text(buf: &mut Buffer, row: Rect, highlight: Style) {
     }
 }
 
+/// Rounds off a filled row inside a frame: its end cells become half
+/// blocks in their fill over `outside`. A cell is about half as wide as it
+/// is tall, so the row then keeps the same space to the frame at its sides
+/// as to the frame line above it, which sits half a row away.
 pub fn round_ends(buf: &mut Buffer, row: Rect, outside: Color) {
     if row.width < 2 {
         return;

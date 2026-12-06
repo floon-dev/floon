@@ -25,6 +25,8 @@ pub enum Managed {
     Development,
     /// Disabled through the environment.
     Disabled,
+    /// Installed by a package manager, which updates it.
+    PackageManager(&'static str),
 }
 
 impl fmt::Display for Managed {
@@ -34,6 +36,7 @@ impl fmt::Display for Managed {
             Self::Disabled => {
                 write!(f, "self-update is disabled by {}", meta::env_var("NO_SELF_UPDATE"))
             }
+            Self::PackageManager(name) => write!(f, "it was installed with {name}"),
         }
     }
 }
@@ -46,12 +49,33 @@ pub fn managed() -> Result<(), Managed> {
     if std::env::var_os(meta::env_var("NO_SELF_UPDATE")).is_some() {
         return Err(Managed::Disabled);
     }
+    if let Some(name) = std::env::current_exe().ok().as_deref().and_then(package_manager) {
+        return Err(Managed::PackageManager(name));
+    }
     Ok(())
+}
+
+/// The package manager that installed the executable at `path`, by where
+/// they put what they install: replaced, it would no longer be theirs.
+fn package_manager(path: &std::path::Path) -> Option<&'static str> {
+    let path = path.to_string_lossy();
+    [("/.cargo/bin/", "cargo"), ("/Cellar/", "Homebrew"), ("/nix/store/", "Nix")]
+        .into_iter()
+        .find(|(place, _)| path.contains(place))
+        .map(|(_, name)| name)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn executables_of_package_managers_are_theirs() {
+        let of = |path: &str| package_manager(std::path::Path::new(path));
+        assert_eq!(of("/home/me/.cargo/bin/floon"), Some("cargo"));
+        assert_eq!(of("/opt/homebrew/Cellar/floon/0.2.0/bin/floon"), Some("Homebrew"));
+        assert_eq!(of("/home/me/.local/bin/floon"), None);
+    }
 
     #[test]
     fn this_platform_has_releases() {

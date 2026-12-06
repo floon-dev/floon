@@ -24,6 +24,7 @@ impl App {
         // A dialog that just popped up on its own waits a moment for Enter:
         // the user may have been typing into a terminal.
         if key.code == KeyCode::Enter
+            && (self.dialog.is_some() || self.push.is_some())
             && self.popped_up.is_some_and(|at| at.elapsed() < super::POP_UP_GRACE)
         {
             return false;

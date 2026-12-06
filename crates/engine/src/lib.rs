@@ -148,6 +148,7 @@ pub fn start(saved: Saved, store: Option<StateStore>, cwd: &Path) -> Started {
         // Written back once, so that a migrated or repaired state is
         // saved in the current format.
         unsaved: true,
+        save_failing: false,
         shutting_down: false,
     };
     engine.reconcile();
@@ -222,6 +223,8 @@ struct Engine {
     ticks: u32,
     /// The workspace or view changed since the last save started.
     unsaved: bool,
+    /// The last save failed; told once.
+    save_failing: bool,
     shutting_down: bool,
 }
 
@@ -293,10 +296,21 @@ impl Engine {
         }
     }
 
+    /// Takes the end of a save. A failure is told once, not at every
+    /// retry, until a save works again.
     fn on_written(&mut self, written: Option<Result<(), StateError>>) {
-        if let Some(Err(err)) = written {
-            tracing::error!(%err, "could not save the workspace");
-            self.unsaved = true;
+        match written {
+            Some(Err(err)) => {
+                self.unsaved = true;
+                if !self.save_failing {
+                    self.save_failing = true;
+                    tracing::error!(%err, "could not save the workspace");
+                    let message = format!("Could not save the workspace: {err}");
+                    self.emit(Event::Error { message });
+                }
+            }
+            Some(Ok(())) => self.save_failing = false,
+            None => {}
         }
     }
 

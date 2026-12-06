@@ -60,6 +60,7 @@ impl App {
         match changes.commits() {
             Ok(commits) => {
                 changes.error = None;
+                changes.commit_missed = false;
                 if push {
                     let repositories = commits.iter().map(|c| c.repository().to_owned());
                     changes.push_after_commit.extend(repositories);
@@ -101,8 +102,9 @@ impl App {
                 self.toast(summary, ToastKind::Info);
                 if action == GitAction::Commit {
                     let changes = &mut self.tools.changes;
-                    // The message is used up once no commit waits.
-                    if !changes.busy.values().any(|action| *action == GitAction::Commit) {
+                    // The message is used up once every commit is made.
+                    let waiting = changes.busy.values().any(|action| *action == GitAction::Commit);
+                    if !waiting && !changes.commit_missed {
                         changes.message.clear();
                         changes.part = Part::List;
                     }
@@ -112,14 +114,18 @@ impl App {
                 }
             }
             GitReply::Refused { repository, action, refusal } => {
-                self.tools.changes.push_after_commit.remove(&repository);
+                let changes = &mut self.tools.changes;
+                changes.push_after_commit.remove(&repository);
+                changes.commit_missed |= action == GitAction::Commit;
                 self.refused(&repository, action, &refusal);
             }
             GitReply::Failed { repository, action, message } => {
-                self.tools.changes.push_after_commit.remove(&repository);
+                let changes = &mut self.tools.changes;
+                changes.push_after_commit.remove(&repository);
+                changes.commit_missed |= action == GitAction::Commit;
                 let title = format!("Could not {}", action.verb());
                 let lines: Vec<String> = message.lines().map(str::to_owned).collect();
-                self.dialog = Some(Dialog::notice(&title, &lines));
+                self.pop_up(Dialog::notice(&title, &lines));
             }
             GitReply::Diff { source, diff } => {
                 if let Some(viewer) = &mut self.diff {
@@ -144,7 +150,14 @@ impl App {
     /// Says why `action` is not carried out.
     fn refused(&mut self, repository: &Path, action: GitAction, refusal: &Refusal) {
         let lines = refusal.explain(repository);
-        self.dialog = Some(Dialog::notice(&refusal.title(action), &lines));
+        self.pop_up(Dialog::notice(&refusal.title(action), &lines));
+    }
+
+    /// Shows a dialog that opens on its own, while the user may be typing
+    /// elsewhere: it ignores Enter for a moment.
+    fn pop_up(&mut self, dialog: Dialog) {
+        self.dialog = Some(dialog);
+        self.popped_up = Some(Instant::now());
     }
 
     /// Asks before an update that makes a merge commit.
@@ -160,8 +173,7 @@ impl App {
             "They merge without conflicts, in a merge commit.".into(),
         ];
         let update = Action::Command(Command::Git(GitRequest::Update { plan }));
-        self.dialog = Some(Dialog::ask("Merge incoming commits?", lines, "Merge", update));
-        self.popped_up = Some(Instant::now());
+        self.pop_up(Dialog::ask("Merge incoming commits?", lines, "Merge", update));
     }
 
     /// Shows the push dialog for `plan`; while one is open, after it. A

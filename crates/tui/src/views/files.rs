@@ -426,7 +426,6 @@ fn draw_row(row: &TreeRow, line: Rect, buf: &mut Buffer, ctx: &ViewContext<'_>) 
 /// How a name shows what git says about it, in the colors editors use:
 /// blue for changed, green for added, red for untracked, red and bold for
 /// conflicts.
-/// The color of a name, by what git says about it.
 pub(crate) fn status_style(status: FileStatus, ctx: &ViewContext<'_>) -> Style {
     let color = |color| Style::new().fg(ctx.theme.project_color(color));
     match status {

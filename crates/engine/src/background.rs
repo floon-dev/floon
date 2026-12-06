@@ -85,6 +85,15 @@ where
     }
 }
 
+/// Runs a blocking `job`; `None` if it panicked, which is logged as `what`.
+/// For jobs whose completion must be reported however they end: a flag
+/// that says one runs would otherwise stay set.
+pub(crate) fn unwinding<R>(what: &str, job: impl FnOnce() -> R) -> Option<R> {
+    catch_unwind(AssertUnwindSafe(job))
+        .inspect_err(|_| tracing::error!(job = what, "background job panicked"))
+        .ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

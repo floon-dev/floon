@@ -109,7 +109,17 @@ impl StateStore {
         let format = |source| StateError::Format { path: self.path.clone(), source };
         let header: Header = serde_json::from_slice(&text).map_err(format)?;
         let mut saved = match header.version {
-            1 => v1::migrate(&text).map_err(format)?,
+            1 => {
+                // Saved in the new format from now on: the old file stays
+                // beside it, in case the migration missed something.
+                let copy = self.path.with_extension("v1.json.bak");
+                if !copy.exists()
+                    && let Err(err) = std::fs::copy(&self.path, &copy)
+                {
+                    tracing::warn!(%err, "no copy of the old state kept");
+                }
+                v1::migrate(&text).map_err(format)?
+            }
             VERSION => {
                 let envelope: EnvelopeV2 = serde_json::from_slice(&text).map_err(format)?;
                 let view = View::deserialize(envelope.view).unwrap_or_else(|err| {

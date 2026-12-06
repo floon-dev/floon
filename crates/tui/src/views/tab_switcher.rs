@@ -80,12 +80,13 @@ impl TabSwitcher {
         }
     }
 
-    /// Forgets tabs that are gone; returns whether any is left.
+    /// Forgets tabs that are gone; returns whether the switcher stays: not
+    /// once the tab it started from is gone, which Esc goes back to.
     pub fn retain_existing(&mut self, workspace: &Workspace) -> bool {
-        let selected = self.tab();
+        let (selected, started) = (self.tab(), self.tabs.first().copied());
         self.tabs.retain(|tab| workspace.find_tab(*tab).is_some());
         self.selected = self.tabs.iter().position(|tab| *tab == selected).unwrap_or(0);
-        !self.tabs.is_empty()
+        started.is_some() && self.tabs.first().copied() == started
     }
 
     #[must_use]

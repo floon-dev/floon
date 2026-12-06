@@ -20,5 +20,7 @@ pub fn write_atomic(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     file.write_all(contents)?;
     file.as_file().sync_all()?;
     file.persist(path).map_err(|err| err.error)?;
+    // The rename itself is kept only once the folder is written too.
+    std::fs::File::open(dir)?.sync_all()?;
     Ok(())
 }

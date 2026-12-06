@@ -206,3 +206,57 @@ fn snapshots_after_partial_redraws_match_a_fresh_emulator() {
     fresh.feed(b"!", &mut Vec::new());
     assert_eq!(live.snapshot().unwrap(), fresh.snapshot().unwrap());
 }
+
+/// Starts `script` in `sh`; returns the session and its events.
+fn start(script: &str) -> (term::TerminalHandle, mpsc::Receiver<TerminalEvent>) {
+    let (tx, rx) = mpsc::channel();
+    let spec = SpawnSpec {
+        program: Some("sh".into()),
+        args: vec!["-c".into(), script.into()],
+        ..SpawnSpec::default()
+    };
+    let events = Box::new(move |event| {
+        let _ = tx.send(event);
+    });
+    let handle =
+        TerminalSession::spawn(&spec, GridSize::new(40, 5), GhosttyEmulator::factory(), events)
+            .unwrap();
+    (handle, rx)
+}
+
+fn exited(rx: &mpsc::Receiver<TerminalEvent>) -> bool {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) {
+        match rx.recv_timeout(left) {
+            Ok(TerminalEvent::Exited { .. }) => return true,
+            Ok(_) => {}
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
+#[test]
+fn a_program_that_reads_no_input_does_not_hold_up_its_session() {
+    // Far more than the terminal buffers for a program's input.
+    let (handle, rx) = start("stty raw -echo; sleep 30");
+    std::thread::sleep(Duration::from_millis(200));
+    handle.paste("x".repeat(1024 * 1024)).unwrap();
+    handle.kill().unwrap();
+    assert!(exited(&rx), "the session did not end");
+}
+
+#[test]
+fn a_program_that_writes_without_end_can_be_stopped() {
+    let (handle, rx) = start("yes 'a long line of output from a busy program'");
+    let mut screens = 0;
+    while screens < 3 {
+        if let TerminalEvent::ScreenChanged { .. } =
+            rx.recv_timeout(Duration::from_secs(10)).expect("screens while it writes")
+        {
+            screens += 1;
+        }
+    }
+    handle.kill().unwrap();
+    assert!(exited(&rx), "the session did not end");
+}

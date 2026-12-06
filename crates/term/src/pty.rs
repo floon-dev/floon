@@ -60,26 +60,28 @@ pub(crate) type SharedMaster = Arc<Mutex<Box<dyn MasterPty + Send>>>;
 pub(crate) struct Pty {
     master: SharedMaster,
     child: Box<dyn Child + Send + Sync>,
-    writer: Box<dyn Write + Send>,
+}
+
+/// The two directions of a started program's terminal.
+pub(crate) struct Streams {
+    /// Its output.
+    pub(crate) output: Box<dyn Read + Send>,
+    /// Its input.
+    pub(crate) input: Box<dyn Write + Send>,
 }
 
 impl Pty {
-    /// Starts the process; returns the PTY and a reader for its output.
-    pub(crate) fn spawn(spec: &SpawnSpec, size: GridSize) -> Result<(Self, Box<dyn Read + Send>)> {
+    /// Starts the process; returns the PTY and its output and input.
+    pub(crate) fn spawn(spec: &SpawnSpec, size: GridSize) -> Result<(Self, Streams)> {
         let pair = native_pty_system().openpty(pty_size(size)).map_err(pty_error)?;
         let child = pair.slave.spawn_command(spec.command()).map_err(pty_error)?;
         // The child holds its own handle to the slave side; ours must be
         // closed so that the reader sees EOF once the child exits.
         drop(pair.slave);
-        let reader = pair.master.try_clone_reader().map_err(pty_error)?;
-        let writer = pair.master.take_writer().map_err(pty_error)?;
-        Ok((Self { master: Arc::new(Mutex::new(pair.master)), child, writer }, reader))
-    }
-
-    pub(crate) fn write(&mut self, data: &[u8]) -> Result<()> {
-        self.writer.write_all(data)?;
-        self.writer.flush()?;
-        Ok(())
+        let output = pair.master.try_clone_reader().map_err(pty_error)?;
+        let input = pair.master.take_writer().map_err(pty_error)?;
+        let pty = Self { master: Arc::new(Mutex::new(pair.master)), child };
+        Ok((pty, Streams { output, input }))
     }
 
     pub(crate) fn resize(&self, size: GridSize) -> Result<()> {

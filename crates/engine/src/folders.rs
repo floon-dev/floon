@@ -14,7 +14,10 @@ use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use protocol::{EntryKind, Folder, FolderEntry, GitStatus, natural_order};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
-use crate::git::{self, Repository};
+use crate::{
+    background::unwinding,
+    git::{self, Repository},
+};
 
 /// A finished listing: the folder, which listing of it, and the result.
 pub(crate) type Listed = (PathBuf, u64, Folder);
@@ -58,6 +61,8 @@ pub(crate) struct Folders {
     /// How many listings of each folder were started; only the latest
     /// counts, so that a slow, older one never replaces a newer one.
     generations: HashMap<PathBuf, u64>,
+    /// How many listings were started, of all folders: numbers them.
+    started: u64,
     listed: UnboundedSender<Listed>,
     repositories: Repositories,
     statused: UnboundedSender<Statused>,
@@ -68,23 +73,14 @@ impl Folders {
         let (listed_tx, listed) = mpsc::unbounded_channel();
         let (statused_tx, statused) = mpsc::unbounded_channel();
         let (changed_tx, changed) = mpsc::unbounded_channel();
-        let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-            let Ok(event) = event else { return };
-            if matches!(event.kind, EventKind::Access(_)) {
-                return;
-            }
-            for path in event.paths {
-                let _ = changed_tx.send(path);
-            }
-        })
-        .inspect_err(|err| tracing::warn!(%err, "folders are not watched for changes"))
-        .ok();
+        let watcher = watcher("folders", changed_tx);
         let folders = Self {
             watched: HashSet::new(),
             watcher,
             changed: HashSet::new(),
             sent: HashMap::new(),
             generations: HashMap::new(),
+            started: 0,
             listed: listed_tx,
             repositories: Repositories::default(),
             statused: statused_tx,
@@ -102,6 +98,7 @@ impl Folders {
             }
             self.sent.remove(gone);
             self.changed.remove(gone);
+            self.generations.remove(gone);
         }
         let new: Vec<PathBuf> = wanted.difference(&self.watched).cloned().collect();
         self.watched = wanted;
@@ -228,9 +225,10 @@ impl Folders {
             repositories.running.insert(work_tree.clone());
             let statused = self.statused.clone();
             tokio::task::spawn_blocking(move || {
-                let status = git::status(&work_tree)
-                    .inspect_err(|err| tracing::debug!(%err, "no git status"))
-                    .ok()
+                let status = unwinding("git status", || git::status(&work_tree))
+                    .and_then(|status| {
+                        status.inspect_err(|err| tracing::debug!(%err, "no git status")).ok()
+                    })
                     .map(|parsed| parsed.status);
                 let _ = statused.send((work_tree, status));
             });
@@ -271,14 +269,33 @@ impl Folders {
     }
 
     fn list(&mut self, folder: PathBuf) {
-        let generation = self.generations.entry(folder.clone()).or_default();
-        *generation += 1;
-        let (generation, listed) = (*generation, self.listed.clone());
+        self.started += 1;
+        let (generation, listed) = (self.started, self.listed.clone());
+        self.generations.insert(folder.clone(), generation);
         tokio::task::spawn_blocking(move || {
             let listing = list(&folder);
             let _ = listed.send((folder, generation, listing));
         });
     }
+}
+
+/// A watcher that sends each path that changed to `changed`; reading a
+/// file is no change. `None` where the system cannot watch, told as `what`.
+pub(crate) fn watcher(
+    what: &str,
+    changed: UnboundedSender<PathBuf>,
+) -> Option<notify::RecommendedWatcher> {
+    notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+        let Ok(event) = event else { return };
+        if matches!(event.kind, EventKind::Access(_)) {
+            return;
+        }
+        for path in event.paths {
+            let _ = changed.send(path);
+        }
+    })
+    .inspect_err(|err| tracing::warn!(%err, "{what} are not watched for changes"))
+    .ok()
 }
 
 /// What `dir` contains, sorted for display, with what version control

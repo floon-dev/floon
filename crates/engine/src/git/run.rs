@@ -205,12 +205,15 @@ impl Git {
 /// Stops git and what it started, ssh and helpers too: asked first, so
 /// that it removes its lock files, then made to after [`GRACE`].
 fn stop(child: &mut std::process::Child) {
-    let group = format!("-{}", child.id());
-    let signal = |name: &str| {
-        let _ =
-            Command::new("kill").arg(format!("-{name}")).arg(&group).stderr(Stdio::null()).status();
+    use rustix::process::{Pid, Signal, kill_process_group};
+    // git leads a process group of its own: its id is the group's.
+    let group = i32::try_from(child.id()).ok().and_then(Pid::from_raw);
+    let signal = |signal| {
+        if let Some(group) = group {
+            let _ = kill_process_group(group, signal);
+        }
     };
-    signal("TERM");
+    signal(Signal::TERM);
     let asked = Instant::now();
     while asked.elapsed() < GRACE {
         if child.try_wait().ok().flatten().is_some() {
@@ -218,7 +221,7 @@ fn stop(child: &mut std::process::Child) {
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    signal("KILL");
+    signal(Signal::KILL);
     let _ = child.kill();
     let _ = child.wait();
 }

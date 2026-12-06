@@ -1,9 +1,9 @@
 //! A terminal session as an actor on its own thread.
 
 use std::{
-    io::Read,
+    io::{Read, Write},
     sync::{
-        Arc,
+        Arc, Condvar, Mutex, PoisonError,
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     thread,
@@ -21,6 +21,15 @@ use crate::{
 
 /// Size of one read from the PTY.
 const READ_BUFFER: usize = 64 * 1024;
+
+/// The most output read but not yet fed to the emulator. Beyond it the
+/// reader waits, and the program with it: one that writes without end
+/// (`yes`) cannot fill the memory.
+const MAX_UNFED: usize = 4 * 1024 * 1024;
+
+/// The most output fed in one go before the screen is taken and input is
+/// passed on: a flood of output still shows, and Ctrl+C still gets through.
+const MAX_BATCH: usize = 1024 * 1024;
 
 /// How often a quiet session checks whether its program ended. Output
 /// usually tells, by ending; but a job the program left running in the
@@ -156,13 +165,15 @@ impl TerminalSession {
         events: EventSink,
     ) -> Result<TerminalHandle> {
         let size = size.clamped();
-        let (pty, output) = Pty::spawn(spec, size)?;
+        let (pty, streams) = Pty::spawn(spec, size)?;
         let (tx, rx) = mpsc::channel();
         let screen = Arc::new(ArcSwap::from_pointee(Screen::blank(size)));
         let master = pty.master();
         let child_pid = pty.child_pid();
 
-        spawn_reader(output, tx.clone())?;
+        let unfed = Arc::new(Unfed::default());
+        spawn_reader(streams.output, tx.clone(), Arc::clone(&unfed))?;
+        let input = spawn_writer(streams.input)?;
 
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let actor_screen = Arc::clone(&screen);
@@ -180,6 +191,8 @@ impl TerminalSession {
             let status = StatusScanner::default();
             Actor {
                 pty,
+                input,
+                unfed,
                 emulator,
                 screen: actor_screen,
                 events,
@@ -197,14 +210,18 @@ impl TerminalSession {
 }
 
 /// Forwards PTY output to the actor until the child closes it.
-fn spawn_reader(mut output: Box<dyn Read + Send>, tx: Sender<Message>) -> Result<()> {
+fn spawn_reader(
+    mut output: Box<dyn Read + Send>,
+    tx: Sender<Message>,
+    unfed: Arc<Unfed>,
+) -> Result<()> {
     thread::Builder::new().name("terminal-reader".into()).spawn(move || {
         let mut buf = vec![0; READ_BUFFER];
         loop {
             match output.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
-                    if tx.send(Message::Output(buf[..n].to_vec())).is_err() {
+                    if !unfed.add(n) || tx.send(Message::Output(buf[..n].to_vec())).is_err() {
                         return;
                     }
                 }
@@ -215,9 +232,64 @@ fn spawn_reader(mut output: Box<dyn Read + Send>, tx: Sender<Message>) -> Result
     Ok(())
 }
 
+/// Passes input on to the program on a thread of its own: a program that
+/// does not read its input (busy, or stopped) makes the writes wait once
+/// the terminal's buffer is full, and the session must not wait with them.
+/// Ends when the session drops its sender, or the program is gone.
+fn spawn_writer(mut input: Box<dyn Write + Send>) -> Result<Sender<Vec<u8>>> {
+    let (tx, rx) = mpsc::channel::<Vec<u8>>();
+    thread::Builder::new().name("terminal-writer".into()).spawn(move || {
+        for bytes in rx {
+            if let Err(err) = input.write_all(&bytes).and_then(|()| input.flush()) {
+                tracing::debug!(%err, "write to child failed");
+                return;
+            }
+        }
+    })?;
+    Ok(tx)
+}
+
+/// How much output the reader passed on that the session has not fed yet.
+#[derive(Default)]
+struct Unfed {
+    /// The bytes, and whether the session ended.
+    state: Mutex<(usize, bool)>,
+    changed: Condvar,
+}
+
+impl Unfed {
+    /// Counts `n` bytes read, after waiting while too many are unfed;
+    /// false once the session ended.
+    fn add(&self, n: usize) -> bool {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = self
+            .changed
+            .wait_while(state, |(unfed, ended)| *unfed >= MAX_UNFED && !*ended)
+            .unwrap_or_else(PoisonError::into_inner);
+        state.0 += n;
+        !state.1
+    }
+
+    fn fed(&self, n: usize) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.0 = state.0.saturating_sub(n);
+        self.changed.notify_all();
+    }
+
+    /// Lets a waiting reader go.
+    fn end(&self) {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner).1 = true;
+        self.changed.notify_all();
+    }
+}
+
 /// Owns the PTY and the (`!Send`) emulator; runs on the session thread.
 struct Actor {
     pty: Pty,
+    /// The program's input, written on a thread of its own.
+    input: Sender<Vec<u8>>,
+    /// Output read but not yet fed.
+    unfed: Arc<Unfed>,
     emulator: Box<dyn Emulator>,
     screen: Arc<ArcSwap<Screen>>,
     events: EventSink,
@@ -239,6 +311,8 @@ struct Outcome {
     /// The program's last status report.
     status: Option<ProgramStatus>,
     closed: bool,
+    /// Bytes of output fed.
+    fed: usize,
 }
 
 impl Actor {
@@ -261,16 +335,19 @@ impl Actor {
                 }
                 Err(RecvTimeoutError::Disconnected) => return,
             };
-            // Process everything that is queued before publishing a snapshot,
-            // so bursts of output result in one screen update.
+            // Process what is queued before publishing a snapshot, so bursts
+            // of output result in one screen update; up to a limit, so that
+            // a flood still shows and takes input.
             let mut outcome = Outcome::default();
-            for message in std::iter::once(first).chain(rx.try_iter()) {
+            self.handle(first, &mut to_child, &mut outcome);
+            while outcome.fed < MAX_BATCH
+                && let Ok(message) = rx.try_recv()
+            {
                 self.handle(message, &mut to_child, &mut outcome);
             }
 
-            if !to_child.is_empty() {
-                log_error("write to child", self.pty.write(&to_child));
-                to_child.clear();
+            if !to_child.is_empty() && self.input.send(std::mem::take(&mut to_child)).is_err() {
+                tracing::debug!("input dropped: the program's input is closed");
             }
             if outcome.screen_changed {
                 let lagging = self.stale_since.is_some_and(|since| since.elapsed() >= HIDDEN_LAG);
@@ -300,6 +377,8 @@ impl Actor {
     fn handle(&mut self, message: Message, to_child: &mut Vec<u8>, outcome: &mut Outcome) {
         match message {
             Message::Output(bytes) => {
+                self.unfed.fed(bytes.len());
+                outcome.fed += bytes.len();
                 let mut found = Vec::new();
                 self.status.scan(&bytes, &mut found);
                 for message in found {
@@ -403,6 +482,7 @@ impl Drop for Actor {
     /// handles are gone) still reports the end, so its pane does not stay
     /// frozen.
     fn drop(&mut self) {
+        self.unfed.end();
         if !self.exited {
             log_error("kill child", self.pty.kill());
             (self.events)(TerminalEvent::Exited { code: 1 });

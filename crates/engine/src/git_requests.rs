@@ -1,9 +1,10 @@
 //! Git requests of user interfaces, and fetching in the background.
 //!
 //! Requests run on blocking threads, one operation at a time per
-//! repository, and each is answered with exactly one [`Event::Git`]. The
-//! repositories shown are fetched now and then, so that their incoming
-//! commits show without the user asking.
+//! repository, and each is answered with exactly one [`Event::Git`], also
+//! when the job panics. The repositories shown are fetched now and then, so
+//! that their incoming commits show without the user asking; an operation
+//! asked for meanwhile waits for the fetch, as git would refuse two at once.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -16,6 +17,7 @@ use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
 use crate::{
     Engine,
+    background::unwinding,
     git::{
         diff,
         ops::{self, Stop},
@@ -40,6 +42,8 @@ pub(crate) struct GitWork {
     fetching: HashSet<PathBuf>,
     /// When each repository was last fetched in the background.
     fetched: HashMap<PathBuf, Instant>,
+    /// Operations that wait for a background fetch of their repository.
+    waiting: Vec<GitRequest>,
     finished: UnboundedSender<Finished>,
 }
 
@@ -50,32 +54,57 @@ impl GitWork {
             busy: HashSet::new(),
             fetching: HashSet::new(),
             fetched: HashMap::new(),
+            waiting: Vec::new(),
             finished,
         };
         (work, receiver)
     }
 
-    /// Runs `job` on a blocking thread; its reply comes back as finished.
-    fn spawn(&self, job: impl FnOnce() -> GitReply + Send + 'static) {
+    /// Answers `request` on a blocking thread; the reply comes back as
+    /// finished. A job that panics fails its operation, which frees the
+    /// repository.
+    fn spawn(&self, request: GitRequest) {
         let finished = self.finished.clone();
         tokio::task::spawn_blocking(move || {
-            let _ = finished.send(Finished::Reply(job()));
+            let reply = unwinding("git", || answer(&request)).map_or_else(
+                || failed(&request, "git could not be asked: floon ran into a bug."),
+                Some,
+            );
+            if let Some(reply) = reply {
+                let _ = finished.send(Finished::Reply(reply));
+            }
         });
     }
+
+    /// Forgets repositories no longer shown.
+    fn keep(&mut self, shown: &HashSet<PathBuf>) {
+        self.fetched.retain(|repository, _| shown.contains(repository));
+    }
+}
+
+/// The reply that fails `request`'s operation; none for questions.
+fn failed(request: &GitRequest, message: &str) -> Option<GitReply> {
+    let action = request.action()?;
+    let repository = request.repository().to_owned();
+    Some(GitReply::Failed { repository, action, message: message.to_owned() })
 }
 
 impl Engine {
     /// Carries out a git request in the background.
     pub(crate) fn git(&mut self, request: GitRequest) {
         let repository = request.repository().to_owned();
-        if let Some(action) = request.action()
-            && !self.git_work.busy.insert(repository.clone())
-        {
-            let message = "Another git operation is still running here.".to_owned();
-            self.emit(Event::Git(GitReply::Failed { repository, action, message }));
-            return;
+        if request.action().is_some() {
+            if !self.git_work.busy.insert(repository.clone()) {
+                let reply = failed(&request, "Another git operation is still running here.");
+                self.emit(Event::Git(reply.expect("an operation")));
+                return;
+            }
+            if self.git_work.fetching.contains(&repository) {
+                self.git_work.waiting.push(request);
+                return;
+            }
         }
-        self.git_work.spawn(move || answer(&request));
+        self.git_work.spawn(request);
     }
 
     /// Takes a finished git job: the repository is free again and shows
@@ -90,7 +119,15 @@ impl Engine {
                 self.emit(Event::Git(reply));
             }
             Finished::Fetched(repository) => {
-                self.git_work.fetching.remove(&repository);
+                let work = &mut self.git_work;
+                work.fetching.remove(&repository);
+                let (ready, waiting) = std::mem::take(&mut work.waiting)
+                    .into_iter()
+                    .partition(|request| request.repository() == repository);
+                work.waiting = waiting;
+                for request in ready {
+                    work.spawn(request);
+                }
                 self.folders.refresh_status(&repository);
             }
         }
@@ -100,8 +137,10 @@ impl Engine {
     /// not fetched for a while, unless something else runs in them.
     pub(crate) fn fetch_in_background(&mut self) {
         let now = Instant::now();
+        let tracking = self.folders.tracking();
         let work = &mut self.git_work;
-        for repository in self.folders.tracking() {
+        work.keep(&tracking.iter().cloned().collect());
+        for repository in tracking {
             let due = work.fetched.get(&repository).is_none_or(|at| now - *at >= FETCH_EVERY);
             if !due || work.busy.contains(&repository) || work.fetching.contains(&repository) {
                 continue;
@@ -110,7 +149,7 @@ impl Engine {
             work.fetching.insert(repository.clone());
             let finished = work.finished.clone();
             tokio::task::spawn_blocking(move || {
-                if let Err(err) = ops::fetch_upstream(&repository) {
+                if let Some(Err(err)) = unwinding("fetch", || ops::fetch_upstream(&repository)) {
                     tracing::debug!(%err, repository = %repository.display(), "not fetched");
                 }
                 let _ = finished.send(Finished::Fetched(repository));

@@ -165,9 +165,16 @@ impl App {
         let mut diff = self.diff.take();
         let mut shown = Shown::default();
         let previous = std::mem::take(&mut self.shown);
+        // Whether the window changed its size after the layout was made:
+        // drawing then would write outside the screen.
+        let mut resized = false;
         {
             let ctx = self.view_context();
             guard.terminal().draw(|frame| {
+                if frame.area() != screen {
+                    resized = true;
+                    return;
+                }
                 let buf = frame.buffer_mut();
                 buf.set_style(screen, ctx.theme.bar);
                 views::panels::render(&layout, &mut project_list, &mut tools, buf, &ctx, &mut hits);
@@ -269,6 +276,9 @@ impl App {
         self.layout = layout;
         self.hits = hits;
         self.screen = screen;
+        if resized {
+            return self.draw(guard);
+        }
         self.refresh_hover();
         self.report_pane_sizes();
         if self.dialog.is_none()

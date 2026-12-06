@@ -70,8 +70,13 @@ impl FileSearch {
         if self.showing() { &self.found.matches } else { &[] }
     }
 
+    /// The match selected; none while the matches shown are still those
+    /// of an earlier query, so that Enter never opens one of them.
     #[must_use]
     pub fn current(&self) -> Option<&FileMatch> {
+        if self.answered != self.query() {
+            return None;
+        }
         self.matches().get(self.selected)
     }
 

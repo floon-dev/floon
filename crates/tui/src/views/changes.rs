@@ -62,6 +62,9 @@ pub struct ChangesView {
     pub busy: HashMap<PathBuf, GitAction>,
     /// Repositories to push once their commit is done.
     pub push_after_commit: HashSet<PathBuf>,
+    /// A commit of those started together was not made: the message
+    /// stays, for the files still ticked.
+    pub commit_missed: bool,
     /// Where the message's cursor was drawn.
     pub cursor: Option<Position>,
 }

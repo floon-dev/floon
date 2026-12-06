@@ -103,6 +103,9 @@ fn describe(update: &Progress, ctx: &ViewContext<'_>) -> (Option<&'static str>, 
         Progress::Available { version, why: Some(Managed::Disabled) } => {
             (None, format!("{name} {version} is available · self-update is disabled"), accent)
         }
+        Progress::Available { version, why: Some(Managed::PackageManager(manager)) } => {
+            (None, format!("{name} {version} is available · update it with {manager}"), accent)
+        }
         Progress::Downloading { version, percent } => {
             let text = match percent {
                 Some(percent) => format!("Downloading {name} {version} · {percent}%"),

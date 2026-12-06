@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use protocol::{MAX_SCREENSHOTS, Screenshot};
 use tokio::sync::mpsc::{self, UnboundedReceiver};
 
@@ -40,17 +40,7 @@ impl Screenshots {
     /// The watcher, and where the paths it sees change arrive.
     pub(crate) fn new() -> (Self, UnboundedReceiver<PathBuf>) {
         let (changed_tx, changed) = mpsc::unbounded_channel();
-        let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-            let Ok(event) = event else { return };
-            if matches!(event.kind, EventKind::Access(_)) {
-                return;
-            }
-            for path in event.paths {
-                let _ = changed_tx.send(path);
-            }
-        })
-        .inspect_err(|err| tracing::warn!(%err, "screenshots are not watched"))
-        .ok();
+        let watcher = crate::folders::watcher("screenshots", changed_tx);
         let screenshots = Self {
             watcher,
             root: None,

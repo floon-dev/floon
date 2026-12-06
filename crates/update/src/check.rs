@@ -1,19 +1,24 @@
 //! The check for new releases on every start, which can install them too,
 //! telling the user interface how far it got.
 //!
-//! Several instances may start at once: they install one after the other,
-//! and the later ones find the release installed already.
+//! Several instances may start at once: they check and install one after
+//! the other, and the later ones find the release installed already. The
+//! release server is asked at most once an hour: it limits how often it
+//! answers each address.
 
 use std::{
     fs::File,
     path::PathBuf,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use semver::Version;
 use serde::{Deserialize, Serialize};
 
-use crate::{Managed, Step, current_version, install_with, latest, managed};
+use crate::{Managed, Release, Step, current_version, install_with, latest, managed};
+
+/// How long what the release server said holds.
+const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
 
 /// How far a check got, for the user interface.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,10 +45,31 @@ pub enum Progress {
 struct Record {
     /// Seconds since the Unix epoch.
     checked_at: u64,
+    /// The latest release that can be installed here.
     latest: Option<Version>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    latest_tag: Option<String>,
     /// The version an instance installed and that has not run yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     installed: Option<Version>,
+    /// The executable it replaced: another copy is not updated by it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    installed_as: Option<PathBuf>,
+}
+
+impl Record {
+    /// The release found less than [`CHECK_EVERY`] ago.
+    fn recent(&self, now: u64) -> Option<Release> {
+        let fresh = now.saturating_sub(self.checked_at) < CHECK_EVERY.as_secs();
+        let (version, tag) = (self.latest.clone()?, self.latest_tag.clone()?);
+        fresh.then_some(Release { version, tag, built: true })
+    }
+
+    /// Whether this executable was replaced by `version` or a newer one.
+    fn installed_here(&self, version: &Version) -> bool {
+        self.installed.as_ref().is_some_and(|installed| installed >= version)
+            && self.installed_as.as_deref() == std::env::current_exe().ok().as_deref()
+    }
 }
 
 /// Runs and remembers update checks.
@@ -63,24 +89,41 @@ impl Checker {
     pub fn run(&self, auto_install: bool, report: &mut dyn FnMut(Progress)) {
         let current = current_version();
         report(Progress::Checking);
-        let release = match latest() {
-            Ok(release) => release,
-            Err(err) => {
-                tracing::info!(%err, "update check failed");
-                report(Progress::Failed { installing: false, error: err.to_string() });
-                return;
-            }
-        };
+        // One instance at a time; the others wait, then find it checked,
+        // or installed.
+        let _lock = self.lock();
         let mut record = self.load();
+        let release = match record.recent(now()) {
+            Some(release) => release,
+            None => match latest() {
+                Ok(release) => release,
+                Err(err) => {
+                    tracing::info!(%err, "update check failed");
+                    report(Progress::Failed { installing: false, error: err.to_string() });
+                    return;
+                }
+            },
+        };
         // What was installed runs now (or something newer): forgotten.
         if record.installed.as_ref().is_some_and(|installed| *installed <= current) {
             record.installed = None;
+            record.installed_as = None;
         }
-        record.checked_at = now();
-        record.latest = Some(release.version.clone());
+        if record.recent(now()).is_none() {
+            record.checked_at = now();
+            // A release not built for here yet is looked for again next time.
+            (record.latest, record.latest_tag) = if release.built {
+                (Some(release.version.clone()), Some(release.tag.clone()))
+            } else {
+                (None, None)
+            };
+        }
         self.save_logged(&record);
         let version = release.version.clone();
-        if !release.is_newer() {
+        if !release.is_newer() || !release.built {
+            if release.is_newer() {
+                tracing::info!(%version, "release not built for this platform yet");
+            }
             report(Progress::UpToDate);
             return;
         }
@@ -92,9 +135,7 @@ impl Checker {
             report(Progress::Available { version, why: Some(why) });
             return;
         }
-        // One instance at a time; the others wait, then find it installed.
-        let _lock = self.lock();
-        if self.load().installed.is_some_and(|installed| installed >= version) {
+        if record.installed_here(&version) {
             report(Progress::Installed { from: current, to: version });
             return;
         }
@@ -112,8 +153,8 @@ impl Checker {
         });
         match result {
             Ok(()) => {
-                let mut record = self.load();
                 record.installed = Some(version.clone());
+                record.installed_as = std::env::current_exe().ok();
                 self.save_logged(&record);
                 report(Progress::Installed { from: current, to: version });
             }
@@ -171,5 +212,28 @@ mod tests {
         assert_eq!((&record.latest, &record.installed), (&Some(Version::new(1, 2, 3)), &None));
         checker.save(&Record { installed: Some(Version::new(2, 0, 0)), ..record }).unwrap();
         assert_eq!(checker.load().installed, Some(Version::new(2, 0, 0)));
+    }
+
+    #[test]
+    fn a_check_holds_for_an_hour() {
+        let record = Record {
+            checked_at: 1_000,
+            latest: Some(Version::new(1, 2, 3)),
+            latest_tag: Some("v1.2.3".into()),
+            ..Record::default()
+        };
+        let found = record.recent(1_000 + 60).map(|release| release.version);
+        assert_eq!(found, Some(Version::new(1, 2, 3)));
+        assert!(record.recent(1_000 + CHECK_EVERY.as_secs()).is_none());
+    }
+
+    #[test]
+    fn an_install_counts_only_for_the_executable_it_replaced() {
+        let mut record = Record { installed: Some(Version::new(2, 0, 0)), ..Record::default() };
+        record.installed_as = Some(PathBuf::from("/elsewhere/floon"));
+        assert!(!record.installed_here(&Version::new(2, 0, 0)));
+        record.installed_as = std::env::current_exe().ok();
+        assert!(record.installed_here(&Version::new(2, 0, 0)));
+        assert!(!record.installed_here(&Version::new(2, 1, 0)));
     }
 }

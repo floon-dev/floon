@@ -33,7 +33,7 @@ pub fn install(release: &Release) -> Result<()> {
 pub fn install_with(release: &Release, progress: &mut dyn FnMut(Step)) -> Result<()> {
     managed().map_err(Error::NotManaged)?;
     let target = target().ok_or(Error::UnsupportedPlatform)?;
-    let archive_name = format!("{}-{target}.tar.gz", meta::APP_NAME);
+    let archive_name = crate::archive_name(target);
     let base =
         format!("https://github.com/{}/releases/download/{}", repository_slug(), release.tag);
 

@@ -127,6 +127,11 @@ impl App {
         {
             let action = if delta < 0 { MouseAction::ScrollUp } else { MouseAction::ScrollDown };
             let input = MouseInput { action, x, y, modifiers: modifiers(mouse.modifiers) };
+            // A selection marks cells of the screen, not lines of text:
+            // scrolled, it would mark other text.
+            if self.selection.is_some_and(|selection| selection.pane == pane) {
+                self.selection = None;
+            }
             self.engine.send(Command::Pane { pane, input: PaneInput::Mouse(input) });
         }
     }
