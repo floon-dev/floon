@@ -242,13 +242,8 @@ fn project_row(
         let style = if hovered { Style::new() } else { ctx.theme.muted };
         put(buf, row.x + TOGGLE, row.y, toggle, style, row.right());
     }
-    // The badge: a rounded tile of the icon font, else the letter on a tint.
-    let letter = project.name.chars().next().map_or('?', |c| c.to_ascii_uppercase());
-    let (badge, badge_style) = match ctx.theme.icons.tile(letter) {
-        Some(tile) => (tile, Style::new().fg(color)),
-        None => (letter, ctx.theme.tint(color)),
-    };
-    put(buf, row.x + BADGE_LETTER - 1, row.y, &format!(" {badge} "), badge_style, row.right());
+    let (badge, badge_style) = badge(project, ctx);
+    put(buf, row.x + BADGE_LETTER - 1, row.y, &badge, badge_style, row.right());
     hits.add(row, hit);
 
     // The branch at the end; before it the sessions button, always on the
@@ -280,6 +275,17 @@ fn project_row(
     }
     // Bold for every project: they head their tabs.
     text.label(buf, &project.name, Style::new().add_modifier(Modifier::BOLD));
+}
+
+/// A project's badge, three cells wide: a rounded tile of the icon font
+/// with its first letter, else the letter on a tint of its color.
+pub(super) fn badge(project: &Project, ctx: &ViewContext<'_>) -> (String, Style) {
+    let color = ctx.theme.project_color(project.color);
+    let letter = project.name.chars().next().map_or('?', |c| c.to_ascii_uppercase());
+    match ctx.theme.icons.tile(letter) {
+        Some(tile) => (format!(" {tile} "), Style::new().fg(color)),
+        None => (format!(" {letter} "), ctx.theme.tint(color)),
+    }
 }
 
 /// The sessions button's text: the icon, and how many saved sessions are
