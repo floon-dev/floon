@@ -23,11 +23,12 @@ that are to be shown (`claude`, `codex`, `gemini`, `opencode`).
     ./crop.py --sheet              # cuts website/img/*.webp, and a sheet
                                    # of all cuts to check them
 
-`captures/` holds the whole terminal of every capture worth keeping, at
-full size, also ones no picture is cut from yet: a picture can be cut
-differently, or another part shown, without taking it again. Look at a
-capture before keeping it: the folder is in git, and the agents in the
-stage run with your own logins.
+`captures/` holds the whole terminal of the captures that pictures are cut
+from, at full size: a picture can be cut differently, or another part
+shown, without taking it again. A capture that no picture uses does not
+stay; it is taken again when it is needed. Look at a capture before
+keeping it: the folder is in git, and the agents in the stage run with
+your own logins.
 
 `crop.py` lists which picture is cut from which capture in `captures/`, in
 cells of the terminal. The page shows each picture at half its pixels; the sizes it
