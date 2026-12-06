@@ -45,18 +45,20 @@ impl History {
         &mut self,
         projects: &[(ProjectId, Vec<PathBuf>)],
     ) -> HashMap<ProjectId, Vec<AgentSession>> {
+        let projects: Vec<(ProjectId, Vec<PathBuf>)> =
+            projects.iter().map(|(project, folders)| (*project, both_paths(folders))).collect();
         let mut folders: Vec<PathBuf> = Vec::new();
-        for folder in projects.iter().flat_map(|(_, folders)| folders).map(|f| plain(f)) {
-            if !folders.contains(&folder) {
-                folders.push(folder);
+        for folder in projects.iter().flat_map(|(_, folders)| folders) {
+            if !folders.contains(folder) {
+                folders.push(folder.clone());
             }
         }
         self.files.seen.clear();
         let mut found: HashMap<ProjectId, Vec<AgentSession>> = HashMap::new();
         for session in agents::all().flat_map(|agent| agent.sessions(&folders, &mut self.files)) {
             let cwd = plain(&session.cwd);
-            for (project, folders) in projects {
-                if folders.iter().any(|folder| plain(folder) == cwd) {
+            for (project, folders) in &projects {
+                if folders.contains(&cwd) {
                     found.entry(*project).or_default().push(session.clone());
                 }
             }
@@ -68,6 +70,22 @@ impl History {
         }
         found
     }
+}
+
+/// `folders`, plain, each also by its real path when a symbolic link
+/// leads there: agents keep a session under the path they ran in, which
+/// may be either.
+fn both_paths(folders: &[PathBuf]) -> Vec<PathBuf> {
+    let mut both: Vec<PathBuf> = Vec::new();
+    for folder in folders {
+        let real = std::fs::canonicalize(folder).ok();
+        for folder in std::iter::once(plain(folder)).chain(real) {
+            if !both.contains(&folder) {
+                both.push(folder);
+            }
+        }
+    }
+    both
 }
 
 /// A folder without a trailing `/` or `.` parts, to compare it.
@@ -227,6 +245,18 @@ pub(crate) fn clean(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn folders_reached_through_a_link_are_also_read_by_their_real_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = std::fs::canonicalize(dir.path()).unwrap().join("floon");
+        std::fs::create_dir(&real).unwrap();
+        let link = real.with_file_name("nestr");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert_eq!(both_paths(std::slice::from_ref(&link)), [link, real.clone()]);
+        assert_eq!(both_paths(&[real.join("."), real.clone()]), [real]);
+    }
 
     #[test]
     fn times_are_read_as_seconds_since_1970() {
