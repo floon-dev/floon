@@ -301,14 +301,9 @@ pub fn render(
             y += 1;
             continue;
         }
-        put(
-            buf,
-            inner.x,
-            y,
-            &truncate(line, usize::from(inner.width)),
-            Style::new(),
-            inner.right(),
-        );
+        // In a table, the other lines head groups of keys.
+        let style = if column > 0 { ctx.theme.heading } else { Style::new() };
+        put(buf, inner.x, y, &truncate(line, usize::from(inner.width)), style, inner.right());
         y += 1;
     }
 

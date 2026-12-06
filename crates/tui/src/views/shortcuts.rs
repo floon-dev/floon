@@ -4,9 +4,9 @@ use store::KeyConfig;
 
 use crate::keys::label;
 
-/// The shortcuts, a line each: the key, a tab, what it does, as
-/// `Dialog::table` takes them. Shortcuts the configuration turned off are
-/// left out.
+/// The shortcuts in a few groups, a line each: the key, a tab, what it
+/// does, under a heading, as `Dialog::table` takes them. Shortcuts the
+/// configuration turned off are left out, and so are groups left empty.
 #[must_use]
 pub fn lines(keys: &KeyConfig) -> Vec<String> {
     let configured =
@@ -17,7 +17,7 @@ pub fn lines(keys: &KeyConfig) -> Vec<String> {
     let combined = arrows(keys);
     let each = combined.is_none();
     let apart = |key: &str, what: &str| each.then(|| configured(key, what)).flatten();
-    [
+    let terminals = [
         configured(&keys.new_tab, "Open a new tab"),
         configured(&keys.split_right, "Split the terminal to the right"),
         configured(&keys.split_down, "Split the terminal downwards"),
@@ -28,18 +28,37 @@ pub fn lines(keys: &KeyConfig) -> Vec<String> {
         apart(&keys.focus_up, "Move to the split terminal above"),
         apart(&keys.focus_down, "Move to the split terminal below"),
         configured(&keys.switch_tab, "Switch to the previous tab"),
+    ];
+    let window = [
         configured(&keys.toggle_left, "Show or hide the projects panel"),
         configured(&keys.toggle_right, "Show or hide the files and git panel"),
         configured(&keys.toggle_sides, "Show or hide both side panels"),
         configured(&keys.screenshots, "Show or hide screenshots to paste"),
+        configured(&keys.quit, "Quit floon"),
+    ];
+    let files = [
         fixed("F2 or Shift+F6", "Rename the file selected in the tree"),
         fixed("Ctrl+D", "Show the diff of the file selected in git"),
         fixed("F7 / Shift+F7", "Next / previous change in the diff view"),
-        configured(&keys.quit, "Quit floon"),
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
+    ];
+    let mut lines = Vec::new();
+    for (heading, group) in [
+        ("TERMINALS AND TABS", Vec::from(terminals)),
+        ("WINDOW", Vec::from(window)),
+        ("FILES AND GIT", Vec::from(files)),
+    ] {
+        let group: Vec<String> = group.into_iter().flatten().collect();
+        if group.is_empty() {
+            continue;
+        }
+        // A blank line between groups.
+        if !lines.is_empty() {
+            lines.push(String::new());
+        }
+        lines.push(heading.to_owned());
+        lines.extend(group);
+    }
+    lines
 }
 
 /// The keys that move between split terminals, on one line: `Alt+Arrows`
@@ -72,9 +91,27 @@ mod tests {
     fn configured_keys_are_listed_and_turned_off_ones_left_out() {
         let keys = KeyConfig { toggle_sides: String::new(), ..KeyConfig::default() };
         let lines = lines(&keys);
-        assert_eq!(lines[0], "Alt+N\tOpen a new tab");
+        assert_eq!(lines[..2], ["TERMINALS AND TABS", "Alt+N\tOpen a new tab"]);
         assert!(!lines.iter().any(|line| line.contains("both side panels")));
-        assert_eq!(lines.last().map(String::as_str), Some("Ctrl+Q\tQuit floon"));
+        assert!(lines.contains(&"Ctrl+Q\tQuit floon".to_owned()));
+    }
+
+    #[test]
+    fn groups_are_apart_and_empty_ones_left_out() {
+        let lines = lines(&KeyConfig::default());
+        let at = lines.iter().position(|line| line == "WINDOW").unwrap();
+        assert_eq!(lines[at - 1], "");
+        let off = KeyConfig {
+            toggle_left: String::new(),
+            toggle_right: String::new(),
+            toggle_sides: String::new(),
+            screenshots: String::new(),
+            quit: String::new(),
+            ..KeyConfig::default()
+        };
+        let lines = super::lines(&off);
+        assert!(!lines.iter().any(|line| line == "WINDOW"));
+        assert_eq!(lines.iter().filter(|line| line.is_empty()).count(), 1);
     }
 
     #[test]
