@@ -435,7 +435,7 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "cli"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "clap",
  "directories",
@@ -853,7 +853,7 @@ checksum = "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
 
 [[package]]
 name = "engine"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "ignore",
  "model",
@@ -1845,7 +1845,7 @@ dependencies = [
 
 [[package]]
 name = "meta"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "directories",
  "thiserror 2.0.21",
@@ -1927,7 +1927,7 @@ dependencies = [
 
 [[package]]
 name = "model"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "schemars",
  "serde",
@@ -2594,7 +2594,7 @@ dependencies = [
 
 [[package]]
 name = "protocol"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "model",
  "schemars",
@@ -3099,7 +3099,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "screen"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "bitflags 2.13.2",
  "compact_str 0.10.0",
@@ -3381,7 +3381,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "store"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "model",
  "notify",
@@ -3570,7 +3570,7 @@ dependencies = [
 
 [[package]]
 name = "term"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "arc-swap",
  "compact_str 0.10.0",
@@ -3974,7 +3974,7 @@ checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 
 [[package]]
 name = "tui"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -4078,7 +4078,7 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
 name = "update"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "flate2",
  "meta",
