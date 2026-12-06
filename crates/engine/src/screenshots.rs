@@ -19,6 +19,11 @@ use tokio::sync::mpsc::{self, UnboundedReceiver};
 /// write a screenshot in several steps.
 const SETTLE: Duration = Duration::from_millis(400);
 
+/// How far a file's time may lag behind the clock: file systems take it
+/// from a coarser clock, so a file written right after floon started can
+/// seem older.
+const CLOCK_SLACK: Duration = Duration::from_secs(1);
+
 /// Kinds of images agents take.
 const IMAGE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 
@@ -127,7 +132,7 @@ impl Screenshots {
             self.pending.remove(&path);
             let Ok(meta) = std::fs::metadata(&path) else { continue };
             let Ok(taken) = meta.modified() else { continue };
-            if !meta.is_file() || meta.len() == 0 || taken < self.since {
+            if !meta.is_file() || meta.len() == 0 || taken + CLOCK_SLACK < self.since {
                 continue;
             }
             self.list.retain(|shot| shot.path != path);
