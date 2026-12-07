@@ -75,12 +75,20 @@ impl FileBrowser {
         roots: &[PathBuf],
         expanded: impl Fn(&Path, bool) -> bool,
     ) -> Option<Vec<PathBuf>> {
-        // Repositories of other tabs are dropped.
-        self.changes.retain(|work_tree, _| {
-            roots.iter().any(|root| root.starts_with(work_tree) || work_tree.starts_with(root))
-        });
         let before = self.selected_index().and_then(|index| Some((index, self.row(index)?.depth)));
-        self.tree = Tree::build(roots, &self.listings, &self.changes, expanded);
+        self.tree = Tree::build(roots, &self.listings, &self.changes, &expanded);
+        // Only the repositories of the folders shown are followed, as the
+        // engine follows them: one a root is in, or that has a folder
+        // unfolded. Others, e.g. of the folder left for the one above it,
+        // or of other tabs, would only show how they were.
+        let folders = &self.tree.folders;
+        let count = self.changes.len();
+        self.changes.retain(|work_tree, _| {
+            roots.iter().chain(folders).any(|folder| folder.starts_with(work_tree))
+        });
+        if self.changes.len() != count {
+            self.tree = Tree::build(roots, &self.listings, &self.changes, &expanded);
+        }
         roots.clone_into(&mut self.roots);
         self.follow_selection(before);
         if self.tree.folders == self.watching {
@@ -541,6 +549,25 @@ mod tests {
         b.selected = Some(PathBuf::from("/p/src/c.rs"));
         rebuild(&mut b, &[]);
         assert_eq!(b.selected.as_deref(), Some(Path::new("/p/src")));
+    }
+
+    #[test]
+    fn only_repositories_of_the_folders_shown_stay() {
+        let mut b = browser();
+        let status = Arc::new(protocol::GitStatus::default());
+        for repository in ["/p", "/p/src", "/elsewhere"] {
+            b.changes.insert(PathBuf::from(repository), Arc::clone(&status));
+        }
+        // The root's repository stays; one in a folded folder below it,
+        // which is not followed, and another tab's go.
+        rebuild(&mut b, &[]);
+        let mut kept: Vec<&Path> = b.changes.keys().map(PathBuf::as_path).collect();
+        kept.sort();
+        assert_eq!(kept, [Path::new("/p")]);
+        // Unfolded, a repository below is followed, and stays.
+        b.changes.insert(PathBuf::from("/p/src"), status);
+        rebuild(&mut b, &["/p/src"]);
+        assert!(b.changes.contains_key(Path::new("/p/src")));
     }
 
     #[test]
