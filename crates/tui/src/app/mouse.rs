@@ -436,6 +436,7 @@ impl App {
             }
             Hit::GitButton(button) => self.on_git_button(button),
             Hit::GitCount(GitCount::Behind, index) => self.show_incoming(index),
+            Hit::GitCount(GitCount::Ahead, index) => self.show_outgoing(index),
             Hit::ExpandChanges(expanded) => self.tools.changes.set_all_expanded(expanded),
             _ => self.on_changes_press(hit, double),
         }

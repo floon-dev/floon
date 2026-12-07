@@ -122,6 +122,17 @@ impl App {
         self.engine.send(Command::Git(request));
     }
 
+    /// Shows what pushing the repository at `index` of the git panel's
+    /// list sends, in the push dialog, which pushes only when asked.
+    pub(super) fn show_outgoing(&mut self, index: usize) {
+        let repositories = &self.tools.changes.list.repositories;
+        let Some((repository, _)) = repositories.get(index) else { return };
+        let repository = repository.clone();
+        if !self.tools.changes.busy.contains_key(&repository) {
+            self.send_git(GitRequest::CheckPush { repository });
+        }
+    }
+
     /// Shows the commits of the branch picker's branch at `index`.
     pub(super) fn branch_history(&mut self, index: usize) {
         let Some((repository, _, branch)) = self.picker_branch(index) else { return };

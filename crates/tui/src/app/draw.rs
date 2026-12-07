@@ -407,7 +407,8 @@ fn count_hint(count: GitCount, status: &GitStatus) -> Option<String> {
     if let Some(unpublished) = &status.unpublished {
         let commits = protocol::count(unpublished.commits, "commit");
         let branch = status.branch.as_deref().unwrap_or_default();
-        return Some(format!("{commits} to push to {}/{branch}", unpublished.remote));
+        let remote = &unpublished.remote;
+        return Some(format!("{commits} to push to {remote}/{branch} · click to see them"));
     }
     let upstream = status.upstream.as_ref()?;
     let name = &upstream.name;
@@ -417,7 +418,8 @@ fn count_hint(count: GitCount, status: &GitStatus) -> Option<String> {
             format!("{commits} from {name} · click to see them")
         }
         GitCount::Ahead => {
-            format!("{} to push to {name}", protocol::count(upstream.ahead, "commit"))
+            let commits = protocol::count(upstream.ahead, "commit");
+            format!("{commits} to push to {name} · click to see them")
         }
         GitCount::Gone => format!("{name} was deleted on the remote"),
     })
