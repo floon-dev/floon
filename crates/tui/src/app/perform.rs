@@ -24,7 +24,7 @@ use crate::{
         dialog::{Dialog, OnConfirm},
         files::{self, Outcome},
         menu::Menu,
-        sessions::SessionPicker,
+        picker::Picker,
         toast::{Toast, ToastKind},
         wording,
     },
@@ -158,7 +158,7 @@ impl App {
                     self.menu = Some(Menu::colors(at, project, current));
                 }
             }
-            Action::OpenSessions(project) => self.picker = Some(SessionPicker::new(project)),
+            Action::OpenSessions(project) => self.picker = Some(Picker::new_tab(project)),
             Action::CopySelection => self.perform_copy(),
             Action::Paste(pane) => match self.clipboard.paste() {
                 Some(text) => {

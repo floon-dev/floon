@@ -51,12 +51,19 @@ const INCOMING: usize = 50;
 const OUTGOING: usize = 300;
 
 /// What git says of the repository now.
-fn read(work_tree: &Path) -> Result<Report, Stop> {
+pub(super) fn read(work_tree: &Path) -> Result<Report, Stop> {
     super::status(work_tree).map_err(|err| Stop::Failed(format!("Could not run git: {err}")))
 }
 
 /// The branch checked out, where git is not in the middle of anything.
 fn settled(status: &Report) -> Result<String, Stop> {
+    steady(status)?;
+    status.branch().map(str::to_owned).ok_or(Stop::Refused(Refusal::Detached))
+}
+
+/// Refuses where git is in the middle of something, or conflicts are not
+/// resolved yet.
+pub(super) fn steady(status: &Report) -> Result<(), Stop> {
     if let Some(operation) = status.status.operation {
         return Err(Refusal::InProgress { operation }.into());
     }
@@ -70,10 +77,10 @@ fn settled(status: &Report) -> Result<String, Stop> {
     if !unmerged.is_empty() {
         return Err(Refusal::Unmerged { files: sorted(unmerged) }.into());
     }
-    status.branch().map(str::to_owned).ok_or(Stop::Refused(Refusal::Detached))
+    Ok(())
 }
 
-fn sorted(mut files: Vec<PathBuf>) -> Vec<PathBuf> {
+pub(super) fn sorted(mut files: Vec<PathBuf>) -> Vec<PathBuf> {
     files.sort();
     files
 }
@@ -84,7 +91,7 @@ fn config(work_tree: &Path, key: &str) -> Option<String> {
 }
 
 /// The commit `revision` names.
-fn commit_of(work_tree: &Path, revision: &str) -> Result<String, Stop> {
+pub(super) fn commit_of(work_tree: &Path, revision: &str) -> Result<String, Stop> {
     let revision = format!("{revision}^{{commit}}");
     Ok(Git::new(work_tree)
         .args(["rev-parse", "--verify", "--quiet", "--end-of-options"])
@@ -123,7 +130,9 @@ fn upstream_remote(work_tree: &Path, branch: &str) -> Option<String> {
 }
 
 /// Fetches `remote`. Fetching only updates what is known of the remote;
-/// no branch or file changes.
+/// no branch or file changes. Its branches deleted there are forgotten
+/// here too (pruned), so that none is offered that is gone, and local
+/// branches that tracked one show that it is gone; tags stay.
 pub(crate) fn fetch(work_tree: &Path, remote: &str, network: Network) -> Result<(), String> {
     Git::new(work_tree)
         .args([
@@ -133,6 +142,7 @@ pub(crate) fn fetch(work_tree: &Path, remote: &str, network: Network) -> Result<
             "gc.auto=0",
             "fetch",
             "--quiet",
+            "--prune",
             "--no-write-fetch-head",
         ])
         .arg("--end-of-options")
@@ -234,7 +244,7 @@ fn plan_update(work_tree: &Path, status: &Report, branch: String) -> Result<Upda
 
 /// Whether `path` lies in an untracked folder, which an incoming file
 /// would land in.
-fn inside_untracked(status: &Report, path: &Path) -> bool {
+pub(super) fn inside_untracked(status: &Report, path: &Path) -> bool {
     path.ancestors()
         .skip(1)
         .any(|folder| status.status.files.get(folder) == Some(&FileStatus::Untracked))

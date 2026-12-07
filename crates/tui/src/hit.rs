@@ -119,8 +119,10 @@ pub enum Hit {
     Sessions(ProjectId),
     /// Says that a project's folder is missing; asks for another.
     MissingFolder(ProjectId),
-    /// Index into the session picker's rows.
+    /// Index into the picker's rows.
     PickerRow(usize),
+    /// The picker's scrollbar.
+    PickerScrollbar,
     /// Index into the tab switcher's tabs.
     SwitcherRow(usize),
     /// How updates go, in the status bar: a click looks for one.
@@ -156,6 +158,11 @@ pub enum Hit {
     /// A count beside the branch of the repository at an index of the git
     /// panel's list; its hint says what it counts.
     GitCount(GitCount, usize),
+    /// The branch of the repository at an index of the git panel's list:
+    /// a click offers the others to switch to.
+    Branch(usize),
+    /// Fetches the remotes of the branch picker's repository.
+    FetchBranches,
     /// Index into the commits of the push dialog.
     PushCommit(usize),
     /// Index into the files of the push dialog's selected commit.
@@ -207,7 +214,8 @@ impl Hit {
             Self::Scrollbar(_)
             | Self::ToolScrollbar
             | Self::DiffScrollbar(_)
-            | Self::PushScrollbar(_) => "Drag to scroll",
+            | Self::PushScrollbar(_)
+            | Self::PickerScrollbar => "Drag to scroll",
             Self::CloseTab(_) => "Close tab",
             Self::NewTab => "New tab",
             Self::NewProject => "New project",
@@ -240,6 +248,8 @@ impl Hit {
             Self::DiffFold(_, Unfold::Up) => "Show 20 more lines up",
             Self::DiffFold(_, Unfold::All) => "Show hidden lines · A for the whole file",
             Self::FileSearch => "Find files by name",
+            Self::Branch(_) => "Switch branch",
+            Self::FetchBranches => "Fetch, for the remotes' latest branches",
             Self::ResetFolders => "Collapse all folders",
             Self::Shell(ShellButton::TabsBack | ShellButton::TabsForward) => "Scroll tabs",
             Self::Shell(ShellButton::TabList) => "All tabs",

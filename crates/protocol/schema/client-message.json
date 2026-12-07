@@ -840,6 +840,69 @@
             "repository",
             "commit"
           ]
+        },
+        {
+          "description": "The branches; with `fetch`, after fetching every remote. Answered\nwith [`GitReply::Branches`], or a failed fetch.",
+          "type": "object",
+          "properties": {
+            "fetch": {
+              "type": "boolean"
+            },
+            "repository": {
+              "type": "string"
+            },
+            "request": {
+              "type": "string",
+              "const": "branches"
+            }
+          },
+          "required": [
+            "request",
+            "repository",
+            "fetch"
+          ]
+        },
+        {
+          "description": "Checks what switching to `branch` does: a local branch, or with\n`remote` a remote's (e.g. `origin/dev`), which gets a local branch.\nAnswered with [`GitReply::SwitchChecked`].",
+          "type": "object",
+          "properties": {
+            "branch": {
+              "type": "string"
+            },
+            "remote": {
+              "type": "boolean"
+            },
+            "repository": {
+              "type": "string"
+            },
+            "request": {
+              "type": "string",
+              "const": "check_switch"
+            }
+          },
+          "required": [
+            "request",
+            "repository",
+            "branch",
+            "remote"
+          ]
+        },
+        {
+          "description": "Switches, as checked.",
+          "type": "object",
+          "properties": {
+            "plan": {
+              "$ref": "#/$defs/SwitchPlan"
+            },
+            "request": {
+              "type": "string",
+              "const": "switch"
+            }
+          },
+          "required": [
+            "request",
+            "plan"
+          ]
         }
       ]
     },
@@ -1336,6 +1399,55 @@
           "type": "string",
           "const": "bottom"
         }
+      ]
+    },
+    "SwitchPlan": {
+      "description": "What switching to a branch does, as checked: safe to carry out as long\nas the repository is still as it was.",
+      "type": "object",
+      "properties": {
+        "branch": {
+          "description": "The local branch switched to.",
+          "type": "string"
+        },
+        "carried": {
+          "description": "Files with uncommitted changes, by absolute path: they come along,\nunchanged.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "create_from": {
+          "description": "The remote's branch it is made from, and then tracks, when there is\nno local branch yet, e.g. `origin/main`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from": {
+          "description": "The branch checked out when checked; `None` on a detached commit.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "head": {
+          "description": "The commit checked out when checked.",
+          "type": "string"
+        },
+        "repository": {
+          "type": "string"
+        },
+        "target": {
+          "description": "The commit switched to.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repository",
+        "head",
+        "branch",
+        "target",
+        "carried"
       ]
     },
     "TabId": {

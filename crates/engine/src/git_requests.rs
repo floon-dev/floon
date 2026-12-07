@@ -19,7 +19,7 @@ use crate::{
     Engine,
     background::unwinding,
     git::{
-        diff,
+        branches, diff,
         ops::{self, Stop},
     },
 };
@@ -198,6 +198,22 @@ fn answer(request: &GitRequest) -> GitReply {
         GitRequest::Diff { source } => {
             GitReply::Diff { source: source.clone(), diff: diff::diff(source) }
         }
+        GitRequest::Branches { fetch, .. } => {
+            if *fetch && let Err(message) = branches::fetch_all(&repository) {
+                return ended(Err(Stop::Failed(message)));
+            }
+            GitReply::Branches { result: branches::list(&repository), repository, fetched: *fetch }
+        }
+        GitRequest::CheckSwitch { branch, remote, .. } => {
+            match branches::check_switch(&repository, branch, *remote) {
+                Ok(plan) => GitReply::SwitchChecked { repository, result: Ok(plan) },
+                Err(Stop::Refused(refusal)) => {
+                    GitReply::SwitchChecked { repository, result: Err(refusal) }
+                }
+                Err(failed) => ended(Err(failed)),
+            }
+        }
+        GitRequest::Switch { plan } => ended(branches::switch(plan)),
         GitRequest::CommitFiles { commit, since, .. } => GitReply::CommitFiles {
             files: diff::commit_files(&repository, commit, since.as_deref()),
             message: since.is_none().then(|| diff::commit_message(&repository, commit)).flatten(),

@@ -1,6 +1,6 @@
 //! Git beyond the status of files: how a branch stands against the one it
 //! tracks, the few operations floon carries out itself — update, commit,
-//! push — and diffs to review changes.
+//! push, fetch and switching branches — and diffs to review changes.
 //!
 //! Every operation is checked before it runs, and checked again right
 //! before it changes anything. Where it could lose work, break the
@@ -13,7 +13,10 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::FileStatus;
+use crate::{
+    FileStatus, SwitchPlan,
+    branches::{Branches, file_lines},
+};
 
 /// How the checked-out branch stands against the branch it tracks, as of
 /// the last fetch.
@@ -114,6 +117,15 @@ pub enum GitRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         since: Option<String>,
     },
+    /// The branches; with `fetch`, after fetching every remote. Answered
+    /// with [`GitReply::Branches`], or a failed fetch.
+    Branches { repository: PathBuf, fetch: bool },
+    /// Checks what switching to `branch` does: a local branch, or with
+    /// `remote` a remote's (e.g. `origin/dev`), which gets a local branch.
+    /// Answered with [`GitReply::SwitchChecked`].
+    CheckSwitch { repository: PathBuf, branch: String, remote: bool },
+    /// Switches, as checked.
+    Switch { plan: SwitchPlan },
 }
 
 /// What a request changes, for showing that it runs and what failed.
@@ -123,6 +135,8 @@ pub enum GitAction {
     Update,
     Commit,
     Push,
+    Fetch,
+    Switch,
 }
 
 impl GitAction {
@@ -133,6 +147,8 @@ impl GitAction {
             Self::Update => "Updating",
             Self::Commit => "Committing",
             Self::Push => "Pushing",
+            Self::Fetch => "Fetching",
+            Self::Switch => "Switching",
         }
     }
 
@@ -143,6 +159,8 @@ impl GitAction {
             Self::Update => "update",
             Self::Commit => "commit",
             Self::Push => "push",
+            Self::Fetch => "fetch",
+            Self::Switch => "switch",
         }
     }
 }
@@ -155,9 +173,12 @@ impl GitRequest {
             Self::CheckUpdate { repository }
             | Self::Commit { repository, .. }
             | Self::CheckPush { repository }
-            | Self::CommitFiles { repository, .. } => repository,
+            | Self::CommitFiles { repository, .. }
+            | Self::Branches { repository, .. }
+            | Self::CheckSwitch { repository, .. } => repository,
             Self::Update { plan } => &plan.repository,
             Self::Push { plan } => &plan.repository,
+            Self::Switch { plan } => &plan.repository,
             Self::Diff { source } => source.repository(),
         }
     }
@@ -170,7 +191,11 @@ impl GitRequest {
             Self::CheckUpdate { .. } | Self::Update { .. } => Some(GitAction::Update),
             Self::Commit { .. } => Some(GitAction::Commit),
             Self::CheckPush { .. } | Self::Push { .. } => Some(GitAction::Push),
-            Self::Diff { .. } | Self::CommitFiles { .. } => None,
+            Self::Branches { fetch: true, .. } => Some(GitAction::Fetch),
+            Self::CheckSwitch { .. } | Self::Switch { .. } => Some(GitAction::Switch),
+            Self::Diff { .. } | Self::CommitFiles { .. } | Self::Branches { fetch: false, .. } => {
+                None
+            }
         }
     }
 }
@@ -273,6 +298,17 @@ pub enum Refusal {
     },
     /// The repository changed since it was checked.
     Changed,
+    /// The branch is checked out already.
+    AlreadyOn {
+        branch: String,
+    },
+    /// A local branch has the name already, and tracks another branch.
+    BranchExists {
+        branch: String,
+    },
+    /// The commit checked out is on no branch: switching away would leave
+    /// it behind.
+    DetachedCommits,
     /// The git installed is too old for a check.
     OldGit,
 }
@@ -283,6 +319,9 @@ impl Refusal {
     pub fn title(&self, action: GitAction) -> String {
         match self {
             Self::WouldConflict { .. } => "Update would conflict".into(),
+            Self::WouldOverwrite { .. } if action == GitAction::Switch => {
+                "Switching would overwrite changes".into()
+            }
             Self::WouldOverwrite { .. } => "Update would overwrite changes".into(),
             Self::NothingToPush => "Nothing to push".into(),
             Self::NothingToCommit => "Nothing to commit".into(),
@@ -290,10 +329,10 @@ impl Refusal {
         }
     }
 
-    /// What is wrong and what to do, in a few lines. Files are named
-    /// relative to `repository`; long lists are cut short.
+    /// What is wrong with `action` and what to do, in a few lines. Files
+    /// are named relative to `repository`; long lists are cut short.
     #[must_use]
-    pub fn explain(&self, repository: &Path) -> Vec<String> {
+    pub fn explain(&self, action: GitAction, repository: &Path) -> Vec<String> {
         const USE_A_GIT_TOOL: &str = "Resolve it with a git tool, then try again.";
         match self {
             Self::Detached => vec![
@@ -321,7 +360,11 @@ impl Refusal {
                 "Commit or unstage them first, or use a git tool.".into(),
             ],
             Self::WouldOverwrite { files } => {
-                let mut lines = vec!["Incoming commits change files you changed too:".into()];
+                let mut lines = vec![if action == GitAction::Switch {
+                    "That branch has other versions of files you changed:".into()
+                } else {
+                    "Incoming commits change files you changed too:".into()
+                }];
                 lines.extend(file_lines(repository, files));
                 lines.push("Commit your changes first, or use a git tool.".into());
                 lines
@@ -349,24 +392,19 @@ impl Refusal {
                 "Update first, then push.".into(),
             ],
             Self::Changed => vec!["The repository changed meanwhile. Try again.".into()],
+            Self::AlreadyOn { branch } => vec![format!("“{branch}” is checked out already.")],
+            Self::BranchExists { branch } => vec![
+                format!("A local branch “{branch}” exists already, tracking another one."),
+                "Switch to it, or use a git tool.".into(),
+            ],
+            Self::DetachedCommits => vec![
+                "The commit checked out is on no branch; switching away would lose track of it."
+                    .into(),
+                "Make a branch for it with a git tool first.".into(),
+            ],
             Self::OldGit => vec!["This needs git 2.38 or newer.".into()],
         }
     }
-}
-
-/// At most this many files are named in an explanation.
-const NAMED_FILES: usize = 5;
-
-fn file_lines(repository: &Path, files: &[PathBuf]) -> Vec<String> {
-    let mut lines: Vec<String> = files
-        .iter()
-        .take(NAMED_FILES)
-        .map(|file| format!("  {}", file.strip_prefix(repository).unwrap_or(file).display()))
-        .collect();
-    if files.len() > NAMED_FILES {
-        lines.push(format!("  and {} more", files.len() - NAMED_FILES));
-    }
-    lines
 }
 
 /// "1 commit", "3 commits".
@@ -389,8 +427,19 @@ pub enum GitReply {
         repository: PathBuf,
         result: Result<PushPlan, Refusal>,
     },
-    /// An update, commit or push was carried out; `summary` says what it
-    /// did, e.g. "Pushed 2 commits to origin/main".
+    /// The branches of the repository; `fetched` after fetching.
+    Branches {
+        repository: PathBuf,
+        fetched: bool,
+        result: Result<Branches, String>,
+    },
+    /// What switching to a branch does.
+    SwitchChecked {
+        repository: PathBuf,
+        result: Result<SwitchPlan, Refusal>,
+    },
+    /// An update, commit, push, fetch or switch was carried out; `summary`
+    /// says what it did, e.g. "Pushed 2 commits to origin/main".
     Done {
         repository: PathBuf,
         action: GitAction,
@@ -431,10 +480,16 @@ impl GitReply {
         match self {
             Self::UpdateChecked { repository, .. } => Some((repository, GitAction::Update)),
             Self::PushChecked { repository, .. } => Some((repository, GitAction::Push)),
+            Self::SwitchChecked { repository, .. } => Some((repository, GitAction::Switch)),
+            Self::Branches { repository, fetched: true, .. } => {
+                Some((repository, GitAction::Fetch))
+            }
             Self::Done { repository, action, .. }
             | Self::Refused { repository, action, .. }
             | Self::Failed { repository, action, .. } => Some((repository, *action)),
-            Self::Diff { .. } | Self::CommitFiles { .. } => None,
+            Self::Diff { .. }
+            | Self::CommitFiles { .. }
+            | Self::Branches { fetched: false, .. } => None,
         }
     }
 }
@@ -542,7 +597,7 @@ mod tests {
     #[test]
     fn refusals_name_a_few_files_relative_to_the_repository() {
         let files: Vec<PathBuf> = (0..7).map(|n| PathBuf::from(format!("/r/src/{n}.rs"))).collect();
-        let lines = Refusal::WouldConflict { files }.explain(Path::new("/r"));
+        let lines = Refusal::WouldConflict { files }.explain(GitAction::Update, Path::new("/r"));
         assert_eq!(lines[1], "  src/0.rs");
         assert_eq!(lines[6], "  and 2 more");
         assert_eq!(lines.len(), 8);

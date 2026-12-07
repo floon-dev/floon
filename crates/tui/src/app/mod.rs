@@ -40,10 +40,10 @@ use crate::{
         dialog::Dialog,
         diff_view::DiffViewer,
         menu::Menu,
+        picker::{Choice, Picker},
         placement::Offset,
         push_dialog::PushDialog,
         screenshots::Shelf,
-        sessions::SessionPicker,
         sidebar::ProjectList,
         tab_switcher::TabSwitcher,
         toast::{Toast, ToastKind},
@@ -134,6 +134,10 @@ enum Drag {
         which: Movable,
         from: Position,
         start: Offset,
+    },
+    /// Moving the picker's scrollbar thumb, held `grab` rows below its top.
+    PickerScrollbar {
+        grab: u16,
     },
     /// Moving a scrollbar thumb of the push dialog.
     PushScrollbar {
@@ -248,7 +252,7 @@ struct App {
     title: String,
     dialog: Option<Dialog>,
     /// The session picker, when open.
-    picker: Option<SessionPicker>,
+    picker: Option<Picker>,
     /// The tab switcher, while the user goes through the tabs.
     switcher: Option<TabSwitcher>,
     /// How the check for a new version went last, for the status bar.
@@ -566,7 +570,9 @@ impl App {
         if self.dialog.as_ref().is_some_and(|dialog| !dialog.is_valid(&workspace)) {
             self.dialog = None;
         }
-        if self.picker.as_ref().is_some_and(|p| workspace.project(p.project).is_none()) {
+        if let Some(Choice::NewTab(project)) = self.picker.as_ref().map(|p| &p.of)
+            && workspace.project(*project).is_none()
+        {
             self.picker = None;
         }
         if self.switcher.as_mut().is_some_and(|s| !s.retain_existing(&workspace)) {

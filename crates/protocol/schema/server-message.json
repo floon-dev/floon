@@ -309,6 +309,97 @@
         }
       ]
     },
+    "Branch": {
+      "description": "A branch, local or of a remote.",
+      "type": "object",
+      "properties": {
+        "ahead": {
+          "description": "Commits it has that its upstream lacks, as of the last fetch.",
+          "type": "integer",
+          "format": "uint",
+          "default": 0,
+          "minimum": 0
+        },
+        "behind": {
+          "description": "Commits its upstream has that it lacks.",
+          "type": "integer",
+          "format": "uint",
+          "default": 0,
+          "minimum": 0
+        },
+        "gone": {
+          "description": "Its upstream is gone from the remote.",
+          "type": "boolean",
+          "default": false
+        },
+        "name": {
+          "description": "As git names it, e.g. `main`, or `origin/main` for a remote's.",
+          "type": "string"
+        },
+        "remote": {
+          "description": "The remote it is on, for a remote's branch, e.g. `origin`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "time": {
+          "description": "When its last commit was made, in seconds since the Unix epoch.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "upstream": {
+          "description": "The branch a local one tracks, e.g. `origin/main`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "time"
+      ]
+    },
+    "Branches": {
+      "description": "The branches of a repository.",
+      "type": "object",
+      "properties": {
+        "current": {
+          "description": "The branch checked out; `None` on a detached commit.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "local": {
+          "description": "The local branches, with the latest commit first.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Branch"
+          }
+        },
+        "recent": {
+          "description": "Local branches switched to lately, latest first; not the current.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "remote": {
+          "description": "The remotes' branches that have no local branch yet, with the latest\ncommit first: switching to one makes a local branch that tracks it.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Branch"
+          }
+        }
+      },
+      "required": [
+        "recent",
+        "local",
+        "remote"
+      ]
+    },
     "Cell": {
       "description": "One grid cell.",
       "type": "object",
@@ -1000,7 +1091,9 @@
       "enum": [
         "update",
         "commit",
-        "push"
+        "push",
+        "fetch",
+        "switch"
       ]
     },
     "GitReply": {
@@ -1049,7 +1142,53 @@
           ]
         },
         {
-          "description": "An update, commit or push was carried out; `summary` says what it\ndid, e.g. \"Pushed 2 commits to origin/main\".",
+          "description": "The branches of the repository; `fetched` after fetching.",
+          "type": "object",
+          "properties": {
+            "fetched": {
+              "type": "boolean"
+            },
+            "reply": {
+              "type": "string",
+              "const": "branches"
+            },
+            "repository": {
+              "type": "string"
+            },
+            "result": {
+              "$ref": "#/$defs/Result_of_Branches_or_string"
+            }
+          },
+          "required": [
+            "reply",
+            "repository",
+            "fetched",
+            "result"
+          ]
+        },
+        {
+          "description": "What switching to a branch does.",
+          "type": "object",
+          "properties": {
+            "reply": {
+              "type": "string",
+              "const": "switch_checked"
+            },
+            "repository": {
+              "type": "string"
+            },
+            "result": {
+              "$ref": "#/$defs/Result_of_SwitchPlan_or_Refusal"
+            }
+          },
+          "required": [
+            "reply",
+            "repository",
+            "result"
+          ]
+        },
+        {
+          "description": "An update, commit, push, fetch or switch was carried out; `summary`\nsays what it did, e.g. \"Pushed 2 commits to origin/main\".",
           "type": "object",
           "properties": {
             "action": {
@@ -1828,6 +1967,53 @@
           ]
         },
         {
+          "description": "The branch is checked out already.",
+          "type": "object",
+          "properties": {
+            "branch": {
+              "type": "string"
+            },
+            "refusal": {
+              "type": "string",
+              "const": "already_on"
+            }
+          },
+          "required": [
+            "refusal",
+            "branch"
+          ]
+        },
+        {
+          "description": "A local branch has the name already, and tracks another branch.",
+          "type": "object",
+          "properties": {
+            "branch": {
+              "type": "string"
+            },
+            "refusal": {
+              "type": "string",
+              "const": "branch_exists"
+            }
+          },
+          "required": [
+            "refusal",
+            "branch"
+          ]
+        },
+        {
+          "description": "The commit checked out is on no branch: switching away would leave\nit behind.",
+          "type": "object",
+          "properties": {
+            "refusal": {
+              "type": "string",
+              "const": "detached_commits"
+            }
+          },
+          "required": [
+            "refusal"
+          ]
+        },
+        {
           "description": "The git installed is too old for a check.",
           "type": "object",
           "properties": {
@@ -1862,6 +2048,32 @@
                   }
                 ]
               }
+            }
+          },
+          "required": [
+            "Ok"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "Err": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "Err"
+          ]
+        }
+      ]
+    },
+    "Result_of_Branches_or_string": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "Ok": {
+              "$ref": "#/$defs/Branches"
             }
           },
           "required": [
@@ -1947,6 +2159,32 @@
           "properties": {
             "Ok": {
               "$ref": "#/$defs/PushPlan"
+            }
+          },
+          "required": [
+            "Ok"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "Err": {
+              "$ref": "#/$defs/Refusal2"
+            }
+          },
+          "required": [
+            "Err"
+          ]
+        }
+      ]
+    },
+    "Result_of_SwitchPlan_or_Refusal": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "Ok": {
+              "$ref": "#/$defs/SwitchPlan"
             }
           },
           "required": [
@@ -2107,6 +2345,55 @@
         "ratio",
         "first",
         "second"
+      ]
+    },
+    "SwitchPlan": {
+      "description": "What switching to a branch does, as checked: safe to carry out as long\nas the repository is still as it was.",
+      "type": "object",
+      "properties": {
+        "branch": {
+          "description": "The local branch switched to.",
+          "type": "string"
+        },
+        "carried": {
+          "description": "Files with uncommitted changes, by absolute path: they come along,\nunchanged.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "create_from": {
+          "description": "The remote's branch it is made from, and then tracks, when there is\nno local branch yet, e.g. `origin/main`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from": {
+          "description": "The branch checked out when checked; `None` on a detached commit.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "head": {
+          "description": "The commit checked out when checked.",
+          "type": "string"
+        },
+        "repository": {
+          "type": "string"
+        },
+        "target": {
+          "description": "The commit switched to.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repository",
+        "head",
+        "branch",
+        "target",
+        "carried"
       ]
     },
     "SystemTime": {

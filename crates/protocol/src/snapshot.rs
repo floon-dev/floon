@@ -186,6 +186,21 @@ impl<'a> Snapshot<'a> {
         Some(session.title.clone())
     }
 
+    /// The agents running in `folder` or below, e.g. in a repository
+    /// whose files are about to change; each kind once.
+    #[must_use]
+    pub fn agents_in(&self, folder: &std::path::Path) -> Vec<crate::AgentKind> {
+        let mut agents = Vec::new();
+        for pane in self.workspace.panes().filter(|pane| pane.cwd.starts_with(folder)) {
+            if let Some(agent) = self.pane_activity(pane.id).and_then(|a| a.agent.as_ref())
+                && !agents.contains(&agent.kind)
+            {
+                agents.push(agent.kind);
+            }
+        }
+        agents
+    }
+
     // ---- saved sessions ------------------------------------------------
 
     /// The pane where `session` is open.
@@ -300,5 +315,9 @@ mod tests {
         assert_eq!(resumable, ["b"]);
         assert_eq!(snapshot.search(project, "LOGIN main").count(), 1);
         assert_eq!(snapshot.search(project, "login docs").count(), 0);
+        // The agent runs in its project's folder, not elsewhere.
+        assert_eq!(snapshot.agents_in(std::path::Path::new("/src")), [AgentKind::ClaudeCode]);
+        assert_eq!(snapshot.agents_in(std::path::Path::new("/src/app")), []);
+        assert_eq!(snapshot.agents_in(std::path::Path::new("/srcs")), []);
     }
 }

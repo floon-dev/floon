@@ -17,8 +17,8 @@ use crate::{
     pointer::Pointer,
     selection::Selection,
     views::{
-        changes::Part, empty::Starters, menu::Menu, placement::Offset, push_dialog::PushDialog,
-        sessions::SessionPicker,
+        changes::Part, empty::Starters, menu::Menu, picker::Picker, placement::Offset,
+        push_dialog::PushDialog,
     },
     widgets::{ListScroll, scrollbar},
 };
@@ -210,7 +210,17 @@ impl App {
         if self.picker.is_some() {
             match hit {
                 Some(Hit::PickerRow(index)) if button == CtButton::Left => {
-                    self.choose_session(index);
+                    self.choose_in_picker(index);
+                }
+                Some(Hit::FetchBranches) => self.fetch_branches(),
+                Some(Hit::PickerScrollbar) => {
+                    let (total, _) = self.picker_size();
+                    let screen = self.screen;
+                    if let Some(picker) = &mut self.picker {
+                        self.drag = picker
+                            .grab(mouse.row, total, screen)
+                            .map(|grab| Drag::PickerScrollbar { grab });
+                    }
                 }
                 Some(Hit::Overlay | Hit::PickerRow(_)) => {}
                 _ => self.picker = None,
@@ -373,6 +383,10 @@ impl App {
                 Action::Command(ViewCommand::SelectTool { tool }.into())
             }
             Hit::ResetFolders => Action::Command(ViewCommand::ResetFolders.into()),
+            Hit::Branch(index) => {
+                self.open_branches(index);
+                return false;
+            }
             Hit::FileRow(_)
             | Hit::FileTree
             | Hit::FileSearch
@@ -389,6 +403,8 @@ impl App {
             }
             Hit::MenuItem(_)
             | Hit::PickerRow(_)
+            | Hit::PickerScrollbar
+            | Hit::FetchBranches
             | Hit::SwitcherRow(_)
             | Hit::Backdrop
             | Hit::Overlay
@@ -435,6 +451,7 @@ impl App {
                 | Hit::CommitMessage
                 | Hit::GitButton(_)
                 | Hit::GitCount(..)
+                | Hit::Branch(_)
                 | Hit::ExpandChanges(_)
                 | Hit::ToolScrollbar
                 | Hit::ResetFolders
@@ -584,6 +601,13 @@ impl App {
             Some(Drag::PushScrollbar { list, grab }) => {
                 if let Some(push) = &mut self.push {
                     push.drag(list, mouse.row, grab);
+                }
+            }
+            Some(Drag::PickerScrollbar { grab }) => {
+                let (total, _) = self.picker_size();
+                let screen = self.screen;
+                if let Some(picker) = &mut self.picker {
+                    picker.drag(mouse.row, grab, total, screen);
                 }
             }
             Some(Drag::DiffScrollbar { pane, grab }) => {
@@ -792,7 +816,7 @@ impl App {
             }
             Movable::Picker => {
                 if let Some(picker) = &mut self.picker {
-                    picker.offset = start.moved(by, SessionPicker::base_area(screen), screen);
+                    picker.offset = start.moved(by, Picker::base_area(screen), screen);
                 }
             }
         }
@@ -831,7 +855,8 @@ impl App {
                     | Drag::Scrollbar { .. }
                     | Drag::ToolScrollbar { .. }
                     | Drag::DiffScrollbar { .. }
-                    | Drag::PushScrollbar { .. },
+                    | Drag::PushScrollbar { .. }
+                    | Drag::PickerScrollbar { .. },
                 ),
                 _,
             )

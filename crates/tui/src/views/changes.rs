@@ -526,8 +526,10 @@ fn draw_branch(
     let status = view.list.repositories.get(index).and_then(|(path, _)| view.status(path));
     let icon = put(buf, x, y, ctx.theme.icons.branch, ctx.theme.muted, right);
     let name = status.and_then(|status| status.branch.as_deref()).unwrap_or("no branch");
-    let bold = Style::new().add_modifier(Modifier::BOLD);
-    let mut drawn = put(buf, icon.right() + 1, y, name, bold, right);
+    let hit = Hit::Branch(index);
+    let style = if ctx.hovered(hit) { Style::new().fg(ctx.theme.accent) } else { Style::new() };
+    let mut drawn = put(buf, icon.right() + 1, y, name, style.add_modifier(Modifier::BOLD), right);
+    hits.add(Rect { x: icon.x, width: drawn.right().saturating_sub(icon.x), ..drawn }, hit);
     let Some(status) = status else { return drawn };
     let counts = if let Some(unpublished) = &status.unpublished {
         let text = format!("↑{}", unpublished.commits);

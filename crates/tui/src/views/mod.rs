@@ -2,6 +2,7 @@
 //! areas. They read a [`ViewContext`] and draw with the primitives of
 //! [`draw`] and [`text`].
 
+pub mod branches;
 pub mod changes;
 pub mod commit_box;
 mod context;
@@ -19,10 +20,10 @@ pub mod menu;
 pub mod new_tab;
 pub mod panels;
 pub mod panes;
+pub mod picker;
 pub mod placement;
 pub mod push_dialog;
 pub mod screenshots;
-pub mod sessions;
 pub mod shortcuts;
 pub mod sidebar;
 pub mod status_bar;

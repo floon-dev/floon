@@ -3,6 +3,9 @@
 //! changed in a repository and how its branch stands, which takes
 //! `git status`; and the safe operations of [`ops`] with their diffs.
 
+pub(crate) mod branches;
+#[cfg(test)]
+mod branches_tests;
 pub(crate) mod diff;
 pub(crate) mod ops;
 #[cfg(test)]

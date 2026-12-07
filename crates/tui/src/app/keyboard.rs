@@ -11,9 +11,7 @@ use super::{App, TabKey};
 use crate::{
     actions::Action,
     input,
-    views::{
-        empty::Starters, file_search::SearchKey, sessions::SessionPicker, tab_switcher::TabSwitcher,
-    },
+    views::{empty::Starters, file_search::SearchKey, picker::Picker, tab_switcher::TabSwitcher},
 };
 
 impl App {
@@ -329,7 +327,7 @@ impl App {
             KeyCode::Esc => self.picker = None,
             KeyCode::Enter => {
                 let index = picker.lit(hover);
-                self.choose_session(index);
+                self.choose_in_picker(index);
             }
             _ => {
                 let before = picker.query.value().to_owned();
@@ -345,15 +343,23 @@ impl App {
     pub(super) fn picker_size(&self) -> (usize, usize) {
         let Some(picker) = &self.picker else { return (0, 0) };
         let total = picker.entries(&self.view_context()).len();
-        (total, SessionPicker::rows(self.screen))
+        (total, Picker::rows(self.screen))
     }
 
-    /// Starts or continues the picker's entry at `index`, and closes it.
-    pub(super) fn choose_session(&mut self, index: usize) {
-        let Some(picker) = self.picker.take() else { return };
-        let command = picker.command(index, &self.view_context());
-        if let Some(command) = command {
-            self.engine.send(command);
+    /// Carries out the picker's entry at `index`, and closes it; the
+    /// branch checked out already leaves it open.
+    pub(super) fn choose_in_picker(&mut self, index: usize) {
+        let Some(picker) = &self.picker else { return };
+        match picker.command(index, &self.view_context()) {
+            Some(Command::Git(request)) => {
+                self.picker = None;
+                self.send_git(request);
+            }
+            Some(command) => {
+                self.picker = None;
+                self.engine.send(command);
+            }
+            None => {}
         }
     }
 }

@@ -10,14 +10,14 @@ use super::{
     ops::{self, Stop},
 };
 
-struct Repos {
+pub(super) struct Repos {
     _dir: tempfile::TempDir,
-    here: PathBuf,
-    there: PathBuf,
+    pub(super) here: PathBuf,
+    pub(super) there: PathBuf,
 }
 
 /// Runs git in `dir`; panics if it fails.
-fn git(dir: &Path, args: &[&str]) -> String {
+pub(super) fn git(dir: &Path, args: &[&str]) -> String {
     Git::new(dir).args(args).read().unwrap_or_else(|err| panic!("git {args:?}: {err}"))
 }
 
@@ -34,20 +34,20 @@ fn configure(dir: &Path) {
     }
 }
 
-fn write(dir: &Path, file: &str, text: &str) {
+pub(super) fn write(dir: &Path, file: &str, text: &str) {
     let path = dir.join(file);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, text).unwrap();
 }
 
-fn commit_all(dir: &Path, message: &str) {
+pub(super) fn commit_all(dir: &Path, message: &str) {
     git(dir, &["add", "-A"]);
     git(dir, &["commit", "-q", "-m", message]);
 }
 
 /// A remote with one commit on `main`, cloned twice. `None` without git
 /// 2.38 or newer.
-fn repos() -> Option<Repos> {
+pub(super) fn repos() -> Option<Repos> {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     let remote = root.join("remote.git");
@@ -74,7 +74,7 @@ fn repos() -> Option<Repos> {
     Some(Repos { _dir: dir, here, there })
 }
 
-fn refusal<T: std::fmt::Debug>(result: Result<T, Stop>) -> Refusal {
+pub(super) fn refusal<T: std::fmt::Debug>(result: Result<T, Stop>) -> Refusal {
     match result {
         Err(Stop::Refused(refusal)) => refusal,
         other => panic!("expected a refusal, got {other:?}"),

@@ -10,7 +10,8 @@ use std::{path::Path, time::Instant};
 
 use crossterm::event::KeyEvent;
 use protocol::{
-    Command, DiffSource, GitAction, GitReply, GitRequest, PushPlan, Refusal, UpdatePlan, count,
+    Command, DiffSource, GitAction, GitReply, GitRequest, PushPlan, Refusal, SwitchPlan,
+    UpdatePlan, count,
 };
 
 use super::App;
@@ -21,6 +22,7 @@ use crate::{
         changes::{ChangeOutcome, Part},
         dialog::Dialog,
         diff_view::{DiffOutcome, DiffViewer},
+        picker::Picker,
         push_dialog::{PushDialog, PushOutcome},
         toast::ToastKind,
     },
@@ -51,6 +53,71 @@ impl App {
             GitButton::Commit => self.commit(false),
             GitButton::CommitAndPush => self.commit(true),
         }
+    }
+
+    /// Opens the branch picker of the repository at `index` of the git
+    /// panel's list, and has the remotes fetched for the latest branches.
+    pub(super) fn open_branches(&mut self, index: usize) {
+        let repositories = &self.tools.changes.list.repositories;
+        let Some((repository, _)) = repositories.get(index) else { return };
+        let repository = repository.clone();
+        self.picker = Some(Picker::branches(repository.clone()));
+        // The branches known now first, then those after fetching.
+        self.engine.send(Command::Git(GitRequest::Branches { repository, fetch: false }));
+        self.fetch_branches();
+    }
+
+    /// Fetches the remotes of the branch picker's repository, unless
+    /// something runs there.
+    pub(super) fn fetch_branches(&mut self) {
+        let Some(choice) = self.picker.as_mut().and_then(Picker::branch_choice) else { return };
+        let repository = choice.repository.clone();
+        if choice.fetching || self.tools.changes.busy.contains_key(&repository) {
+            return;
+        }
+        choice.fetching = true;
+        self.send_git(GitRequest::Branches { repository, fetch: true });
+    }
+
+    /// Takes the branches of a repository, for the picker showing them.
+    fn on_branches(
+        &mut self,
+        repository: &Path,
+        fetched: bool,
+        result: Result<protocol::Branches, String>,
+    ) {
+        let Some(choice) = self.picker.as_mut().and_then(Picker::branch_choice) else { return };
+        if choice.repository != repository {
+            return;
+        }
+        if fetched {
+            choice.fetching = false;
+        }
+        match result {
+            Ok(branches) => choice.branches = Some(branches),
+            Err(message) => {
+                self.toast(format!("Could not list branches: {message}"), ToastKind::Error);
+            }
+        }
+        // The list may have shrunk.
+        let (total, rows) = self.picker_size();
+        if let Some(picker) = &mut self.picker {
+            picker.clamp(total, rows);
+        }
+    }
+
+    /// Switches as planned; first asks, where changes come along or agents
+    /// run in the repository.
+    fn offer_switch(&mut self, plan: SwitchPlan) {
+        let agents = self.snapshot().agents_in(&plan.repository);
+        if !plan.asks(&agents) {
+            self.send_git(GitRequest::Switch { plan });
+            return;
+        }
+        let title = format!("Switch to “{}”?", plan.branch);
+        let lines = plan.explain(&agents);
+        let switch = Action::Command(Command::Git(GitRequest::Switch { plan }));
+        self.pop_up(Dialog::ask(&title, lines, "Switch", switch));
     }
 
     /// Commits the ticked files with the message typed; then pushes, if
@@ -98,6 +165,26 @@ impl App {
                 }
                 Err(refusal) => self.refused(&repository, GitAction::Push, &refusal),
             },
+            GitReply::Branches { repository, fetched, result } => {
+                self.on_branches(&repository, fetched, result);
+            }
+            GitReply::SwitchChecked { repository, result } => match result {
+                Ok(plan) => self.offer_switch(plan),
+                Err(Refusal::AlreadyOn { branch }) => {
+                    self.toast(format!("“{branch}” is checked out already"), ToastKind::Info);
+                }
+                Err(refusal) => self.refused(&repository, GitAction::Switch, &refusal),
+            },
+            // A fetch for the branch picker: its list stays as it was.
+            GitReply::Failed { repository, action: GitAction::Fetch, message } => {
+                if let Some(choice) = self.picker.as_mut().and_then(Picker::branch_choice)
+                    && choice.repository == repository
+                {
+                    choice.fetching = false;
+                }
+                let first = message.lines().next().unwrap_or_default();
+                self.toast(format!("Could not fetch: {first}"), ToastKind::Error);
+            }
             GitReply::Done { repository, action, summary } => {
                 self.toast(summary, ToastKind::Info);
                 if action == GitAction::Commit {
@@ -149,7 +236,7 @@ impl App {
 
     /// Says why `action` is not carried out.
     fn refused(&mut self, repository: &Path, action: GitAction, refusal: &Refusal) {
-        let lines = refusal.explain(repository);
+        let lines = refusal.explain(action, repository);
         self.pop_up(Dialog::notice(&refusal.title(action), &lines));
     }
 

@@ -241,7 +241,7 @@ impl App {
                     cursor = None;
                 }
                 if let Some(picker) = &self.picker {
-                    cursor = views::sessions::render(picker, screen, buf, &ctx, &mut hits);
+                    cursor = views::picker::render(picker, screen, buf, &ctx, &mut hits);
                     shown.picker = Some(picker.area(screen));
                 }
                 if let Some(switcher) = &self.switcher {
