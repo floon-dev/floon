@@ -31,9 +31,11 @@ impl App {
         !self.snapshot().panes_with(Status::Working).is_empty()
     }
 
-    /// When the tooltip of the hovered element shows, if it has one.
+    /// When the tooltip of the hovered element shows, if it has one. Over
+    /// overlays too: the element hovered is the topmost, and an overlay's
+    /// backdrop has no tooltip.
     pub(super) fn tooltip_due(&self) -> Option<Instant> {
-        if self.modal() || self.drag.is_some() {
+        if self.drag.is_some() {
             return None;
         }
         self.hover.and_then(Hit::hint)?;
@@ -234,9 +236,6 @@ impl App {
                     shown.toast = shown.toast.max(Some(id));
                 }
                 shown.toast = shown.toast.max(previous.toast);
-                if let Some(hint) = tooltip {
-                    covered.push(views::tooltip::render(&hint, self.pointer_at, screen, buf, &ctx));
-                }
                 if cursor.is_some_and(|at| covered.iter().any(|area| area.contains(at))) {
                     cursor = None;
                 }
@@ -268,6 +267,13 @@ impl App {
                 if let Some(dialog) = &self.dialog {
                     cursor = views::dialog::render(dialog, screen, buf, &ctx, &mut hits);
                     shown.dialog = Some(dialog.area(screen));
+                }
+                // Above everything, also overlays.
+                if let Some(hint) = tooltip {
+                    let area = views::tooltip::render(&hint, self.pointer_at, screen, buf, &ctx);
+                    if cursor.is_some_and(|at| area.contains(at)) {
+                        cursor = None;
+                    }
                 }
                 shown.drawn = true;
                 shown.panels = layout.panels.iter().map(|panel| panel.kind).collect();
