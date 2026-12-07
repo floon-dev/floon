@@ -70,7 +70,7 @@ impl App {
         self.dialog.is_some()
             || self.menu.is_some()
             || self.picker.is_some()
-            || self.push.is_some()
+            || self.commits.is_some()
             || self.diff.is_some()
     }
 
@@ -175,7 +175,7 @@ impl App {
         let mut tab_strip = self.tab_strip;
         let mut project_list = self.project_list;
         let mut tools = std::mem::take(&mut self.tools);
-        let mut push = self.push.take();
+        let mut push = self.commits.take();
         let mut diff = self.diff.take();
         let mut shown = Shown::default();
         let previous = std::mem::take(&mut self.shown);
@@ -257,8 +257,8 @@ impl App {
                     cursor = None;
                 }
                 if let Some(push) = &mut push {
-                    views::push_dialog::render(push, screen, buf, &ctx, &mut hits);
-                    shown.push = Some(push.area(screen));
+                    views::commits_dialog::render(push, screen, buf, &ctx, &mut hits);
+                    shown.commits = Some(push.area(screen));
                 }
                 if let Some(viewer) = &mut diff {
                     views::diff_view::render(viewer, screen, buf, &ctx, &mut hits);
@@ -285,7 +285,7 @@ impl App {
             })?;
         }
         self.tools = tools;
-        self.push = push;
+        self.commits = push;
         self.diff = diff;
         self.animations = animations;
         self.tab_strip = tab_strip;
@@ -385,7 +385,7 @@ fn animate_new(
         (Anim::Menu, shown.menu, previous.menu),
         (Anim::Dialog, shown.dialog, previous.dialog),
         (Anim::Dialog, shown.picker, previous.picker),
-        (Anim::Dialog, shown.push, previous.push),
+        (Anim::Dialog, shown.commits, previous.commits),
         (Anim::Dialog, shown.diff, previous.diff),
     ] {
         if let Some(area) = now.filter(|_| now != before) {
@@ -413,7 +413,8 @@ fn count_hint(count: GitCount, status: &GitStatus) -> Option<String> {
     let name = &upstream.name;
     Some(match count {
         GitCount::Behind => {
-            format!("{} from {name}", protocol::count(upstream.behind, "incoming commit"))
+            let commits = protocol::count(upstream.behind, "incoming commit");
+            format!("{commits} from {name} · click to see them")
         }
         GitCount::Ahead => {
             format!("{} to push to {name}", protocol::count(upstream.ahead, "commit"))

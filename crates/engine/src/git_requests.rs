@@ -214,6 +214,24 @@ fn answer(request: &GitRequest) -> GitReply {
             }
         }
         GitRequest::Switch { plan } => ended(branches::switch(plan)),
+        GitRequest::CreateBranch { name, .. } => ended(branches::create_branch(&repository, name)),
+        GitRequest::CheckDelete { branch, .. } => {
+            match branches::check_delete(&repository, branch) {
+                Ok(plan) => GitReply::DeleteChecked { repository, result: Ok(plan) },
+                Err(Stop::Refused(refusal)) => {
+                    GitReply::DeleteChecked { repository, result: Err(refusal) }
+                }
+                Err(failed) => ended(Err(failed)),
+            }
+        }
+        GitRequest::Delete { plan } => ended(branches::delete(plan)),
+        GitRequest::History { branch, remote, .. } => GitReply::History {
+            result: branches::history(&repository, branch.as_deref(), *remote),
+            repository,
+        },
+        GitRequest::Incoming { .. } => {
+            GitReply::History { result: branches::incoming(&repository), repository }
+        }
         GitRequest::CommitFiles { commit, since, .. } => GitReply::CommitFiles {
             files: diff::commit_files(&repository, commit, since.as_deref()),
             message: since.is_none().then(|| diff::commit_message(&repository, commit)).flatten(),

@@ -577,6 +577,37 @@
         "underline"
       ]
     },
+    "DeletePlan": {
+      "description": "What deleting a local branch does, as checked: only its name goes, as\nevery commit of it is on another branch or tag too.",
+      "type": "object",
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "commit": {
+          "description": "The commit it points at, when checked.",
+          "type": "string"
+        },
+        "gone": {
+          "description": "The branch it tracked is gone from the remote.",
+          "type": "boolean",
+          "default": false
+        },
+        "kept_on": {
+          "description": "A branch or tag that has all its commits, e.g. `main` or\n`origin/feature`.",
+          "type": "string"
+        },
+        "repository": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "repository",
+        "branch",
+        "commit",
+        "kept_on"
+      ]
+    },
     "DiffLine": {
       "type": "object",
       "properties": {
@@ -1087,13 +1118,27 @@
     },
     "GitAction": {
       "description": "What a request changes, for showing that it runs and what failed.",
-      "type": "string",
-      "enum": [
-        "update",
-        "commit",
-        "push",
-        "fetch",
-        "switch"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "update",
+            "commit",
+            "push",
+            "fetch",
+            "switch"
+          ]
+        },
+        {
+          "description": "Making a branch.",
+          "type": "string",
+          "const": "branch"
+        },
+        {
+          "description": "Deleting a branch.",
+          "type": "string",
+          "const": "delete"
+        }
       ]
     },
     "GitReply": {
@@ -1188,7 +1233,49 @@
           ]
         },
         {
-          "description": "An update, commit, push, fetch or switch was carried out; `summary`\nsays what it did, e.g. \"Pushed 2 commits to origin/main\".",
+          "description": "What deleting a branch does.",
+          "type": "object",
+          "properties": {
+            "reply": {
+              "type": "string",
+              "const": "delete_checked"
+            },
+            "repository": {
+              "type": "string"
+            },
+            "result": {
+              "$ref": "#/$defs/Result_of_DeletePlan_or_Refusal"
+            }
+          },
+          "required": [
+            "reply",
+            "repository",
+            "result"
+          ]
+        },
+        {
+          "description": "The commits of a branch, or those incoming.",
+          "type": "object",
+          "properties": {
+            "reply": {
+              "type": "string",
+              "const": "history"
+            },
+            "repository": {
+              "type": "string"
+            },
+            "result": {
+              "$ref": "#/$defs/Result_of_History_or_string"
+            }
+          },
+          "required": [
+            "reply",
+            "repository",
+            "result"
+          ]
+        },
+        {
+          "description": "An operation was carried out; `summary`\nsays what it did, e.g. \"Pushed 2 commits to origin/main\".",
           "type": "object",
           "properties": {
             "action": {
@@ -1416,6 +1503,52 @@
         "rows",
         "cell_width_px",
         "cell_height_px"
+      ]
+    },
+    "History": {
+      "description": "The commits of a branch, newest first, for looking through them; or\nthose incoming: those of the branch's upstream it lacks, which an\nupdate brings in.",
+      "type": "object",
+      "properties": {
+        "branch": {
+          "description": "The branch, e.g. `main`, or `origin/dev` for a remote's; `None` for\nthe commit checked out on no branch.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "commits": {
+          "description": "At most a few hundred.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CommitInfo"
+          }
+        },
+        "incoming_from": {
+          "description": "For incoming commits, the upstream they come from, e.g.\n`origin/main`, as of the last fetch.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "more": {
+          "description": "Older commits are not listed.",
+          "type": "boolean",
+          "default": false
+        },
+        "repository": {
+          "type": "string"
+        },
+        "unpushed": {
+          "description": "The ids of those listed that no remote has yet: not pushed.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "repository",
+        "commits"
       ]
     },
     "Hunk": {
@@ -2014,6 +2147,84 @@
           ]
         },
         {
+          "description": "A branch has the name already.",
+          "type": "object",
+          "properties": {
+            "branch": {
+              "type": "string"
+            },
+            "refusal": {
+              "type": "string",
+              "const": "name_taken"
+            }
+          },
+          "required": [
+            "refusal",
+            "branch"
+          ]
+        },
+        {
+          "description": "The branch to delete is checked out here.",
+          "type": "object",
+          "properties": {
+            "branch": {
+              "type": "string"
+            },
+            "refusal": {
+              "type": "string",
+              "const": "current_branch"
+            }
+          },
+          "required": [
+            "refusal",
+            "branch"
+          ]
+        },
+        {
+          "description": "The branch to delete is checked out in another worktree.",
+          "type": "object",
+          "properties": {
+            "branch": {
+              "type": "string"
+            },
+            "refusal": {
+              "type": "string",
+              "const": "checked_out_elsewhere"
+            },
+            "worktree": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "refusal",
+            "branch",
+            "worktree"
+          ]
+        },
+        {
+          "description": "The branch to delete has commits on no other branch or tag: they\nwould be lost.",
+          "type": "object",
+          "properties": {
+            "branch": {
+              "type": "string"
+            },
+            "commits": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "refusal": {
+              "type": "string",
+              "const": "unique_commits"
+            }
+          },
+          "required": [
+            "refusal",
+            "branch",
+            "commits"
+          ]
+        },
+        {
           "description": "The git installed is too old for a check.",
           "type": "object",
           "properties": {
@@ -2093,6 +2304,32 @@
         }
       ]
     },
+    "Result_of_DeletePlan_or_Refusal": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "Ok": {
+              "$ref": "#/$defs/DeletePlan"
+            }
+          },
+          "required": [
+            "Ok"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "Err": {
+              "$ref": "#/$defs/Refusal2"
+            }
+          },
+          "required": [
+            "Err"
+          ]
+        }
+      ]
+    },
     "Result_of_FileDiff_or_string": {
       "oneOf": [
         {
@@ -2100,6 +2337,32 @@
           "properties": {
             "Ok": {
               "$ref": "#/$defs/FileDiff"
+            }
+          },
+          "required": [
+            "Ok"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "Err": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "Err"
+          ]
+        }
+      ]
+    },
+    "Result_of_History_or_string": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "Ok": {
+              "$ref": "#/$defs/History"
             }
           },
           "required": [

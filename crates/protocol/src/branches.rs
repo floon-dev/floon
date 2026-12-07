@@ -1,16 +1,19 @@
-//! Switching branches: the branches a repository has, in the order lists
-//! show them, and what switching to one does.
+//! Branches: those a repository has, in the order lists show them; what
+//! switching to one, making one or deleting one does; and the commits of
+//! one, its history.
 //!
 //! Switching is checked like every git operation: it only happens where
 //! nothing can be lost. Uncommitted changes come along to the other branch
 //! when it leaves the files they are in alone; where it would overwrite
-//! them, switching is refused. Nothing is stashed, forced or merged.
+//! them, switching is refused. Nothing is stashed, forced or merged. A
+//! branch is only deleted where every commit of it is on another branch or
+//! tag too: nothing but its name goes.
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::AgentKind;
+use crate::{AgentKind, CommitInfo};
 
 /// A branch, local or of a remote.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -159,6 +162,141 @@ impl SwitchPlan {
     }
 }
 
+/// Why `name` cannot name a new branch, following git's rules for branch
+/// names; `None` where it can. Spaces and slashes at either end are the
+/// user's to remove, so they count too.
+#[must_use]
+pub fn branch_name_problem(name: &str) -> Option<String> {
+    if name.is_empty() {
+        return Some("Enter a name for the branch.".into());
+    }
+    if let Some(c) = name.chars().find(|c| c.is_whitespace()) {
+        return Some(if c == ' ' {
+            "Branch names have no spaces; use “-” instead.".into()
+        } else {
+            "Branch names have no spaces or tabs.".into()
+        });
+    }
+    if let Some(c) = name.chars().find(|c| c.is_control() || "~^:?*[\\".contains(*c)) {
+        return Some(format!("“{}” cannot be part of a branch name.", c.escape_default()));
+    }
+    if name.starts_with('-') {
+        return Some("A branch name cannot start with “-”.".into());
+    }
+    if name == "HEAD" || name == "@" {
+        return Some(format!("“{name}” is a name git keeps for itself."));
+    }
+    for bad in ["..", "@{"] {
+        if name.contains(bad) {
+            return Some(format!("A branch name cannot contain “{bad}”."));
+        }
+    }
+    if name.ends_with('.') {
+        return Some("A branch name cannot end with “.”.".into());
+    }
+    let parts = || name.split('/');
+    if parts().any(str::is_empty) {
+        return Some("No part between “/” can be empty.".into());
+    }
+    if parts().any(|part| part.starts_with('.')) {
+        return Some("No part of a branch name can start with “.”.".into());
+    }
+    if parts().any(|part| part.strip_suffix(".lock").is_some()) {
+        return Some("No part of a branch name can end with “.lock”.".into());
+    }
+    None
+}
+
+impl Branches {
+    /// Why `name` cannot name a new branch here: git's rules, a branch of
+    /// the name, or one it would have to be a folder of; `None` where it
+    /// can.
+    #[must_use]
+    pub fn new_branch_problem(&self, name: &str) -> Option<String> {
+        if let Some(problem) = branch_name_problem(name) {
+            return Some(problem);
+        }
+        for branch in &self.local {
+            let existing = branch.name.as_str();
+            if existing == name {
+                return Some(format!("A branch “{name}” exists already."));
+            }
+            // Git keeps `a/b` as a file `b` in a folder `a`: no branch `a`
+            // can be next to it.
+            if name.strip_prefix(existing).is_some_and(|rest| rest.starts_with('/')) {
+                return Some(format!("“{existing}” is a branch, so “{existing}/…” cannot be."));
+            }
+            if existing.strip_prefix(name).is_some_and(|rest| rest.starts_with('/')) {
+                return Some(format!("“{existing}” is a branch, so “{name}” cannot be."));
+            }
+        }
+        None
+    }
+}
+
+/// The commits of a branch, newest first, for looking through them; or
+/// those incoming: those of the branch's upstream it lacks, which an
+/// update brings in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct History {
+    pub repository: PathBuf,
+    /// The branch, e.g. `main`, or `origin/dev` for a remote's; `None` for
+    /// the commit checked out on no branch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// At most a few hundred.
+    pub commits: Vec<CommitInfo>,
+    /// The ids of those listed that no remote has yet: not pushed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unpushed: Vec<String>,
+    /// Older commits are not listed.
+    #[serde(default)]
+    pub more: bool,
+    /// For incoming commits, the upstream they come from, e.g.
+    /// `origin/main`, as of the last fetch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub incoming_from: Option<String>,
+}
+
+impl History {
+    /// Whether no remote has the commit `id` yet.
+    #[must_use]
+    pub fn is_unpushed(&self, id: &str) -> bool {
+        self.unpushed.iter().any(|unpushed| unpushed == id)
+    }
+}
+
+/// What deleting a local branch does, as checked: only its name goes, as
+/// every commit of it is on another branch or tag too.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct DeletePlan {
+    pub repository: PathBuf,
+    pub branch: String,
+    /// The commit it points at, when checked.
+    pub commit: String,
+    /// A branch or tag that has all its commits, e.g. `main` or
+    /// `origin/feature`.
+    pub kept_on: String,
+    /// The branch it tracked is gone from the remote.
+    #[serde(default)]
+    pub gone: bool,
+}
+
+impl DeletePlan {
+    /// What deleting does, in a few lines, for asking first.
+    #[must_use]
+    pub fn explain(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        if self.gone {
+            lines.push("It is gone from the remote.".to_owned());
+        }
+        lines.push(format!("Its commits are all on “{}”: no commit is lost.", self.kept_on));
+        let short = self.commit.get(..7).unwrap_or(&self.commit);
+        lines.push(format!("To bring it back: git branch {} {short}", self.branch));
+        lines
+    }
+}
+
 /// At most this many files are named in an explanation.
 pub(crate) const NAMED_FILES: usize = 5;
 
@@ -209,6 +347,72 @@ mod tests {
         );
         assert_eq!(names("BACK y"), [(BranchPlace::Remote, "origin/backup/y")]);
         assert_eq!(branches.remote[0].local_name(), "backup/y");
+    }
+
+    #[test]
+    fn new_branch_names_follow_git_rules_and_fit_among_the_branches() {
+        for good in ["fix-login", "feature/x", "v1.2", "über_ß", "a@b"] {
+            assert_eq!(branch_name_problem(good), None, "{good}");
+        }
+        for bad in [
+            "",
+            "a b",
+            "a\tb",
+            "a~1",
+            "a^",
+            "a:b",
+            "a?",
+            "a*",
+            "a[b",
+            "a\\b",
+            "-x",
+            "HEAD",
+            "@",
+            "a..b",
+            "a@{1}",
+            "a.",
+            "a/",
+            "/a",
+            "a//b",
+            ".a",
+            "a/.b",
+            "a.lock",
+            "a/b.lock/c",
+        ] {
+            assert!(branch_name_problem(bad).is_some(), "{bad:?}");
+        }
+        let branches = Branches {
+            local: vec![branch("main", None), branch("feature/x", None)],
+            ..Branches::default()
+        };
+        assert_eq!(branches.new_branch_problem("dev"), None);
+        assert_eq!(branches.new_branch_problem("feature/y"), None);
+        for taken in ["main", "main/sub", "feature"] {
+            assert!(branches.new_branch_problem(taken).is_some(), "{taken}");
+        }
+        // The remotes' branches are no obstacle: a local one may be named
+        // like them, and then tracks nothing.
+        let remote = Branches { remote: vec![branch("origin/dev", Some("origin"))], ..branches };
+        assert_eq!(remote.new_branch_problem("dev"), None);
+    }
+
+    #[test]
+    fn deleting_says_where_the_commits_stay_and_how_to_get_the_branch_back() {
+        let plan = DeletePlan {
+            repository: "/r".into(),
+            branch: "old".into(),
+            commit: "0123456789abcdef".into(),
+            kept_on: "main".into(),
+            gone: true,
+        };
+        assert_eq!(
+            plan.explain(),
+            [
+                "It is gone from the remote.",
+                "Its commits are all on “main”: no commit is lost.",
+                "To bring it back: git branch old 0123456",
+            ]
+        );
     }
 
     #[test]

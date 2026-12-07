@@ -564,6 +564,37 @@
         "time"
       ]
     },
+    "DeletePlan": {
+      "description": "What deleting a local branch does, as checked: only its name goes, as\nevery commit of it is on another branch or tag too.",
+      "type": "object",
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "commit": {
+          "description": "The commit it points at, when checked.",
+          "type": "string"
+        },
+        "gone": {
+          "description": "The branch it tracked is gone from the remote.",
+          "type": "boolean",
+          "default": false
+        },
+        "kept_on": {
+          "description": "A branch or tag that has all its commits, e.g. `main` or\n`origin/feature`.",
+          "type": "string"
+        },
+        "repository": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "repository",
+        "branch",
+        "commit",
+        "kept_on"
+      ]
+    },
     "DiffSource": {
       "description": "Whose changes a diff shows.",
       "oneOf": [
@@ -902,6 +933,109 @@
           "required": [
             "request",
             "plan"
+          ]
+        },
+        {
+          "description": "Makes a branch `name` from the commit checked out, and switches to\nit; uncommitted changes come along.",
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "repository": {
+              "type": "string"
+            },
+            "request": {
+              "type": "string",
+              "const": "create_branch"
+            }
+          },
+          "required": [
+            "request",
+            "repository",
+            "name"
+          ]
+        },
+        {
+          "description": "Checks what deleting the local branch `branch` does; answered with\n[`GitReply::DeleteChecked`].",
+          "type": "object",
+          "properties": {
+            "branch": {
+              "type": "string"
+            },
+            "repository": {
+              "type": "string"
+            },
+            "request": {
+              "type": "string",
+              "const": "check_delete"
+            }
+          },
+          "required": [
+            "request",
+            "repository",
+            "branch"
+          ]
+        },
+        {
+          "description": "Deletes a branch, as checked.",
+          "type": "object",
+          "properties": {
+            "plan": {
+              "$ref": "#/$defs/DeletePlan"
+            },
+            "request": {
+              "type": "string",
+              "const": "delete"
+            }
+          },
+          "required": [
+            "request",
+            "plan"
+          ]
+        },
+        {
+          "description": "The commits of `branch`, a local branch or with `remote` a remote's,\nor without one of the commit checked out; answered with\n[`GitReply::History`].",
+          "type": "object",
+          "properties": {
+            "branch": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "remote": {
+              "type": "boolean",
+              "default": false
+            },
+            "repository": {
+              "type": "string"
+            },
+            "request": {
+              "type": "string",
+              "const": "history"
+            }
+          },
+          "required": [
+            "request",
+            "repository"
+          ]
+        },
+        {
+          "description": "The commits an update would bring in, as of the last fetch: those\nof the upstream the branch checked out lacks. Answered with\n[`GitReply::History`].",
+          "type": "object",
+          "properties": {
+            "repository": {
+              "type": "string"
+            },
+            "request": {
+              "type": "string",
+              "const": "incoming"
+            }
+          },
+          "required": [
+            "request",
+            "repository"
           ]
         }
       ]

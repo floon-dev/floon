@@ -553,8 +553,9 @@ fn draw_branch(
         Vec::new()
     };
     for (count, text, style) in counts {
+        let hit = Hit::GitCount(count, index);
         drawn = put(buf, drawn.right() + 1, y, &text, style.add_modifier(Modifier::BOLD), right);
-        hits.add(drawn, Hit::GitCount(count, index));
+        hits.add(drawn, hit);
     }
     drawn
 }

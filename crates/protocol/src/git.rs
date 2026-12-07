@@ -1,6 +1,7 @@
 //! Git beyond the status of files: how a branch stands against the one it
 //! tracks, the few operations floon carries out itself — update, commit,
-//! push, fetch and switching branches — and diffs to review changes.
+//! push, fetch, and switching, making and deleting branches — and diffs
+//! and histories to review changes.
 //!
 //! Every operation is checked before it runs, and checked again right
 //! before it changes anything. Where it could lose work, break the
@@ -14,7 +15,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    FileStatus, SwitchPlan,
+    DeletePlan, FileStatus, History, SwitchPlan,
     branches::{Branches, file_lines},
 };
 
@@ -126,6 +127,28 @@ pub enum GitRequest {
     CheckSwitch { repository: PathBuf, branch: String, remote: bool },
     /// Switches, as checked.
     Switch { plan: SwitchPlan },
+    /// Makes a branch `name` from the commit checked out, and switches to
+    /// it; uncommitted changes come along.
+    CreateBranch { repository: PathBuf, name: String },
+    /// Checks what deleting the local branch `branch` does; answered with
+    /// [`GitReply::DeleteChecked`].
+    CheckDelete { repository: PathBuf, branch: String },
+    /// Deletes a branch, as checked.
+    Delete { plan: DeletePlan },
+    /// The commits of `branch`, a local branch or with `remote` a remote's,
+    /// or without one of the commit checked out; answered with
+    /// [`GitReply::History`].
+    History {
+        repository: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        branch: Option<String>,
+        #[serde(default)]
+        remote: bool,
+    },
+    /// The commits an update would bring in, as of the last fetch: those
+    /// of the upstream the branch checked out lacks. Answered with
+    /// [`GitReply::History`].
+    Incoming { repository: PathBuf },
 }
 
 /// What a request changes, for showing that it runs and what failed.
@@ -137,6 +160,10 @@ pub enum GitAction {
     Push,
     Fetch,
     Switch,
+    /// Making a branch.
+    Branch,
+    /// Deleting a branch.
+    Delete,
 }
 
 impl GitAction {
@@ -149,6 +176,8 @@ impl GitAction {
             Self::Push => "Pushing",
             Self::Fetch => "Fetching",
             Self::Switch => "Switching",
+            Self::Branch => "Making the branch",
+            Self::Delete => "Deleting",
         }
     }
 
@@ -161,6 +190,8 @@ impl GitAction {
             Self::Push => "push",
             Self::Fetch => "fetch",
             Self::Switch => "switch",
+            Self::Branch => "make the branch",
+            Self::Delete => "delete the branch",
         }
     }
 }
@@ -175,8 +206,13 @@ impl GitRequest {
             | Self::CheckPush { repository }
             | Self::CommitFiles { repository, .. }
             | Self::Branches { repository, .. }
-            | Self::CheckSwitch { repository, .. } => repository,
+            | Self::CheckSwitch { repository, .. }
+            | Self::CreateBranch { repository, .. }
+            | Self::CheckDelete { repository, .. }
+            | Self::History { repository, .. }
+            | Self::Incoming { repository } => repository,
             Self::Update { plan } => &plan.repository,
+            Self::Delete { plan } => &plan.repository,
             Self::Push { plan } => &plan.repository,
             Self::Switch { plan } => &plan.repository,
             Self::Diff { source } => source.repository(),
@@ -193,9 +229,13 @@ impl GitRequest {
             Self::CheckPush { .. } | Self::Push { .. } => Some(GitAction::Push),
             Self::Branches { fetch: true, .. } => Some(GitAction::Fetch),
             Self::CheckSwitch { .. } | Self::Switch { .. } => Some(GitAction::Switch),
-            Self::Diff { .. } | Self::CommitFiles { .. } | Self::Branches { fetch: false, .. } => {
-                None
-            }
+            Self::CreateBranch { .. } => Some(GitAction::Branch),
+            Self::CheckDelete { .. } | Self::Delete { .. } => Some(GitAction::Delete),
+            Self::Diff { .. }
+            | Self::CommitFiles { .. }
+            | Self::Branches { fetch: false, .. }
+            | Self::History { .. }
+            | Self::Incoming { .. } => None,
         }
     }
 }
@@ -309,6 +349,25 @@ pub enum Refusal {
     /// The commit checked out is on no branch: switching away would leave
     /// it behind.
     DetachedCommits,
+    /// A branch has the name already.
+    NameTaken {
+        branch: String,
+    },
+    /// The branch to delete is checked out here.
+    CurrentBranch {
+        branch: String,
+    },
+    /// The branch to delete is checked out in another worktree.
+    CheckedOutElsewhere {
+        branch: String,
+        worktree: PathBuf,
+    },
+    /// The branch to delete has commits on no other branch or tag: they
+    /// would be lost.
+    UniqueCommits {
+        branch: String,
+        commits: usize,
+    },
     /// The git installed is too old for a check.
     OldGit,
 }
@@ -402,6 +461,25 @@ impl Refusal {
                     .into(),
                 "Make a branch for it with a git tool first.".into(),
             ],
+            Self::NameTaken { branch } => vec![format!("A branch “{branch}” exists already.")],
+            Self::CurrentBranch { branch } => vec![
+                format!("“{branch}” is checked out."),
+                "Switch to another branch first.".into(),
+            ],
+            Self::CheckedOutElsewhere { branch, worktree } => vec![
+                format!("“{branch}” is checked out in another worktree:"),
+                format!("  {}", worktree.display()),
+            ],
+            Self::UniqueCommits { branch, commits } => vec![
+                format!(
+                    "“{branch}” has {} on no other branch: deleting it would lose {}.",
+                    count(*commits, "commit"),
+                    if *commits == 1 { "it" } else { "them" }
+                ),
+                "Merge or push them first. A branch merged by squashing or rebasing looks like \
+                 this too: delete it with a git tool, where you decide."
+                    .into(),
+            ],
             Self::OldGit => vec!["This needs git 2.38 or newer.".into()],
         }
     }
@@ -438,7 +516,17 @@ pub enum GitReply {
         repository: PathBuf,
         result: Result<SwitchPlan, Refusal>,
     },
-    /// An update, commit, push, fetch or switch was carried out; `summary`
+    /// What deleting a branch does.
+    DeleteChecked {
+        repository: PathBuf,
+        result: Result<DeletePlan, Refusal>,
+    },
+    /// The commits of a branch, or those incoming.
+    History {
+        repository: PathBuf,
+        result: Result<History, String>,
+    },
+    /// An operation was carried out; `summary`
     /// says what it did, e.g. "Pushed 2 commits to origin/main".
     Done {
         repository: PathBuf,
@@ -481,6 +569,7 @@ impl GitReply {
             Self::UpdateChecked { repository, .. } => Some((repository, GitAction::Update)),
             Self::PushChecked { repository, .. } => Some((repository, GitAction::Push)),
             Self::SwitchChecked { repository, .. } => Some((repository, GitAction::Switch)),
+            Self::DeleteChecked { repository, .. } => Some((repository, GitAction::Delete)),
             Self::Branches { repository, fetched: true, .. } => {
                 Some((repository, GitAction::Fetch))
             }
@@ -489,6 +578,7 @@ impl GitReply {
             | Self::Failed { repository, action, .. } => Some((repository, *action)),
             Self::Diff { .. }
             | Self::CommitFiles { .. }
+            | Self::History { .. }
             | Self::Branches { fetched: false, .. } => None,
         }
     }

@@ -1,6 +1,8 @@
-//! The push dialog, like editors': where the branch goes, the commits it
-//! sends, and the files each changed, whose changes open in the diff
-//! viewer. Enter pushes, Esc cancels.
+//! The commits dialog, like editors': the commits a push sends and where
+//! the branch goes, or the history of a branch; and the files each commit
+//! changed, whose changes open in the diff viewer. For a push, Enter
+//! pushes and Esc cancels; a history only closes, and one of incoming
+//! commits offers to update with them.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -8,7 +10,9 @@ use std::{
 };
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use protocol::{CommitInfo, DiffSource, FileStatus, GitRequest, PushPlan, change_place, count};
+use protocol::{
+    CommitInfo, DiffSource, FileStatus, GitRequest, History, PushPlan, change_place, count,
+};
 use ratatui::{
     buffer::Buffer,
     layout::{Position, Rect},
@@ -21,7 +25,7 @@ use super::{
     text_width, truncate,
 };
 use crate::{
-    hit::{Hit, HitMap, Movable, PushButton, PushList},
+    hit::{CommitsButton, CommitsList, Hit, HitMap, Movable},
     widgets::ListScroll,
 };
 
@@ -35,12 +39,46 @@ enum Focus {
 /// The files of a commit: received, or why they are not.
 type CommitFiles = Result<Vec<(PathBuf, FileStatus)>, String>;
 
+/// The commits a dialog shows.
 #[derive(Debug)]
-pub struct PushDialog {
-    pub plan: PushPlan,
+pub enum Commits {
+    /// Those a push sends.
+    Push(PushPlan),
+    /// Those of a branch.
+    History(History),
+}
+
+impl Commits {
+    #[must_use]
+    pub fn repository(&self) -> &Path {
+        match self {
+            Self::Push(plan) => &plan.repository,
+            Self::History(history) => &history.repository,
+        }
+    }
+
+    fn list(&self) -> &[CommitInfo] {
+        match self {
+            Self::Push(plan) => &plan.commits,
+            Self::History(history) => &history.commits,
+        }
+    }
+
+    /// Rows before the commits: for a push, the branch.
+    fn lead(&self) -> usize {
+        match self {
+            Self::Push(_) => 1,
+            Self::History(_) => 0,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct CommitsDialog {
+    pub of: Commits,
     /// The row selected in the list of commits, and the file selected in
-    /// it. The first row is the branch, which stands for all the commits
-    /// together; the commits follow.
+    /// it. For a push, the first row is the branch, which stands for all
+    /// the commits together; the commits follow.
     commit: usize,
     file: usize,
     focus: Focus,
@@ -72,10 +110,13 @@ struct Selection {
 
 /// What a key or click in the dialog asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PushOutcome {
+pub enum CommitsOutcome {
     None,
     Push,
-    Cancel,
+    /// Cancel the push, or close the history.
+    Close,
+    /// Update with the incoming commits shown.
+    Update,
     /// Show the changes of the selected commit.
     Diff,
 }
@@ -83,11 +124,11 @@ pub enum PushOutcome {
 /// Changes to show in the diff viewer: a title, the files, the one first.
 pub type DiffFiles = (String, Vec<(DiffSource, FileStatus)>, usize);
 
-impl PushDialog {
+impl CommitsDialog {
     #[must_use]
-    pub fn new(plan: PushPlan) -> Self {
+    pub fn new(of: Commits) -> Self {
         Self {
-            plan,
+            of,
             commit: 0,
             file: 0,
             focus: Focus::Commits,
@@ -104,23 +145,31 @@ impl PushDialog {
         }
     }
 
-    /// Rows of the list of commits: the branch, then each commit.
+    /// Whether it shows what a push to `repository` sends.
+    #[must_use]
+    pub fn pushes(&self, repository: &Path) -> bool {
+        matches!(&self.of, Commits::Push(plan) if plan.repository == repository)
+    }
+
+    /// Rows of the list of commits: for a push the branch first, then
+    /// each commit.
     fn rows(&self) -> usize {
-        self.plan.commits.len() + 1
+        self.of.list().len() + self.of.lead()
     }
 
-    /// The commit selected; none on the branch's row.
+    /// The commit selected; none on a push's branch row.
     fn selected(&self) -> Option<&CommitInfo> {
-        self.commit.checked_sub(1).and_then(|index| self.plan.commits.get(index))
+        self.commit.checked_sub(self.of.lead()).and_then(|index| self.of.list().get(index))
     }
 
-    /// What the selected row stands for: a commit, or on the branch's
+    /// What the selected row stands for: a commit, or on a push's branch
     /// row, all of them from the oldest (the list is newest first).
     fn selection(&self) -> Option<Selection> {
         if let Some(commit) = self.selected() {
             return Some(Selection { commit: commit.id.clone(), since: None });
         }
-        let (newest, oldest) = (self.plan.commits.first()?, self.plan.commits.last()?);
+        let Commits::Push(plan) = &self.of else { return None };
+        let (newest, oldest) = (plan.commits.first()?, plan.commits.last()?);
         let since = (newest.id != oldest.id).then(|| oldest.id.clone());
         Some(Selection { commit: newest.id.clone(), since })
     }
@@ -138,7 +187,8 @@ impl PushDialog {
             return None;
         }
         let Selection { commit, since } = selection;
-        Some(GitRequest::CommitFiles { repository: self.plan.repository.clone(), commit, since })
+        let repository = self.of.repository().to_owned();
+        Some(GitRequest::CommitFiles { repository, commit, since })
     }
 
     /// Takes the files of `commit`, or of the commits `since` it, and the
@@ -151,7 +201,7 @@ impl PushDialog {
         files: CommitFiles,
         message: Option<String>,
     ) {
-        if repository != self.plan.repository {
+        if repository != self.of.repository() {
             return;
         }
         if let Some(message) = message {
@@ -177,7 +227,7 @@ impl PushDialog {
             .iter()
             .map(|(path, status)| {
                 let source = DiffSource::Commit {
-                    repository: self.plan.repository.clone(),
+                    repository: self.of.repository().to_owned(),
                     commit: selection.commit.clone(),
                     since: selection.since.clone(),
                     path: path.clone(),
@@ -185,15 +235,16 @@ impl PushDialog {
                 (source, *status)
             })
             .collect();
-        let title = match self.selected() {
-            Some(commit) => format!("{} {}", commit.short_id(), commit.summary),
-            None => format!(
+        let title = match (self.selected(), &self.of) {
+            (Some(commit), _) => format!("{} {}", commit.short_id(), commit.summary),
+            (None, Commits::Push(plan)) => format!(
                 "{} → {} : {} · {}",
-                self.plan.branch,
-                self.plan.remote,
-                self.plan.remote_branch,
-                count(self.plan.commits.len(), "commit")
+                plan.branch,
+                plan.remote,
+                plan.remote_branch,
+                count(plan.commits.len(), "commit")
             ),
+            (None, Commits::History(_)) => return None,
         };
         Some((title, sources, self.file.min(files.len() - 1)))
     }
@@ -215,17 +266,22 @@ impl PushDialog {
         }
     }
 
-    pub fn key(&mut self, key: KeyEvent) -> PushOutcome {
+    pub fn key(&mut self, key: KeyEvent) -> CommitsOutcome {
         if key.code == KeyCode::Char('d') && key.modifiers == KeyModifiers::CONTROL {
-            return PushOutcome::Diff;
+            return CommitsOutcome::Diff;
         }
         let step = match key.code {
             KeyCode::Up => -1,
             KeyCode::Down => 1,
             KeyCode::PageUp => -10,
             KeyCode::PageDown => 10,
-            KeyCode::Enter => return PushOutcome::Push,
-            KeyCode::Esc => return PushOutcome::Cancel,
+            KeyCode::Enter => {
+                return match self.of {
+                    Commits::Push(_) => CommitsOutcome::Push,
+                    Commits::History(_) => CommitsOutcome::Diff,
+                };
+            }
+            KeyCode::Esc => return CommitsOutcome::Close,
             KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right => {
                 self.focus = match (self.focus, key.code) {
                     (_, KeyCode::Left) => Focus::Commits,
@@ -235,9 +291,9 @@ impl PushDialog {
                 if self.file_count() == 0 {
                     self.focus = Focus::Commits;
                 }
-                return PushOutcome::None;
+                return CommitsOutcome::None;
             }
-            _ => return PushOutcome::None,
+            _ => return CommitsOutcome::None,
         };
         match self.focus {
             Focus::Commits => {
@@ -250,26 +306,27 @@ impl PushDialog {
                 self.files_scroll.reveal();
             }
         }
-        PushOutcome::None
+        CommitsOutcome::None
     }
 
     /// A click on an element of the dialog.
-    pub fn click(&mut self, hit: Hit, double: bool) -> PushOutcome {
+    pub fn click(&mut self, hit: Hit, double: bool) -> CommitsOutcome {
         match hit {
-            Hit::PushCommit(index) => {
+            Hit::CommitsRow(index) => {
                 self.focus = Focus::Commits;
                 self.select_commit(index);
-                PushOutcome::None
+                CommitsOutcome::None
             }
-            Hit::PushFile(index) => {
+            Hit::CommitsFile(index) => {
                 self.focus = Focus::Files;
                 self.file = index;
-                if double { PushOutcome::Diff } else { PushOutcome::None }
+                if double { CommitsOutcome::Diff } else { CommitsOutcome::None }
             }
-            Hit::PushButton(PushButton::Push) => PushOutcome::Push,
-            Hit::PushButton(PushButton::Cancel) => PushOutcome::Cancel,
-            Hit::PushButton(PushButton::Diff) => PushOutcome::Diff,
-            _ => PushOutcome::None,
+            Hit::CommitsButton(CommitsButton::Push) => CommitsOutcome::Push,
+            Hit::CommitsButton(CommitsButton::Close) => CommitsOutcome::Close,
+            Hit::CommitsButton(CommitsButton::Update) => CommitsOutcome::Update,
+            Hit::CommitsButton(CommitsButton::Diff) => CommitsOutcome::Diff,
+            _ => CommitsOutcome::None,
         }
     }
 
@@ -284,28 +341,28 @@ impl PushDialog {
         }
     }
 
-    fn list(&mut self, list: PushList) -> (&mut ListScroll, usize) {
+    fn list(&mut self, list: CommitsList) -> (&mut ListScroll, usize) {
         match list {
-            PushList::Commits => {
+            CommitsList::Commits => {
                 let total = self.rows();
                 (&mut self.commits_scroll, total)
             }
-            PushList::Files => {
+            CommitsList::Files => {
                 let total = self.file_count();
                 (&mut self.files_scroll, total)
             }
-            PushList::Message => (&mut self.message_scroll, self.message_rows),
+            CommitsList::Message => (&mut self.message_scroll, self.message_rows),
         }
     }
 
     /// A press on a list's scrollbar at screen row `row`; returns where its
     /// thumb is held, for dragging.
-    pub fn grab(&mut self, list: PushList, row: u16) -> Option<u16> {
+    pub fn grab(&mut self, list: CommitsList, row: u16) -> Option<u16> {
         let (scroll, total) = self.list(list);
         scroll.grab(row, total)
     }
 
-    pub fn drag(&mut self, list: PushList, row: u16, grab: u16) {
+    pub fn drag(&mut self, list: CommitsList, row: u16, grab: u16) {
         let (scroll, total) = self.list(list);
         scroll.drag(row, grab, total);
     }
@@ -339,7 +396,7 @@ impl PushDialog {
 /// ╰──────────────────────────────────────────────────╯
 /// ```
 pub fn render(
-    dialog: &mut PushDialog,
+    dialog: &mut CommitsDialog,
     screen: Rect,
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
@@ -350,12 +407,22 @@ pub fn render(
     let border = ctx.theme.float_border;
     floating_card(buf, area, ("", area.x, Style::new()), border, ctx.theme.surface);
     hits.add(area, Hit::Overlay);
-    hits.add(Rect { height: 1, ..area }, Hit::MoveHandle(Movable::Push));
+    hits.add(Rect { height: 1, ..area }, Hit::MoveHandle(Movable::Commits));
     let (left, right) = (area.x, area.right().saturating_sub(1));
     let (top, bottom) = (area.y, area.bottom().saturating_sub(1));
-    let repository = dialog.plan.repository.file_name().unwrap_or_default().to_string_lossy();
-    let drawn = put(buf, left + 2, top, " PUSH ", panel_title(ctx), right);
-    put(buf, drawn.right(), top, &format!(" to {repository} "), ctx.theme.secondary, right);
+    let repository = dialog.of.repository().file_name().unwrap_or_default().to_string_lossy();
+    let (title, detail) = match &dialog.of {
+        Commits::Push(_) => (" PUSH ", format!(" to {repository} ")),
+        Commits::History(history) => {
+            let branch = history.branch.as_deref().unwrap_or("no branch");
+            match &history.incoming_from {
+                Some(upstream) => (" INCOMING ", format!(" {upstream} → {branch} · {repository} ")),
+                None => (" HISTORY ", format!(" {branch} · {repository} ")),
+            }
+        }
+    };
+    let drawn = put(buf, left + 2, top, title, panel_title(ctx), right);
+    put(buf, drawn.right(), top, &detail, ctx.theme.secondary, right);
     if area.height < 10 || area.width < 30 {
         return;
     }
@@ -444,29 +511,53 @@ fn list_rows(area: Rect) -> (Rect, Rect) {
 }
 
 fn render_commits(
-    dialog: &mut PushDialog,
+    dialog: &mut CommitsDialog,
     area: Rect,
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
 ) {
-    let commits = &dialog.plan.commits;
-    heading("Commits", &commits.len().to_string(), area, buf, ctx);
+    let commits = dialog.of.list();
+    let lead = dialog.of.lead();
+    let detail = match &dialog.of {
+        Commits::Push(_) => commits.len().to_string(),
+        Commits::History(history) => {
+            let shown = if history.more {
+                format!("latest {}", commits.len())
+            } else {
+                commits.len().to_string()
+            };
+            match history.unpushed.len() {
+                0 => shown,
+                n => format!("{shown} · ↑{n} not pushed"),
+            }
+        }
+    };
+    heading("Commits", &detail, area, buf, ctx);
     let (rows, track) = list_rows(area);
     let total = dialog.rows();
     let first = dialog.commits_scroll.layout(rows.height, track, total, Some(dialog.commit));
     let lit = dialog.focus == Focus::Commits;
     for (y, index) in (rows.y..rows.bottom()).zip(first..total) {
         let line = Rect::new(rows.x, y, rows.width, 1);
-        let hit = Hit::PushCommit(index);
+        let hit = Hit::CommitsRow(index);
         highlight(line, index == dialog.commit, lit, hit, buf, ctx);
         hits.add(line, hit);
-        // The branch first, standing for all the commits; then each,
-        // indented below it.
-        let Some(commit) = index.checked_sub(1).and_then(|index| commits.get(index)) else {
-            render_target(&dialog.plan, Rect { x: line.x + 1, ..line }, buf, ctx);
+        // For a push, the branch first, standing for all the commits;
+        // then each, indented below it.
+        let Some(commit) = index.checked_sub(lead).and_then(|index| commits.get(index)) else {
+            if let Commits::Push(plan) = &dialog.of {
+                render_target(plan, Rect { x: line.x + 1, ..line }, buf, ctx);
+            }
             continue;
         };
+        // In a history, those not pushed yet are marked.
+        if let Commits::History(history) = &dialog.of
+            && history.is_unpushed(&commit.id)
+        {
+            let style = Style::new().fg(ctx.theme.accent);
+            put(buf, line.x + 1, y, "↑", style, line.right());
+        }
         let mut row = Row::new(line, line.x + 11, line.right().saturating_sub(1));
         let when = ago(ctx.now, u64::try_from(commit.time).unwrap_or(0));
         row.detail(buf, &when, ctx.theme.muted);
@@ -476,15 +567,21 @@ fn render_commits(
     }
     lift_selected(rows, first, dialog.commit, lit, buf, ctx);
     if commits.is_empty() && rows.height > 1 {
-        let text = "No new commits: only the branch is made on the remote";
-        put(buf, rows.x + 3, rows.y + 1, text, ctx.theme.muted, rows.right());
+        let (text, y) = match dialog.of {
+            Commits::Push(_) => ("No new commits: only the branch is made on the remote", 1),
+            Commits::History(History { incoming_from: Some(_), .. }) => {
+                ("Up to date: nothing comes in", 0)
+            }
+            Commits::History(_) => ("No commits yet", 0),
+        };
+        put(buf, rows.x + 3, rows.y + y, text, ctx.theme.muted, rows.right());
     }
-    let hit = Hit::PushScrollbar(PushList::Commits);
+    let hit = Hit::CommitsScrollbar(CommitsList::Commits);
     list_scrollbar(&dialog.commits_scroll, total, hit, buf, ctx, hits);
 }
 
 fn render_files(
-    dialog: &mut PushDialog,
+    dialog: &mut CommitsDialog,
     area: Rect,
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
@@ -504,7 +601,7 @@ fn render_files(
         put(buf, rows.x + 1, rows.y, text, style, rows.right());
     };
     let files = match dialog.commit_files() {
-        None if dialog.plan.commits.is_empty() => return,
+        None if dialog.of.list().is_empty() => return,
         None => {
             message("Loading…", ctx.theme.muted, buf);
             return;
@@ -521,7 +618,7 @@ fn render_files(
         (rows.y..rows.bottom()).zip(files.iter().enumerate().skip(first))
     {
         let line = Rect::new(rows.x, y, rows.width, 1);
-        let hit = Hit::PushFile(index);
+        let hit = Hit::CommitsFile(index);
         highlight(line, index == dialog.file, lit, hit, buf, ctx);
         hits.add(line, hit);
         // Long names and places end in an ellipsis rather than cut off.
@@ -531,20 +628,20 @@ fn render_files(
         let drawn = put(buf, line.x + 1, y, &name, status_style(*status, ctx), right);
         let x = drawn.right() + 2;
         if x + 3 < right {
-            let place = change_place(&dialog.plan.repository, path);
+            let place = change_place(dialog.of.repository(), path);
             let place = truncate(&place, usize::from(right - x));
             put(buf, x, y, &place, ctx.theme.muted, right);
         }
     }
     lift_selected(rows, first, dialog.file, lit, buf, ctx);
-    let hit = Hit::PushScrollbar(PushList::Files);
+    let hit = Hit::CommitsScrollbar(CommitsList::Files);
     list_scrollbar(&dialog.files_scroll, files.len(), hit, buf, ctx, hits);
 }
 
 /// The whole message of the commit selected, wrapped, its summary in
 /// bold, scrolled with a scrollbar on the line to its right.
 fn render_message(
-    dialog: &mut PushDialog,
+    dialog: &mut CommitsDialog,
     area: Rect,
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
@@ -566,7 +663,7 @@ fn render_message(
         put(buf, area.x + 1, y, text, *style, area.right().saturating_sub(1));
     }
     dialog.message_rows = rows.len();
-    let hit = Hit::PushScrollbar(PushList::Message);
+    let hit = Hit::CommitsScrollbar(CommitsList::Message);
     list_scrollbar(&dialog.message_scroll, rows.len(), hit, buf, ctx, hits);
 }
 
@@ -607,26 +704,46 @@ fn highlight(
     }
 }
 
-/// Keys on the left, buttons on the right: [Show diff] [Cancel] [Push].
+/// Keys on the left, buttons on the right: [Show diff] [Cancel] [Push],
+/// or for a history [Show diff] [Close].
 fn render_footer(
-    dialog: &PushDialog,
+    dialog: &CommitsDialog,
     row: Rect,
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
 ) {
     let can_diff = dialog.diff_files().is_some();
-    let mut buttons = vec![(PushButton::Push, " Push "), (PushButton::Cancel, " Cancel ")];
+    let (mut buttons, keys) = match dialog.of {
+        Commits::Push(_) => (
+            vec![(CommitsButton::Push, " Push "), (CommitsButton::Close, " Cancel ")],
+            "Enter push · Tab files · Ctrl+D diff · Esc cancel",
+        ),
+        // Incoming commits can be updated with right here.
+        Commits::History(History { incoming_from: Some(_), ref commits, .. })
+            if !commits.is_empty() =>
+        {
+            (
+                vec![(CommitsButton::Update, " Update "), (CommitsButton::Close, " Close ")],
+                "Enter diff · Tab files · Esc close",
+            )
+        }
+        Commits::History(_) => {
+            (vec![(CommitsButton::Close, " Close ")], "Enter diff · Tab files · Esc close")
+        }
+    };
     if can_diff {
-        buttons.push((PushButton::Diff, " Show diff "));
+        buttons.push((CommitsButton::Diff, " Show diff "));
     }
     let mut x = row.right();
     for (button, label) in buttons {
-        let hit = Hit::PushButton(button);
+        let hit = Hit::CommitsButton(button);
         x = x.saturating_sub(text_width(label));
         let style = match (button, ctx.hovered(hit)) {
-            (PushButton::Push, true) => ctx.theme.filled_hover(ctx.theme.accent),
-            (PushButton::Push, false) => ctx.theme.selected,
+            (CommitsButton::Push | CommitsButton::Update, true) => {
+                ctx.theme.filled_hover(ctx.theme.accent)
+            }
+            (CommitsButton::Push | CommitsButton::Update, false) => ctx.theme.selected,
             (_, true) => ctx.theme.hover,
             (_, false) => ctx.theme.button,
         };
@@ -634,7 +751,6 @@ fn render_footer(
         hits.add(drawn, hit);
         x = x.saturating_sub(2);
     }
-    let keys = "Enter push · Tab files · Ctrl+D diff · Esc cancel";
     if text_width(keys) + 2 < x.saturating_sub(row.x) {
         put(buf, row.x, row.y, keys, ctx.theme.muted, x);
     }
@@ -659,7 +775,7 @@ mod tests {
             head: "c".into(),
             commits: vec![commit("c"), commit("b"), commit("a")],
         };
-        let mut dialog = PushDialog::new(plan);
+        let mut dialog = CommitsDialog::new(Commits::Push(plan));
         // The branch is selected first: newest to oldest, together.
         let all = GitRequest::CommitFiles {
             repository: "/r".into(),
@@ -681,5 +797,27 @@ mod tests {
         assert_eq!(dialog.message(), Some("Subject\n\nBody"));
         dialog.key(KeyEvent::from(KeyCode::Up));
         assert_eq!(dialog.message(), None);
+    }
+
+    #[test]
+    fn a_history_lists_only_commits_and_enter_shows_the_diff() {
+        let history = History {
+            repository: "/r".into(),
+            branch: Some("main".into()),
+            commits: vec![commit("b"), commit("a")],
+            unpushed: vec!["b".into()],
+            more: false,
+            incoming_from: None,
+        };
+        let mut dialog = CommitsDialog::new(Commits::History(history));
+        assert!(!dialog.pushes(Path::new("/r")));
+        // No branch row: the newest commit first, alone.
+        let newest =
+            GitRequest::CommitFiles { repository: "/r".into(), commit: "b".into(), since: None };
+        assert_eq!(dialog.request(), Some(newest));
+        assert_eq!(dialog.key(KeyEvent::from(KeyCode::Enter)), CommitsOutcome::Diff);
+        assert_eq!(dialog.key(KeyEvent::from(KeyCode::Esc)), CommitsOutcome::Close);
+        dialog.key(KeyEvent::from(KeyCode::Down));
+        assert_eq!(dialog.selected().map(|c| c.id.as_str()), Some("a"));
     }
 }

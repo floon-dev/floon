@@ -33,6 +33,8 @@ pub enum ShellButton {
 /// The buttons of the git panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GitButton {
+    /// Shows the commits of the branch checked out.
+    History,
     Update,
     Push,
     Commit,
@@ -50,11 +52,14 @@ pub enum GitCount {
     Gone,
 }
 
-/// The buttons of the push dialog.
+/// The buttons of the commits dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum PushButton {
+pub enum CommitsButton {
     Push,
-    Cancel,
+    /// Cancels a push, or closes a history.
+    Close,
+    /// Updates with the incoming commits shown.
+    Update,
     /// Shows the changes of the selected commit.
     Diff,
 }
@@ -72,13 +77,13 @@ pub enum DiffPane {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Movable {
     Dialog,
-    Push,
+    Commits,
     Picker,
 }
 
-/// The lists of the push dialog.
+/// The lists of the commits dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum PushList {
+pub enum CommitsList {
     Commits,
     Files,
     /// The message of the commit selected.
@@ -163,15 +168,19 @@ pub enum Hit {
     Branch(usize),
     /// Fetches the remotes of the branch picker's repository.
     FetchBranches,
-    /// Index into the commits of the push dialog.
-    PushCommit(usize),
-    /// Index into the files of the push dialog's selected commit.
-    PushFile(usize),
-    PushButton(PushButton),
+    /// Shows the commits of the branch at an index of the branch picker.
+    BranchHistory(usize),
+    /// Deletes the branch at an index of the branch picker.
+    BranchDelete(usize),
+    /// Index into the rows of the commits dialog.
+    CommitsRow(usize),
+    /// Index into the files of the commits dialog's selected commit.
+    CommitsFile(usize),
+    CommitsButton(CommitsButton),
     /// The title row of a dialog, to drag it by.
     MoveHandle(Movable),
-    /// The scrollbar of a list of the push dialog.
-    PushScrollbar(PushList),
+    /// The scrollbar of a list of the commits dialog.
+    CommitsScrollbar(CommitsList),
     /// Index into the files of the diff viewer.
     DiffFile(usize),
     /// Closes the diff viewer.
@@ -214,7 +223,7 @@ impl Hit {
             Self::Scrollbar(_)
             | Self::ToolScrollbar
             | Self::DiffScrollbar(_)
-            | Self::PushScrollbar(_)
+            | Self::CommitsScrollbar(_)
             | Self::PickerScrollbar => "Drag to scroll",
             Self::CloseTab(_) => "Close tab",
             Self::NewTab => "New tab",
@@ -235,13 +244,14 @@ impl Hit {
             Self::GitCount(GitCount::Behind, _) => "Incoming commits",
             Self::GitCount(GitCount::Ahead, _) => "Commits to push",
             Self::GitCount(GitCount::Gone, _) => "Branch deleted on the remote",
+            Self::GitButton(GitButton::History) => "Commit history",
             Self::GitButton(GitButton::Update) => "Get incoming commits",
             Self::GitButton(GitButton::Push) => "Push commits",
             Self::GitButton(GitButton::Commit) => "Commit ticked files · Alt+Enter",
             Self::GitButton(GitButton::CommitAndPush) => "Commit ticked files and push",
-            Self::PushFile(_) => "Double-click to show the diff",
+            Self::CommitsFile(_) => "Double-click to show the diff",
             Self::DiffFile(_) => "Show the diff · double-click to open",
-            Self::PushButton(PushButton::Diff) => "Show the diff · Ctrl+D",
+            Self::CommitsButton(CommitsButton::Diff) => "Show the diff · Ctrl+D",
             Self::DiffClose => "Close · Esc",
             Self::MoveHandle(_) => "Drag to move",
             Self::DiffFold(_, Unfold::Down) => "Show 20 more lines down",
@@ -250,6 +260,8 @@ impl Hit {
             Self::FileSearch => "Find files by name",
             Self::Branch(_) => "Switch branch",
             Self::FetchBranches => "Fetch, for the remotes' latest branches",
+            Self::BranchHistory(_) => "Commit history · Ctrl+L",
+            Self::BranchDelete(_) => "Delete branch · Del",
             Self::ResetFolders => "Collapse all folders",
             Self::Shell(ShellButton::TabsBack | ShellButton::TabsForward) => "Scroll tabs",
             Self::Shell(ShellButton::TabList) => "All tabs",
@@ -274,8 +286,8 @@ impl Hit {
             | Self::FileTree
             | Self::ChangesArea
             | Self::CommitMessage
-            | Self::PushCommit(_)
-            | Self::PushButton(PushButton::Push | PushButton::Cancel)
+            | Self::CommitsRow(_)
+            | Self::CommitsButton(CommitsButton::Push | CommitsButton::Close | CommitsButton::Update)
             | Self::Backdrop
             | Self::Overlay
             // Its caption says what a click does.

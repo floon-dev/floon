@@ -12,13 +12,13 @@ use screen::{MouseAction, MouseButton, MouseInput, Scroll};
 use super::{App, Drag};
 use crate::{
     actions::{self, Action},
-    hit::{DialogButton, Hit, Movable, PaneButton, ShellButton},
+    hit::{DialogButton, GitCount, Hit, Movable, PaneButton, ShellButton},
     input::{modifiers, mouse_button},
     pointer::Pointer,
     selection::Selection,
     views::{
-        changes::Part, empty::Starters, menu::Menu, picker::Picker, placement::Offset,
-        push_dialog::PushDialog,
+        changes::Part, commits_dialog::CommitsDialog, empty::Starters, menu::Menu, picker::Picker,
+        placement::Offset,
     },
     widgets::{ListScroll, scrollbar},
 };
@@ -96,7 +96,7 @@ impl App {
                 viewer.wheel(mouse.column, delta * 3);
                 return;
             }
-            if let Some(push) = &mut self.push {
+            if let Some(push) = &mut self.commits {
                 push.scroll(Position::new(mouse.column, mouse.row), delta);
                 return;
             }
@@ -195,16 +195,16 @@ impl App {
             self.on_diff_press(hit, double);
             return false;
         }
-        if self.push.is_some() {
-            if let Some(Hit::PushScrollbar(list)) = hit
-                && let Some(push) = &mut self.push
+        if self.commits.is_some() {
+            if let Some(Hit::CommitsScrollbar(list)) = hit
+                && let Some(push) = &mut self.commits
             {
                 self.drag =
-                    push.grab(list, mouse.row).map(|grab| Drag::PushScrollbar { list, grab });
+                    push.grab(list, mouse.row).map(|grab| Drag::CommitsScrollbar { list, grab });
                 return false;
             }
             let double = self.double_click(hit);
-            self.on_push_press(hit, double);
+            self.on_commits_press(hit, double);
             return false;
         }
         if self.picker.is_some() {
@@ -213,6 +213,8 @@ impl App {
                     self.choose_in_picker(index);
                 }
                 Some(Hit::FetchBranches) => self.fetch_branches(),
+                Some(Hit::BranchHistory(index)) => self.branch_history(index),
+                Some(Hit::BranchDelete(index)) => self.delete_branch(index),
                 Some(Hit::PickerScrollbar) => {
                     let (total, _) = self.picker_size();
                     let screen = self.screen;
@@ -405,15 +407,17 @@ impl App {
             | Hit::PickerRow(_)
             | Hit::PickerScrollbar
             | Hit::FetchBranches
+            | Hit::BranchHistory(_)
+            | Hit::BranchDelete(_)
             | Hit::SwitcherRow(_)
             | Hit::Backdrop
             | Hit::Overlay
             | Hit::MoveHandle(_)
             | Hit::DialogButton(_)
-            | Hit::PushCommit(_)
-            | Hit::PushFile(_)
-            | Hit::PushScrollbar(_)
-            | Hit::PushButton(_)
+            | Hit::CommitsRow(_)
+            | Hit::CommitsFile(_)
+            | Hit::CommitsScrollbar(_)
+            | Hit::CommitsButton(_)
             | Hit::DiffFile(_)
             | Hit::DiffClose
             | Hit::DiffFold(..)
@@ -431,6 +435,7 @@ impl App {
                 self.on_files_press(hit, double);
             }
             Hit::GitButton(button) => self.on_git_button(button),
+            Hit::GitCount(GitCount::Behind, index) => self.show_incoming(index),
             Hit::ExpandChanges(expanded) => self.tools.changes.set_all_expanded(expanded),
             _ => self.on_changes_press(hit, double),
         }
@@ -598,8 +603,8 @@ impl App {
                 );
                 self.move_dialog(which, start, by);
             }
-            Some(Drag::PushScrollbar { list, grab }) => {
-                if let Some(push) = &mut self.push {
+            Some(Drag::CommitsScrollbar { list, grab }) => {
+                if let Some(push) = &mut self.commits {
                     push.drag(list, mouse.row, grab);
                 }
             }
@@ -795,7 +800,7 @@ impl App {
     fn offset_of(&self, which: Movable) -> Option<Offset> {
         match which {
             Movable::Dialog => self.dialog.as_ref().map(|dialog| dialog.offset),
-            Movable::Push => self.push.as_ref().map(|push| push.offset),
+            Movable::Commits => self.commits.as_ref().map(|push| push.offset),
             Movable::Picker => self.picker.as_ref().map(|picker| picker.offset),
         }
     }
@@ -809,9 +814,9 @@ impl App {
                     dialog.offset = start.moved(by, dialog.base_area(screen), screen);
                 }
             }
-            Movable::Push => {
-                if let Some(push) = &mut self.push {
-                    push.offset = start.moved(by, PushDialog::base_area(screen), screen);
+            Movable::Commits => {
+                if let Some(push) = &mut self.commits {
+                    push.offset = start.moved(by, CommitsDialog::base_area(screen), screen);
                 }
             }
             Movable::Picker => {
@@ -855,7 +860,7 @@ impl App {
                     | Drag::Scrollbar { .. }
                     | Drag::ToolScrollbar { .. }
                     | Drag::DiffScrollbar { .. }
-                    | Drag::PushScrollbar { .. }
+                    | Drag::CommitsScrollbar { .. }
                     | Drag::PickerScrollbar { .. },
                 ),
                 _,
@@ -869,7 +874,7 @@ impl App {
                     | Hit::Scrollbar(_)
                     | Hit::ToolScrollbar
                     | Hit::DiffScrollbar(_)
-                    | Hit::PushScrollbar(_),
+                    | Hit::CommitsScrollbar(_),
                 ),
             ) => Pointer::Default,
             (None, Some(Hit::Divider(index))) => {

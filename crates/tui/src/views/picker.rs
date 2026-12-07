@@ -1,9 +1,9 @@
 //! A picker over the terminals: for a new tab of a project, a terminal, a
 //! coding agent or one of its saved sessions to continue; or a branch of a
-//! repository to switch to. A search narrows long lists; the wheel
-//! scrolls.
+//! repository to switch to, look through or delete, or a new one to make.
+//! A search narrows long lists; the wheel scrolls.
 
-use std::path::PathBuf;
+use std::{iter, path::PathBuf};
 
 use model::ProjectId;
 use protocol::{AgentSession, Branch, BranchPlace, Branches, Command, GitRequest};
@@ -15,9 +15,9 @@ use ratatui::{
 use screen::ScrollPosition;
 
 use super::{
-    Align, Row, ViewContext, ago, branches, centered, file_size, fill_rounded, fill_row,
-    floating_card, lift_text, new_tab::NewTab, placement::Offset, put, round_ends, text_width,
-    truncate,
+    Align, Row, ViewContext, ago, branches, centered, dialog::Dialog, file_size, fill_rounded,
+    fill_row, floating_card, lift_text, new_tab::NewTab, placement::Offset, put, round_ends,
+    text_width, truncate,
 };
 use crate::{
     hit::{Hit, HitMap, Movable},
@@ -57,6 +57,8 @@ pub struct BranchChoice {
 pub enum Entry<'a> {
     NewTab(NewTab<'a>),
     Branch(BranchPlace, &'a Branch),
+    /// Makes a branch: named like the search, where one is typed.
+    NewBranch(&'a str),
 }
 
 /// An open picker.
@@ -101,8 +103,9 @@ impl Picker {
 
     /// The rows for the current search. For a new tab: a terminal and new
     /// sessions first (while not searching), then the saved sessions that
-    /// match. For branches: the current, recent, local and remote ones
-    /// that match.
+    /// match. For branches: a new one first (while not searching), the
+    /// current, recent, local and remote ones that match, and a new one
+    /// named like the search, unless a branch has that name.
     #[must_use]
     pub fn entries<'a>(&'a self, ctx: &ViewContext<'a>) -> Vec<Entry<'a>> {
         let query = self.query.value();
@@ -113,11 +116,32 @@ impl Picker {
                 let found = ctx.state.search(*project, query).map(NewTab::Resume);
                 starts.into_iter().chain(found).map(Entry::NewTab).collect()
             }
-            Choice::Branch(choice) => choice.branches.as_ref().map_or_else(Vec::new, |branches| {
-                let listed = branches.listed(query).into_iter();
-                listed.map(|(place, branch)| Entry::Branch(place, branch)).collect()
-            }),
+            Choice::Branch(choice) => {
+                choice.branches.as_ref().map_or_else(Vec::new, |b| branch_entries(b, query))
+            }
         }
+    }
+
+    /// The branch at `index`, if a branch is there.
+    #[must_use]
+    pub fn branch_at(&self, index: usize, ctx: &ViewContext<'_>) -> Option<(BranchPlace, Branch)> {
+        match self.entries(ctx).get(index)? {
+            Entry::Branch(place, branch) => Some((*place, (*branch).clone())),
+            _ => None,
+        }
+    }
+
+    /// The dialog naming a new branch, where the row at `index` makes
+    /// one.
+    #[must_use]
+    pub fn new_branch_dialog(&self, index: usize, ctx: &ViewContext<'_>) -> Option<Dialog> {
+        let entries = self.entries(ctx);
+        let (Entry::NewBranch(name), Choice::Branch(choice)) = (entries.get(index)?, &self.of)
+        else {
+            return None;
+        };
+        let branches = choice.branches.clone()?;
+        Some(Dialog::new_branch(&choice.repository, branches, &branches::suggested_name(name)))
     }
 
     /// What choosing the row at `index` does: nothing for the branch
@@ -126,7 +150,7 @@ impl Picker {
     pub fn command(&self, index: usize, ctx: &ViewContext<'_>) -> Option<Command> {
         match (self.entries(ctx).get(index)?, &self.of) {
             (Entry::NewTab(entry), Choice::NewTab(project)) => Some(entry.command(*project)),
-            (Entry::Branch(BranchPlace::Current, _), _) => None,
+            (Entry::Branch(BranchPlace::Current, _) | Entry::NewBranch(_), _) => None,
             (Entry::Branch(_, branch), Choice::Branch(choice)) => {
                 Some(Command::Git(GitRequest::CheckSwitch {
                     repository: choice.repository.clone(),
@@ -192,7 +216,9 @@ impl Picker {
     #[must_use]
     pub fn lit(&self, hover: Option<Hit>) -> usize {
         match hover {
-            Some(Hit::PickerRow(index)) => index,
+            Some(Hit::PickerRow(index) | Hit::BranchHistory(index) | Hit::BranchDelete(index)) => {
+                index
+            }
             _ => self.selected,
         }
     }
@@ -315,11 +341,25 @@ pub fn render(
                 put(buf, row.x + 5, row.y, &label, style, row.right());
             }
             Entry::Branch(place, branch) => branches::row(row, *place, branch, buf, ctx),
+            Entry::NewBranch(name) => {
+                let current = match &picker.of {
+                    Choice::Branch(choice) => choice.branches.as_ref(),
+                    Choice::NewTab(_) => None,
+                };
+                let current = current.and_then(|branches| branches.current.as_deref());
+                branches::new_branch_row(row, name, current, buf, ctx);
+            }
         }
         if index == highlighted {
             lift_text(buf, row, ctx.theme.highlight);
         }
         hits.add(row, Hit::PickerRow(index));
+        // The lit branch's own buttons, over its row's end.
+        if index == highlighted
+            && let Entry::Branch(place, _) = entry
+        {
+            branches::row_buttons(row, index, *place, buf, ctx, hits);
+        }
     }
 
     // A scrollbar where not all rows fit.
@@ -334,22 +374,48 @@ pub fn render(
         hits.add(track, Hit::PickerScrollbar);
     }
 
-    // How much there is, and how to get at the rest.
+    let footer = footer(picker, &entries, usize::from(list.height));
+    put(buf, inner.x + 2, inner.bottom() - 1, &footer, ctx.theme.muted, inner.right());
+    Some(cursor)
+}
+
+/// The rows of the branches matching `query`: making a new one first
+/// while not searching; else last, named like the search, unless a local
+/// branch has that name.
+fn branch_entries<'a>(branches: &'a Branches, query: &'a str) -> Vec<Entry<'a>> {
+    let listed = branches.listed(query).into_iter();
+    let listed = listed.map(|(place, branch)| Entry::Branch(place, branch));
+    let name = query.trim();
+    if name.is_empty() {
+        iter::once(Entry::NewBranch("")).chain(listed).collect()
+    } else if branches.local.iter().any(|branch| branch.name == name) {
+        listed.collect()
+    } else {
+        listed.chain(iter::once(Entry::NewBranch(name))).collect()
+    }
+}
+
+/// How much there is, and how to get at the rest, or what keys do: below
+/// the list, which shows `rows` of the `entries` at once.
+fn footer(picker: &Picker, entries: &[Entry<'_>], rows: usize) -> String {
     let (counted, one, many) = match &picker.of {
         Choice::NewTab(_) => {
             let sessions = entries.iter().filter(|e| matches!(e, Entry::NewTab(NewTab::Resume(_))));
             (sessions.count(), "session", "sessions")
         }
-        Choice::Branch(_) => (entries.len(), "branch", "branches"),
+        Choice::Branch(_) => {
+            let branches = entries.iter().filter(|e| matches!(e, Entry::Branch(..)));
+            (branches.count(), "branch", "branches")
+        }
     };
     let counted = format!("{counted} {}", if counted == 1 { one } else { many });
-    let footer = if entries.len() > usize::from(list.height) {
-        format!("{counted} · scroll for more, or type to search")
-    } else {
-        counted
-    };
-    put(buf, inner.x + 2, inner.bottom() - 1, &footer, ctx.theme.muted, inner.right());
-    Some(cursor)
+    match &picker.of {
+        Choice::Branch(_) => format!("{counted} · Ctrl+L history · Del delete"),
+        Choice::NewTab(_) if entries.len() > rows => {
+            format!("{counted} · scroll for more, or type to search")
+        }
+        Choice::NewTab(_) => counted,
+    }
 }
 
 /// The search field, like a row of the list so its text lines up; returns
@@ -437,6 +503,31 @@ fn session_row(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_branch_is_offered_first_or_named_like_the_search() {
+        let branch = |name: &str| Branch { name: name.into(), ..Branch::default() };
+        let branches = Branches {
+            current: Some("main".into()),
+            local: vec![branch("main"), branch("dev")],
+            ..Branches::default()
+        };
+        let rows = |query| -> Vec<String> {
+            branch_entries(&branches, query)
+                .iter()
+                .map(|entry| match entry {
+                    Entry::NewBranch(name) => format!("new {name}"),
+                    Entry::Branch(_, branch) => branch.name.clone(),
+                    Entry::NewTab(_) => unreachable!(),
+                })
+                .collect()
+        };
+        assert_eq!(rows(""), ["new ", "main", "dev"]);
+        // Enter takes the first match; making one named so comes last.
+        assert_eq!(rows("de"), ["dev", "new de"]);
+        assert_eq!(rows("dev"), ["dev"]);
+        assert_eq!(super::branches::suggested_name("fix  login bug"), "fix-login-bug");
+    }
 
     #[test]
     fn the_keyboard_row_stays_in_view() {

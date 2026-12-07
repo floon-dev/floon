@@ -5,6 +5,7 @@
 pub mod branches;
 pub mod changes;
 pub mod commit_box;
+pub mod commits_dialog;
 mod context;
 pub mod dialog;
 pub mod diff_lines;
@@ -22,7 +23,6 @@ pub mod panels;
 pub mod panes;
 pub mod picker;
 pub mod placement;
-pub mod push_dialog;
 pub mod screenshots;
 pub mod shortcuts;
 pub mod sidebar;

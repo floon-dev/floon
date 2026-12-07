@@ -9,7 +9,8 @@ use std::{
 
 use model::{Axis, PaneId, ProjectId, Tool};
 use protocol::{
-    Activity, Command, EntryKind, FileOp, Launch, PaneInput, Snapshot, Status, ViewCommand,
+    Activity, Command, EntryKind, FileOp, GitRequest, Launch, PaneInput, Snapshot, Status,
+    ViewCommand,
 };
 use ratatui::layout::Position;
 
@@ -306,6 +307,14 @@ impl App {
                 }
             }
             OnConfirm::RenameEntry(from) => self.rename_entry(from, &value).err(),
+            OnConfirm::NewBranch { repository, branches } => {
+                let problem = branches.new_branch_problem(&value);
+                if problem.is_none() {
+                    let repository = repository.clone();
+                    self.send_git(GitRequest::CreateBranch { repository, name: value });
+                }
+                problem
+            }
             OnConfirm::Perform(action) => return self.perform(action.clone()),
             OnConfirm::Close => None,
         };

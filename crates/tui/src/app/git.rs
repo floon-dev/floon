@@ -1,17 +1,19 @@
 //! Git from the interface: sending requests, what their replies open or
-//! say, and the push dialog and diff viewer.
+//! say, the branch picker's branches, and the commits dialog and diff
+//! viewer.
 //!
 //! The workflow keeps every step visible and cancellable: an update that
 //! only moves the branch forward runs right away; one that merges asks
 //! first; one that cannot run safely says why. Push always shows what it
 //! sends first. Commit takes the ticked files and the message typed.
+//! Deleting a branch says first what stays; a history only shows.
 
 use std::{path::Path, time::Instant};
 
 use crossterm::event::KeyEvent;
 use protocol::{
-    Command, DiffSource, GitAction, GitReply, GitRequest, PushPlan, Refusal, SwitchPlan,
-    UpdatePlan, count,
+    BranchPlace, Command, DeletePlan, DiffSource, GitAction, GitReply, GitRequest, History,
+    PushPlan, Refusal, SwitchPlan, UpdatePlan, count,
 };
 
 use super::App;
@@ -20,10 +22,10 @@ use crate::{
     hit::{GitButton, Hit},
     views::{
         changes::{ChangeOutcome, Part},
+        commits_dialog::{Commits, CommitsDialog, CommitsOutcome},
         dialog::Dialog,
         diff_view::{DiffOutcome, DiffViewer},
-        picker::Picker,
-        push_dialog::{PushDialog, PushOutcome},
+        picker::{Choice, Picker},
         toast::ToastKind,
     },
 };
@@ -48,6 +50,11 @@ impl App {
             return;
         }
         match button {
+            GitButton::History => {
+                let branch = self.tools.changes.status(&repository).and_then(|s| s.branch.clone());
+                let request = GitRequest::History { repository, branch, remote: false };
+                self.engine.send(Command::Git(request));
+            }
             GitButton::Update => self.send_git(GitRequest::CheckUpdate { repository }),
             GitButton::Push => self.send_git(GitRequest::CheckPush { repository }),
             GitButton::Commit => self.commit(false),
@@ -104,6 +111,77 @@ impl App {
         if let Some(picker) = &mut self.picker {
             picker.clamp(total, rows);
         }
+    }
+
+    /// Shows the incoming commits of the repository at `index` of the git
+    /// panel's list, as of the last fetch: what an update brings in.
+    pub(super) fn show_incoming(&mut self, index: usize) {
+        let repositories = &self.tools.changes.list.repositories;
+        let Some((repository, _)) = repositories.get(index) else { return };
+        let request = GitRequest::Incoming { repository: repository.clone() };
+        self.engine.send(Command::Git(request));
+    }
+
+    /// Shows the commits of the branch picker's branch at `index`.
+    pub(super) fn branch_history(&mut self, index: usize) {
+        let Some((repository, _, branch)) = self.picker_branch(index) else { return };
+        let remote = branch.remote.is_some();
+        let request = GitRequest::History { repository, branch: Some(branch.name), remote };
+        self.engine.send(Command::Git(request));
+    }
+
+    /// Checks deleting the branch picker's branch at `index`, which then
+    /// asks first; only local branches are deleted here.
+    pub(super) fn delete_branch(&mut self, index: usize) {
+        let Some((repository, place, branch)) = self.picker_branch(index) else { return };
+        if place == BranchPlace::Remote {
+            let text = format!("“{}” is a remote's branch: delete it there", branch.name);
+            self.toast(text, ToastKind::Info);
+            return;
+        }
+        if self.tools.changes.busy.contains_key(&repository) {
+            return;
+        }
+        self.send_git(GitRequest::CheckDelete { repository, branch: branch.name });
+    }
+
+    /// The branch picker's branch at `index`, with its repository.
+    fn picker_branch(
+        &self,
+        index: usize,
+    ) -> Option<(std::path::PathBuf, BranchPlace, protocol::Branch)> {
+        let picker = self.picker.as_ref()?;
+        let (place, branch) = picker.branch_at(index, &self.view_context())?;
+        let Choice::Branch(choice) = &picker.of else { return None };
+        Some((choice.repository.clone(), place, branch))
+    }
+
+    /// Lists the branch picker's branches again, e.g. after one was
+    /// deleted, if it shows those of `repository`.
+    fn relist_branches(&mut self, repository: &Path) {
+        if let Some(choice) = self.picker.as_mut().and_then(Picker::branch_choice)
+            && choice.repository == repository
+        {
+            let repository = repository.to_owned();
+            self.engine.send(Command::Git(GitRequest::Branches { repository, fetch: false }));
+        }
+    }
+
+    /// Asks before deleting a branch, saying where its commits stay.
+    fn offer_delete(&mut self, plan: DeletePlan) {
+        let title = format!("Delete branch “{}”?", plan.branch);
+        let lines = plan.explain();
+        let delete = Action::Command(Command::Git(GitRequest::Delete { plan }));
+        self.pop_up(Dialog::confirm(&title, lines, "Delete", delete));
+    }
+
+    /// Shows a history, unless the commits of a push show.
+    fn show_history(&mut self, history: History) {
+        if self.commits.as_ref().is_some_and(|open| matches!(open.of, Commits::Push(_))) {
+            return;
+        }
+        self.commits = Some(CommitsDialog::new(Commits::History(history)));
+        self.request_commit_files();
     }
 
     /// Switches as planned; first asks, where changes come along or agents
@@ -175,6 +253,16 @@ impl App {
                 }
                 Err(refusal) => self.refused(&repository, GitAction::Switch, &refusal),
             },
+            GitReply::DeleteChecked { repository, result } => match result {
+                Ok(plan) => self.offer_delete(plan),
+                Err(refusal) => self.refused(&repository, GitAction::Delete, &refusal),
+            },
+            GitReply::History { result, .. } => match result {
+                Ok(history) => self.show_history(history),
+                Err(message) => {
+                    self.toast(format!("Could not list commits: {message}"), ToastKind::Error);
+                }
+            },
             // A fetch for the branch picker: its list stays as it was.
             GitReply::Failed { repository, action: GitAction::Fetch, message } => {
                 if let Some(choice) = self.picker.as_mut().and_then(Picker::branch_choice)
@@ -187,6 +275,9 @@ impl App {
             }
             GitReply::Done { repository, action, summary } => {
                 self.toast(summary, ToastKind::Info);
+                if action == GitAction::Delete {
+                    self.relist_branches(&repository);
+                }
                 if action == GitAction::Commit {
                     let changes = &mut self.tools.changes;
                     // The message is used up once every commit is made.
@@ -221,7 +312,7 @@ impl App {
                 }
             }
             GitReply::CommitFiles { repository, commit, since, files, message } => {
-                if let Some(push) = &mut self.push {
+                if let Some(push) = &mut self.commits {
                     push.answer(&repository, commit, since, files, message);
                 }
             }
@@ -266,14 +357,14 @@ impl App {
     /// Shows the push dialog for `plan`; while one is open, after it. A
     /// plan for the repository shown is left: it is checked again anyway.
     fn offer_push(&mut self, plan: PushPlan) {
-        match &self.push {
-            Some(open) if open.plan.repository == plan.repository => {}
+        match &self.commits {
+            Some(open) if open.pushes(&plan.repository) => {}
             Some(_) => {
                 self.waiting_pushes.retain(|waiting| waiting.repository != plan.repository);
                 self.waiting_pushes.push_back(plan);
             }
             None => {
-                self.push = Some(PushDialog::new(plan));
+                self.commits = Some(CommitsDialog::new(Commits::Push(plan)));
                 self.popped_up = Some(Instant::now());
                 self.request_commit_files();
             }
@@ -281,8 +372,8 @@ impl App {
     }
 
     /// Closes the push dialog; the next waiting one shows.
-    fn close_push(&mut self) {
-        self.push = None;
+    fn close_commits(&mut self) {
+        self.commits = None;
         if let Some(plan) = self.waiting_pushes.pop_front() {
             self.offer_push(plan);
         }
@@ -313,7 +404,7 @@ impl App {
 
     /// Asks for the files of the push dialog's commit, if it lacks them.
     fn request_commit_files(&mut self) {
-        if let Some(request) = self.push.as_mut().and_then(PushDialog::request) {
+        if let Some(request) = self.commits.as_mut().and_then(CommitsDialog::request) {
             self.engine.send(Command::Git(request));
         }
     }
@@ -352,32 +443,41 @@ impl App {
         }
     }
 
-    pub(super) fn on_push_key(&mut self, key: KeyEvent) {
-        let Some(push) = &mut self.push else { return };
+    pub(super) fn on_commits_key(&mut self, key: KeyEvent) {
+        let Some(push) = &mut self.commits else { return };
         let outcome = push.key(key);
-        self.on_push_outcome(&outcome);
+        self.on_commits_outcome(&outcome);
     }
 
-    pub(super) fn on_push_press(&mut self, hit: Option<Hit>, double: bool) {
-        let Some(push) = &mut self.push else { return };
+    pub(super) fn on_commits_press(&mut self, hit: Option<Hit>, double: bool) {
+        let Some(push) = &mut self.commits else { return };
         let Some(hit) = hit else { return };
         let outcome = push.click(hit, double);
-        self.on_push_outcome(&outcome);
+        self.on_commits_outcome(&outcome);
     }
 
-    fn on_push_outcome(&mut self, outcome: &PushOutcome) {
+    fn on_commits_outcome(&mut self, outcome: &CommitsOutcome) {
         match outcome {
-            PushOutcome::None => {}
-            PushOutcome::Push => {
-                if let Some(push) = self.push.take() {
-                    self.send_git(GitRequest::Push { plan: push.plan });
+            CommitsOutcome::None => {}
+            CommitsOutcome::Push => {
+                if let Some(CommitsDialog { of: Commits::Push(plan), .. }) = self.commits.take() {
+                    self.send_git(GitRequest::Push { plan });
                 }
-                self.close_push();
+                self.close_commits();
             }
-            PushOutcome::Cancel => self.close_push(),
-            PushOutcome::Diff => {
+            CommitsOutcome::Close => self.close_commits(),
+            CommitsOutcome::Update => {
+                if let Some(open) = &self.commits {
+                    let repository = open.of.repository().to_owned();
+                    self.close_commits();
+                    if !self.tools.changes.busy.contains_key(&repository) {
+                        self.send_git(GitRequest::CheckUpdate { repository });
+                    }
+                }
+            }
+            CommitsOutcome::Diff => {
                 if let Some((title, entries, start)) =
-                    self.push.as_ref().and_then(PushDialog::diff_files)
+                    self.commits.as_ref().and_then(CommitsDialog::diff_files)
                 {
                     self.diff = Some(DiffViewer::new(title, entries, start));
                     self.request_diff();

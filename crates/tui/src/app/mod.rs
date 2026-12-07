@@ -29,7 +29,7 @@ use crate::{
     animation::{self, Animations},
     clipboard::Clipboard,
     geometry::{Divider, PanelArea, ScreenLayout},
-    hit::{DiffPane, Hit, HitMap, Movable, PushList},
+    hit::{CommitsList, DiffPane, Hit, HitMap, Movable},
     keys::KeyBinding,
     pointer::Pointer,
     screen_guard::ScreenGuard,
@@ -37,12 +37,12 @@ use crate::{
     theme::{Icons, Palette, Theme},
     views::{
         changes::Part,
+        commits_dialog::CommitsDialog,
         dialog::Dialog,
         diff_view::DiffViewer,
         menu::Menu,
         picker::{Choice, Picker},
         placement::Offset,
-        push_dialog::PushDialog,
         screenshots::Shelf,
         sidebar::ProjectList,
         tab_switcher::TabSwitcher,
@@ -140,8 +140,8 @@ enum Drag {
         grab: u16,
     },
     /// Moving a scrollbar thumb of the push dialog.
-    PushScrollbar {
-        list: PushList,
+    CommitsScrollbar {
+        list: CommitsList,
         grab: u16,
     },
     /// Moving a scrollbar thumb of the diff viewer.
@@ -187,7 +187,7 @@ struct Shown {
     menu: Option<Rect>,
     dialog: Option<Rect>,
     picker: Option<Rect>,
-    push: Option<Rect>,
+    commits: Option<Rect>,
     diff: Option<Rect>,
     /// Highest toast id drawn so far.
     toast: Option<u64>,
@@ -265,8 +265,8 @@ struct App {
     /// Until when the status bar says that no update is available, after
     /// the user asked.
     update_answered: Option<Instant>,
-    /// The push dialog, when open.
-    push: Option<PushDialog>,
+    /// The commits dialog, when open: a push's, or a history.
+    commits: Option<CommitsDialog>,
     /// Push plans of other repositories, shown once the open one closes.
     waiting_pushes: std::collections::VecDeque<protocol::PushPlan>,
     /// When a dialog last opened by itself, on a reply from git: an Enter
@@ -344,7 +344,7 @@ impl App {
             updates: None,
             update_asked: false,
             update_answered: None,
-            push: None,
+            commits: None,
             waiting_pushes: std::collections::VecDeque::new(),
             popped_up: None,
             diff: None,
@@ -725,7 +725,7 @@ impl App {
                 } else if let Some(picker) = &mut self.picker {
                     picker.query.insert(&text);
                     picker.reset();
-                } else if self.diff.is_some() || self.push.is_some() {
+                } else if self.diff.is_some() || self.commits.is_some() {
                     // Nothing to paste into.
                 } else if self.tools.changes.focused && self.tools.changes.part == Part::Message {
                     self.tools.changes.message.insert(&text);

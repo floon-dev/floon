@@ -11,7 +11,12 @@ use super::{App, TabKey};
 use crate::{
     actions::Action,
     input,
-    views::{empty::Starters, file_search::SearchKey, picker::Picker, tab_switcher::TabSwitcher},
+    views::{
+        empty::Starters,
+        file_search::SearchKey,
+        picker::{Choice, Picker},
+        tab_switcher::TabSwitcher,
+    },
 };
 
 impl App {
@@ -22,7 +27,7 @@ impl App {
         // A dialog that just popped up on its own waits a moment for Enter:
         // the user may have been typing into a terminal.
         if key.code == KeyCode::Enter
-            && (self.dialog.is_some() || self.push.is_some())
+            && (self.dialog.is_some() || self.commits.is_some())
             && self.popped_up.is_some_and(|at| at.elapsed() < super::POP_UP_GRACE)
         {
             return false;
@@ -34,8 +39,8 @@ impl App {
             self.on_diff_key(key);
             return false;
         }
-        if self.push.is_some() {
-            self.on_push_key(key);
+        if self.commits.is_some() {
+            self.on_commits_key(key);
             return false;
         }
         if self.picker.is_some() {
@@ -297,8 +302,9 @@ impl App {
                     && let Some(input) = &mut dialog.input
                     && input.handle_key(key)
                 {
-                    // What was wrong is typed over.
-                    dialog.error = None;
+                    // What was wrong is typed over; a name is checked as
+                    // it is typed.
+                    dialog.check_typed();
                 }
             }
         }
@@ -323,17 +329,24 @@ impl App {
             self.keys_lead = true;
             return;
         }
+        let index = picker.lit(hover);
+        let branches = matches!(picker.of, Choice::Branch(_));
         match key.code {
             KeyCode::Esc => self.picker = None,
-            KeyCode::Enter => {
-                let index = picker.lit(hover);
-                self.choose_in_picker(index);
+            KeyCode::Enter => self.choose_in_picker(index),
+            KeyCode::Char('l') if branches && key.modifiers == KeyModifiers::CONTROL => {
+                self.branch_history(index);
             }
             _ => {
                 let before = picker.query.value().to_owned();
-                picker.query.handle_key(key);
+                let typed = picker.query.handle_key(key);
                 if picker.query.value() != before {
                     picker.reset();
+                }
+                // Delete with nothing after the cursor to delete deletes
+                // the branch.
+                if !typed && branches && key.code == KeyCode::Delete {
+                    self.delete_branch(index);
                 }
             }
         }
@@ -347,9 +360,15 @@ impl App {
     }
 
     /// Carries out the picker's entry at `index`, and closes it; the
-    /// branch checked out already leaves it open.
+    /// branch checked out already leaves it open. A new branch is named
+    /// first.
     pub(super) fn choose_in_picker(&mut self, index: usize) {
         let Some(picker) = &self.picker else { return };
+        if let Some(dialog) = picker.new_branch_dialog(index, &self.view_context()) {
+            self.picker = None;
+            self.dialog = Some(dialog);
+            return;
+        }
         match picker.command(index, &self.view_context()) {
             Some(Command::Git(request)) => {
                 self.picker = None;

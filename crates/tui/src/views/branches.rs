@@ -1,5 +1,6 @@
-//! The branches in the picker: a row per branch, the picker's title, and
-//! the button that fetches the remotes.
+//! The branches in the picker: a row per branch with buttons for its
+//! history and deleting it, a row making a new one, the picker's title,
+//! and the button that fetches the remotes.
 
 use protocol::{Branch, BranchPlace};
 use ratatui::{
@@ -16,13 +17,70 @@ const COUNTS_WIDTH: u16 = 8;
 const WHEN_WIDTH: u16 = 10;
 /// Columns the name keeps before the other columns give way.
 const MIN_NAME: u16 = 16;
+/// Columns of a row's button: an icon with a space at either side.
+const BUTTON_WIDTH: u16 = 3;
 
 /// The picker's title, naming the repository.
 #[must_use]
 pub fn title(choice: &BranchChoice) -> String {
     let path = &choice.repository;
     let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
-    format!("Switch branch · {name}")
+    format!("Branches · {name}")
+}
+
+/// A name for a new branch from what was searched: words joined by "-".
+#[must_use]
+pub fn suggested_name(query: &str) -> String {
+    query.split_whitespace().collect::<Vec<_>>().join("-")
+}
+
+/// The row making a new branch, from the one checked out.
+pub fn new_branch_row(
+    row: Rect,
+    name: &str,
+    current: Option<&str>,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+) {
+    let accent = Style::new().fg(ctx.theme.accent);
+    put(buf, row.x + 2, row.y, ctx.theme.icons.add, accent, row.right());
+    let mut text = Row::new(row, row.x + 5, row.right().saturating_sub(2)).min_label(MIN_NAME);
+    let from = current.map_or_else(|| "from here".to_owned(), |current| format!("from {current}"));
+    text.column(buf, WHEN_WIDTH + COUNTS_WIDTH + 1, &from, ctx.theme.muted, Align::Right);
+    let label = if name.is_empty() {
+        "New branch…".to_owned()
+    } else {
+        format!("New branch “{}”…", suggested_name(name))
+    };
+    text.label(buf, &label, accent);
+}
+
+/// The buttons of the branch at `index`, over the end of its row: its
+/// history, and deleting it where it is a local branch not checked out.
+pub fn row_buttons(
+    row: Rect,
+    index: usize,
+    place: BranchPlace,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
+    let icons = ctx.theme.icons;
+    let mut buttons = vec![(Hit::BranchHistory(index), icons.history, ctx.theme.accent)];
+    if matches!(place, BranchPlace::Local | BranchPlace::Recent) {
+        buttons.push((Hit::BranchDelete(index), icons.close, ctx.theme.danger));
+    }
+    // In place of the time, which the history shows anyway.
+    let right = row.right().saturating_sub(2);
+    let start = right.saturating_sub(WHEN_WIDTH);
+    put(buf, start, row.y, &" ".repeat(usize::from(WHEN_WIDTH)), Style::new(), right);
+    let mut x = right;
+    for (hit, icon, color) in buttons.into_iter().rev() {
+        x = x.saturating_sub(BUTTON_WIDTH);
+        let style = if ctx.hovered(hit) { ctx.theme.filled_hover(color) } else { Style::new() };
+        let drawn = put(buf, x, row.y, &format!(" {icon} "), style, x + BUTTON_WIDTH);
+        hits.add(drawn, hit);
+    }
 }
 
 /// Fetch, at the right of the picker's top border; while fetching, that

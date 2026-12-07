@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     geometry::{PanelArea, panel_content},
-    hit::{Hit, HitMap},
+    hit::{GitButton, Hit, HitMap},
     widgets::ListScroll,
 };
 
@@ -79,7 +79,12 @@ pub fn render(
     // The tabs, on the top border where other cards have their title: the
     // active one like those titles, the others quieter, lighting up on
     // hover.
-    let right = content.right().saturating_sub(2 * super::ICON_BUTTON);
+    // The git panel's history button, where there is a repository and
+    // room for it.
+    let history =
+        active == Tool::Git && panel.card.width > 22 && views.changes.repository().is_some();
+    let icons_after = if history { 3 } else { 2 };
+    let right = content.right().saturating_sub(icons_after * super::ICON_BUTTON);
     let mut x = content.x.saturating_sub(1).max(panel.card.x + 1);
     for tool in Tool::ALL {
         let label = format!(" {} ", tool_name(tool).to_uppercase());
@@ -123,6 +128,11 @@ pub fn render(
                     Button::new(icons.expand_all, Hit::ExpandChanges(true), ctx)
                 };
                 button.draw(buf, buttons_before(before_hide, 1), panel.card.y, ctx, hits);
+            }
+            if history {
+                let button =
+                    Button::new(ctx.theme.icons.history, Hit::GitButton(GitButton::History), ctx);
+                button.draw(buf, buttons_before(before_hide, 2), panel.card.y, ctx, hits);
             }
             changes::render(&mut views.changes, panel.inner, track, buf, ctx, hits);
         }

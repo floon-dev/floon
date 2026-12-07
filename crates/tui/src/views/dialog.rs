@@ -1,9 +1,10 @@
-//! Modal dialogs: rename, new project, new files, confirmations.
+//! Modal dialogs: rename, new project, new files, new branches,
+//! confirmations.
 
 use std::path::{Path, PathBuf};
 
 use model::{ProjectId, Target};
-use protocol::EntryKind;
+use protocol::{Branches, EntryKind};
 use ratatui::{
     buffer::Buffer,
     layout::{Margin, Position, Rect},
@@ -24,6 +25,9 @@ const PAD: (u16, u16) = (4, 2);
 
 /// Columns a notice's lines wrap at.
 const NOTICE_WIDTH: usize = 60;
+
+/// Columns kept for what is wrong with a branch name typed.
+const NAME_ERROR_WIDTH: u16 = 56;
 
 /// `line` in lines of at most `width` columns, broken between words; a
 /// leading indent is kept on each.
@@ -63,6 +67,12 @@ pub enum OnConfirm {
     },
     /// Rename the file or folder to the name typed.
     RenameEntry(PathBuf),
+    /// Make a branch of the name typed in the repository, which has
+    /// `branches`, and switch to it.
+    NewBranch {
+        repository: PathBuf,
+        branches: Box<Branches>,
+    },
     Perform(Action),
     /// Nothing: the dialog only tells something.
     Close,
@@ -213,6 +223,55 @@ impl Dialog {
         }
     }
 
+    /// Asks for the name of a new branch of `repository`, made from the
+    /// one checked out; `name` is suggested.
+    #[must_use]
+    pub fn new_branch(repository: &Path, branches: Branches, name: &str) -> Self {
+        let from = branches
+            .current
+            .as_deref()
+            .map_or_else(|| "the commit checked out".to_owned(), |current| format!("“{current}”"));
+        let mut dialog = Self {
+            title: "New branch".into(),
+            lines: vec![
+                format!("Made from {from} and switched to right away;"),
+                "uncommitted changes come along, as they are.".into(),
+            ],
+            input: Some(TextInput::new(name)),
+            error: None,
+            confirm_label: "Create".into(),
+            danger: false,
+            offset: Offset::default(),
+            on_confirm: OnConfirm::NewBranch {
+                repository: repository.to_owned(),
+                branches: Box::new(branches),
+            },
+        };
+        dialog.check_typed();
+        dialog
+    }
+
+    /// Says what is wrong with what was typed, where the dialog knows as
+    /// it is typed: a new branch's name. Nothing is said of a field left
+    /// empty until confirming.
+    pub fn check_typed(&mut self) {
+        let Some(input) = &self.input else { return };
+        let value = input.value().trim();
+        self.error = match &self.on_confirm {
+            OnConfirm::NewBranch { branches, .. } if !value.is_empty() => {
+                branches.new_branch_problem(value)
+            }
+            _ => None,
+        };
+    }
+
+    /// Whether a row below the input is kept for what is wrong: where
+    /// something is, and while a name is checked as it is typed, so that
+    /// the dialog keeps its size.
+    fn error_row(&self) -> bool {
+        self.error.is_some() || matches!(self.on_confirm, OnConfirm::NewBranch { .. })
+    }
+
     /// Whether what the dialog acts on still exists.
     #[must_use]
     pub fn is_valid(&self, workspace: &model::Workspace) -> bool {
@@ -222,6 +281,7 @@ impl Dialog {
             OnConfirm::CreateProject
             | OnConfirm::NewEntry { .. }
             | OnConfirm::RenameEntry(_)
+            | OnConfirm::NewBranch { .. }
             | OnConfirm::Close => None,
             OnConfirm::Perform(action) => action.target(),
         };
@@ -247,12 +307,19 @@ impl Dialog {
             })
             .max()
             .unwrap_or(0)
-            .max(text_width(&self.title));
+            .max(text_width(&self.title))
+            .max(self.error.as_deref().map_or(0, text_width));
+        // Room for what may be wrong with a name as it is typed, so that
+        // the dialog keeps its size.
+        let content = match self.on_confirm {
+            OnConfirm::NewBranch { .. } => content.max(NAME_ERROR_WIDTH),
+            _ => content,
+        };
         let width = content.saturating_add(2 * PAD.0);
         let width = width.clamp(44, 68).min(screen.width);
         // The lines, the input below a blank row, then a blank row and the
         // buttons.
-        let input_rows = if self.input.is_some() { 2 } else { 0 } + u16::from(self.error.is_some());
+        let input_rows = if self.input.is_some() { 2 } else { 0 } + u16::from(self.error_row());
         let lines = u16::try_from(self.lines.len()).unwrap_or(0);
         let height = lines + input_rows + 2 + 2 * PAD.1;
         centered(screen, width, height.min(screen.height))
@@ -287,7 +354,7 @@ pub fn render(
 
     // On a short screen the lines give way to the input and the buttons;
     // an ellipsis says there was more.
-    let input_rows = if dialog.input.is_some() { 2 } else { 0 } + u16::from(dialog.error.is_some());
+    let input_rows = if dialog.input.is_some() { 2 } else { 0 } + u16::from(dialog.error_row());
     let room = usize::from(inner.height.saturating_sub(input_rows + 2));
     let cut = dialog.lines.len() > room;
     let mut y = inner.y;

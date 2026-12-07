@@ -1,5 +1,6 @@
-//! Branches: listing them, fetching every remote, and switching to one,
-//! only where nothing can be lost.
+//! Branches: listing them, fetching every remote, switching to one,
+//! making and deleting one, only where nothing can be lost; and the
+//! commits of one.
 //!
 //! Switching is checked like the other operations of [`ops`], and checked
 //! again right before it runs. Uncommitted changes come along when the
@@ -7,16 +8,19 @@
 //! of them, or of untracked files, switching is refused. Ignored files are
 //! the user's too: git is told not to replace them. Nothing is stashed,
 //! forced or merged, and a commit on no branch is never left behind.
+//!
+//! A branch is only deleted where it is checked out nowhere and every
+//! commit of it is on another branch or tag: nothing but the name goes.
 
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
 };
 
-use protocol::{Branch, Branches, Refusal, SwitchPlan, count};
+use protocol::{Branch, Branches, DeletePlan, History, Refusal, SwitchPlan, count};
 
 use super::{
-    Git, Network,
+    Git, Network, Report,
     ops::{self, Stop},
 };
 
@@ -284,5 +288,211 @@ pub(crate) fn switch(plan: &SwitchPlan) -> Result<String, Stop> {
         switched
     } else {
         format!("{switched}; {} came along", count(again.carried.len(), "changed file"))
+    })
+}
+
+/// Makes a branch `name` from the commit checked out and switches to it.
+/// Nothing changes on disk: uncommitted changes come along, and a commit
+/// on no branch gets one.
+pub(crate) fn create_branch(work_tree: &Path, name: &str) -> Result<String, Stop> {
+    let status = ops::read(work_tree)?;
+    ops::steady(&status)?;
+    if status.head.is_none() {
+        return Err(Stop::Failed("The repository has no commits yet; use a git tool.".into()));
+    }
+    if let Some(problem) = protocol::branch_name_problem(name) {
+        return Err(Stop::Failed(problem));
+    }
+    // Git's own rules too, as the git installed knows them.
+    let checked = Git::new(work_tree).args(["check-ref-format", "--branch", name]).read();
+    if checked.as_deref() != Ok(name) {
+        return Err(Stop::Failed(format!("“{name}” is no valid branch name.")));
+    }
+    if ops::commit_of(work_tree, &format!("refs/heads/{name}")).is_ok() {
+        return Err(Refusal::NameTaken { branch: name.to_owned() }.into());
+    }
+    // From the commit checked out, so no file changes; git refuses a name
+    // that clashes with another branch's.
+    Git::new(work_tree).args(["switch", "--quiet", "--no-track", "-c", name]).patient().run()?;
+    let carried = status.status.files.len();
+    Ok(if carried == 0 {
+        format!("Made branch {name} and switched to it")
+    } else {
+        format!("Made branch {name} and switched to it; {} came along", count(carried, "change"))
+    })
+}
+
+/// The worktrees other than `work_tree` that have `branch` checked out.
+fn worktree_with(work_tree: &Path, branch: &str) -> Result<Option<PathBuf>, Stop> {
+    let output = Git::new(work_tree).args(["worktree", "list", "--porcelain"]).read()?;
+    let wanted = format!("refs/heads/{branch}");
+    let mut path = None;
+    for line in output.lines() {
+        if let Some(found) = line.strip_prefix("worktree ") {
+            path = Some(PathBuf::from(found));
+        } else if line.strip_prefix("branch ") == Some(wanted.as_str()) {
+            return Ok(path);
+        }
+    }
+    Ok(None)
+}
+
+/// Checks what deleting the local branch `branch` does: only where it is
+/// checked out nowhere and all its commits are on another branch or tag.
+pub(crate) fn check_delete(work_tree: &Path, branch: &str) -> Result<DeletePlan, Stop> {
+    let status = ops::read(work_tree)?;
+    ops::steady(&status)?;
+    if status.branch() == Some(branch) {
+        return Err(Refusal::CurrentBranch { branch: branch.to_owned() }.into());
+    }
+    let reference = format!("refs/heads/{branch}");
+    let commit = ops::commit_of(work_tree, &reference)
+        .map_err(|_| Stop::Failed(format!("There is no branch “{branch}” anymore.")))?;
+    if let Some(worktree) = worktree_with(work_tree, branch)? {
+        return Err(Refusal::CheckedOutElsewhere { branch: branch.to_owned(), worktree }.into());
+    }
+    // Its commits that no other branch, remote's branch or tag has.
+    let unique = Git::new(work_tree)
+        .args(["rev-list", "--count", &commit, "--not"])
+        .arg(format!("--exclude={branch}"))
+        .args(["--branches", "--remotes", "--tags"])
+        .read()?;
+    let unique: usize = unique.parse().map_err(|_| Stop::Failed(unique.clone()))?;
+    if unique > 0 {
+        return Err(Refusal::UniqueCommits { branch: branch.to_owned(), commits: unique }.into());
+    }
+    let kept_on = kept_on(work_tree, &status, branch, &commit)
+        .ok_or_else(|| Stop::Failed(format!("No other branch has the commits of “{branch}”.")))?;
+    let gone = Git::new(work_tree)
+        .args(["for-each-ref", "--format=%(upstream:track,nobracket)", &reference])
+        .read()
+        .is_ok_and(|track| track == "gone");
+    Ok(DeletePlan {
+        repository: work_tree.to_owned(),
+        branch: branch.to_owned(),
+        commit,
+        kept_on,
+        gone,
+    })
+}
+
+/// A branch or tag other than `branch` that has `commit`: the one checked
+/// out where it does, else a local branch, a remote's or a tag.
+fn kept_on(work_tree: &Path, status: &Report, branch: &str, commit: &str) -> Option<String> {
+    let output = Git::new(work_tree)
+        .args(["for-each-ref", "--format=%(refname)%1f%(symref)", "--contains", commit])
+        .args(["refs/heads", "refs/remotes", "refs/tags"])
+        .read()
+        .ok()?;
+    let refs: Vec<&str> = output
+        .lines()
+        .filter_map(|line| line.split_once('\x1f'))
+        .filter(|(_, symref)| symref.is_empty())
+        .map(|(name, _)| name)
+        .filter(|name| *name != format!("refs/heads/{branch}"))
+        .collect();
+    let current = status.branch().map(|current| format!("refs/heads/{current}"));
+    let short = |name: &str| {
+        ["refs/heads/", "refs/remotes/", "refs/tags/"]
+            .iter()
+            .find_map(|prefix| name.strip_prefix(prefix))
+            .unwrap_or(name)
+            .to_owned()
+    };
+    refs.iter()
+        .find(|name| Some(**name) == current.as_deref())
+        .or_else(|| refs.iter().find(|name| name.starts_with("refs/heads/")))
+        .or_else(|| refs.first())
+        .map(|name| short(name))
+}
+
+/// Deletes the branch as planned, if it still points where it did and is
+/// still safe to delete; returns what it did.
+pub(crate) fn delete(plan: &DeletePlan) -> Result<String, Stop> {
+    let again = check_delete(&plan.repository, &plan.branch)?;
+    if again.commit != plan.commit {
+        return Err(Refusal::Changed.into());
+    }
+    // Git refuses, too, a branch checked out or being rebased anywhere;
+    // its settings and log go with it.
+    Git::new(&plan.repository).args(["branch", "--quiet", "-D", &plan.branch]).run()?;
+    let short = plan.commit.get(..7).unwrap_or(&plan.commit);
+    Ok(format!("Deleted branch {} (was {short})", plan.branch))
+}
+
+/// Most commits a history lists.
+const HISTORY: usize = 300;
+
+/// The commits of `branch`, a local one or with `remote` a remote's, or of
+/// the commit checked out; those no remote has are told.
+pub(crate) fn history(
+    work_tree: &Path,
+    branch: Option<&str>,
+    remote: bool,
+) -> Result<History, String> {
+    let revision = match branch {
+        Some(name) if remote => format!("refs/remotes/{name}"),
+        Some(name) => format!("refs/heads/{name}"),
+        None => "HEAD".to_owned(),
+    };
+    let empty = History {
+        repository: work_tree.to_owned(),
+        branch: branch.map(str::to_owned),
+        commits: Vec::new(),
+        unpushed: Vec::new(),
+        more: false,
+        incoming_from: None,
+    };
+    let Ok(tip) = ops::commit_of(work_tree, &revision) else {
+        return match branch {
+            // A repository without commits yet.
+            None => Ok(empty),
+            Some(name) => Err(format!("There is no branch “{name}” anymore.")),
+        };
+    };
+    let mut commits = ops::log(work_tree, &[&tip], HISTORY + 1)?;
+    let more = commits.len() > HISTORY;
+    commits.truncate(HISTORY);
+    // Where there are remotes, the commits none of them has.
+    let unpushed = if remote || remotes(work_tree)?.is_empty() {
+        Vec::new()
+    } else {
+        let output = Git::new(work_tree)
+            .args(["rev-list"])
+            .arg(format!("--max-count={HISTORY}"))
+            .args([tip.as_str(), "--not", "--remotes"])
+            .read()?;
+        let unpushed: HashSet<&str> = output.lines().collect();
+        commits
+            .iter()
+            .filter(|commit| unpushed.contains(commit.id.as_str()))
+            .map(|commit| commit.id.clone())
+            .collect()
+    };
+    Ok(History { commits, unpushed, more, ..empty })
+}
+
+/// The commits an update would bring in, as of the last fetch: those of
+/// the upstream that the branch checked out lacks, newest first.
+pub(crate) fn incoming(work_tree: &Path) -> Result<History, String> {
+    let status = super::status(work_tree).map_err(|err| format!("Could not run git: {err}"))?;
+    let branch = status.branch().ok_or("No branch is checked out.")?.to_owned();
+    let upstream = match &status.status.upstream {
+        Some(upstream) if upstream.gone => {
+            return Err(format!("“{}” is gone from the remote.", upstream.name));
+        }
+        Some(upstream) => upstream.name.clone(),
+        None => return Err(format!("“{branch}” does not track a remote branch.")),
+    };
+    let mut commits = ops::log(work_tree, &["HEAD..@{upstream}"], HISTORY + 1)?;
+    let more = commits.len() > HISTORY;
+    commits.truncate(HISTORY);
+    Ok(History {
+        repository: work_tree.to_owned(),
+        branch: Some(branch),
+        commits,
+        unpushed: Vec::new(),
+        more,
+        incoming_from: Some(upstream),
     })
 }
