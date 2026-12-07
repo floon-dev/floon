@@ -45,8 +45,7 @@ pub fn render(
     // The screenshots, lit while they show; with how many were taken
     // since they last showed.
     let unseen = screenshots.unseen();
-    let label =
-        if unseen > 0 { format!("Screenshots {unseen}") } else { "Screenshots".to_owned() };
+    let label = if unseen > 0 { format!("Screenshots {unseen}") } else { "Screenshots".to_owned() };
     let hit = Hit::Shell(ShellButton::Screenshots);
     let mut button = Button::new(&label, hit, ctx);
     if screenshots.shown() {

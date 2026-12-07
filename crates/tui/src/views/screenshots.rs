@@ -3,12 +3,7 @@
 //! as dropping its file there would. It shows only when the user opens
 //! it, and never takes the keys.
 
-use std::{
-    collections::HashSet,
-    path::PathBuf,
-    sync::Arc,
-    time::UNIX_EPOCH,
-};
+use std::{collections::HashSet, path::PathBuf, sync::Arc, time::UNIX_EPOCH};
 
 use protocol::Screenshot;
 use ratatui::{
@@ -194,7 +189,8 @@ pub fn render(
     if total > 0 {
         let label = " Clear ";
         let end = if count < total { close.x.saturating_sub(6) } else { close.x };
-        let clear = Rect::new(end.saturating_sub(text_width(label) + 1), area.y, text_width(label), 1);
+        let clear =
+            Rect::new(end.saturating_sub(text_width(label) + 1), area.y, text_width(label), 1);
         let style = if ctx.hovered(Hit::ClearScreenshots) {
             Style::new().fg(ctx.theme.danger)
         } else {
