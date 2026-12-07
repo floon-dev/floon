@@ -15,7 +15,8 @@ pub enum Action {
     /// Open the dialog for a new project.
     NewProject,
     /// Open the color menu of a project.
-    ChooseColor(ProjectId),
+    /// Opens a project's settings.
+    ProjectSettings(ProjectId),
     /// Ask for another folder of a project, e.g. after it was renamed.
     ChangeFolder(ProjectId),
     /// Open the session picker of a project.
@@ -75,7 +76,7 @@ impl Action {
         match self {
             Self::Command(command) => command.target(),
             Self::Rename(target) => Some(*target),
-            Self::ChooseColor(project)
+            Self::ProjectSettings(project)
             | Self::ChangeFolder(project)
             | Self::OpenSessions(project)
             | Self::RemoveProject(project) => Some(Target::Project(*project)),
@@ -144,9 +145,7 @@ pub fn project_menu(project: ProjectId) -> Vec<MenuEntry> {
             Action::Command(Command::CreateTab { project, launch: None, cwd: None }),
         ),
         MenuEntry::new("Agent sessions…", Action::OpenSessions(project)),
-        MenuEntry::new("Rename…", Action::Rename(Target::Project(project))),
-        MenuEntry::new("Color…", Action::ChooseColor(project)),
-        MenuEntry::new("Change folder…", Action::ChangeFolder(project)),
+        MenuEntry::new("Settings…", Action::ProjectSettings(project)),
         MenuEntry::danger("Remove project", Action::RemoveProject(project)),
     ]
 }

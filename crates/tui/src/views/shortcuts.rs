@@ -33,6 +33,7 @@ pub fn lines(keys: &KeyConfig) -> Vec<String> {
         configured(&keys.toggle_left, "Show or hide the projects panel"),
         configured(&keys.toggle_right, "Show or hide the files and git panel"),
         configured(&keys.toggle_sides, "Show or hide both side panels"),
+        configured(&keys.hide_projects, "Hide or show the projects marked to hide"),
         configured(&keys.screenshots, "Show or hide screenshots to paste"),
         configured(&keys.quit, "Quit floon"),
     ];
@@ -105,6 +106,7 @@ mod tests {
             toggle_left: String::new(),
             toggle_right: String::new(),
             toggle_sides: String::new(),
+            hide_projects: String::new(),
             screenshots: String::new(),
             quit: String::new(),
             ..KeyConfig::default()

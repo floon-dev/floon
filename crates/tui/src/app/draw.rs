@@ -139,6 +139,15 @@ impl App {
                         Cow::Owned(format!("{text} · {}", crate::keys::label(key)))
                     })
                 }
+                Hit::ShowHidden => {
+                    let key = &self.options.config.keys.hide_projects;
+                    let text = "Show hidden projects";
+                    Some(if key.is_empty() {
+                        Cow::Borrowed(text)
+                    } else {
+                        Cow::Owned(format!("{text} · {}", crate::keys::label(key)))
+                    })
+                }
                 // A project's folder, which nothing else shows, and where
                 // it leads if it is a link.
                 Hit::Project(project) => {

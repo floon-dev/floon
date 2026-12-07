@@ -18,6 +18,8 @@ use crate::{
     widgets::TextInput,
 };
 
+use super::project_settings::{self, ProjectSettings};
+
 /// Columns and rows between the dialog's frame and its content: a frame
 /// line runs through the middle of its cell, and a row is about as tall as
 /// two columns are wide, so this leaves the same space on every side.
@@ -60,6 +62,8 @@ pub enum OnConfirm {
     CreateProject,
     /// Move the project to the folder typed.
     ChangeFolder(ProjectId),
+    /// Saves what changed in the project's settings.
+    ProjectSettings(ProjectId),
     /// Create a file or folder in the folder, by the name typed.
     NewEntry {
         folder: PathBuf,
@@ -84,6 +88,8 @@ pub struct Dialog {
     pub title: String,
     pub lines: Vec<String>,
     pub input: Option<TextInput>,
+    /// A project's settings, in place of a single input.
+    pub settings: Option<Box<ProjectSettings>>,
     /// Why what was typed cannot be used, shown below it.
     pub error: Option<String>,
     pub confirm_label: String,
@@ -100,6 +106,7 @@ impl Dialog {
             title: "Rename".into(),
             lines: vec!["Leave empty to use the default name.".into()],
             input: Some(TextInput::new(current)),
+            settings: None,
             error: None,
             confirm_label: "Rename".into(),
             danger: false,
@@ -114,11 +121,29 @@ impl Dialog {
             title: "New project".into(),
             lines: vec!["Folder of the project:".into()],
             input: Some(TextInput::new(folder)),
+            settings: None,
             error: None,
             confirm_label: "Create".into(),
             danger: false,
             offset: Offset::default(),
             on_confirm: OnConfirm::CreateProject,
+        }
+    }
+
+    /// A project's settings: name, folder, color, and whether the
+    /// shortcut that hides projects hides it.
+    #[must_use]
+    pub fn project_settings(project: &model::Project, folder: &str, hide_key: &str) -> Self {
+        Self {
+            title: "Project settings".into(),
+            lines: Vec::new(),
+            input: None,
+            settings: Some(Box::new(ProjectSettings::new(project, folder, hide_key))),
+            error: None,
+            confirm_label: "Save".into(),
+            danger: false,
+            offset: Offset::default(),
+            on_confirm: OnConfirm::ProjectSettings(project.id),
         }
     }
 
@@ -143,6 +168,7 @@ impl Dialog {
             title: title.into(),
             lines,
             input: None,
+            settings: None,
             error: None,
             confirm_label: confirm_label.into(),
             danger: true,
@@ -166,6 +192,7 @@ impl Dialog {
             title: title.into(),
             lines,
             input: None,
+            settings: None,
             error: None,
             confirm_label: "OK".into(),
             danger: false,
@@ -193,6 +220,7 @@ impl Dialog {
             title: title.into(),
             lines: vec![format!("In {place}"), nested.into()],
             input: Some(TextInput::new("")),
+            settings: None,
             error: None,
             confirm_label: "Create".into(),
             danger: false,
@@ -215,6 +243,7 @@ impl Dialog {
             title: "Rename".into(),
             lines: vec![format!("New name for “{name}”:")],
             input: Some(TextInput::with_selection(&name, 0..stem)),
+            settings: None,
             error: None,
             confirm_label: "Rename".into(),
             danger: false,
@@ -238,6 +267,7 @@ impl Dialog {
                 "uncommitted changes come along, as they are.".into(),
             ],
             input: Some(TextInput::new(name)),
+            settings: None,
             error: None,
             confirm_label: "Create".into(),
             danger: false,
@@ -272,12 +302,27 @@ impl Dialog {
         self.error.is_some() || matches!(self.on_confirm, OnConfirm::NewBranch { .. })
     }
 
+    /// Rows below the lines for what is typed: the input below a blank
+    /// row, or the settings; and what is wrong with it.
+    fn input_rows(&self) -> u16 {
+        let fields = if self.settings.is_some() {
+            project_settings::ROWS
+        } else if self.input.is_some() {
+            2
+        } else {
+            0
+        };
+        fields + u16::from(self.error_row())
+    }
+
     /// Whether what the dialog acts on still exists.
     #[must_use]
     pub fn is_valid(&self, workspace: &model::Workspace) -> bool {
         let target = match &self.on_confirm {
             OnConfirm::Rename(target) => Some(*target),
-            OnConfirm::ChangeFolder(project) => Some(Target::Project(*project)),
+            OnConfirm::ChangeFolder(project) | OnConfirm::ProjectSettings(project) => {
+                Some(Target::Project(*project))
+            }
             OnConfirm::CreateProject
             | OnConfirm::NewEntry { .. }
             | OnConfirm::RenameEntry(_)
@@ -313,13 +358,14 @@ impl Dialog {
         // the dialog keeps its size.
         let content = match self.on_confirm {
             OnConfirm::NewBranch { .. } => content.max(NAME_ERROR_WIDTH),
+            OnConfirm::ProjectSettings(_) => content.max(project_settings::WIDTH),
             _ => content,
         };
         let width = content.saturating_add(2 * PAD.0);
         let width = width.clamp(44, 68).min(screen.width);
         // The lines, the input below a blank row, then a blank row and the
         // buttons.
-        let input_rows = if self.input.is_some() { 2 } else { 0 } + u16::from(self.error_row());
+        let input_rows = self.input_rows();
         let lines = u16::try_from(self.lines.len()).unwrap_or(0);
         let height = lines + input_rows + 2 + 2 * PAD.1;
         centered(screen, width, height.min(screen.height))
@@ -354,7 +400,7 @@ pub fn render(
 
     // On a short screen the lines give way to the input and the buttons;
     // an ellipsis says there was more.
-    let input_rows = if dialog.input.is_some() { 2 } else { 0 } + u16::from(dialog.error_row());
+    let input_rows = dialog.input_rows();
     let room = usize::from(inner.height.saturating_sub(input_rows + 2));
     let cut = dialog.lines.len() > room;
     let mut y = inner.y;
@@ -382,6 +428,15 @@ pub fn render(
         if let Some(error) = &dialog.error {
             let error = truncate(error, usize::from(inner.width));
             put(buf, inner.x, y + 2, &error, Style::new().fg(ctx.theme.danger), inner.right());
+        }
+    }
+    if let Some(settings) = &dialog.settings {
+        let area = Rect::new(inner.x, y, inner.width, project_settings::ROWS);
+        cursor = settings.render(area, buf, ctx, hits);
+        if let Some(error) = &dialog.error {
+            let error = truncate(error, usize::from(inner.width));
+            let below = y + project_settings::ROWS;
+            put(buf, inner.x, below, &error, Style::new().fg(ctx.theme.danger), inner.right());
         }
     }
 

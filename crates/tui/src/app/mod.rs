@@ -214,6 +214,7 @@ struct App {
     panel_keys: PanelKeys,
     /// Shows or hides the screenshots.
     screenshots_key: Option<KeyBinding>,
+    hide_key: Option<KeyBinding>,
     /// The screenshots to paste with a click.
     shelf: Shelf,
     theme: Theme,
@@ -302,6 +303,7 @@ impl App {
         let tab_keys = TabKeys::of(&options.config.keys);
         let focus_keys = FocusKeys::of(&options.config.keys);
         let screenshots_key = parse_binding(&options.config.keys.screenshots);
+        let hide_key = parse_binding(&options.config.keys.hide_projects);
         let animations = Animations::new(options.config.ui.animations);
         Self {
             engine,
@@ -317,6 +319,7 @@ impl App {
             focus_keys,
             panel_keys,
             screenshots_key,
+            hide_key,
             shelf: Shelf::new(picker),
             theme: *theme,
             clipboard: Clipboard::new(),
@@ -689,6 +692,7 @@ impl App {
                 self.tab_keys = TabKeys::of(&config.keys);
                 self.focus_keys = FocusKeys::of(&config.keys);
                 self.screenshots_key = parse_binding(&config.keys.screenshots);
+                self.hide_key = parse_binding(&config.keys.hide_projects);
                 let folder_changed = config.screenshots != self.options.config.screenshots;
                 self.animations.set_enabled(config.ui.animations);
                 self.theme = self.theme.with_icons(Icons::of(config.ui.icons));
@@ -721,6 +725,9 @@ impl App {
                 if let Some(dialog) = &mut self.dialog {
                     if let Some(input) = &mut dialog.input {
                         input.insert(&text);
+                    } else if let Some(settings) = &mut dialog.settings {
+                        settings.paste(&text);
+                        dialog.error = None;
                     }
                 } else if let Some(picker) = &mut self.picker {
                     picker.query.insert(&text);

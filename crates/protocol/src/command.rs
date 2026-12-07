@@ -24,6 +24,12 @@ pub enum Command {
         project: ProjectId,
         color: ProjectColor,
     },
+    /// Marks a project to be hidden, or not, while projects are hidden;
+    /// see [`ViewCommand::SetHiding`].
+    SetProjectHideable {
+        project: ProjectId,
+        hideable: bool,
+    },
     /// Moves a project to another folder, e.g. after its folder was
     /// renamed: new tabs start there, the tools and saved sessions follow;
     /// open terminals stay where they are. Refused unless `root` is a
@@ -167,6 +173,12 @@ pub enum ViewCommand {
     },
     /// Folds every folder of the file browser back to how it starts.
     ResetFolders,
+    /// Hides the projects marked hideable, or shows them again. Hidden
+    /// projects keep running; the agents waiting in them are not counted
+    /// until they show.
+    SetHiding {
+        hiding: bool,
+    },
 }
 
 impl Command {
@@ -176,6 +188,7 @@ impl Command {
         match self {
             Self::RemoveProject { project }
             | Self::SetProjectColor { project, .. }
+            | Self::SetProjectHideable { project, .. }
             | Self::SetProjectRoot { project, .. }
             | Self::MoveProject { project, .. }
             | Self::CreateTab { project, .. } => Some(Target::Project(*project)),
@@ -214,7 +227,8 @@ impl ViewCommand {
             | Self::UpdatePanel { .. }
             | Self::SelectTool { .. }
             | Self::SetFolderExpanded { .. }
-            | Self::ResetFolders => None,
+            | Self::ResetFolders
+            | Self::SetHiding { .. } => None,
         }
     }
 }

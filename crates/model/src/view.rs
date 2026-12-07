@@ -117,6 +117,9 @@ pub struct View {
     /// are as by default.
     #[serde(default)]
     folders: BTreeMap<PathBuf, bool>,
+    /// Whether the projects marked [`Project::hideable`] are hidden.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    hiding: bool,
 }
 
 impl Default for View {
@@ -131,6 +134,7 @@ impl Default for View {
             panels: default_panels(),
             tool: Tool::default(),
             folders: BTreeMap::new(),
+            hiding: false,
         }
     }
 }
@@ -145,12 +149,51 @@ fn default_panels() -> Vec<Panel> {
 impl View {
     // ---- queries -------------------------------------------------------
 
-    /// The project shown, else the first one.
+    /// The project shown, else the first one; while it is hidden, the
+    /// first one not hidden. Hiding does not forget it: shown again, it is
+    /// the one shown.
     #[must_use]
     pub fn active_project<'a>(&self, workspace: &'a Workspace) -> Option<&'a Project> {
         self.active_project
             .and_then(|id| workspace.project(id))
-            .or_else(|| workspace.projects.first())
+            .filter(|project| self.shows(workspace, project))
+            .or_else(|| workspace.projects.iter().find(|project| self.shows(workspace, project)))
+    }
+
+    /// Whether the user asked to hide the projects marked
+    /// [`Project::hideable`], whether or not any are.
+    #[must_use]
+    pub fn is_hiding(&self) -> bool {
+        self.hiding
+    }
+
+    /// Whether the projects marked [`Project::hideable`] are hidden: as
+    /// asked, and only while a project stays, so the workspace never looks
+    /// empty while it is not.
+    #[must_use]
+    pub fn hides(&self, workspace: &Workspace) -> bool {
+        self.hiding && workspace.projects.iter().any(|project| !project.hideable)
+    }
+
+    /// Whether `project` is shown, rather than hidden. Hidden projects keep
+    /// running; what they do only shows once they show again.
+    #[must_use]
+    pub fn shows(&self, workspace: &Workspace, project: &Project) -> bool {
+        !(project.hideable && self.hides(workspace))
+    }
+
+    /// The projects shown, in their order.
+    pub fn visible_projects<'a>(
+        &'a self,
+        workspace: &'a Workspace,
+    ) -> impl Iterator<Item = &'a Project> + 'a {
+        workspace.projects.iter().filter(|project| self.shows(workspace, project))
+    }
+
+    /// How many projects are hidden.
+    #[must_use]
+    pub fn hidden_count(&self, workspace: &Workspace) -> usize {
+        workspace.projects.iter().filter(|project| !self.shows(workspace, project)).count()
     }
 
     /// Whether `project` is the one shown.
@@ -258,15 +301,31 @@ impl View {
         self.folders.clear();
     }
 
+    /// Hides the projects marked [`Project::hideable`], or shows them.
+    pub fn set_hiding(&mut self, hiding: bool) {
+        self.hiding = hiding;
+    }
+
+    /// Shows `project`, and with it the hidden projects if it is one.
     pub fn select_project(&mut self, workspace: &Workspace, id: ProjectId) -> Result<()> {
-        workspace.project(id).ok_or(Error::ProjectNotFound(id))?;
+        let project = workspace.project(id).ok_or(Error::ProjectNotFound(id))?;
+        self.unhide(workspace, project);
         self.active_project = Some(id);
         Ok(())
+    }
+
+    /// Shows the hidden projects if `project` is one: what is selected
+    /// is never hidden.
+    fn unhide(&mut self, workspace: &Workspace, project: &Project) {
+        if !self.shows(workspace, project) {
+            self.hiding = false;
+        }
     }
 
     /// Shows a tab, and its project.
     pub fn select_tab(&mut self, workspace: &Workspace, id: TabId) -> Result<()> {
         let (project, _) = workspace.find_tab(id).ok_or(Error::TabNotFound(id))?;
+        self.unhide(workspace, project);
         self.active_project = Some(project.id);
         self.active_tabs.insert(project.id, id);
         let recent = self.recent_tabs.entry(project.id).or_default();
@@ -279,6 +338,7 @@ impl View {
     /// the user looks through the tabs for the one to switch to.
     pub fn preview_tab(&mut self, workspace: &Workspace, id: TabId) -> Result<()> {
         let (project, _) = workspace.find_tab(id).ok_or(Error::TabNotFound(id))?;
+        self.unhide(workspace, project);
         self.active_project = Some(project.id);
         self.active_tabs.insert(project.id, id);
         Ok(())
@@ -638,6 +698,50 @@ mod tests {
         )
         .unwrap();
         assert_eq!(old.kind, PanelKind::Tools);
+    }
+
+    #[test]
+    fn hiding_hides_the_marked_projects_and_remembers_the_shown_one() {
+        let (mut workspace, mut view, work) = setup();
+        let personal = workspace.add_project(None, PathBuf::from("/tmp/personal"));
+        let other = workspace.add_project(None, PathBuf::from("/tmp/other"));
+        workspace.set_project_hideable(personal, true).unwrap();
+        workspace.set_project_hideable(other, true).unwrap();
+        view.select_project(&workspace, personal).unwrap();
+
+        view.set_hiding(true);
+        let shown: Vec<_> = view.visible_projects(&workspace).map(|p| p.id).collect();
+        assert_eq!(shown, vec![work]);
+        assert_eq!(view.hidden_count(&workspace), 2);
+        // The shown project was hidden: the first one left shows instead.
+        assert_eq!(view.active_project(&workspace).map(|p| p.id), Some(work));
+
+        // Shown again, the one shown before is back.
+        view.set_hiding(false);
+        assert_eq!(view.active_project(&workspace).map(|p| p.id), Some(personal));
+        assert_eq!(view.hidden_count(&workspace), 0);
+    }
+
+    #[test]
+    fn selecting_a_hidden_project_shows_the_hidden_ones() {
+        let (mut workspace, mut view, _) = setup();
+        let personal = workspace.add_project(None, PathBuf::from("/tmp/personal"));
+        workspace.set_project_hideable(personal, true).unwrap();
+        view.set_hiding(true);
+        let tab = workspace.project(personal).unwrap().tabs[0].id;
+        view.select_tab(&workspace, tab).unwrap();
+        assert!(!view.is_hiding());
+        assert_eq!(view.active_project(&workspace).map(|p| p.id), Some(personal));
+    }
+
+    #[test]
+    fn nothing_hides_while_every_project_is_marked() {
+        let (mut workspace, mut view, work) = setup();
+        workspace.set_project_hideable(work, true).unwrap();
+        view.set_hiding(true);
+        assert!(view.is_hiding());
+        assert!(!view.hides(&workspace));
+        assert_eq!(view.visible_projects(&workspace).count(), 1);
     }
 
     #[test]

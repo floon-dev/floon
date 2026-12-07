@@ -16,6 +16,7 @@ use crate::{
         file_search::SearchKey,
         picker::{Choice, Picker},
         tab_switcher::TabSwitcher,
+        toast::ToastKind,
     },
 };
 
@@ -53,14 +54,12 @@ impl App {
         let hover = self.pointer_hover();
         if let Some(menu) = &mut self.menu {
             let step = match key.code {
-                KeyCode::Up => Some((true, -1)),
-                KeyCode::Down => Some((true, 1)),
-                KeyCode::Left | KeyCode::BackTab => Some((false, -1)),
-                KeyCode::Right | KeyCode::Tab => Some((false, 1)),
+                KeyCode::Up | KeyCode::Left | KeyCode::BackTab => Some(-1),
+                KeyCode::Down | KeyCode::Right | KeyCode::Tab => Some(1),
                 _ => None,
             };
-            if let Some((vertical, delta)) = step {
-                menu.navigate(hover, vertical, delta);
+            if let Some(delta) = step {
+                menu.navigate(hover, delta);
                 self.keys_lead = true;
                 return false;
             }
@@ -139,10 +138,32 @@ impl App {
             self.shelf.toggle();
             return Some(false);
         }
+        if self.hide_key.is_some_and(|binding| binding.matches(&key)) {
+            self.toggle_hiding();
+            return Some(false);
+        }
         if let Some(sides) = self.panel_keys.sides(&key) {
             return Some(self.toggle_sides(sides));
         }
         None
+    }
+
+    /// Hides the projects marked to hide, or shows them again; says why
+    /// not when none is marked, or when every one is.
+    pub(super) fn toggle_hiding(&mut self) {
+        let hides = self.view.hides(&self.workspace);
+        let marked = self.workspace.projects.iter().filter(|p| p.hideable).count();
+        if !hides && marked == 0 {
+            self.toast(
+                "No project is marked to hide · right-click one › Settings…",
+                ToastKind::Info,
+            );
+        } else if !hides && marked == self.workspace.projects.len() {
+            self.toast("Every project is marked to hide; one has to stay", ToastKind::Info);
+        } else {
+            let command = ViewCommand::SetHiding { hiding: !hides };
+            self.perform(Action::Command(command.into()));
+        }
     }
 
     /// Shows or hides the panels on `sides`: with several, hides them all
@@ -305,6 +326,11 @@ impl App {
                     // What was wrong is typed over; a name is checked as
                     // it is typed.
                     dialog.check_typed();
+                } else if let Some(dialog) = &mut self.dialog
+                    && let Some(settings) = &mut dialog.settings
+                    && settings.handle_key(key)
+                {
+                    dialog.error = None;
                 }
             }
         }

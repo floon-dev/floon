@@ -108,7 +108,11 @@ fn header_buttons(
     hits: &mut HitMap,
 ) {
     let icons = ctx.theme.icons;
-    let any_open = ctx.state.workspace.projects.iter().any(|p| ctx.state.view.is_expanded(p.id));
+    let any_open = ctx
+        .state
+        .view
+        .visible_projects(ctx.state.workspace)
+        .any(|p| ctx.state.view.is_expanded(p.id));
     let fold = if any_open {
         Button::new(icons.collapse_all, Hit::ExpandProjects(false), ctx)
     } else {
@@ -132,7 +136,7 @@ fn render_projects(
 ) {
     let view = ctx.state.view;
     let mut entries = Vec::new();
-    for project in &ctx.state.workspace.projects {
+    for project in view.visible_projects(ctx.state.workspace) {
         entries.push((project, None));
         if view.is_expanded(project.id) {
             entries.extend(project.tabs.iter().enumerate().map(|tab| (project, Some(tab))));
@@ -149,7 +153,15 @@ fn render_projects(
         })?;
         Some((shown, index))
     });
-    list.place(entries.len(), usize::from(area.height), active);
+    // The line saying how many projects are hidden sits right below the
+    // last row, and at the bottom when the rows fill the list.
+    let hidden = view.hidden_count(ctx.state.workspace);
+    let line = hidden > 0 && area.height > 1;
+    let height = if line { area.height - 1 } else { area.height };
+    list.place(entries.len(), usize::from(height), active);
+    let shown = u16::try_from(entries.len().saturating_sub(list.first)).unwrap_or(u16::MAX);
+    let hidden_row = line.then(|| Rect::new(area.x, area.y + shown.min(height), area.width, 1));
+    let area = Rect { height, ..area };
 
     let rows = (area.y..area.bottom()).map(|y| Rect::new(area.x, y, area.width, 1));
     for (row, (project, tab)) in rows.zip(entries.into_iter().skip(list.first)) {
@@ -158,6 +170,30 @@ fn render_projects(
             Some((index, tab)) => tab_row(row, index, project, tab, buf, ctx, hits),
         }
     }
+    if let Some(row) = hidden_row {
+        hidden_line(row, hidden, buf, ctx, hits);
+    }
+}
+
+/// Says how many projects are hidden, so they are never gone unseen; a
+/// click shows them.
+fn hidden_line(
+    row: Rect,
+    hidden: usize,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
+    let hit = Hit::ShowHidden;
+    if ctx.hovered(hit) {
+        fill_rounded(buf, row, ctx.theme.hover, ctx.theme.bar_color());
+    }
+    let count = format!("{hidden} hidden");
+    let text = put(buf, row.x + BADGE_LETTER - 1, row.y, &count, ctx.theme.muted, row.right());
+    let dot = put(buf, text.right(), row.y, " · ", ctx.theme.muted, row.right());
+    let style = if ctx.hovered(hit) { Style::new().fg(ctx.theme.accent) } else { ctx.theme.button };
+    put(buf, dot.right(), row.y, "Show", style, row.right());
+    hits.add(row, hit);
 }
 
 /// A tab under its project: its status under the badge's letter, its

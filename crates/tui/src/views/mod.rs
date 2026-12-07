@@ -23,6 +23,7 @@ pub mod panels;
 pub mod panes;
 pub mod picker;
 pub mod placement;
+pub mod project_settings;
 pub mod screenshots;
 pub mod shortcuts;
 pub mod sidebar;

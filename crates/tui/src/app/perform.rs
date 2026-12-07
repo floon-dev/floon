@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use model::{Axis, PaneId, ProjectId, Tool};
+use model::{Axis, PaneId, ProjectId, Target, Tool};
 use protocol::{
     Activity, Command, EntryKind, FileOp, GitRequest, Launch, PaneInput, Snapshot, Status,
     ViewCommand,
@@ -153,12 +153,7 @@ impl App {
                     self.dialog = Some(Dialog::change_folder(project.id, &project.name, &folder));
                 }
             }
-            Action::ChooseColor(project) => {
-                let at = self.below(Hit::Project(project), 4);
-                if let Some(current) = self.workspace.project(project).map(|p| p.color) {
-                    self.menu = Some(Menu::colors(at, project, current));
-                }
-            }
+            Action::ProjectSettings(project) => self.open_project_settings(project),
             Action::OpenSessions(project) => self.picker = Some(Picker::new_tab(project)),
             Action::CopySelection => self.perform_copy(),
             Action::Paste(pane) => match self.clipboard.paste() {
@@ -297,6 +292,10 @@ impl App {
             OnConfirm::ChangeFolder(project) => project_folder(&value)
                 .map(|root| self.engine.send(Command::SetProjectRoot { project: *project, root }))
                 .err(),
+            OnConfirm::ProjectSettings(_) => match &dialog.settings {
+                Some(settings) => self.save_project_settings(settings).err(),
+                None => None,
+            },
             OnConfirm::NewEntry { folder, kind } => {
                 match protocol::entry_path(folder, &value, true, None, &self.tools.files.listings) {
                     Ok(path) => {
@@ -323,6 +322,52 @@ impl App {
             self.dialog = Some(Dialog { error: Some(error), ..dialog });
         }
         false
+    }
+
+    /// Opens the settings of `project`.
+    fn open_project_settings(&mut self, project: ProjectId) {
+        let Some(project) = self.workspace.project(project) else { return };
+        let folder = views::display_path(&project.root);
+        let key = &self.options.config.keys.hide_projects;
+        let key = if key.trim().is_empty() { String::new() } else { crate::keys::label(key) };
+        self.dialog = Some(Dialog::project_settings(project, &folder, &key));
+    }
+
+    /// Sends what changed in a project's settings; says what cannot be
+    /// saved, and then saves nothing.
+    fn save_project_settings(
+        &mut self,
+        settings: &views::project_settings::ProjectSettings,
+    ) -> Result<(), String> {
+        let Some(project) = self.workspace.project(settings.project) else { return Ok(()) };
+        let id = project.id;
+        let name = settings.name.value().trim();
+        if name.is_empty() {
+            return Err("Enter a name for the project".to_owned());
+        }
+        let folder = settings.folder.value().trim();
+        let root = if folder == views::display_path(&project.root) {
+            None
+        } else {
+            Some(project_folder(folder)?).filter(|root| *root != project.root)
+        };
+        let mut commands = Vec::new();
+        if name != project.name {
+            commands.push(Command::Rename { target: Target::Project(id), name: name.to_owned() });
+        }
+        if let Some(root) = root {
+            commands.push(Command::SetProjectRoot { project: id, root });
+        }
+        if settings.color != project.color {
+            commands.push(Command::SetProjectColor { project: id, color: settings.color });
+        }
+        if settings.hideable != project.hideable {
+            commands.push(Command::SetProjectHideable { project: id, hideable: settings.hideable });
+        }
+        for command in commands {
+            self.engine.send(command);
+        }
+        Ok(())
     }
 
     /// Renames the entry at `from` to `name` and keeps it selected.

@@ -112,6 +112,10 @@ pub struct KeyConfig {
     /// Hides both side panels, or shows them if both are hidden, e.g.
     /// `"ctrl+shift+up"`. Empty disables the shortcut.
     pub toggle_sides: String,
+    /// Hides the projects marked "Hide with shortcut" in their settings, or
+    /// shows them again, e.g. `"ctrl+shift+down"`. Empty disables the
+    /// shortcut.
+    pub hide_projects: String,
     /// Shows or hides the screenshots taken since floon started, to paste
     /// them with a click, e.g. `"alt+s"`. Empty disables the shortcut.
     pub screenshots: String,
@@ -133,6 +137,7 @@ impl Default for KeyConfig {
             toggle_left: "ctrl+shift+left".into(),
             toggle_right: "ctrl+shift+right".into(),
             toggle_sides: "ctrl+shift+up".into(),
+            hide_projects: "ctrl+shift+down".into(),
             screenshots: "alt+s".into(),
         }
     }

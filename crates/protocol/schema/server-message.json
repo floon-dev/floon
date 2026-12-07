@@ -1745,6 +1745,10 @@
         "color": {
           "$ref": "#/$defs/ProjectColor"
         },
+        "hideable": {
+          "description": "Whether the one shortcut that hides projects hides this one; see\n[`View::hides`](crate::View::hides).",
+          "type": "boolean"
+        },
         "id": {
           "$ref": "#/$defs/ProjectId"
         },
@@ -2878,6 +2882,10 @@
             "type": "boolean"
           },
           "default": {}
+        },
+        "hiding": {
+          "description": "Whether the projects marked [`Project::hideable`] are hidden.",
+          "type": "boolean"
         },
         "panels": {
           "type": "array",

@@ -118,6 +118,12 @@ pub enum Hit {
     NewProject,
     /// Expands (`true`) or collapses every project.
     ExpandProjects(bool),
+    /// Shows the hidden projects again.
+    ShowHidden,
+    /// A field of the project settings.
+    SettingsField(SettingsField),
+    /// A color swatch of the project settings, by its index.
+    SettingsColor(usize),
     /// An entry of the "needs you" inbox.
     Inbox(PaneId),
     /// Opens the session picker of a project.
@@ -204,6 +210,41 @@ pub enum Hit {
     ClearScreenshots,
 }
 
+/// The fields of the project settings, in the order Tab goes through them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SettingsField {
+    Name,
+    Folder,
+    Color,
+    Hide,
+}
+
+impl SettingsField {
+    const ALL: [Self; 4] = [Self::Name, Self::Folder, Self::Color, Self::Hide];
+
+    #[must_use]
+    pub fn next(self) -> Self {
+        let at = Self::ALL.iter().position(|field| *field == self).unwrap_or(0);
+        Self::ALL[(at + 1) % Self::ALL.len()]
+    }
+
+    #[must_use]
+    pub fn previous(self) -> Self {
+        let at = Self::ALL.iter().position(|field| *field == self).unwrap_or(0);
+        Self::ALL[(at + Self::ALL.len() - 1) % Self::ALL.len()]
+    }
+
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Name => "Name",
+            Self::Folder => "Folder",
+            Self::Color => "Color",
+            Self::Hide => "Hiding",
+        }
+    }
+}
+
 /// The buttons of a dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DialogButton {
@@ -230,6 +271,7 @@ impl Hit {
             Self::NewProject => "New project",
             Self::ExpandProjects(true) => "Expand all projects",
             Self::ExpandProjects(false) => "Collapse all projects",
+            Self::ShowHidden => "Show hidden projects",
             Self::ExpandChanges(true) => "Expand all groups",
             Self::ExpandChanges(false) => "Collapse all groups",
             Self::Sessions(_) => "Start or continue an agent session",
@@ -292,7 +334,10 @@ impl Hit {
             | Self::Overlay
             // Its caption says what a click does.
             | Self::Screenshot(_)
-            | Self::DialogButton(_) => return None,
+            | Self::DialogButton(_)
+            // Labelled where they are.
+            | Self::SettingsField(_)
+            | Self::SettingsColor(_) => return None,
         })
     }
 }

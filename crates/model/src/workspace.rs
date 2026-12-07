@@ -164,6 +164,10 @@ pub struct Project {
     pub root: PathBuf,
     pub color: ProjectColor,
     pub tabs: Vec<Tab>,
+    /// Whether the one shortcut that hides projects hides this one; see
+    /// [`View::hides`](crate::View::hides).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hideable: bool,
 }
 
 impl Project {
@@ -239,6 +243,7 @@ impl Workspace {
             color: ProjectColor::nth(self.projects.len()),
             root,
             tabs: vec![tab],
+            hideable: false,
         };
         let id = project.id;
         self.projects.push(project);
@@ -253,6 +258,13 @@ impl Workspace {
 
     pub fn set_project_color(&mut self, id: ProjectId, color: ProjectColor) -> Result<()> {
         self.project_mut(id)?.color = color;
+        Ok(())
+    }
+
+    /// Marks the project to be hidden, or not, by the shortcut that hides
+    /// projects.
+    pub fn set_project_hideable(&mut self, id: ProjectId, hideable: bool) -> Result<()> {
+        self.project_mut(id)?.hideable = hideable;
         Ok(())
     }
 

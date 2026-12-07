@@ -23,6 +23,9 @@ pub(crate) fn apply(
         Command::SetProjectColor { project, color } => {
             workspace.set_project_color(project, color)?;
         }
+        Command::SetProjectHideable { project, hideable } => {
+            workspace.set_project_hideable(project, hideable)?;
+        }
         Command::SetProjectRoot { project, root } => workspace.set_project_root(project, root)?,
         Command::CreateTab { project, cwd, .. } => {
             let tab = workspace.add_tab(project, cwd)?;
@@ -84,6 +87,10 @@ fn apply_view(
         }
         ViewCommand::ResetFolders => {
             view.reset_folders();
+            Ok(())
+        }
+        ViewCommand::SetHiding { hiding } => {
+            view.set_hiding(hiding);
             Ok(())
         }
     }

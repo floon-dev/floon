@@ -154,6 +154,27 @@
           ]
         },
         {
+          "description": "Marks a project to be hidden, or not, while projects are hidden;\nsee [`ViewCommand::SetHiding`].",
+          "type": "object",
+          "properties": {
+            "hideable": {
+              "type": "boolean"
+            },
+            "project": {
+              "$ref": "#/$defs/ProjectId"
+            },
+            "type": {
+              "type": "string",
+              "const": "set_project_hideable"
+            }
+          },
+          "required": [
+            "type",
+            "project",
+            "hideable"
+          ]
+        },
+        {
           "description": "Moves a project to another folder, e.g. after its folder was\nrenamed: new tabs start there, the tools and saved sessions follow;\nopen terminals stay where they are. Refused unless `root` is a\nfolder.",
           "type": "object",
           "properties": {
@@ -1899,6 +1920,23 @@
           },
           "required": [
             "action"
+          ]
+        },
+        {
+          "description": "Hides the projects marked hideable, or shows them again. Hidden\nprojects keep running; the agents waiting in them are not counted\nuntil they show.",
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "set_hiding"
+            },
+            "hiding": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "action",
+            "hiding"
           ]
         }
       ]

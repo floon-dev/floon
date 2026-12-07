@@ -105,11 +105,15 @@ impl<'a> Snapshot<'a> {
         tab.panes.iter().map(|pane| self.pane_status(pane.id)).max().unwrap_or(Status::Idle)
     }
 
-    /// The panes with `status`, in the order the workspace lists them.
+    /// The panes with `status`, in the order the workspace lists them,
+    /// of the projects shown: what hidden projects do is not counted, nor
+    /// told, until they show again.
     #[must_use]
     pub fn panes_with(&self, status: Status) -> Vec<PaneId> {
-        self.workspace
-            .panes()
+        self.view
+            .visible_projects(self.workspace)
+            .flat_map(|project| &project.tabs)
+            .flat_map(|tab| &tab.panes)
             .map(|pane| pane.id)
             .filter(|p| self.pane_status(*p) == status)
             .collect()
@@ -268,6 +272,37 @@ mod tests {
             updated: 0,
             size: 0,
         }
+    }
+
+    #[test]
+    fn agents_of_hidden_projects_are_not_counted_until_they_show() {
+        let mut workspace = Workspace::default();
+        let work = workspace.add_project(None, "/work".into());
+        let personal = workspace.add_project(None, "/personal".into());
+        workspace.set_project_hideable(personal, true).unwrap();
+        let first = |project| workspace.project(project).unwrap().tabs[0].first_pane();
+        let (at_work, at_home) = (first(work), first(personal));
+        let asking = PaneActivity {
+            agent: Some(AgentActivity {
+                kind: AgentKind::ClaudeCode,
+                state: AgentState::NeedsInput,
+                session: None,
+            }),
+            ..PaneActivity::default()
+        };
+        let activity = Activity {
+            panes: HashMap::from([(at_work, asking.clone()), (at_home, asking)]),
+            ..Activity::default()
+        };
+        let mut view = View::default();
+        let sessions = AgentSessions::default();
+        let waiting = |view: &View| {
+            Snapshot { workspace: &workspace, view, activity: &activity, sessions: &sessions }
+                .panes_with(Status::NeedsInput)
+        };
+        assert_eq!(waiting(&view), vec![at_work, at_home]);
+        view.set_hiding(true);
+        assert_eq!(waiting(&view), vec![at_work]);
     }
 
     #[test]
