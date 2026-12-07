@@ -488,6 +488,19 @@
           ]
         },
         {
+          "description": "Empties the list of screenshots; the files stay.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "clear_screenshots"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
           "description": "Input for the terminal of a pane.",
           "type": "object",
           "properties": {

@@ -46,6 +46,7 @@ pub(crate) fn apply(
         | Command::Git(_)
         | Command::WatchScreenshots { .. }
         | Command::DismissScreenshot { .. }
+        | Command::ClearScreenshots
         | Command::Shutdown => {}
     }
     Ok(())

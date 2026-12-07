@@ -360,6 +360,10 @@ impl Engine {
                 let list = self.screenshots.dismiss(&path);
                 self.publish_screenshots(list);
             }
+            Command::ClearScreenshots => {
+                let list = self.screenshots.clear();
+                self.publish_screenshots(list);
+            }
             command => {
                 let (mut workspace, mut view) = self.model();
                 match commands::apply(&mut workspace, &mut view, command) {

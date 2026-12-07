@@ -207,7 +207,7 @@ impl App {
                     layout.status_bar,
                     self.update.as_ref(),
                     self.update_answered.is_some_and(|until| until > Instant::now()),
-                    self.shelf.shown(),
+                    &self.shelf,
                     buf,
                     &ctx,
                     &mut hits,

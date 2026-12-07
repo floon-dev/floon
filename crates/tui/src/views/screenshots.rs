@@ -1,14 +1,13 @@
 //! The screenshots taken since floon started, floating over the bottom
 //! right of the terminals: a click pastes one into the active terminal,
-//! as dropping its file there would. It opens by itself when a new one
-//! comes, and hides again after a moment unless used; it never takes the
-//! keys.
+//! as dropping its file there would. It shows only when the user opens
+//! it, and never takes the keys.
 
 use std::{
     collections::HashSet,
     path::PathBuf,
     sync::Arc,
-    time::{Duration, Instant, UNIX_EPOCH},
+    time::UNIX_EPOCH,
 };
 
 use protocol::Screenshot;
@@ -37,11 +36,6 @@ const PICTURE_HEIGHT: u16 = 7;
 const GAP: u16 = 2;
 /// Columns between the frame and the screenshots.
 const PAD_X: u16 = 2;
-/// How long the shelf stays after opening by itself, unless used.
-const AUTO_HIDE: Duration = Duration::from_secs(3);
-/// How much longer it stays while the pointer rests on it, e.g. on its way
-/// to a click.
-const HOVER_GRACE: Duration = Duration::from_secs(1);
 /// What shows while there is none.
 const EMPTY: &str = "Screenshots you take show here; a click pastes one.";
 
@@ -50,9 +44,8 @@ const EMPTY: &str = "Screenshots you take show here; a click pastes one.";
 pub struct Shelf {
     pub list: Arc<Vec<Screenshot>>,
     shown: bool,
-    /// When it hides by itself: it opened for a new screenshot and was not
-    /// used since.
-    hide_at: Option<Instant>,
+    /// Taken while it was hidden: counted in the status bar until it shows.
+    unseen: usize,
     /// The first screenshot shown, when not all fit.
     first: usize,
     /// Pasted at least once: marked, so the user sees which are in.
@@ -66,7 +59,7 @@ impl Shelf {
         Self {
             list: Arc::default(),
             shown: false,
-            hide_at: None,
+            unseen: 0,
             first: 0,
             pasted: HashSet::new(),
             thumbnails: Thumbnails::new(picker, PICTURE_WIDTH, PICTURE_HEIGHT),
@@ -78,54 +71,33 @@ impl Shelf {
         self.shown
     }
 
-    /// Shows or hides it for good, as the user asked.
+    /// How many were taken since it last showed.
+    #[must_use]
+    pub fn unseen(&self) -> usize {
+        self.unseen
+    }
+
+    /// Shows or hides it, as the user asked.
     pub fn toggle(&mut self) {
         self.shown = !self.shown;
-        self.hide_at = None;
-    }
-
-    /// Keeps it open: the user uses it.
-    pub fn keep_open(&mut self) {
-        self.hide_at = None;
-    }
-
-    /// When it hides by itself, if it does.
-    #[must_use]
-    pub fn hide_at(&self) -> Option<Instant> {
-        self.hide_at.filter(|_| self.shown)
-    }
-
-    /// Hides it if it opened by itself and its time is up by `now`; while
-    /// the pointer rests on it (`pointed`), it waits a little longer.
-    /// Returns whether it hid.
-    pub fn auto_hide(&mut self, now: Instant, pointed: bool) -> bool {
-        if self.hide_at().is_none_or(|at| at > now) {
-            return false;
+        if self.shown {
+            self.unseen = 0;
         }
-        if pointed {
-            self.hide_at = Some(now + HOVER_GRACE);
-            return false;
-        }
-        self.shown = false;
-        self.hide_at = None;
-        true
     }
 
-    /// Takes the list the engine sent; a screenshot new to it shows the
-    /// shelf for a moment, unless it shows for good already.
-    pub fn update(&mut self, list: Arc<Vec<Screenshot>>, now: Instant) {
-        let new = list.iter().any(|shot| !self.list.contains(shot));
+    /// Takes the list the engine sent; a new screenshot comes first.
+    pub fn update(&mut self, list: Arc<Vec<Screenshot>>) {
+        let new = list.iter().filter(|shot| !self.list.contains(shot)).count();
         self.list = list;
         self.pasted.retain(|path| self.list.iter().any(|shot| &shot.path == path));
         self.thumbnails.keep(self.list.iter().map(|shot| shot.path.as_path()));
-        if new {
-            // The new one shows, first.
+        if new > 0 {
             self.first = 0;
-            if !self.shown || self.hide_at.is_some() {
-                self.shown = true;
-                self.hide_at = Some(now + AUTO_HIDE);
-            }
         }
+        if !self.shown {
+            self.unseen += new;
+        }
+        self.unseen = self.unseen.min(self.list.len());
     }
 
     /// The screenshots shown in `within`: from which, and how many.
@@ -218,6 +190,19 @@ pub fn render(
     let style = if hovered { Style::new().fg(ctx.theme.danger) } else { ctx.theme.muted };
     put(buf, close.x, close.y, &format!(" {} ", ctx.theme.icons.close), style, close.right());
     hits.add(close, Hit::Shell(ShellButton::Screenshots));
+    // Clear, before the arrows when they show, else before close.
+    if total > 0 {
+        let label = " Clear ";
+        let end = if count < total { close.x.saturating_sub(6) } else { close.x };
+        let clear = Rect::new(end.saturating_sub(text_width(label) + 1), area.y, text_width(label), 1);
+        let style = if ctx.hovered(Hit::ClearScreenshots) {
+            Style::new().fg(ctx.theme.danger)
+        } else {
+            ctx.theme.muted
+        };
+        put(buf, clear.x, clear.y, label, style, clear.right());
+        hits.add(clear, Hit::ClearScreenshots);
+    }
     if count < total {
         // Back to newer ones and on to older ones, before the close button;
         // dim where there are none.
@@ -307,61 +292,46 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_new_screenshot_shows_the_shelf_and_others_do_not() {
+    async fn a_new_screenshot_does_not_open_the_shelf() {
         let mut shelf = shelf();
-        let now = Instant::now();
-        shelf.update(Arc::new(vec![shot("a")]), now);
+        shelf.update(Arc::new(vec![shot("a")]));
+        assert!(!shelf.shown());
+        assert_eq!(shelf.unseen(), 1);
+        shelf.toggle();
+        shelf.update(Arc::new(vec![shot("b"), shelf.list[0].clone()]));
         assert!(shelf.shown());
         shelf.toggle();
-        // The same list again, or one with fewer, leaves it hidden.
-        shelf.update(Arc::new(vec![shelf.list[0].clone()]), now);
-        shelf.update(Arc::new(Vec::new()), now);
         assert!(!shelf.shown());
     }
 
     #[tokio::test]
-    async fn opened_by_itself_it_hides_again_unless_used() {
+    async fn screenshots_taken_while_hidden_are_counted_until_it_shows() {
         let mut shelf = shelf();
-        let now = Instant::now();
-        shelf.update(Arc::new(vec![shot("a")]), now);
-        assert!(!shelf.auto_hide(now + AUTO_HIDE / 2, false));
-        // Another screenshot gives it the time again.
-        shelf.update(Arc::new(vec![shot("b"), shelf.list[0].clone()]), now + AUTO_HIDE / 2);
-        assert!(!shelf.auto_hide(now + AUTO_HIDE, false));
-        // The pointer on it holds it a little longer.
-        let later = now + AUTO_HIDE * 2;
-        assert!(!shelf.auto_hide(later, true));
-        assert!(shelf.auto_hide(later + HOVER_GRACE, false));
-        assert!(!shelf.shown());
-
-        // Used, it stays.
-        shelf.update(Arc::new(vec![shot("c")]), later);
-        shelf.keep_open();
-        assert_eq!(shelf.hide_at(), None);
-        assert!(!shelf.auto_hide(later + AUTO_HIDE * 10, false));
-        // And a new screenshot does not start the clock again.
-        shelf.update(Arc::new(vec![shot("d")]), later);
-        assert_eq!(shelf.hide_at(), None);
-    }
-
-    #[tokio::test]
-    async fn opened_by_the_user_it_stays() {
-        let mut shelf = shelf();
+        let (a, b, c) = (shot("a"), shot("b"), shot("c"));
+        shelf.update(Arc::new(vec![a.clone()]));
+        shelf.update(Arc::new(vec![b.clone(), a.clone()]));
+        assert_eq!(shelf.unseen(), 2);
+        // One taken off the list leaves fewer to count.
+        shelf.update(Arc::new(vec![b.clone()]));
+        assert_eq!(shelf.unseen(), 1);
         shelf.toggle();
-        shelf.update(Arc::new(vec![shot("a")]), Instant::now());
-        assert!(shelf.shown());
-        assert_eq!(shelf.hide_at(), None);
+        assert_eq!(shelf.unseen(), 0);
+        // Taken while it shows: seen.
+        shelf.update(Arc::new(vec![c.clone(), b.clone()]));
+        shelf.toggle();
+        assert_eq!(shelf.unseen(), 0);
+        shelf.update(Arc::new(Vec::new()));
+        assert_eq!(shelf.unseen(), 0);
     }
 
     #[tokio::test]
     async fn pasted_marks_go_with_their_screenshot() {
         let mut shelf = shelf();
         let (a, b) = (shot("a"), shot("b"));
-        let now = Instant::now();
-        shelf.update(Arc::new(vec![a.clone(), b.clone()]), now);
+        shelf.update(Arc::new(vec![a.clone(), b.clone()]));
         shelf.mark_pasted(a.path.clone());
         shelf.mark_pasted(b.path.clone());
-        shelf.update(Arc::new(vec![b.clone()]), now);
+        shelf.update(Arc::new(vec![b.clone()]));
         assert_eq!(shelf.pasted, HashSet::from([b.path]));
     }
 
@@ -387,7 +357,7 @@ mod tests {
         let mut shelf = shelf();
         let within = Rect::new(0, 0, 100, 40);
         let list: Vec<_> = (0..8).map(|i| shot(&i.to_string())).collect();
-        shelf.update(Arc::new(list.clone()), Instant::now());
+        shelf.update(Arc::new(list.clone()));
         assert_eq!(shelf.window(within), (0, 3));
         shelf.scroll(-1, within);
         assert_eq!(shelf.window(within), (0, 3), "nothing newer");
@@ -396,13 +366,13 @@ mod tests {
         shelf.scroll(10, within);
         assert_eq!(shelf.window(within), (5, 3), "stops at the oldest");
         // Fewer screenshots, or more room, show the last ones still.
-        shelf.update(Arc::new(list[..6].to_vec()), Instant::now());
+        shelf.update(Arc::new(list[..6].to_vec()));
         assert_eq!(shelf.window(within), (3, 3));
         assert_eq!(shelf.window(Rect::new(0, 0, 200, 40)), (0, 6));
         // A new one shows from the start again.
         let mut newer = vec![shot("new")];
         newer.extend(list[..6].iter().cloned());
-        shelf.update(Arc::new(newer), Instant::now());
+        shelf.update(Arc::new(newer));
         assert_eq!(shelf.window(within), (0, 3));
     }
 }

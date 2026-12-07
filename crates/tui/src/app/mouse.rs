@@ -113,8 +113,6 @@ impl App {
         }
         let at = Position::new(mouse.column, mouse.row);
         if self.shelf.area(self.layout.main).is_some_and(|area| area.contains(at)) {
-            // Scrolling through them uses them: they stay.
-            self.shelf.keep_open();
             self.shelf.scroll(delta, self.layout.main);
         } else if self.layout.top_bar.contains(at) {
             self.tab_strip.scroll(delta);
@@ -164,11 +162,6 @@ impl App {
         mouse: MouseEvent,
     ) -> bool {
         let at = Position::new(mouse.column, mouse.row);
-        // Any click on the screenshots, e.g. to paste or for their menu,
-        // keeps them from hiding by themselves.
-        if self.shelf.area(self.layout.main).is_some_and(|area| area.contains(at)) {
-            self.shelf.keep_open();
-        }
         if self.switcher.is_some() && self.on_switcher_press(button, hit) {
             return false;
         }
@@ -369,6 +362,7 @@ impl App {
                 Some(shot) => Action::PasteScreenshot { path: shot.path.clone(), pane: None },
                 None => return false,
             },
+            Hit::ClearScreenshots => Action::Command(Command::ClearScreenshots),
             Hit::ScrollScreenshots(older) => {
                 self.shelf.scroll(if older { 1 } else { -1 }, self.layout.main);
                 return false;

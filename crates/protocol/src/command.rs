@@ -108,6 +108,8 @@ pub enum Command {
     DismissScreenshot {
         path: PathBuf,
     },
+    /// Empties the list of screenshots; the files stay.
+    ClearScreenshots,
     /// Input for the terminal of a pane.
     Pane {
         pane: PaneId,
@@ -192,6 +194,7 @@ impl Command {
             | Self::Git(_)
             | Self::WatchScreenshots { .. }
             | Self::DismissScreenshot { .. }
+            | Self::ClearScreenshots
             | Self::Shutdown => None,
         }
     }

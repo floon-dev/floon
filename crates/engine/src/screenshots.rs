@@ -155,6 +155,13 @@ impl Screenshots {
         (self.list.len() != before).then(|| self.published())
     }
 
+    /// Empties the list. Returns the new list if it had any.
+    pub(crate) fn clear(&mut self) -> Option<Arc<Vec<Screenshot>>> {
+        let had = !self.list.is_empty();
+        self.list.clear();
+        had.then(|| self.published())
+    }
+
     fn published(&self) -> Arc<Vec<Screenshot>> {
         Arc::new(self.list.clone())
     }
@@ -230,6 +237,14 @@ mod tests {
         assert_eq!(pictures_in("XDG_PICTURES_DIR=\"/data/pics\"", home), Some("/data/pics".into()));
         assert_eq!(pictures_in("XDG_PICTURES_DIR=\"$HOME/\"", home), None);
         assert_eq!(pictures_in("", home), None);
+    }
+
+    #[test]
+    fn clearing_empties_the_list_once() {
+        let (mut shots, _changed) = Screenshots::new();
+        shots.list.push(Screenshot { path: "/p/a.png".into(), taken: SystemTime::now() });
+        assert_eq!(shots.clear().as_deref(), Some(&Vec::new()));
+        assert_eq!(shots.clear(), None);
     }
 
     #[test]

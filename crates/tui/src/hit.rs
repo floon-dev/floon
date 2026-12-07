@@ -184,6 +184,8 @@ pub enum Hit {
     Screenshot(usize),
     /// Shows older (`true`) or newer screenshots, when not all fit.
     ScrollScreenshots(bool),
+    /// Empties the list of screenshots.
+    ClearScreenshots,
 }
 
 /// The buttons of a dialog.
@@ -245,6 +247,7 @@ impl Hit {
             Self::Shell(ShellButton::Screenshots) => "Show or hide screenshots",
             Self::ScrollScreenshots(true) => "Older screenshots",
             Self::ScrollScreenshots(false) => "Newer screenshots",
+            Self::ClearScreenshots => "Remove all from the list; the files stay",
             Self::UpdateStatus => "Check for updates",
             // Rows of lists and trees say nothing: they show what they are.
             Self::Tab(_)

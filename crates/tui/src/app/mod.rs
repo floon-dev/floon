@@ -402,7 +402,6 @@ impl App {
             let next_toast_expiry = self.toasts.iter().map(|t| t.until).min();
             let tooltip_due = self.tooltip_due().filter(|due| *due > Instant::now());
             let switch_due = self.switcher.as_ref().and_then(|switcher| switcher.until);
-            let shelf_hides = self.shelf.hide_at();
             tokio::select! {
                 Some(event) = input.next() => {
                     let event = event?;
@@ -453,9 +452,6 @@ impl App {
                 () = sleep_until(self.update_answered), if self.update_answered.is_some() => {
                     self.update_answered = None;
                     needs_draw = true;
-                }
-                () = sleep_until(shelf_hides), if shelf_hides.is_some() => {
-                    needs_draw |= self.auto_hide_shelf();
                 }
                 () = sleep_until(switch_due), if switch_due.is_some() => {
                     self.choose_switched_tab();
@@ -552,7 +548,7 @@ impl App {
                     picker.clamp(total, rows);
                 }
             }
-            Event::Screenshots { screenshots } => self.shelf.update(screenshots, Instant::now()),
+            Event::Screenshots { screenshots } => self.shelf.update(screenshots),
             Event::Screen { pane } => return self.layout.pane(pane).is_some(),
             Event::Error { message } => self.toast(message, ToastKind::Error),
             Event::ShutdownComplete => return false,
@@ -668,14 +664,6 @@ impl App {
             self.update_answered = Some(Instant::now() + UPDATE_ANSWER);
         }
         self.update = Some(progress);
-    }
-
-    /// Hides the screenshots if they opened by themselves and were not
-    /// used; returns whether they hid.
-    fn auto_hide_shelf(&mut self) -> bool {
-        let pointed =
-            self.shelf.area(self.layout.main).is_some_and(|area| area.contains(self.pointer_at));
-        self.shelf.auto_hide(Instant::now(), pointed)
     }
 
     /// Asks the engine for the screenshots in the folder configured, else
