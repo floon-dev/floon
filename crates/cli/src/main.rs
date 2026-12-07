@@ -276,7 +276,7 @@ fn self_update(check_only: bool) -> miette::Result<()> {
     .into_diagnostic()
     .wrap_err("update failed")?;
     bar.finish();
-    if let Ok(exe) = std::env::current_exe() {
+    if let Ok(exe) = update::executable() {
         ui::step("Installed", &ui::short_path(&exe));
     }
     ui::done(&format!(

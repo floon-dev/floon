@@ -11,7 +11,7 @@ use miette::{IntoDiagnostic, WrapErr, miette};
 /// Creates the launcher entry, pinned to the dock with `pin`; returns
 /// where it was created.
 pub fn install(pin: bool) -> miette::Result<PathBuf> {
-    let exe = std::env::current_exe().into_diagnostic()?;
+    let exe = update::executable().into_diagnostic()?;
     let path = location()?;
     write(&path, &exe).wrap_err_with(|| format!("could not create {}", path.display()))?;
     if pin {
@@ -102,7 +102,7 @@ fn write(path: &Path, exe: &Path) -> miette::Result<()> {
 /// build run from elsewhere leaves the user's entry alone.
 #[cfg(not(target_os = "macos"))]
 pub fn refresh() {
-    let (Ok(path), Ok(exe)) = (location(), std::env::current_exe()) else { return };
+    let (Ok(path), Ok(exe)) = (location(), update::executable()) else { return };
     let Ok(current) = std::fs::read_to_string(&path) else { return };
     if !current.contains(&format!("\"{}\"", exe.display())) {
         return;

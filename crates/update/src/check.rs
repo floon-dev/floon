@@ -68,7 +68,7 @@ impl Record {
     /// Whether this executable was replaced by `version` or a newer one.
     fn installed_here(&self, version: &Version) -> bool {
         self.installed.as_ref().is_some_and(|installed| installed >= version)
-            && self.installed_as.as_deref() == std::env::current_exe().ok().as_deref()
+            && self.installed_as.as_deref() == crate::executable().ok().as_deref()
     }
 }
 
@@ -154,7 +154,7 @@ impl Checker {
         match result {
             Ok(()) => {
                 record.installed = Some(version.clone());
-                record.installed_as = std::env::current_exe().ok();
+                record.installed_as = crate::executable().ok();
                 self.save_logged(&record);
                 report(Progress::Installed { from: current, to: version });
             }
@@ -232,7 +232,7 @@ mod tests {
         let mut record = Record { installed: Some(Version::new(2, 0, 0)), ..Record::default() };
         record.installed_as = Some(PathBuf::from("/elsewhere/floon"));
         assert!(!record.installed_here(&Version::new(2, 0, 0)));
-        record.installed_as = std::env::current_exe().ok();
+        record.installed_as = crate::executable().ok();
         assert!(record.installed_here(&Version::new(2, 0, 0)));
         assert!(!record.installed_here(&Version::new(2, 1, 0)));
     }

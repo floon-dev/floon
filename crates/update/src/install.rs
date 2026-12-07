@@ -45,13 +45,31 @@ pub fn install_with(release: &Release, progress: &mut dyn FnMut(Step)) -> Result
     verify(&archive, &checksum)?;
     progress(Step::Verified);
 
-    let exe = std::env::current_exe()?;
+    let mut exe = crate::executable()?;
+    if exe.symlink_metadata()?.file_type().is_symlink() {
+        exe = std::fs::canonicalize(&exe)?;
+    }
     let dir = exe.parent().ok_or_else(|| Error::Response("executable has no folder".into()))?;
     // Unpack next to the executable so the final rename stays on one file system.
     let mut unpacked = tempfile::NamedTempFile::new_in(dir)?;
     extract(&archive, unpacked.as_file_mut())?;
-    self_replace::self_replace(unpacked.path())?;
+    replace(unpacked, &exe)?;
     tracing::info!(version = %release.version, "update installed");
+    Ok(())
+}
+
+/// Puts `new` where `exe` is. The rename is atomic: the old file stays
+/// whole until the new one takes its place, and a running process keeps
+/// the old one open.
+#[cfg(unix)]
+fn replace(new: tempfile::NamedTempFile, exe: &std::path::Path) -> Result<()> {
+    new.persist(exe).map_err(|err| err.error)?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn replace(new: tempfile::NamedTempFile, _: &std::path::Path) -> Result<()> {
+    self_replace::self_replace(new.path())?;
     Ok(())
 }
 

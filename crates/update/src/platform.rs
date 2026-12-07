@@ -41,6 +41,22 @@ impl fmt::Display for Managed {
     }
 }
 
+/// Where the running executable is.
+///
+/// On Linux, once the file was replaced (an update installed while this
+/// process kept running), the system names it `<path> (deleted)`; the path
+/// itself is where the new executable now is, and is what is meant.
+pub fn executable() -> std::io::Result<std::path::PathBuf> {
+    let exe = std::env::current_exe()?;
+    if cfg!(target_os = "linux") && !exe.exists() {
+        let name = exe.to_string_lossy();
+        if let Some(path) = name.strip_suffix(" (deleted)") {
+            return Ok(path.into());
+        }
+    }
+    Ok(exe)
+}
+
 /// Whether the running executable may replace itself; `Err` says why not.
 pub fn managed() -> Result<(), Managed> {
     if cfg!(debug_assertions) {
@@ -49,7 +65,7 @@ pub fn managed() -> Result<(), Managed> {
     if std::env::var_os(meta::env_var("NO_SELF_UPDATE")).is_some() {
         return Err(Managed::Disabled);
     }
-    if let Some(name) = std::env::current_exe().ok().as_deref().and_then(package_manager) {
+    if let Some(name) = executable().ok().as_deref().and_then(package_manager) {
         return Err(Managed::PackageManager(name));
     }
     Ok(())

@@ -11,7 +11,7 @@ mod platform;
 
 pub use check::{Checker, Progress};
 pub use install::{Step, install, install_with};
-pub use platform::{Managed, managed, target};
+pub use platform::{Managed, executable, managed, target};
 
 use semver::Version;
 
