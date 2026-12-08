@@ -728,6 +728,53 @@
         }
       ]
     },
+    "Direction": {
+      "description": "Which way commits go between a branch and its remote branch, as of the\nlast fetch.",
+      "oneOf": [
+        {
+          "description": "Those of the upstream, e.g. `origin/main`, that the branch lacks.",
+          "type": "object",
+          "properties": {
+            "incoming": {
+              "type": "object",
+              "properties": {
+                "upstream": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "upstream"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "incoming"
+          ]
+        },
+        {
+          "description": "Those of the branch that its upstream lacks; without an upstream,\nthose no remote has, as the branch is on none yet.",
+          "type": "object",
+          "properties": {
+            "outgoing": {
+              "type": "object",
+              "properties": {
+                "upstream": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "outgoing"
+          ]
+        }
+      ]
+    },
     "Entry": {
       "description": "One thing said or done in a conversation.",
       "type": "object",
@@ -1740,7 +1787,7 @@
       ]
     },
     "History": {
-      "description": "The commits of a branch, newest first, for looking through them; or\nthose incoming: those of the branch's upstream it lacks, which an\nupdate brings in.",
+      "description": "The commits of a branch, newest first, for looking through them; or\nonly those that one side has of a branch and the remote branch it goes\nwith: incoming, which an update brings in, or outgoing, which a push\nsends.",
       "type": "object",
       "properties": {
         "branch": {
@@ -1757,11 +1804,15 @@
             "$ref": "#/$defs/CommitInfo"
           }
         },
-        "incoming_from": {
-          "description": "For incoming commits, the upstream they come from, e.g.\n`origin/main`, as of the last fetch.",
-          "type": [
-            "string",
-            "null"
+        "direction": {
+          "description": "Which way the commits listed go, where they are incoming or\noutgoing; `None` for all of a branch's.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Direction"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "more": {

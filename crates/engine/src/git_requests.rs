@@ -256,6 +256,9 @@ fn answer(request: &GitRequest) -> GitReply {
         GitRequest::Incoming { .. } => {
             GitReply::History { result: branches::incoming(&repository), repository }
         }
+        GitRequest::Outgoing { .. } => {
+            GitReply::History { result: branches::outgoing(&repository), repository }
+        }
         GitRequest::CommitFiles { commit, since, .. } => GitReply::CommitFiles {
             files: diff::commit_files(&repository, commit, since.as_deref()),
             message: since.is_none().then(|| diff::commit_message(&repository, commit)).flatten(),

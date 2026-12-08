@@ -122,15 +122,14 @@ impl App {
         self.engine.send(Command::Git(request));
     }
 
-    /// Shows what pushing the repository at `index` of the git panel's
-    /// list sends, in the push dialog, which pushes only when asked.
+    /// Shows the outgoing commits of the repository at `index` of the git
+    /// panel's list, as of the last fetch: what a push sends. Only shows
+    /// them, also where a push has to wait for an update.
     pub(super) fn show_outgoing(&mut self, index: usize) {
         let repositories = &self.tools.changes.list.repositories;
         let Some((repository, _)) = repositories.get(index) else { return };
-        let repository = repository.clone();
-        if self.tools.changes.busy(&repository).is_none() {
-            self.send_git(GitRequest::CheckPush { repository });
-        }
+        let request = GitRequest::Outgoing { repository: repository.clone() };
+        self.engine.send(Command::Git(request));
     }
 
     /// Shows the commits of the branch picker's branch at `index`.
@@ -463,12 +462,22 @@ impl App {
     fn on_commits_outcome(&mut self, outcome: &CommitsOutcome) {
         match outcome {
             CommitsOutcome::None => {}
-            CommitsOutcome::Push => {
-                if let Some(CommitsDialog { of: Commits::Push(plan), .. }) = self.commits.take() {
+            CommitsOutcome::Push => match self.commits.take().map(|open| open.of) {
+                Some(Commits::Push(plan)) => {
                     self.send_git(GitRequest::Push { plan });
+                    self.close_commits();
                 }
-                self.close_commits();
-            }
+                // Outgoing commits: the push is checked first, and shows
+                // its own dialog, or why it has to wait.
+                Some(Commits::History(history)) => {
+                    let repository = history.repository;
+                    self.close_commits();
+                    if self.tools.changes.busy(&repository).is_none() {
+                        self.send_git(GitRequest::CheckPush { repository });
+                    }
+                }
+                None => self.close_commits(),
+            },
             CommitsOutcome::Close => self.close_commits(),
             CommitsOutcome::Update => {
                 if let Some(open) = &self.commits {

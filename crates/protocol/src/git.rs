@@ -157,6 +157,11 @@ pub enum GitRequest {
     /// of the upstream the branch checked out lacks. Answered with
     /// [`GitReply::History`].
     Incoming { repository: PathBuf },
+    /// The commits a push would send, as of the last fetch: those of the
+    /// branch checked out its upstream lacks, also while a push has to
+    /// wait for an update. Only shows them; answered with
+    /// [`GitReply::History`].
+    Outgoing { repository: PathBuf },
 }
 
 /// What a request changes, for showing that it runs and what failed.
@@ -218,7 +223,8 @@ impl GitRequest {
             | Self::CreateBranch { repository, .. }
             | Self::CheckDelete { repository, .. }
             | Self::History { repository, .. }
-            | Self::Incoming { repository } => repository,
+            | Self::Incoming { repository }
+            | Self::Outgoing { repository } => repository,
             Self::Update { plan } => &plan.repository,
             Self::Delete { plan } => &plan.repository,
             Self::Push { plan } => &plan.repository,
@@ -243,7 +249,8 @@ impl GitRequest {
             | Self::CommitFiles { .. }
             | Self::Branches { fetch: false, .. }
             | Self::History { .. }
-            | Self::Incoming { .. } => None,
+            | Self::Incoming { .. }
+            | Self::Outgoing { .. } => None,
         }
     }
 }

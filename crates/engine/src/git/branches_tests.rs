@@ -2,7 +2,7 @@
 //! in real repositories: a bare remote and two clones of it, `here` (where
 //! floon works) and `there` (someone else).
 
-use protocol::{Operation, Refusal};
+use protocol::{Direction, Operation, Refusal};
 
 use super::{
     branches,
@@ -322,7 +322,15 @@ fn incoming_commits_are_those_of_the_upstream_not_here_yet() {
     let incoming = branches::incoming(here).unwrap();
     let summaries: Vec<&str> = incoming.commits.iter().map(|c| c.summary.as_str()).collect();
     assert_eq!(summaries, ["their work"]);
-    assert_eq!(incoming.incoming_from.as_deref(), Some("origin/main"));
+    let upstream = "origin/main".to_owned();
+    assert_eq!(incoming.direction, Some(Direction::Incoming { upstream: upstream.clone() }));
+    // Behind and ahead at once: a push waits for an update, but what it
+    // would send shows.
+    assert!(matches!(ops::check_push(here), Err(Stop::Refused(Refusal::Behind { .. }))));
+    let outgoing = branches::outgoing(here).unwrap();
+    let summaries: Vec<&str> = outgoing.commits.iter().map(|c| c.summary.as_str()).collect();
+    assert_eq!(summaries, ["my work"]);
+    assert_eq!(outgoing.direction, Some(Direction::Outgoing { upstream: Some(upstream) }));
     git(here, &["switch", "-q", "--detach"]);
     assert!(branches::incoming(here).is_err());
 }

@@ -17,7 +17,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use protocol::{Branch, Branches, DeletePlan, History, Refusal, SwitchPlan, count};
+use protocol::{Branch, Branches, DeletePlan, Direction, History, Refusal, SwitchPlan, count};
 
 use super::{
     Git, Network, Report,
@@ -441,7 +441,7 @@ pub(crate) fn history(
         commits: Vec::new(),
         unpushed: Vec::new(),
         more: false,
-        incoming_from: None,
+        direction: None,
     };
     let Ok(tip) = ops::commit_of(work_tree, &revision) else {
         return match branch {
@@ -475,16 +475,53 @@ pub(crate) fn history(
 /// The commits an update would bring in, as of the last fetch: those of
 /// the upstream that the branch checked out lacks, newest first.
 pub(crate) fn incoming(work_tree: &Path) -> Result<History, String> {
-    let status = super::status(work_tree).map_err(|err| format!("Could not run git: {err}"))?;
-    let branch = status.branch().ok_or("No branch is checked out.")?.to_owned();
+    let (status, branch) = checked_out(work_tree)?;
     let upstream = match &status.status.upstream {
-        Some(upstream) if upstream.gone => {
-            return Err(format!("“{}” is gone from the remote.", upstream.name));
-        }
+        Some(upstream) if upstream.gone => return Err(gone(&upstream.name)),
         Some(upstream) => upstream.name.clone(),
         None => return Err(format!("“{branch}” does not track a remote branch.")),
     };
-    let mut commits = ops::log(work_tree, &["HEAD..@{upstream}"], HISTORY + 1)?;
+    one_way(work_tree, branch, &["HEAD..@{upstream}"], Direction::Incoming { upstream })
+}
+
+/// The commits a push would send, as of the last fetch: those of the
+/// branch checked out that its upstream lacks, or without one those no
+/// remote has, newest first. Listed also where a push would have to wait
+/// for an update first.
+pub(crate) fn outgoing(work_tree: &Path) -> Result<History, String> {
+    let (status, branch) = checked_out(work_tree)?;
+    match &status.status.upstream {
+        Some(upstream) if upstream.gone => Err(gone(&upstream.name)),
+        Some(upstream) => {
+            let direction = Direction::Outgoing { upstream: Some(upstream.name.clone()) };
+            one_way(work_tree, branch, &["@{upstream}..HEAD"], direction)
+        }
+        None => {
+            let direction = Direction::Outgoing { upstream: None };
+            one_way(work_tree, branch, &["HEAD", "--not", "--remotes"], direction)
+        }
+    }
+}
+
+/// What git says of `work_tree`, and its branch checked out.
+fn checked_out(work_tree: &Path) -> Result<(Report, String), String> {
+    let status = super::status(work_tree).map_err(|err| format!("Could not run git: {err}"))?;
+    let branch = status.branch().ok_or("No branch is checked out.")?.to_owned();
+    Ok((status, branch))
+}
+
+fn gone(upstream: &str) -> String {
+    format!("“{upstream}” is gone from the remote.")
+}
+
+/// The commits `revisions` name, going `direction` from or to `branch`.
+fn one_way(
+    work_tree: &Path,
+    branch: String,
+    revisions: &[&str],
+    direction: Direction,
+) -> Result<History, String> {
+    let mut commits = ops::log(work_tree, revisions, HISTORY + 1)?;
     let more = commits.len() > HISTORY;
     commits.truncate(HISTORY);
     Ok(History {
@@ -493,6 +530,6 @@ pub(crate) fn incoming(work_tree: &Path) -> Result<History, String> {
         commits,
         unpushed: Vec::new(),
         more,
-        incoming_from: Some(upstream),
+        direction: Some(direction),
     })
 }

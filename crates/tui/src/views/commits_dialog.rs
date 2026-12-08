@@ -11,7 +11,8 @@ use std::{
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use protocol::{
-    CommitInfo, DiffSource, FileStatus, GitRequest, History, PushPlan, change_place, count,
+    CommitInfo, DiffSource, Direction, FileStatus, GitRequest, History, PushPlan, change_place,
+    count,
 };
 use ratatui::{
     buffer::Buffer,
@@ -415,8 +416,16 @@ pub fn render(
         Commits::Push(_) => (" PUSH ", format!(" to {repository} ")),
         Commits::History(history) => {
             let branch = history.branch.as_deref().unwrap_or("no branch");
-            match &history.incoming_from {
-                Some(upstream) => (" INCOMING ", format!(" {upstream} → {branch} · {repository} ")),
+            match &history.direction {
+                Some(Direction::Incoming { upstream }) => {
+                    (" INCOMING ", format!(" {upstream} → {branch} · {repository} "))
+                }
+                Some(Direction::Outgoing { upstream: Some(upstream) }) => {
+                    (" OUTGOING ", format!(" {branch} → {upstream} · {repository} "))
+                }
+                Some(Direction::Outgoing { upstream: None }) => {
+                    (" OUTGOING ", format!(" {branch}, on no remote yet · {repository} "))
+                }
                 None => (" HISTORY ", format!(" {branch} · {repository} ")),
             }
         }
@@ -569,8 +578,11 @@ fn render_commits(
     if commits.is_empty() && rows.height > 1 {
         let (text, y) = match dialog.of {
             Commits::Push(_) => ("No new commits: only the branch is made on the remote", 1),
-            Commits::History(History { incoming_from: Some(_), .. }) => {
+            Commits::History(History { direction: Some(Direction::Incoming { .. }), .. }) => {
                 ("Up to date: nothing comes in", 0)
+            }
+            Commits::History(History { direction: Some(Direction::Outgoing { .. }), .. }) => {
+                ("Nothing to push: every commit is pushed", 0)
             }
             Commits::History(_) => ("No commits yet", 0),
         };
@@ -719,15 +731,24 @@ fn render_footer(
             vec![(CommitsButton::Push, " Push "), (CommitsButton::Close, " Cancel ")],
             "Enter push · Tab files · Ctrl+D diff · Esc cancel",
         ),
-        // Incoming commits can be updated with right here.
-        Commits::History(History { incoming_from: Some(_), ref commits, .. })
-            if !commits.is_empty() =>
-        {
-            (
-                vec![(CommitsButton::Update, " Update "), (CommitsButton::Close, " Close ")],
-                "Enter diff · Tab files · Esc close",
-            )
-        }
+        // Incoming commits can be updated with right here, and outgoing
+        // ones pushed, once the push is checked.
+        Commits::History(History {
+            direction: Some(Direction::Incoming { .. }),
+            ref commits,
+            ..
+        }) if !commits.is_empty() => (
+            vec![(CommitsButton::Update, " Update "), (CommitsButton::Close, " Close ")],
+            "Enter diff · Tab files · Esc close",
+        ),
+        Commits::History(History {
+            direction: Some(Direction::Outgoing { .. }),
+            ref commits,
+            ..
+        }) if !commits.is_empty() => (
+            vec![(CommitsButton::Push, " Push… "), (CommitsButton::Close, " Close ")],
+            "Enter diff · Tab files · Esc close",
+        ),
         Commits::History(_) => {
             (vec![(CommitsButton::Close, " Close ")], "Enter diff · Tab files · Esc close")
         }
@@ -807,7 +828,7 @@ mod tests {
             commits: vec![commit("b"), commit("a")],
             unpushed: vec!["b".into()],
             more: false,
-            incoming_from: None,
+            direction: None,
         };
         let mut dialog = CommitsDialog::new(Commits::History(history));
         assert!(!dialog.pushes(Path::new("/r")));
@@ -819,5 +840,23 @@ mod tests {
         assert_eq!(dialog.key(KeyEvent::from(KeyCode::Esc)), CommitsOutcome::Close);
         dialog.key(KeyEvent::from(KeyCode::Down));
         assert_eq!(dialog.selected().map(|c| c.id.as_str()), Some("a"));
+    }
+
+    #[test]
+    fn outgoing_commits_only_show_until_push_is_asked() {
+        let history = History {
+            repository: "/r".into(),
+            branch: Some("main".into()),
+            commits: vec![commit("b")],
+            unpushed: vec![],
+            more: false,
+            direction: Some(Direction::Outgoing { upstream: Some("origin/main".into()) }),
+        };
+        let mut dialog = CommitsDialog::new(Commits::History(history));
+        // Enter looks at the changes; only the button asks to push.
+        assert!(!dialog.pushes(Path::new("/r")));
+        assert_eq!(dialog.key(KeyEvent::from(KeyCode::Enter)), CommitsOutcome::Diff);
+        let push = Hit::CommitsButton(CommitsButton::Push);
+        assert_eq!(dialog.click(push, false), CommitsOutcome::Push);
     }
 }

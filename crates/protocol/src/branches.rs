@@ -235,8 +235,9 @@ impl Branches {
 }
 
 /// The commits of a branch, newest first, for looking through them; or
-/// those incoming: those of the branch's upstream it lacks, which an
-/// update brings in.
+/// only those that one side has of a branch and the remote branch it goes
+/// with: incoming, which an update brings in, or outgoing, which a push
+/// sends.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct History {
     pub repository: PathBuf,
@@ -252,10 +253,25 @@ pub struct History {
     /// Older commits are not listed.
     #[serde(default)]
     pub more: bool,
-    /// For incoming commits, the upstream they come from, e.g.
-    /// `origin/main`, as of the last fetch.
+    /// Which way the commits listed go, where they are incoming or
+    /// outgoing; `None` for all of a branch's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub incoming_from: Option<String>,
+    pub direction: Option<Direction>,
+}
+
+/// Which way commits go between a branch and its remote branch, as of the
+/// last fetch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Direction {
+    /// Those of the upstream, e.g. `origin/main`, that the branch lacks.
+    Incoming { upstream: String },
+    /// Those of the branch that its upstream lacks; without an upstream,
+    /// those no remote has, as the branch is on none yet.
+    Outgoing {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        upstream: Option<String>,
+    },
 }
 
 impl History {

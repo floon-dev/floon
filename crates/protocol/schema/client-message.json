@@ -1158,6 +1158,23 @@
             "request",
             "repository"
           ]
+        },
+        {
+          "description": "The commits a push would send, as of the last fetch: those of the\nbranch checked out its upstream lacks, also while a push has to\nwait for an update. Only shows them; answered with\n[`GitReply::History`].",
+          "type": "object",
+          "properties": {
+            "repository": {
+              "type": "string"
+            },
+            "request": {
+              "type": "string",
+              "const": "outgoing"
+            }
+          },
+          "required": [
+            "request",
+            "repository"
+          ]
         }
       ]
     },

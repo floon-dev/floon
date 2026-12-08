@@ -29,7 +29,7 @@ pub mod wire;
 pub use activity::{Activity, AgentActivity, AgentState, PaneActivity, Question};
 pub use agent::{AgentKind, AgentSession, AgentSessions, Launch};
 pub use branches::{
-    Branch, BranchPlace, Branches, DeletePlan, History, SwitchPlan, branch_name_problem,
+    Branch, BranchPlace, Branches, DeletePlan, Direction, History, SwitchPlan, branch_name_problem,
 };
 pub use changes::{
     ChangeGroup, ChangeList, ChangeRow, ChangeRowKind, Check, Inclusion, RowKey, change_place,
