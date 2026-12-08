@@ -1,6 +1,6 @@
 //! floon's connection to the relay: connects, proves it holds floon's key,
 //! then carries messages both ways. It connects again after a loss, waiting
-//! longer each time up to a minute, so that a relay that is down is not
+//! longer each time up to half a minute, so that a relay that is down is not
 //! hammered.
 
 use std::time::Duration;
@@ -19,7 +19,7 @@ const PING_EVERY: Duration = Duration::from_secs(25);
 const SILENT_FOR: Duration = Duration::from_secs(75);
 
 /// The longest wait before connecting again.
-const LONGEST_WAIT: Duration = Duration::from_secs(60);
+const LONGEST_WAIT: Duration = Duration::from_secs(30);
 
 /// What reaches floon from the relay.
 #[derive(Debug)]
@@ -155,7 +155,7 @@ async fn connect(
                     Message::Text(text) => match serde_json::from_str(&text) {
                         Ok(FromRelay::Offline { key }) => Arrival::Offline(key),
                         Ok(FromRelay::Error { code, .. }) => Arrival::Refused(code),
-                        Ok(FromRelay::Online { .. } | FromRelay::Challenge { .. } | FromRelay::Ready) | Err(_) => continue,
+                        Ok(FromRelay::Online { .. } | FromRelay::Challenge { .. } | FromRelay::Ready | FromRelay::Pong) | Err(_) => continue,
                     },
                     Message::Binary(frame) => {
                         let Some((from, _)) = wire::split(&frame) else { continue };

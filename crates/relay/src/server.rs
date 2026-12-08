@@ -270,11 +270,11 @@ async fn connected(relay: &Arc<Relay>, socket: WebSocketStream<TcpStream>) {
             break;
         }
         match message {
-            Message::Text(message) => {
-                if let Err(code) = take(relay, key, &message) {
-                    out.send(text(&FromRelay::Error { code, message: String::new() }));
-                }
-            }
+            Message::Text(message) => match take(relay, key, &message) {
+                Ok(None) => {}
+                Ok(Some(answer)) => out.send(text(&answer)),
+                Err(code) => out.send(text(&FromRelay::Error { code, message: String::new() })),
+            },
             Message::Binary(frame) => pass_on(relay, key, &frame, &out),
             Message::Close(_) => break,
             Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => {}
@@ -289,8 +289,9 @@ async fn connected(relay: &Arc<Relay>, socket: WebSocketStream<TcpStream>) {
     tracing::debug!(?key, "disconnected");
 }
 
-/// Takes a message to the relay from `key`.
-fn take(relay: &Relay, key: Key, message: &str) -> Result<(), RelayError> {
+/// Takes a message to the relay from `key`; what to answer it, if
+/// anything.
+fn take(relay: &Relay, key: Key, message: &str) -> Result<Option<FromRelay>, RelayError> {
     let message: ToRelay = serde_json::from_str(message).map_err(|_| RelayError::BadMessage)?;
     let notices = {
         let mut peers = relay.peers();
@@ -303,10 +304,11 @@ fn take(relay: &Relay, key: Key, message: &str) -> Result<(), RelayError> {
             }
             ToRelay::Pair { floon, token } => peers.pair(key, floon, token, Instant::now())?,
             ToRelay::Watch { keys } => peers.watch(key, keys)?,
+            ToRelay::Ping => return Ok(Some(FromRelay::Pong)),
         }
     };
     relay.tell(notices);
-    Ok(())
+    Ok(None)
 }
 
 /// Passes a frame from `from` on to the key it names, under the sender's

@@ -159,6 +159,9 @@ WebSocket at `/v1`, each side:
   with the token of one of its `invite`s;
 - `watch`es the floons it works with, and is told at once whether each
   is online, and later when that changes.
+- may `ping`, answered `pong`: a phone, whose network changes under it
+  without a word, asks every 20 seconds and whenever the app comes back
+  to the front, and connects again when no answer comes within 5.
 
 A device keeps one connection for all its floons; a floon one for all
 its devices. The relay is stateless: it keeps nothing on disk and

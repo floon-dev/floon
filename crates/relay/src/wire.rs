@@ -123,6 +123,10 @@ pub enum ToRelay {
     /// tells it at once whether each newly watched one is online or not,
     /// and later when that changes.
     Watch { keys: Vec<Key> },
+    /// Asks the relay to answer [`FromRelay::Pong`]: whether the
+    /// connection still carries, which a phone cannot tell otherwise
+    /// after its network changed.
+    Ping,
 }
 
 /// A message from the relay.
@@ -137,6 +141,8 @@ pub enum FromRelay {
     Online { key: Key },
     /// A key one is linked with went offline, or is no longer linked.
     Offline { key: Key },
+    /// The answer to [`ToRelay::Ping`].
+    Pong,
     /// Something could not be done.
     Error { code: RelayError, message: String },
 }

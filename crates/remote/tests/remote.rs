@@ -229,6 +229,9 @@ async fn a_phone_pairs_works_comes_back_and_is_removed() {
     drop(phone);
     state_until(&mut state, |s| (!s.devices[0].connected).then_some(())).await;
     let mut phone = Phone::connect(&relay, secret, floon).await;
+    // It can ask whether the connection still carries.
+    phone.tell(&ToRelay::Ping).await;
+    assert!(matches!(phone.next().await, Got::Relay(FromRelay::Pong)));
     phone.tell(&ToRelay::Watch { keys: vec![floon] }).await;
     phone.until_online().await;
     phone.handshake(None).await;
