@@ -163,7 +163,7 @@ fn run(paths: &meta::Paths, config_path: std::path::PathBuf) -> miette::Result<(
     keep_icon(paths);
     let config = Config::load(&config_path).into_diagnostic()?;
     // Held until the end, so that no other window writes over this one's.
-    let (store, _lock) = claim_window(paths)?;
+    let (store, _lock, window) = claim_window(paths)?;
     let Restored { saved, store, problem } = restore(store);
     let cwd = std::env::current_dir().into_diagnostic()?;
     let update_checker = update::Checker::new(paths.state_dir());
@@ -175,8 +175,22 @@ fn run(paths: &meta::Paths, config_path: std::path::PathBuf) -> miette::Result<(
         .block_on(async {
             let started = engine::start(saved, store, &cwd);
             shut_down_on_signals(started.handle.clone());
-            let problems = problem.into_iter().collect();
-            tui::run(started, tui::Options { config, config_path, update_checker, problems }).await
+            let mut problems: Vec<String> = problem.into_iter().collect();
+            // One window serves phones, so that they see one workspace.
+            let remote = (window == 1)
+                .then(|| {
+                    let options = remote::Options {
+                        relay: config.remote.relay.clone(),
+                        folder: paths.data_dir().join("remote"),
+                        name: remote::host_name(),
+                    };
+                    remote::start(options, started.handle.clone(), started.screens.clone())
+                        .inspect_err(|err| problems.push(format!("Phones cannot connect: {err}")))
+                        .ok()
+                })
+                .flatten();
+            let options = tui::Options { config, config_path, update_checker, problems, remote };
+            tui::run(started, options).await
         })
         .into_diagnostic()
 }
@@ -187,7 +201,8 @@ const MAX_WINDOWS: usize = 64;
 /// The saved workspace of the first window no other one uses: the first
 /// window's is `state.json`, the second's `state-2.json`, … So each window
 /// comes back with its own projects and tabs, like browser windows.
-fn claim_window(paths: &meta::Paths) -> miette::Result<(StateStore, store::StateLock)> {
+/// Returns the window's number too, the first being 1.
+fn claim_window(paths: &meta::Paths) -> miette::Result<(StateStore, store::StateLock, usize)> {
     for window in 1..=MAX_WINDOWS {
         let name =
             if window == 1 { "state.json".to_owned() } else { format!("state-{window}.json") };
@@ -195,7 +210,7 @@ fn claim_window(paths: &meta::Paths) -> miette::Result<(StateStore, store::State
         match store.lock() {
             Ok(lock) => {
                 tracing::info!(window, "window started");
-                return Ok((store, lock));
+                return Ok((store, lock, window));
             }
             Err(StateError::Locked { .. }) => {}
             Err(err) => return Err(miette::miette!("{err}")),

@@ -1,0 +1,267 @@
+//! What travels between the relay and those who connect to it: floons and
+//! their devices, each known by the public half of its X25519 key.
+//!
+//! A connection is a WebSocket at `/v1`. The relay speaks first, with a
+//! [`FromRelay::Challenge`]: a key made for this connection alone. The
+//! other side answers with [`ToRelay::Hello`], its own key and a
+//! [`Proof`] that it holds the secret half. Then:
+//!
+//! - text messages carry [`ToRelay`] and [`FromRelay`], as JSON;
+//! - binary messages carry what the two ends say to each other, encrypted
+//!   by them: a [`frame`] of the other end's key and the bytes. The relay
+//!   replaces the receiver's key with the sender's, and passes on only
+//!   between keys a floon linked: devices it allows, and a device that
+//!   pairs with one of its invites.
+
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use blake2::{
+    Blake2sMac256,
+    digest::{KeyInit, Mac},
+};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use x25519_dalek::{PublicKey, StaticSecret};
+
+/// The path of the relay's WebSocket, which names the version of what
+/// travels through it.
+pub const PATH: &str = "/v1";
+
+/// The longest a frame's bytes may be: one Noise message (65535 bytes)
+/// and a byte that says what it is.
+pub const MAX_BODY: usize = 1 + 65_535;
+
+/// The longest a frame may be.
+pub const MAX_FRAME: usize = KEY_LEN + MAX_BODY;
+
+const KEY_LEN: usize = 32;
+
+/// What a [`Proof`] is about, so that it means nothing elsewhere.
+const PROOF_CONTEXT: &[u8] = b"floon relay v1 hello";
+
+/// What a [`Token`] is made from, so that it says nothing of the secret.
+const TOKEN_CONTEXT: &[u8] = b"floon relay v1 pairing token";
+
+macro_rules! bytes32 {
+    ($(#[$doc:meta])* $name:ident) => {
+        $(#[$doc])*
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        pub struct $name(pub [u8; KEY_LEN]);
+
+        impl $name {
+            /// As text: URL-safe Base64, without padding.
+            #[must_use]
+            pub fn to_text(&self) -> String {
+                URL_SAFE_NO_PAD.encode(self.0)
+            }
+
+            /// From its text, if it is one.
+            #[must_use]
+            pub fn from_text(text: &str) -> Option<Self> {
+                let bytes = URL_SAFE_NO_PAD.decode(text).ok()?;
+                Some(Self(bytes.try_into().ok()?))
+            }
+        }
+
+        impl std::fmt::Debug for $name {
+            /// The first characters, enough to tell them apart in a log.
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                write!(f, "{}…", &self.to_text()[..8])
+            }
+        }
+
+        impl Serialize for $name {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.serialize_str(&self.to_text())
+            }
+        }
+
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                let text = <&str>::deserialize(deserializer)?;
+                Self::from_text(text).ok_or_else(|| serde::de::Error::custom("not 32 bytes in Base64"))
+            }
+        }
+    };
+}
+
+bytes32!(
+    /// The public half of an X25519 key: who a floon or a device is.
+    Key
+);
+bytes32!(
+    /// Shows that a [`Key`]'s secret half is at hand; see [`prove`].
+    Proof
+);
+bytes32!(
+    /// Names an invite to pair: made from the pairing's secret, which the
+    /// relay never learns; see [`pairing_token`].
+    Token
+);
+
+impl Key {
+    /// The public half of `secret`.
+    #[must_use]
+    pub fn of(secret: &StaticSecret) -> Self {
+        Self(PublicKey::from(secret).to_bytes())
+    }
+}
+
+/// A message to the relay.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ToRelay {
+    /// The answer to the challenge: who connects, and the proof.
+    Hello { key: Key, proof: Proof },
+    /// From a floon: the devices that may reach it, all of them, in place
+    /// of those before.
+    Allow { keys: Vec<Key> },
+    /// From a floon: a device that shows `token` may reach it, once, for
+    /// the next few minutes, to pair.
+    Invite { token: Token },
+    /// From a device: reach `floon`, which invited with `token`, to pair.
+    Pair { floon: Key, token: Token },
+    /// From a device: the floons it works with, all of them. The relay
+    /// tells it which of them are online, and when that changes.
+    Watch { keys: Vec<Key> },
+}
+
+/// A message from the relay.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum FromRelay {
+    /// The first message: the key to prove the connection's own with.
+    Challenge { relay: Key },
+    /// The proof holds: from now on, the connection is the key's.
+    Ready,
+    /// A key one is linked with came online.
+    Online { key: Key },
+    /// A key one is linked with went offline, or is no longer linked.
+    Offline { key: Key },
+    /// Something could not be done.
+    Error { code: RelayError, message: String },
+}
+
+/// What went wrong at the relay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RelayError {
+    /// The hello was missing, malformed or its proof wrong.
+    BadHello,
+    /// No such invite: never made, used or expired, or of a floon that is
+    /// offline.
+    InviteUnknown,
+    /// The key sent to is not linked with the sender, or is offline.
+    Unreachable,
+    /// A message was malformed or too large.
+    BadMessage,
+    /// More was sent than the relay takes.
+    TooMuch,
+    /// The same key connected again; this connection ends.
+    Replaced,
+}
+
+/// The [`Proof`] that whoever holds `secret` answers `challenge` with.
+#[must_use]
+pub fn prove(secret: &StaticSecret, challenge: &Key) -> Proof {
+    let shared = secret.diffie_hellman(&PublicKey::from(challenge.0));
+    Proof(proof_mac(shared.as_bytes(), challenge, &Key::of(secret)).finalize().into_bytes().into())
+}
+
+/// Whether `proof` shows that `key`'s secret half answered the challenge
+/// made with `challenge`.
+#[must_use]
+pub fn verify(challenge: &StaticSecret, key: &Key, proof: &Proof) -> bool {
+    let shared = challenge.diffie_hellman(&PublicKey::from(key.0));
+    // A key of low order makes a secret anyone knows.
+    shared.was_contributory()
+        && proof_mac(shared.as_bytes(), &Key::of(challenge), key).verify_slice(&proof.0).is_ok()
+}
+
+fn proof_mac(shared: &[u8; KEY_LEN], challenge: &Key, key: &Key) -> Blake2sMac256 {
+    let mut mac = Blake2sMac256::new_from_slice(shared).expect("32 bytes is a valid key");
+    mac.update(PROOF_CONTEXT);
+    mac.update(&challenge.0);
+    mac.update(&key.0);
+    mac
+}
+
+/// The token of an invite whose pairing secret is `secret`.
+#[must_use]
+pub fn pairing_token(secret: &[u8; KEY_LEN]) -> Token {
+    let mut mac = Blake2sMac256::new_from_slice(secret).expect("32 bytes is a valid key");
+    mac.update(TOKEN_CONTEXT);
+    Token(mac.finalize().into_bytes().into())
+}
+
+/// A binary message: `key`, then `body`.
+#[must_use]
+pub fn frame(key: &Key, body: &[u8]) -> Vec<u8> {
+    let mut frame = Vec::with_capacity(KEY_LEN + body.len());
+    frame.extend_from_slice(&key.0);
+    frame.extend_from_slice(body);
+    frame
+}
+
+/// The key and the body of a binary message.
+#[must_use]
+pub fn split(frame: &[u8]) -> Option<(Key, &[u8])> {
+    let (key, body) = frame.split_at_checked(KEY_LEN)?;
+    Some((Key(key.try_into().ok()?), body))
+}
+
+/// A new secret key, from the system's randomness.
+#[must_use]
+pub fn new_secret() -> StaticSecret {
+    StaticSecret::from(random())
+}
+
+/// 32 random bytes, from the system.
+#[must_use]
+pub fn random() -> [u8; KEY_LEN] {
+    let mut bytes = [0; KEY_LEN];
+    getrandom::fill(&mut bytes).expect("the system's randomness");
+    bytes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn proofs_hold_only_for_the_key_that_made_them() {
+        let challenge = new_secret();
+        let device = new_secret();
+        let proof = prove(&device, &Key::of(&challenge));
+        assert!(verify(&challenge, &Key::of(&device), &proof));
+        assert!(!verify(&challenge, &Key::of(&new_secret()), &proof));
+        assert!(!verify(&new_secret(), &Key::of(&device), &proof));
+        // A key of low order proves nothing.
+        assert!(!verify(&challenge, &Key([0; 32]), &Proof([0; 32])));
+    }
+
+    #[test]
+    fn keys_travel_as_text() {
+        let key = Key::of(&new_secret());
+        assert_eq!(Key::from_text(&key.to_text()), Some(key));
+        assert_eq!(Key::from_text("short"), None);
+        let message = ToRelay::Watch { keys: vec![key] };
+        let json = serde_json::to_string(&message).unwrap();
+        assert_eq!(json, format!(r#"{{"type":"watch","keys":["{}"]}}"#, key.to_text()));
+        assert_eq!(serde_json::from_str::<ToRelay>(&json).unwrap(), message);
+    }
+
+    #[test]
+    fn frames_split_into_key_and_body() {
+        let key = Key([7; 32]);
+        let framed = frame(&key, b"hi");
+        assert_eq!(split(&framed), Some((key, b"hi".as_slice())));
+        assert_eq!(split(&[1, 2]), None);
+    }
+
+    #[test]
+    fn tokens_are_fixed_by_the_secret() {
+        // The same in the app: a fixed secret, a fixed token.
+        let token = pairing_token(&[1; 32]);
+        assert_eq!(token, pairing_token(&[1; 32]));
+        assert_ne!(token, pairing_token(&[2; 32]));
+    }
+}

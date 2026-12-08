@@ -21,6 +21,7 @@ pub mod menu;
 pub mod new_tab;
 pub mod panels;
 pub mod panes;
+pub mod phone;
 pub mod picker;
 pub mod placement;
 pub mod project_settings;

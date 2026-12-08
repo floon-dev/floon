@@ -17,6 +17,8 @@ engine = { path = "crates/engine" }
 meta = { path = "crates/meta" }
 model = { path = "crates/model" }
 protocol = { path = "crates/protocol" }
+relay = { path = "crates/relay" }
+remote = { path = "crates/remote" }
 screen = { path = "crates/screen" }
 store = { path = "crates/store" }
 term = { path = "crates/term" }
@@ -27,11 +29,13 @@ update = { path = "crates/update" }
 arboard = { version = "3.7", default-features = false }
 arc-swap = "1.9"
 base64 = "0.22"
+blake2 = "0.11"
 clap = { version = "4.6", features = ["derive"] }
 crossterm = { version = "0.29", features = ["event-stream"] }
 directories = "6"
 flate2 = "1.1"
 futures = "0.3"
+getrandom = "0.4"
 ignore = "0.4"
 # Screenshot thumbnails: decoding only the formats screenshots come in.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
@@ -41,6 +45,7 @@ notify = "9"
 nucleo-matcher = "0.3"
 notify-rust = { version = "4.19", default-features = false, features = ["z"] }
 portable-pty = "0.9"
+qrcode = { version = "0.15", default-features = false }
 ratatui = "0.30"
 # Thumbnails drawn with kitty graphics, sixel or iTerm2 images where the
 # terminal shows them, else with half blocks.
@@ -54,6 +59,8 @@ semver = { version = "1.0", features = ["serde"] }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 sha2 = "0.11"
+# Noise, for the end-to-end encryption between floon and its devices.
+snow = "0.10"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 tachyonfx = "0.25"
 terminal-colorsaurus = "1.0"
@@ -62,6 +69,7 @@ trash = "5.4"
 tempfile = "3"
 thiserror = "2"
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "sync", "time", "signal"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"] }
 toml = "1.2"
 tracing = "0.1"
 tracing-appender = "0.2"
@@ -69,6 +77,8 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 ttf-parser = "0.25"
 ulid = { version = "3", features = ["serde"] }
 ureq = { version = "3.5", default-features = false, features = ["rustls", "json"] }
+x25519-dalek = { version = "3", features = ["static_secrets"] }
+zeroize = "1.9"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -27,6 +27,8 @@ pub enum ShellButton {
     Shortcuts,
     /// Shows or hides the screenshots.
     Screenshots,
+    /// Opens the phone dialog: pairing, the phones paired.
+    Phone,
     Quit,
 }
 
@@ -147,6 +149,8 @@ pub enum Hit {
     /// Inside a menu or dialog, but not on an element.
     Overlay,
     DialogButton(DialogButton),
+    /// An element of the phone dialog.
+    Phone(PhoneHit),
     /// The tab of a tool in the tools panel.
     Tool(Tool),
     /// Index into the file browser's rows.
@@ -252,6 +256,22 @@ pub enum DialogButton {
     Confirm,
 }
 
+/// The elements of the phone dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PhoneHit {
+    /// Shows a code to pair a phone with.
+    Pair,
+    StopPairing,
+    /// Allows the phone that asks.
+    Allow,
+    Deny,
+    Close,
+    /// Index into the phones paired: chooses it.
+    Select(usize),
+    /// Removes the phone at the index.
+    Remove(usize),
+}
+
 impl Hit {
     /// Short explanation shown as a tooltip while hovering.
     #[must_use]
@@ -309,6 +329,8 @@ impl Hit {
             Self::Shell(ShellButton::TabList) => "All tabs",
             Self::Shell(ShellButton::Shortcuts) => "Keyboard shortcuts",
             Self::Shell(ShellButton::Screenshots) => "Show or hide screenshots",
+            Self::Shell(ShellButton::Phone) => "Work with your agents from your phone",
+            Self::Phone(PhoneHit::Remove(_)) => "Remove: it can no longer reach floon",
             Self::ScrollScreenshots(true) => "Older screenshots",
             Self::ScrollScreenshots(false) => "Newer screenshots",
             Self::ClearScreenshots => "Remove all from the list; the files stay",
@@ -335,6 +357,7 @@ impl Hit {
             // Its caption says what a click does.
             | Self::Screenshot(_)
             | Self::DialogButton(_)
+            | Self::Phone(_)
             // Labelled where they are.
             | Self::SettingsField(_)
             | Self::SettingsColor(_) => return None,

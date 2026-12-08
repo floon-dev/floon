@@ -1,0 +1,33 @@
+[package]
+name = "remote"
+description = "floon's side of working from other devices: its key, pairing, the paired devices, and the encrypted sessions through the relay."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+engine.workspace = true
+futures.workspace = true
+meta.workspace = true
+protocol.workspace = true
+relay.workspace = true
+rustix = { workspace = true, features = ["system"] }
+serde.workspace = true
+serde_json.workspace = true
+snow.workspace = true
+store.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+tracing.workspace = true
+x25519-dalek.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -28,6 +28,12 @@ pub const TAGLINE: &str = "Terminal workspace for coding agents";
 /// Application version, taken from the workspace manifest.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// The website, which also opens the app from a pairing code.
+pub const WEBSITE: &str = "https://floon.dev";
+
+/// The relay floon's devices reach it through, unless configured otherwise.
+pub const RELAY: &str = "wss://relay.floon.dev";
+
 /// Source repository, taken from the workspace manifest.
 pub const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 

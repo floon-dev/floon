@@ -191,6 +191,10 @@ impl App {
                 _ => false,
             };
         }
+        if self.phone.is_some() {
+            self.on_phone_press(hit);
+            return false;
+        }
         if self.diff.is_some() {
             if let Some(Hit::DiffScrollbar(pane)) = hit
                 && let Some(viewer) = &mut self.diff
@@ -436,7 +440,8 @@ impl App {
             | Hit::DiffFile(_)
             | Hit::DiffClose
             | Hit::DiffFold(..)
-            | Hit::DiffScrollbar(_) => {
+            | Hit::DiffScrollbar(_)
+            | Hit::Phone(_) => {
                 return false;
             }
         };
@@ -552,6 +557,10 @@ impl App {
             }
             ShellButton::Screenshots => {
                 self.shelf.toggle();
+                return false;
+            }
+            ShellButton::Phone => {
+                self.open_phone();
                 return false;
             }
         };

@@ -6,6 +6,7 @@ mod git;
 mod keyboard;
 mod mouse;
 mod perform;
+mod phone;
 
 use std::{
     collections::HashMap,
@@ -42,6 +43,7 @@ use crate::{
         dialog::Dialog,
         diff_view::DiffViewer,
         menu::Menu,
+        phone::PhoneDialog,
         picker::{Choice, Picker},
         placement::Offset,
         screenshots::Shelf,
@@ -86,6 +88,8 @@ pub struct Options {
     pub update_checker: update::Checker,
     /// Problems found while starting, shown as errors.
     pub problems: Vec<String>,
+    /// Pairs phones and serves them; `None` where this window does not.
+    pub remote: Option<remote::RemoteHandle>,
 }
 
 /// Runs the user interface until the user quits.
@@ -191,6 +195,7 @@ struct Shown {
     picker: Option<Rect>,
     commits: Option<Rect>,
     diff: Option<Rect>,
+    phone: Option<Rect>,
     /// Highest toast id drawn so far.
     toast: Option<u64>,
 }
@@ -216,6 +221,8 @@ struct App {
     panel_keys: PanelKeys,
     /// Shows or hides the screenshots.
     screenshots_key: Option<KeyBinding>,
+    /// Opens the phone dialog.
+    phone_key: Option<KeyBinding>,
     hide_key: Option<KeyBinding>,
     /// The screenshots to paste with a click.
     shelf: Shelf,
@@ -281,6 +288,10 @@ struct App {
     /// The tools panel's views: files, git.
     tools: ToolViews,
     toasts: Vec<Toast>,
+    /// What the remote service shows: pairing, the phones paired.
+    remote: Arc<remote::RemoteState>,
+    /// The phone dialog, when open.
+    phone: Option<PhoneDialog>,
 
     /// Grid size last reported per pane, to resize terminals only on change.
     pane_sizes: HashMap<PaneId, GridSize>,
@@ -301,6 +312,7 @@ impl App {
         let tab_keys = TabKeys::of(&options.config.keys);
         let focus_keys = FocusKeys::of(&options.config.keys);
         let screenshots_key = parse_binding(&options.config.keys.screenshots);
+        let phone_key = parse_binding(&options.config.keys.phone);
         let hide_key = parse_binding(&options.config.keys.hide_projects);
         let animations = Animations::new(options.config.ui.animations);
         Self {
@@ -318,6 +330,7 @@ impl App {
             focus_keys,
             panel_keys,
             screenshots_key,
+            phone_key,
             hide_key,
             shelf: Shelf::new(picker),
             theme: *theme,
@@ -354,11 +367,14 @@ impl App {
             project_list: ProjectList::default(),
             tools: ToolViews::default(),
             toasts: Vec::new(),
+            remote: Arc::default(),
+            phone: None,
             pane_sizes: HashMap::new(),
             cursor_shape: None,
         }
     }
 
+    #[expect(clippy::too_many_lines, reason = "one loop over every source of changes")]
     async fn run(
         &mut self,
         guard: &mut ScreenGuard,
@@ -367,6 +383,10 @@ impl App {
     ) -> Result<()> {
         let mut input = EventStream::new();
         let mut needs_draw = true;
+        let mut remote_changes = self.options.remote.as_ref().map(remote::RemoteHandle::state);
+        if let Some(changes) = &mut remote_changes {
+            self.remote = changes.borrow_and_update().clone();
+        }
         // When the last frame was drawn: animations and spinners draw the
         // next one a fixed time after it. A deadline, not a sleep started
         // anew on each pass, which events arriving often would postpone
@@ -441,6 +461,13 @@ impl App {
                 }
                 Some(()) = config_changes.recv() => {
                     self.reload_config();
+                    needs_draw = true;
+                }
+                Some(state) = next_remote(&mut remote_changes), if remote_changes.is_some() => {
+                    self.on_remote_state(state);
+                    needs_draw = true;
+                }
+                () = tokio::time::sleep(Duration::from_secs(1)), if self.phone_counting_down() => {
                     needs_draw = true;
                 }
                 progress = next_update(&mut self.updates), if self.updates.is_some() => {
@@ -704,6 +731,7 @@ impl App {
                 self.tab_keys = TabKeys::of(&config.keys);
                 self.focus_keys = FocusKeys::of(&config.keys);
                 self.screenshots_key = parse_binding(&config.keys.screenshots);
+                self.phone_key = parse_binding(&config.keys.phone);
                 self.hide_key = parse_binding(&config.keys.hide_projects);
                 let folder_changed = config.screenshots != self.options.config.screenshots;
                 self.animations.set_enabled(config.ui.animations);
@@ -777,6 +805,19 @@ async fn next_update(
         Some(updates) => updates.recv().await,
         None => std::future::pending().await,
     }
+}
+
+/// The remote service's state once it changes; never without the service.
+async fn next_remote(
+    changes: &mut Option<tokio::sync::watch::Receiver<Arc<remote::RemoteState>>>,
+) -> Option<Arc<remote::RemoteState>> {
+    let Some(receiver) = changes else { return std::future::pending().await };
+    if receiver.changed().await.is_err() {
+        // The service ended: nothing changes any more.
+        *changes = None;
+        return None;
+    }
+    Some(receiver.borrow_and_update().clone())
 }
 
 async fn sleep_until(deadline: Option<Instant>) {

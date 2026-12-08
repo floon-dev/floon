@@ -4,7 +4,7 @@ mod config;
 mod state;
 mod watch;
 
-pub use config::{Config, ConfigError, IconSet, KeyConfig, UiConfig, UpdateConfig};
+pub use config::{Config, ConfigError, IconSet, KeyConfig, RemoteConfig, UiConfig, UpdateConfig};
 pub use state::{Saved, StateError, StateLock, StateStore};
 pub use watch::{FileWatcher, watch_file};
 

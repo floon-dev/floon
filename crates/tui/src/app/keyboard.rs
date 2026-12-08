@@ -28,13 +28,17 @@ impl App {
         // A dialog that just popped up on its own waits a moment for Enter:
         // the user may have been typing into a terminal.
         if key.code == KeyCode::Enter
-            && (self.dialog.is_some() || self.commits.is_some())
+            && (self.dialog.is_some() || self.commits.is_some() || self.phone.is_some())
             && self.popped_up.is_some_and(|at| at.elapsed() < super::POP_UP_GRACE)
         {
             return false;
         }
         if self.dialog.is_some() {
             return self.on_dialog_key(key);
+        }
+        if self.phone.is_some() {
+            self.on_phone_key(key);
+            return false;
         }
         if self.diff.is_some() {
             self.on_diff_key(key);
@@ -136,6 +140,10 @@ impl App {
         }
         if self.screenshots_key.is_some_and(|binding| binding.matches(&key)) {
             self.shelf.toggle();
+            return Some(false);
+        }
+        if self.phone_key.is_some_and(|binding| binding.matches(&key)) {
+            self.open_phone();
             return Some(false);
         }
         if self.hide_key.is_some_and(|binding| binding.matches(&key)) {

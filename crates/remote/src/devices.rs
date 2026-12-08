@@ -1,0 +1,147 @@
+//! The devices paired with floon, kept in floon's data folder: who each
+//! belongs to, what it may do (its role) and with what (its scope).
+
+use std::path::{Path, PathBuf};
+
+use protocol::Role;
+use relay::wire::Key;
+use serde::{Deserialize, Serialize};
+
+/// Who a device belongs to: floon's owner, or later a colleague.
+pub const OWNER: &str = "owner";
+
+/// What part of floon a device works with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum Scope {
+    /// Every project. With sharing, a list of projects joins it.
+    All,
+}
+
+/// A paired device.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Device {
+    pub key: Key,
+    /// As the device calls itself, e.g. "Pixel 9".
+    pub name: String,
+    /// `ios`, `android`, …
+    pub platform: String,
+    /// The person it belongs to; see [`OWNER`].
+    pub person: String,
+    pub role: Role,
+    pub scope: Scope,
+    /// When it paired, in seconds since 1970.
+    pub paired: u64,
+    /// When it was last connected, in seconds since 1970.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<u64>,
+}
+
+/// The paired devices, and where they are kept.
+#[derive(Debug)]
+pub struct Devices {
+    path: PathBuf,
+    list: Vec<Device>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Saved {
+    devices: Vec<Device>,
+}
+
+impl Devices {
+    /// The devices kept at `path`; none if there is no file yet.
+    pub fn load(path: &Path) -> std::io::Result<Self> {
+        let list = match std::fs::read(path) {
+            Ok(bytes) => {
+                serde_json::from_slice::<Saved>(&bytes)
+                    .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?
+                    .devices
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(err) => return Err(err),
+        };
+        Ok(Self { path: path.to_owned(), list })
+    }
+
+    #[must_use]
+    pub fn list(&self) -> &[Device] {
+        &self.list
+    }
+
+    #[must_use]
+    pub fn get(&self, key: Key) -> Option<&Device> {
+        self.list.iter().find(|device| device.key == key)
+    }
+
+    #[must_use]
+    pub fn keys(&self) -> Vec<Key> {
+        self.list.iter().map(|device| device.key).collect()
+    }
+
+    /// Adds `device`, in place of an earlier pairing of the same key.
+    pub fn add(&mut self, device: Device) -> std::io::Result<()> {
+        self.list.retain(|known| known.key != device.key);
+        self.list.push(device);
+        self.save()
+    }
+
+    /// Removes the device with `key`; whether there was one.
+    pub fn remove(&mut self, key: Key) -> std::io::Result<bool> {
+        let before = self.list.len();
+        self.list.retain(|known| known.key != key);
+        if self.list.len() == before {
+            return Ok(false);
+        }
+        self.save().map(|()| true)
+    }
+
+    /// Notes that the device with `key` was connected at `now`.
+    pub fn seen(&mut self, key: Key, now: u64) -> std::io::Result<()> {
+        let Some(device) = self.list.iter_mut().find(|device| device.key == key) else {
+            return Ok(());
+        };
+        device.seen = Some(now);
+        self.save()
+    }
+
+    fn save(&self) -> std::io::Result<()> {
+        let saved = Saved { devices: self.list.clone() };
+        let json = serde_json::to_vec_pretty(&saved).expect("devices serialize");
+        store::write_atomic(&self.path, &json)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    pub(crate) fn device(key: u8) -> Device {
+        Device {
+            key: Key([key; 32]),
+            name: "Pixel".into(),
+            platform: "android".into(),
+            person: OWNER.into(),
+            role: Role::Owner,
+            scope: Scope::All,
+            paired: 1,
+            seen: None,
+        }
+    }
+
+    #[test]
+    fn devices_are_kept_and_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("devices.json");
+        let mut devices = Devices::load(&path).unwrap();
+        devices.add(device(1)).unwrap();
+        devices.add(device(2)).unwrap();
+        devices.seen(Key([2; 32]), 5).unwrap();
+        let loaded = Devices::load(&path).unwrap();
+        assert_eq!(loaded.keys(), [Key([1; 32]), Key([2; 32])]);
+        assert_eq!(loaded.get(Key([2; 32])).unwrap().seen, Some(5));
+        assert!(devices.remove(Key([1; 32])).unwrap());
+        assert!(!devices.remove(Key([1; 32])).unwrap());
+        assert_eq!(Devices::load(&path).unwrap().keys(), [Key([2; 32])]);
+    }
+}

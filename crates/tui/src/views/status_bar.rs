@@ -1,5 +1,6 @@
 //! The status bar at the bottom: the version, how the check for a new one
-//! goes, and the buttons for screenshots, shortcuts and quitting.
+//! goes, and the buttons for the phone, screenshots, shortcuts and
+//! quitting.
 
 use ratatui::{
     buffer::Buffer,
@@ -18,12 +19,15 @@ use crate::{
 };
 
 /// `just_checked`: the user asked, and the check just ended; "up to date"
-/// then reads as an answer.
+/// then reads as an answer. `phone_connected`: a paired phone is
+/// connected, which the phone button shows.
+#[expect(clippy::too_many_arguments, reason = "what the bar shows, each on its own")]
 pub fn render(
     area: Rect,
     update: Option<&Progress>,
     just_checked: bool,
     screenshots: &Shelf,
+    phone_connected: bool,
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
@@ -59,7 +63,17 @@ pub fn render(
         let style = Style::new().fg(ctx.theme.accent).add_modifier(Modifier::BOLD);
         put(buf, x, area.y, &count, style, x + text_width(&count));
     }
-    let end = screenshots_x.saturating_sub(1);
+    // The phone, with a dot while one is connected.
+    let label = if phone_connected { "Phone ●" } else { "Phone" };
+    let hit = Hit::Shell(ShellButton::Phone);
+    let button = Button::new(label, hit, ctx);
+    let phone_x = screenshots_x.saturating_sub(button.width() + 2);
+    button.draw(buf, phone_x, area.y, ctx, hits);
+    if phone_connected && !ctx.hovered(hit) {
+        let x = phone_x + 1 + text_width("Phone ");
+        put(buf, x, area.y, "●", Style::new().fg(ctx.theme.accent), x + 1);
+    }
+    let end = phone_x.saturating_sub(1);
 
     let logo = Style::new().fg(LOGO_COLOR);
     let mut x = put(buf, content.x, area.y, LOGO, logo, end).right() + 1;

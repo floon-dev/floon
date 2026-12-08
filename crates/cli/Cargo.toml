@@ -20,6 +20,7 @@ engine.workspace = true
 meta.workspace = true
 protocol.workspace = true
 miette.workspace = true
+remote.workspace = true
 store.workspace = true
 tokio.workspace = true
 tracing.workspace = true

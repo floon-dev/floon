@@ -16,6 +16,7 @@ pub struct Config {
     pub keys: KeyConfig,
     pub screenshots: ScreenshotConfig,
     pub updates: UpdateConfig,
+    pub remote: RemoteConfig,
 }
 
 /// The screenshots listed to paste into terminals.
@@ -119,6 +120,9 @@ pub struct KeyConfig {
     /// Shows or hides the screenshots taken since floon started, to paste
     /// them with a click, e.g. `"alt+s"`. Empty disables the shortcut.
     pub screenshots: String,
+    /// Opens the phone dialog, to pair a phone or see the phones paired,
+    /// e.g. `"alt+p"`. Empty disables the shortcut.
+    pub phone: String,
 }
 
 impl Default for KeyConfig {
@@ -139,6 +143,7 @@ impl Default for KeyConfig {
             toggle_sides: "ctrl+shift+up".into(),
             hide_projects: "ctrl+shift+down".into(),
             screenshots: "alt+s".into(),
+            phone: "alt+p".into(),
         }
     }
 }
@@ -157,6 +162,23 @@ pub struct UpdateConfig {
 impl Default for UpdateConfig {
     fn default() -> Self {
         Self { check: true, auto_install: true }
+    }
+}
+
+/// Working with floon's agents from other devices, such as a phone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct RemoteConfig {
+    /// The relay floon and its devices reach each other through, e.g.
+    /// `"wss://relay.example.com"` for one of your own. It passes on only
+    /// what is encrypted end to end. Devices paired through another relay
+    /// pair again.
+    pub relay: String,
+}
+
+impl Default for RemoteConfig {
+    fn default() -> Self {
+        Self { relay: meta::RELAY.to_owned() }
     }
 }
 

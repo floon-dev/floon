@@ -68,6 +68,7 @@ impl App {
     /// Whether an overlay takes the input.
     pub(super) fn modal(&self) -> bool {
         self.dialog.is_some()
+            || self.phone.is_some()
             || self.menu.is_some()
             || self.picker.is_some()
             || self.commits.is_some()
@@ -123,6 +124,15 @@ impl App {
                         Some(model::Side::Right) => keys.toggle_right.as_str(),
                         _ => "",
                     };
+                    Some(if key.is_empty() {
+                        Cow::Borrowed(text)
+                    } else {
+                        Cow::Owned(format!("{text} · {}", crate::keys::label(key)))
+                    })
+                }
+                Hit::Shell(ShellButton::Phone) => {
+                    let text = "Work with your agents from your phone";
+                    let key = &self.options.config.keys.phone;
                     Some(if key.is_empty() {
                         Cow::Borrowed(text)
                     } else {
@@ -219,6 +229,7 @@ impl App {
                     self.update.as_ref(),
                     self.update_answered.is_some_and(|until| until > Instant::now()),
                     &self.shelf,
+                    self.remote.devices.iter().any(|device| device.connected),
                     buf,
                     &ctx,
                     &mut hits,
@@ -272,6 +283,20 @@ impl App {
                 if let Some(viewer) = &mut diff {
                     views::diff_view::render(viewer, screen, buf, &ctx, &mut hits);
                     shown.diff = Some(DiffViewer::area(screen));
+                }
+                if let Some(phone) = &self.phone {
+                    let relay = &self.options.config.remote.relay;
+                    let area = views::phone::render(
+                        phone,
+                        &self.remote,
+                        relay,
+                        screen,
+                        buf,
+                        &ctx,
+                        &mut hits,
+                    );
+                    shown.phone = Some(area);
+                    cursor = None;
                 }
                 if let Some(dialog) = &self.dialog {
                     cursor = views::dialog::render(dialog, screen, buf, &ctx, &mut hits);
@@ -394,6 +419,7 @@ fn animate_new(
         (Anim::Menu, shown.menu, previous.menu),
         (Anim::Dialog, shown.dialog, previous.dialog),
         (Anim::Dialog, shown.picker, previous.picker),
+        (Anim::Dialog, shown.phone, previous.phone),
         (Anim::Dialog, shown.commits, previous.commits),
         (Anim::Dialog, shown.diff, previous.diff),
     ] {
