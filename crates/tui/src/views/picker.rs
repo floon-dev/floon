@@ -25,7 +25,7 @@ use crate::{
 };
 
 /// Widest the picker gets.
-const MAX_WIDTH: u16 = 84;
+const MAX_WIDTH: u16 = 112;
 /// Most rows of the list shown at once.
 const MAX_ROWS: u16 = 14;
 /// Rows besides the list: frame, search, blank, blank, footer.
