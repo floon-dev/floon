@@ -1,0 +1,205 @@
+//! A client in another process, speaking the protocol of [`protocol::wire`]:
+//! what it sends becomes the requests of an engine client, and what the
+//! engine tells that client becomes messages to it, with the screens of the
+//! panes it watches. How the messages travel is the caller's: a relay, a
+//! socket.
+
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::Arc,
+    time::Duration,
+};
+
+use model::PaneId;
+use protocol::{
+    Event, Role, ScreenUpdate,
+    wire::{ClientMessage, ServerMessage, greet},
+};
+use term::Screen;
+use tokio::time::Instant;
+
+use crate::{Client, ClientKind, EngineHandle, ScreenSource};
+
+/// How often a watched screen is sent at most: often enough to follow an
+/// agent's output, rarely enough that a busy terminal costs little.
+const SCREEN_EVERY: Duration = Duration::from_millis(150);
+
+/// One client in another process.
+pub struct WireClient {
+    handle: EngineHandle,
+    screens: Arc<dyn ScreenSource>,
+    role: Role,
+    floon: String,
+    /// Connected once the client said hello in a protocol floon speaks.
+    client: Option<Client>,
+    /// The screens the client watches, each as last sent.
+    watched: HashMap<PaneId, Watched>,
+    /// When the changed screens are sent next.
+    screens_due: Option<Instant>,
+    last_screens: Option<Instant>,
+    /// Messages ready to go out.
+    ready: VecDeque<ServerMessage>,
+    ended: bool,
+}
+
+#[derive(Default)]
+struct Watched {
+    sent: Option<Arc<Screen>>,
+    changed: bool,
+}
+
+impl std::fmt::Debug for WireClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WireClient").field("role", &self.role).finish_non_exhaustive()
+    }
+}
+
+impl WireClient {
+    /// A client of a person with `role`; `floon` is floon's version, told
+    /// in the welcome.
+    #[must_use]
+    pub fn new(
+        handle: EngineHandle,
+        screens: Arc<dyn ScreenSource>,
+        role: Role,
+        floon: impl Into<String>,
+    ) -> Self {
+        Self {
+            handle,
+            screens,
+            role,
+            floon: floon.into(),
+            client: None,
+            watched: HashMap::new(),
+            screens_due: None,
+            last_screens: None,
+            ready: VecDeque::new(),
+            ended: false,
+        }
+    }
+
+    /// Whether the connection is over: floon refused the client, or
+    /// stopped.
+    #[must_use]
+    pub fn ended(&self) -> bool {
+        self.ended && self.ready.is_empty()
+    }
+
+    /// Takes a message of the client's. What it answers right away comes
+    /// from [`next`](Self::next).
+    pub fn receive(&mut self, message: ClientMessage) {
+        match message {
+            ClientMessage::Hello(hello) => {
+                if self.client.is_some() || self.ended {
+                    return;
+                }
+                let answer = greet(&hello, &self.floon);
+                if matches!(answer, ServerMessage::Welcome { .. }) {
+                    tracing::info!(
+                        client = hello.client,
+                        version = hello.version,
+                        "client connected"
+                    );
+                    self.client = Some(self.handle.connect(ClientKind::Remote(self.role)));
+                } else {
+                    self.ended = true;
+                }
+                self.ready.push_back(answer);
+            }
+            ClientMessage::Request { id, command } => {
+                if let Some(client) = &self.client {
+                    client.connection.send_as(id, command);
+                }
+            }
+            ClientMessage::WatchScreens { panes } => {
+                let mut watched = HashMap::with_capacity(panes.len());
+                for pane in panes {
+                    let screen =
+                        self.watched.remove(&pane).unwrap_or(Watched { sent: None, changed: true });
+                    watched.insert(pane, screen);
+                }
+                self.watched = watched;
+                self.schedule_screens();
+            }
+        }
+    }
+
+    /// The next message to the client; `None` once the connection is over.
+    pub async fn next(&mut self) -> Option<ServerMessage> {
+        loop {
+            if let Some(message) = self.ready.pop_front() {
+                return Some(message);
+            }
+            if self.ended {
+                return None;
+            }
+            let due = self.screens_due;
+            let Some(client) = &mut self.client else {
+                std::future::pending::<()>().await;
+                unreachable!()
+            };
+            let woke = tokio::select! {
+                event = client.events.recv() => Woke::Event(event.map(Box::new)),
+                () = sleep_until(due) => Woke::Screens,
+            };
+            match woke {
+                Woke::Event(Some(event)) => self.event(*event),
+                Woke::Event(None) => self.ended = true,
+                Woke::Screens => self.send_screens(),
+            }
+        }
+    }
+
+    fn event(&mut self, event: Event) {
+        match event {
+            Event::Screen { pane } => {
+                if let Some(watched) = self.watched.get_mut(&pane) {
+                    watched.changed = true;
+                    self.schedule_screens();
+                }
+            }
+            Event::ShutdownComplete => {
+                self.ready.push_back(ServerMessage::Event(event));
+                self.ended = true;
+            }
+            event => self.ready.push_back(ServerMessage::Event(event)),
+        }
+    }
+
+    fn schedule_screens(&mut self) {
+        if self.screens_due.is_none() && self.watched.values().any(|w| w.changed) {
+            let now = Instant::now();
+            let due = self.last_screens.map_or(now, |last| (last + SCREEN_EVERY).max(now));
+            self.screens_due = Some(due);
+        }
+    }
+
+    fn send_screens(&mut self) {
+        self.screens_due = None;
+        self.last_screens = Some(Instant::now());
+        for (pane, watched) in &mut self.watched {
+            if !std::mem::take(&mut watched.changed) {
+                continue;
+            }
+            let Some(screen) = self.screens.screen(*pane) else { continue };
+            if let Some(update) = ScreenUpdate::between(watched.sent.as_deref(), &screen) {
+                self.ready.push_back(ServerMessage::Screen { pane: *pane, update });
+            }
+            watched.sent = Some(screen);
+        }
+    }
+}
+
+/// What [`WireClient::next`] woke up for.
+enum Woke {
+    Event(Option<Box<Event>>),
+    Screens,
+}
+
+/// Waits until `due`, or forever without one.
+async fn sleep_until(due: Option<Instant>) {
+    match due {
+        Some(due) => tokio::time::sleep_until(due).await,
+        None => std::future::pending().await,
+    }
+}

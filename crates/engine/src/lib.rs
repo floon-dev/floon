@@ -31,6 +31,7 @@ mod processes;
 mod screenshots;
 mod search;
 mod terminals;
+mod wire;
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -63,6 +64,7 @@ use crate::{
 
 pub use file_ops::is_text;
 pub use folders::{expand_home, project_folder};
+pub use wire::WireClient;
 
 /// How often agent states are updated.
 const TICK: Duration = Duration::from_millis(250);
@@ -364,7 +366,9 @@ impl Engine {
     /// Takes a client's request; returns whether the engine is to stop.
     fn request(&mut self, route: Route, command: Command) -> bool {
         let Some(viewer) = self.clients.get(route.client) else { return false };
-        if viewer.kind == ClientKind::Remote && !command.allowed_remotely() {
+        if let ClientKind::Remote(role) = viewer.kind
+            && !command.allowed_for(role)
+        {
             let message = "Not allowed from another device".to_owned();
             self.answer_error(route, ErrorCode::NotAllowed, message);
             return false;

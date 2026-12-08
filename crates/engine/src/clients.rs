@@ -14,7 +14,7 @@ use std::{
 
 use model::{PaneId, View, Workspace};
 use protocol::{
-    Attention, Command, ErrorCode, Event, Folder, GitStatus, Overview, RequestId, Snapshot,
+    Attention, Command, ErrorCode, Event, Folder, GitStatus, Overview, RequestId, Role, Snapshot,
 };
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
@@ -30,8 +30,9 @@ pub enum ClientKind {
     /// floon's own interface, in floon's process: it may stop floon, and
     /// its view is the one saved.
     Local,
-    /// An app in another process, e.g. on a phone.
-    Remote,
+    /// An app in another process, e.g. on a phone, of a person with this
+    /// role.
+    Remote(Role),
 }
 
 /// What reaches the engine from its clients.
@@ -116,11 +117,20 @@ impl Connection {
     /// the engine stopped, requests are dropped.
     pub fn send(&self, command: Command) -> RequestId {
         let request = RequestId(self.next_request.fetch_add(1, Ordering::Relaxed));
+        self.send_as(request, command);
+        request
+    }
+
+    /// Sends a request under an id the client chose, for clients in
+    /// another process, which number their own. Mixed with [`send`], ids
+    /// may repeat.
+    ///
+    /// [`send`]: Self::send
+    pub fn send_as(&self, request: RequestId, command: Command) {
         let message = Incoming::Request { client: self.client, request, command };
         if self.incoming.send(message).is_err() {
             tracing::debug!("request dropped: engine stopped");
         }
-        request
     }
 }
 

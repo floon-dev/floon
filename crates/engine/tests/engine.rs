@@ -4,7 +4,10 @@ use std::{sync::Arc, time::Duration};
 
 use engine::{ClientKind, Connection};
 use model::{Axis, View, Workspace};
-use protocol::{Command, ErrorCode, Event, PaneInput, RequestId, ViewCommand};
+use protocol::{
+    Command, ErrorCode, Event, PaneInput, RequestId, Role, ViewCommand,
+    wire::{ClientMessage, Hello, PROTOCOL_VERSION, ServerMessage},
+};
 use store::{Saved, StateStore};
 use term::{KeyCode, KeyInput, Modifiers};
 use tokio::{sync::mpsc::UnboundedReceiver, time::timeout};
@@ -135,7 +138,7 @@ async fn clients_have_their_own_view_and_their_own_answers() {
     let dir = tempfile::tempdir().unwrap();
     let mut started = engine::start(Saved::default(), None, dir.path());
     let (mut workspace, mut view) = first_model(&mut started.client.events).await;
-    let mut phone = started.handle.connect(ClientKind::Remote);
+    let mut phone = started.handle.connect(ClientKind::Remote(Role::Owner));
     let (mut phone_workspace, mut phone_view) = first_model(&mut phone.events).await;
 
     // A second project, made by the phone: the phone shows it, the
@@ -189,7 +192,7 @@ async fn a_client_gets_what_others_watched_before() {
     assert_eq!(path, folder);
 
     // The folder is watched already: the phone gets its listing at once.
-    let mut phone = started.handle.connect(ClientKind::Remote);
+    let mut phone = started.handle.connect(ClientKind::Remote(Role::Owner));
     phone.connection.send(watch);
     assert_eq!(next(&mut phone.events, listed).await, (folder, listing));
     started.client.connection.send(Command::Shutdown);
@@ -201,7 +204,7 @@ async fn overviews_follow_each_clients_view() {
     let mut started = engine::start(Saved::default(), None, dir.path());
     let (mut workspace, mut view) = first_model(&mut started.client.events).await;
     let project = workspace.projects[0].id;
-    let mut phone = started.handle.connect(ClientKind::Remote);
+    let mut phone = started.handle.connect(ClientKind::Remote(Role::Owner));
     let overview = |event| match event {
         Event::Overview { overview } => Some(overview),
         _ => None,
@@ -229,5 +232,81 @@ async fn overviews_follow_each_clients_view() {
     while let Ok(event) = started.client.events.try_recv() {
         assert!(!matches!(event, Event::Overview { .. }), "{event:?}");
     }
+    started.client.connection.send(Command::Shutdown);
+}
+
+/// The next message a client in another process gets that `pick` takes.
+async fn next_message<T>(
+    client: &mut engine::WireClient,
+    pick: impl Fn(ServerMessage) -> Option<T>,
+) -> T {
+    timeout(Duration::from_secs(10), async {
+        loop {
+            if let Some(found) = pick(client.next().await.expect("connected")) {
+                return found;
+            }
+        }
+    })
+    .await
+    .expect("the expected message")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn clients_in_other_processes_speak_the_wire_protocol() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut started = engine::start(Saved::default(), None, dir.path());
+    let (mut workspace, mut view) = first_model(&mut started.client.events).await;
+    let project = workspace.projects[0].id;
+    started.client.connection.send(Command::CreateTab { project, launch: None, cwd: None });
+    wait_for(&mut started.client.events, &mut workspace, &mut view, |w, v| panes_shown(w, v) == 1)
+        .await;
+    let pane = view.active_tab(&workspace).unwrap().panes[0].id;
+
+    let mut phone = engine::WireClient::new(
+        started.handle.clone(),
+        started.screens.clone(),
+        Role::Watcher,
+        "9.9.9",
+    );
+    phone.receive(ClientMessage::Request { id: RequestId(1), command: Command::Shutdown });
+    let hello = Hello { protocol: PROTOCOL_VERSION, client: "test".into(), version: "1".into() };
+    phone.receive(ClientMessage::Hello(hello));
+    let welcome = next_message(&mut phone, |m| match m {
+        ServerMessage::Welcome { floon, .. } => Some(floon),
+        _ => None,
+    });
+    assert_eq!(welcome.await, "9.9.9");
+
+    // Answers carry the client's own ids; a watcher may not write prompts.
+    let prompt = Command::Prompt { pane, text: "hi".into() };
+    phone.receive(ClientMessage::Request { id: RequestId(41), command: prompt });
+    let refused = next_message(&mut phone, |m| match m {
+        ServerMessage::Event(Event::Error { request, code, .. }) => Some((request, code)),
+        _ => None,
+    });
+    assert_eq!(refused.await, (Some(RequestId(41)), ErrorCode::NotAllowed));
+
+    // A watched screen comes whole first.
+    phone.receive(ClientMessage::WatchScreens { panes: vec![pane] });
+    let screen = next_message(&mut phone, |m| match m {
+        ServerMessage::Screen { pane: shown, update } => Some((shown, update.full)),
+        _ => None,
+    });
+    assert_eq!(screen.await, (pane, true));
+    started.client.connection.send(Command::Shutdown);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn clients_of_another_protocol_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let started = engine::start(Saved::default(), None, dir.path());
+    let mut phone =
+        engine::WireClient::new(started.handle.clone(), started.screens.clone(), Role::Owner, "1");
+    let hello =
+        Hello { protocol: PROTOCOL_VERSION + 1, client: "test".into(), version: "1".into() };
+    phone.receive(ClientMessage::Hello(hello));
+    assert!(matches!(phone.next().await, Some(ServerMessage::Refused { .. })));
+    assert!(phone.ended());
+    assert_eq!(phone.next().await, None);
     started.client.connection.send(Command::Shutdown);
 }

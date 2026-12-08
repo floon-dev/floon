@@ -18,6 +18,7 @@ mod file_op;
 mod files;
 mod git;
 mod overview;
+mod role;
 mod screen_update;
 mod screenshot;
 mod search;
@@ -46,6 +47,7 @@ pub use git::{
     Operation, PushPlan, Refusal, Unpublished, UpdatePlan, Upstream, count,
 };
 pub use overview::{Overview, Summary};
+pub use role::Role;
 pub use screen_update::{Line, Run, ScreenUpdate};
 pub use screenshot::{MAX_SCREENSHOTS, Screenshot};
 pub use search::{FileMatch, Found};
