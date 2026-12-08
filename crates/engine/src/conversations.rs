@@ -41,10 +41,19 @@ impl Conversations {
 /// The session a pane's agent works on, as the engine observed it.
 type Session = Option<(AgentKind, String)>;
 
+/// Opens the transcript of an agent's session, where floon can read it.
+type Open = fn(AgentKind, &str) -> Option<Box<dyn Transcript>>;
+
 /// The readers of the panes watched; travels with the background job.
-#[derive(Default)]
 pub(crate) struct Readers {
     panes: HashMap<PaneId, Reader>,
+    open: Open,
+}
+
+impl Default for Readers {
+    fn default() -> Self {
+        Self { panes: HashMap::new(), open: agents::transcript }
+    }
 }
 
 /// Follows the session of one pane's agent.
@@ -54,16 +63,21 @@ struct Reader {
     transcript: Option<Box<dyn Transcript>>,
 }
 
+/// A pane to read: its agent's session, and whether to read all of it,
+/// as for a pane nothing was told of yet.
+type ToRead = (PaneId, Session, bool);
+
 impl Readers {
     /// What changed in the conversations of `panes`; a pane whose agent
-    /// moved to another session, or stopped, starts over.
-    fn read(&mut self, panes: Vec<(PaneId, Session)>) -> Read {
-        self.panes.retain(|pane, _| panes.iter().any(|(watched, _)| watched == pane));
+    /// moved to another session, or stopped, starts over, and so does one
+    /// to be read whole.
+    fn read(&mut self, panes: Vec<ToRead>) -> Read {
+        self.panes.retain(|pane, _| panes.iter().any(|(watched, ..)| watched == pane));
         let mut read = Vec::new();
-        for (pane, session) in panes {
-            let reader = self.panes.entry(pane).or_insert_with(|| Reader::new(None));
-            if reader.session != session || reader.transcript.is_none() {
-                let fresh = Reader::new(session);
+        for (pane, session, whole) in panes {
+            let reader = self.panes.entry(pane).or_insert_with(|| Reader::new(None, self.open));
+            if whole || reader.session != session || reader.transcript.is_none() {
+                let fresh = Reader::new(session, self.open);
                 if fresh.transcript.is_none() {
                     read.push((pane, None));
                 }
@@ -78,20 +92,25 @@ impl Readers {
 }
 
 impl Reader {
-    fn new(session: Session) -> Self {
-        let transcript = session.as_ref().and_then(|(agent, id)| agents::transcript(*agent, id));
+    fn new(session: Session, open: Open) -> Self {
+        let transcript = session.as_ref().and_then(|(agent, id)| open(*agent, id));
         Self { session, transcript }
     }
 }
 
-/// The session each pane's agent works on.
-fn sessions(activity: &Activity, panes: &HashSet<PaneId>) -> Vec<(PaneId, Session)> {
+/// The session each pane's agent works on, and whether to read it whole:
+/// nothing of it was `told` since it was last watched.
+fn to_read(
+    activity: &Activity,
+    panes: &HashSet<PaneId>,
+    told: &HashMap<PaneId, Option<Arc<Conversation>>>,
+) -> Vec<ToRead> {
     panes
         .iter()
         .map(|&pane| {
             let agent = activity.pane(pane).and_then(|activity| activity.agent.as_ref());
             let session = agent.and_then(|agent| Some((agent.kind, agent.session.clone()?)));
-            (pane, session)
+            (pane, session, !told.contains_key(&pane))
         })
         .collect()
 }
@@ -118,7 +137,7 @@ impl Engine {
         if watched.is_empty() && self.conversations.told.is_empty() {
             return;
         }
-        let panes = sessions(&self.activity, &watched);
+        let panes = to_read(&self.activity, &watched, &self.conversations.told);
         self.conversations.reader.start(move |readers| readers.read(panes));
     }
 
@@ -190,14 +209,43 @@ mod tests {
         assert_eq!(change(Some(None), None), None);
     }
 
+    /// A transcript as agents' are: told only when it changed.
+    struct Unchanging {
+        told: bool,
+    }
+
+    impl Transcript for Unchanging {
+        fn read(&mut self) -> Option<Conversation> {
+            let first = !std::mem::replace(&mut self.told, true);
+            first.then(|| Conversation::clone(&conversation(&["a"])))
+        }
+    }
+
+    #[test]
+    fn a_pane_watched_again_is_read_whole() {
+        let mut readers = Readers {
+            panes: HashMap::new(),
+            open: |_, _| Some(Box::new(Unchanging { told: false })),
+        };
+        let pane = PaneId::new();
+        let session = Some((AgentKind::ClaudeCode, "s".to_owned()));
+        assert_eq!(readers.read(vec![(pane, session.clone(), true)]).len(), 1);
+        // Nothing changed since.
+        assert_eq!(readers.read(vec![(pane, session.clone(), false)]), Read::new());
+        // Its watchers left, and one came back: it hears it all again.
+        let read = readers.read(vec![(pane, session, true)]);
+        assert_eq!(read, vec![(pane, Some(conversation(&["a"])))]);
+    }
+
     #[test]
     fn panes_without_a_session_have_no_conversation() {
         let mut readers = Readers::default();
         let pane = PaneId::new();
-        assert_eq!(readers.read(vec![(pane, None)]), vec![(pane, None)]);
+        assert_eq!(readers.read(vec![(pane, None, true)]), vec![(pane, None)]);
         // A session no agent's record holds: none either.
         let unknown = Some((AgentKind::Aider, "x".to_owned()));
-        assert_eq!(readers.read(vec![(pane, unknown)]), vec![(pane, None)]);
+        assert_eq!(readers.read(vec![(pane, unknown, false)]), vec![(pane, None)]);
+
         // Panes not watched any more are forgotten.
         assert_eq!(readers.read(Vec::new()), Read::new());
         assert!(readers.panes.is_empty());
