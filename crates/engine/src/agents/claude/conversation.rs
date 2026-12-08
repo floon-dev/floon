@@ -16,7 +16,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use protocol::{AgentKind, Content, Conversation, Entry, Note, ToolCall, ToolState};
+use protocol::{AgentKind, Content, Conversation, Entry, Note, ToolState};
 use serde_json::Value;
 
 use super::{command, config_dir, tag};
@@ -221,11 +221,11 @@ fn merge<'a>(
     for node in nodes {
         for entry in &node.entries {
             let mut entry = entry.clone();
-            if let Content::Tool(call) = &mut entry.content
+            if let Content::Tool { state, output, .. } = &mut entry.content
                 && let Some(outcome) = results.get(&entry.id)
             {
-                call.state = outcome.state;
-                call.output.clone_from(&outcome.output);
+                *state = outcome.state;
+                output.clone_from(&outcome.output);
             }
             let same_answer = node.message.is_some() && node.message.as_deref() == last_message;
             if same_answer
@@ -266,13 +266,13 @@ fn entries(line: &Value, uuid: &str, at: Option<u64>) -> Vec<Entry> {
                         (!text.is_empty()).then(|| entry(id(), Content::Reply { text }))
                     }
                     "tool_use" => {
-                        let call = ToolCall {
+                        let tool = Content::Tool {
                             name: text(part, "name")?,
                             summary: summary(part["name"].as_str()?, &part["input"]),
                             state: ToolState::Running,
                             output: None,
                         };
-                        Some(entry(text(part, "id")?, Content::Tool(call)))
+                        Some(entry(text(part, "id")?, tool))
                     }
                     _ => None,
                 }
@@ -434,7 +434,7 @@ mod tests {
             .map(|entry| match &entry.content {
                 Content::Prompt { text, .. } => format!("prompt {text}"),
                 Content::Reply { text } => format!("reply {text}"),
-                Content::Tool(call) => format!("{} {} {:?}", call.name, call.summary, call.state),
+                Content::Tool { name, summary, state, .. } => format!("{name} {summary} {state:?}"),
                 Content::Note { note, .. } => format!("{note:?}"),
             })
             .collect()
@@ -468,8 +468,8 @@ mod tests {
             ]
         );
         assert!(!walk.earlier);
-        let Content::Tool(call) = &walk.entries[2].content else { panic!() };
-        assert_eq!(call.output.as_deref(), Some("a\nb"));
+        let Content::Tool { output, .. } = &walk.entries[2].content else { panic!() };
+        assert_eq!(output.as_deref(), Some("a\nb"));
         assert_eq!(walk.entries[0].at, Some(1000));
     }
 

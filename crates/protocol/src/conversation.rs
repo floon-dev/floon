@@ -44,8 +44,17 @@ pub enum Content {
     },
     /// What the agent wrote, in Markdown.
     Reply { text: String },
-    /// A tool the agent used.
-    Tool(ToolCall),
+    /// A tool the agent used, and how it went.
+    Tool {
+        /// The agent's name of the tool, e.g. `Bash` or `Edit`.
+        name: String,
+        /// What it works on, in a line: the command, the file, the pattern.
+        summary: String,
+        state: ToolState,
+        /// The start of what it returned.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output: Option<String>,
+    },
     /// Something that happened in the conversation.
     Note {
         note: Note,
@@ -53,19 +62,6 @@ pub enum Content {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<String>,
     },
-}
-
-/// A tool the agent used, and how it went.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct ToolCall {
-    /// The agent's name of the tool, e.g. `Bash` or `Edit`.
-    pub name: String,
-    /// What it works on, in a line: the command, the file, the pattern.
-    pub summary: String,
-    pub state: ToolState,
-    /// The start of what it returned.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub output: Option<String>,
 }
 
 /// How a tool call went.
@@ -185,8 +181,9 @@ mod tests {
     }
 
     fn tool(id: &str, state: ToolState) -> Entry {
-        let call = ToolCall { name: "Bash".into(), summary: "ls".into(), state, output: None };
-        Entry { id: id.into(), at: Some(1), content: Content::Tool(call) }
+        let content =
+            Content::Tool { name: "Bash".into(), summary: "ls".into(), state, output: None };
+        Entry { id: id.into(), at: Some(1), content }
     }
 
     fn conversation(entries: Vec<Entry>) -> Conversation {

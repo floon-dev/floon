@@ -788,17 +788,37 @@
           ]
         },
         {
-          "description": "A tool the agent used.",
+          "description": "A tool the agent used, and how it went.",
           "type": "object",
           "properties": {
+            "name": {
+              "description": "The agent's name of the tool, e.g. `Bash` or `Edit`.",
+              "type": "string"
+            },
+            "output": {
+              "description": "The start of what it returned.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "$ref": "#/$defs/ToolState"
+            },
+            "summary": {
+              "description": "What it works on, in a line: the command, the file, the pattern.",
+              "type": "string"
+            },
             "type": {
               "type": "string",
               "const": "tool"
             }
           },
-          "$ref": "#/$defs/ToolCall",
           "required": [
-            "type"
+            "type",
+            "name",
+            "summary",
+            "state"
           ]
         },
         {
@@ -3175,35 +3195,6 @@
           "type": "string",
           "const": "git"
         }
-      ]
-    },
-    "ToolCall": {
-      "description": "A tool the agent used, and how it went.",
-      "type": "object",
-      "properties": {
-        "name": {
-          "description": "The agent's name of the tool, e.g. `Bash` or `Edit`.",
-          "type": "string"
-        },
-        "output": {
-          "description": "The start of what it returned.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "state": {
-          "$ref": "#/$defs/ToolState"
-        },
-        "summary": {
-          "description": "What it works on, in a line: the command, the file, the pattern.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "name",
-        "summary",
-        "state"
       ]
     },
     "ToolState": {
