@@ -9,7 +9,7 @@ What they share with this repository is the protocol, not code.
 | Repository | What it is |
 |---|---|
 | `floon` (this one) | The core, the terminal interface, and the protocol's source of truth |
-| `floon-android` | The mobile app, a client |
+| `floon-mobile` | The mobile app for Android and iOS, a client |
 | `floon-desktop` | The desktop app, a client |
 
 ## The core and the terminal interface
@@ -46,7 +46,7 @@ A connection carries one JSON message per line, UTF-8, in both
 directions (`crates/protocol/src/wire.rs`):
 
 ```text
-client → {"hello":{"protocol":2,"client":"floon-android","version":"1.0.0"}}
+client → {"hello":{"protocol":2,"client":"floon-mobile","version":"1.0.0"}}
 floon  → {"welcome":{"protocol":2,"revision":0,"floon":"0.2.0"}}
 floon  → {"event":{"type":"model","workspace":{…},"view":{…}}}
 floon  → {"event":{"type":"overview","overview":{…}}}
@@ -192,7 +192,7 @@ workflow).
 
 The messages, the handshake and serving several clients are there;
 floon does not accept connections from other processes yet. Still to
-come, with the mobile app:
+come, with the mobile app ([remote.md](remote.md) has the plan):
 
 1. **A background service** that runs the engine on its own, so that it
    keeps running when the terminal interface closes, and that the
