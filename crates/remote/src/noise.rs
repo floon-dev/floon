@@ -295,6 +295,21 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_apps_first_message_is_read() {
+        // Made by the app's handshake (src/link/noise.test.ts) with fixed
+        // keys and randomness: its device key [7; 32], floon's [9; 32], the
+        // pairing's secret [1; 32], its ephemeral key [4; 32].
+        const FIRST: &str = "AqwBsiCehjVPuFMje13g9PqxPH_L9DOmHAGTaWF_7PELpujFZR10Ik241FhoZdRy19aacXW13LHI_c052SCHCJaRNOpBt5Edup0ucNAcaF5AXcFK5ZJ_DwIXgRSB0UFMApat";
+        use base64::Engine as _;
+        let first = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(FIRST).unwrap();
+        let (kind, message) = Kind::split(&first).unwrap();
+        assert_eq!(kind, Kind::Pair);
+        let handshake = Handshake::read(&[9; 32], Some(&[1; 32]), message).unwrap();
+        assert_eq!(handshake.device(), key(&[7; 32]));
+        assert_eq!(handshake.payload(), b"hi");
+    }
+
+    #[test]
     fn tampered_frames_are_refused() {
         let (floon, phone) = (secret(), secret());
         let (device, first) = Device::start(&phone, &key(&floon), None, b"");

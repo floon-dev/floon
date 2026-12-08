@@ -264,5 +264,13 @@ mod tests {
         let token = pairing_token(&[1; 32]);
         assert_eq!(token, pairing_token(&[1; 32]));
         assert_ne!(token, pairing_token(&[2; 32]));
+        assert_eq!(token.to_text(), "yUgd6hAziLY8HQkqesgz5WJgoAIZgh9vLqIlAVWjsII");
+    }
+
+    #[test]
+    fn proofs_are_the_apps() {
+        // The app's test (src/link/relay.test.ts) proves the same.
+        let proof = prove(&StaticSecret::from([3; 32]), &Key::of(&StaticSecret::from([5; 32])));
+        assert_eq!(proof.to_text(), "LqIYVEycB2vWh_7IRpMVGxD9mWEXMivasc-3cGwuYsU");
     }
 }
