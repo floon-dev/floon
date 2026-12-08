@@ -89,51 +89,84 @@ of floon.
 
 ## Pairing
 
-1. In floon, *Pair a device* (in the menu, or `floon pair` in a
-   terminal, also over SSH on a server). floon makes a one-time secret,
-   tells the relay to expect it, and shows a QR code for 5 minutes.
-2. The QR code holds a link: `https://floon.dev/pair#<relay>.<floon key>.<secret>`.
-   The camera app opens the floon app with it, or its store page if it
-   is not installed. What follows `#` never leaves the phone.
+1. In floon, **Phone** in the status bar (or Alt+P), then *Pair a
+   phone*. floon makes a one-time secret, tells the relay to expect the
+   token made from it, and shows a QR code for 5 minutes, good for one
+   pairing. (`floon pair`, for a floon on a server reached over SSH,
+   comes with `floon serve`.)
+2. The QR code holds a link:
+   `https://floon.dev/pair#1.<relay URL>.<floon key>.<secret>`, each
+   part in URL-safe Base64, the `1` its version. The app scans it (the
+   system's code scanner where there is one, else the camera), or takes
+   it pasted. What follows `#` never leaves the phone. Later the
+   website hands the link to the app, so that the camera app opens it.
 3. The app connects to the relay and opens an encrypted session to the
-   floon key from the code, proving with the secret that it saw the
-   code. As the floon key comes from the code, the relay cannot sit in
-   between.
+   floon key from the code, with the secret as Noise's pre-shared key
+   in its very first message: floon reads that message only from a
+   device that saw the code, before it asks anything, and as the floon
+   key comes from the code, the relay cannot sit in between.
 4. floon asks: *"Pixel 9 (Android) wants to work with your agents.
    Allow?"* and shows a short code that the phone shows too, to compare
    at a glance.
-5. Allowed, floon keeps the pairing and tells the relay that this
-   device may reach it. The secret is spent. The app keeps the floon,
-   under the name floon told it.
+5. Allowed, floon keeps the pairing, tells the relay that this device
+   may reach it and tells the app `{"pairing": "allowed"}` (or
+   `"denied"`). The secret is spent. The app keeps the floon, under the
+   name floon told it.
 
 floon lists its paired devices with when each was last seen, and
 removes any of them: the relay drops the device's access at once. The
-status bar shows while a device is connected.
+status bar shows while a device is connected. floon connects to the
+relay only while a device is paired or being paired, and only from its
+first window: a second window of floon on the same computer leaves the
+phones to the first.
 
 ## The connection
 
 **Encryption.** The [Noise protocol](https://noiseprotocol.org)
-(`Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s` for pairing,
-`Noise_IK_25519_ChaChaPoly_BLAKE2s` after): the keys both sides
-already know, fresh keys for every session (forward secrecy), every
-message authenticated and in order. One implementation serves both
-sides: floon's Rust crate, built into the app as a native module, so
-that the handshake is written and tested once.
+(`Noise_IKpsk1_25519_ChaChaPoly_BLAKE2s` for pairing,
+`Noise_IK_25519_ChaChaPoly_BLAKE2s` after, the prologue
+`floon remote v1`): the keys both sides already know, fresh keys for
+every session (forward secrecy), every message authenticated and in
+order. The pre-shared key goes into the first message (`psk1`, not
+`psk2`), so that a relay that knows the token cannot even make floon
+ask its user. Both sides show six digits made from the handshake's hash,
+to compare.
+
+floon does it with `snow` (`crates/remote/src/noise.rs`), the app in
+TypeScript with the audited `@noble` libraries (`src/link/noise.ts`):
+no native module, so that it runs alike on both platforms, in a
+browser and in Node's tests. Fixed values in the tests of both check
+each other: a handshake message the app makes, floon reads.
+
+A frame's body starts with its kind (1 connect, 2 pair, 3 accept,
+4 data); a message longer than a Noise message (64 KiB) travels in
+parts, each starting with a byte that says whether more follow, up to
+16 MiB.
 
 **Inside**, the protocol of [protocol.md](protocol.md) runs as it is:
 `hello`, `welcome`, requests, events, screens.
 
-**The relay protocol** is small. Over one WebSocket, each side:
+**The relay protocol** is small (`crates/relay/src/wire.rs`). Over one
+WebSocket at `/v1`, each side:
 
-- proves it holds its key by signing the relay's challenge;
-- sends `{to: <key>, body: <ciphertext>}` and receives
-  `{from: <key>, body: <ciphertext>}`, only between keys that floon
-  linked;
-- is told when a key it talks with comes or goes.
+- proves it holds its key: the relay sends a key made for this
+  connection alone (`challenge`), and the other side answers with its
+  key and a BLAKE2s MAC over both keys, keyed with their X25519 shared
+  secret (`hello`), which only the holder of the key can make;
+- sends binary frames of the receiver's key and the ciphertext, and
+  receives them with the sender's key in its place, only between keys
+  that floon linked: the devices it `allow`s, and a device that `pair`s
+  with the token of one of its `invite`s;
+- `watch`es the floons it works with, and is told at once whether each
+  is online, and later when that changes.
 
 A device keeps one connection for all its floons; a floon one for all
-its devices. The relay keeps nothing on disk but push tokens, and
-stores no messages: a floon that is offline is shown as offline.
+its devices. The relay is stateless: it keeps nothing on disk and
+stores no messages; floon tells it its devices again whenever it
+connects, and a floon that is offline is shown as offline. It limits
+connections per address, frames' size and each connection's bytes per
+second, and closes a connection that falls behind rather than drop
+frames.
 
 The relay knows which keys connect, when, from where, and how many
 bytes they send. It does not know names, projects, prompts or answers.
@@ -195,9 +228,11 @@ questions, the live view and prompts.
 - **Agent**: the conversation; the question card above the input while
   it asks; the input, which turns into *Stop* while the agent works;
   the live view one swipe away.
-- **Pairing**: the camera, then the code to compare.
-- **Settings**: the floons, notifications for each, removing one, app
-  lock with Face ID or fingerprint.
+- **Pairing**: the scanner (or a pasted link), then the code to
+  compare.
+- **Settings**: the floons, removing one, this phone's name and key;
+  later notifications for each floon and an app lock with Face ID or
+  fingerprint.
 
 ### Technology
 
@@ -210,9 +245,9 @@ from the command line.
 | Navigation | Expo Router |
 | Long conversations | FlashList |
 | Markdown, code | a native Markdown renderer |
-| QR codes | Expo Camera |
-| Keys | Expo SecureStore (Keychain, Keystore) |
-| Connection, encryption | floon's Rust crate as a native module (uniffi) |
+| QR codes | the system's code scanner, through Expo Camera, else its camera view |
+| Keys | Expo SecureStore (Keychain, Keystore), readable after the first unlock, never in backups |
+| Connection, encryption | TypeScript with `@noble/curves`, `@noble/ciphers`, `@noble/hashes` |
 | Push | APNs and FCM; a Notification Service Extension on iOS |
 | Protocol types | generated from floon's JSON schemas (json-schema-to-typescript) |
 
@@ -259,10 +294,13 @@ a personal laptop.
 
 ## Order
 
+Steps 1 to 3 are done; the relay is not yet deployed at
+`relay.floon.dev`.
+
 1. **Engine**: conversations (Claude Code), questions, `prompt`,
    `answer`, `interrupt`. Tested without any connection.
-2. **Remote and relay**: keys, pairing in the terminal interface and
-   with `floon pair`, the relay, remote clients with grants; a test
+2. **Remote and relay**: keys, pairing in the terminal interface, the
+   relay, remote clients with grants; a test
    client in Rust.
 3. **App**: pairing, home, agents, conversations, questions, prompts.
 4. **Push notifications.**
