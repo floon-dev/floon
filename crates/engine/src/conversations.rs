@@ -199,7 +199,7 @@ mod tests {
         let unknown = Some((AgentKind::Aider, "x".to_owned()));
         assert_eq!(readers.read(vec![(pane, unknown)]), vec![(pane, None)]);
         // Panes not watched any more are forgotten.
-        assert!(readers.read(Vec::new()).is_empty());
+        assert_eq!(readers.read(Vec::new()), Read::new());
         assert!(readers.panes.is_empty());
     }
 }

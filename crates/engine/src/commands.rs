@@ -43,6 +43,9 @@ pub(crate) fn apply(
         Command::Rename { target, name } => workspace.rename(target, &name)?,
         Command::View(command) => apply_view(workspace, view, command)?,
         Command::Pane { .. }
+        | Command::Prompt { .. }
+        | Command::Answer { .. }
+        | Command::Interrupt { .. }
         | Command::WatchFolders { .. }
         | Command::WatchConversations { .. }
         | Command::File(_)

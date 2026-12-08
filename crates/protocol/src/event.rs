@@ -99,6 +99,10 @@ pub enum ErrorCode {
     CannotChangeFile,
     /// The workspace could not be saved.
     CannotSave,
+    /// No agent runs in the pane named.
+    NoAgent,
+    /// The agent no longer asks the question answered.
+    QuestionGone,
 }
 
 impl From<&model::Error> for ErrorCode {

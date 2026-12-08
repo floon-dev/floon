@@ -13,6 +13,7 @@
 //! terminals are reconciled with the panes in it. This also restores all
 //! terminals of a saved workspace on start.
 
+mod agent_input;
 mod agents;
 mod attention;
 mod background;
@@ -387,6 +388,11 @@ impl Engine {
         }
         match command {
             Command::Pane { pane, input } => self.send_to_pane(pane, input),
+            Command::Prompt { pane, text } => self.prompt(route, pane, text),
+            Command::Answer { pane, question, option } => {
+                self.answer(route, pane, &question, option);
+            }
+            Command::Interrupt { pane } => self.interrupt(route, pane),
             Command::CreateTab { project, launch: Some(launch), cwd } => {
                 self.launch(route, project, &launch, cwd);
             }

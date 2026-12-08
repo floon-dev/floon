@@ -81,7 +81,12 @@ mod tests {
         let panes = states
             .iter()
             .map(|&(pane, state)| {
-                let agent = AgentActivity { kind: AgentKind::ClaudeCode, state, session: None };
+                let agent = AgentActivity {
+                    kind: AgentKind::ClaudeCode,
+                    state,
+                    session: None,
+                    question: None,
+                };
                 (pane, PaneActivity { agent: Some(agent), ..PaneActivity::default() })
             })
             .collect();

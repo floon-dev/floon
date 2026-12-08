@@ -21,6 +21,7 @@ mod claude;
 mod codex;
 mod gemini;
 mod opencode;
+mod question;
 mod recognised;
 mod search_path;
 mod transcript;
@@ -33,9 +34,12 @@ use std::{
 
 use model::PaneId;
 use protocol::{AgentKind, AgentSession, AgentState};
-use term::{ProgramStatus, Screen};
+use term::{KeyCode, KeyInput, Modifiers, ProgramStatus};
 
-pub(crate) use self::transcript::Transcript;
+pub(crate) use self::{
+    question::{asks_user, question},
+    transcript::Transcript,
+};
 use crate::history::SessionFiles;
 
 /// What floon knows about one coding agent. Everything but recognising
@@ -82,6 +86,11 @@ pub(crate) trait Agent: Sync {
     /// Reads the file system: called from a background worker.
     fn sessions(&self, _folders: &[PathBuf], _files: &mut SessionFiles) -> Vec<AgentSession> {
         Vec::new()
+    }
+
+    /// The key that stops its turn.
+    fn interrupt(&self) -> KeyInput {
+        KeyInput::new(KeyCode::Escape, Modifiers::empty())
     }
 
     /// Follows the conversation of session `id`, a plain id; `None` where
@@ -224,58 +233,6 @@ const WORKING_WINDOW: Duration = Duration::from_millis(1500);
 
 /// Output this soon after user input is a reaction to it.
 const ECHO_WINDOW: Duration = Duration::from_millis(400);
-
-/// Lines with text at the bottom of the screen where a pending prompt
-/// shows. Prompts answered earlier have scrolled further up.
-const PROMPT_LINES: usize = 12;
-
-/// Phrases of prompts that ask the user, lowercase. Agents show them for
-/// permissions, choices and confirmations.
-const QUESTIONS: [&str; 14] = [
-    "do you want to proceed",
-    "do you want to make this edit",
-    "do you want to create",
-    "do you want to allow",
-    "would you like to proceed",
-    "would you like to run",
-    "would you like to make",
-    "esc to cancel",
-    "allow execution",
-    "apply this change?",
-    "waiting for user confirmation",
-    "(y)es/(n)o",
-    "[y/n]",
-    "(y/n)",
-];
-
-/// Pointers agents draw in front of the chosen option of a list.
-const POINTERS: [char; 4] = ['❯', '›', '▶', '→'];
-
-/// Whether an agent's screen shows a prompt that asks the user.
-pub(crate) fn asks_user(screen: &Screen) -> bool {
-    let size = screen.size();
-    let text =
-        screen.text_between((0, 0), (size.cols.saturating_sub(1), size.rows.saturating_sub(1)));
-    asks(&text)
-}
-
-/// Whether the last lines of `text` ask the user.
-fn asks(text: &str) -> bool {
-    let lower = text.to_lowercase();
-    let mut lines: Vec<&str> =
-        lower.lines().rev().filter(|line| !line.trim().is_empty()).take(PROMPT_LINES).collect();
-    lines.reverse();
-    let bottom = lines.join("\n");
-    QUESTIONS.iter().any(|question| bottom.contains(question)) || lines.iter().any(|l| is_choice(l))
-}
-
-/// A line like `❯ 1. Yes`: the pointer on a numbered option.
-fn is_choice(line: &str) -> bool {
-    let Some(rest) = line.trim_start().strip_prefix(POINTERS) else { return false };
-    let rest = rest.trim_start();
-    let digits = rest.chars().take_while(char::is_ascii_digit).count();
-    digits > 0 && rest[digits..].starts_with(". ")
-}
 
 /// What each pane's agent reported, and when the pane last produced
 /// output and received input, for agents that report nothing.
@@ -432,22 +389,5 @@ mod tests {
         turns.report(pane, ProgramStatus::Working);
         turns.unreport(pane);
         assert_eq!(turns.reported(pane), None);
-    }
-
-    #[test]
-    fn prompts_that_ask_the_user_are_recognised() {
-        let permission =
-            " Bash command\n   rm -rf build\n Do you want to proceed?\n ❯ 1. Yes\n   2. No";
-        assert!(asks(permission));
-        assert!(asks("❯ 2. Change the figures\nEnter to select · Esc to cancel"));
-        assert!(asks("Run tests? (Y)es/(N)o [Yes]:"));
-        assert!(is_choice("  › 1. Allow once"));
-        // An idle agent: its input box and help line.
-        assert!(!asks("● Done. All tests pass.\n╭──────╮\n│ > │\n╰──────╯\n  ? for shortcuts"));
-        assert!(!is_choice("❯ 1.5 is the version"));
-        assert!(!is_choice("> fix bug 1. then"));
-        // A prompt answered long ago is no longer at the bottom.
-        let answered = format!("Do you want to proceed?\n❯ 1. Yes\n{}", "output\n".repeat(20));
-        assert!(!asks(&answered));
     }
 }

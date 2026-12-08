@@ -27,6 +27,27 @@ pub struct AgentActivity {
     /// Id of the session it works on, where known: from its command line,
     /// or the session in its folder that changed since it started.
     pub session: Option<String>,
+    /// What it asks, while it asks something floon can read from its
+    /// screen: a permission, a choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<Question>,
+}
+
+/// What an agent asks the user, with the answers to choose from: what an
+/// app shows as a card with a button for each.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Question {
+    /// Names the question while it is asked. An answer names it, so that
+    /// it never lands on a question asked since.
+    pub id: String,
+    /// The question, e.g. `Do you want to proceed?`.
+    pub text: String,
+    /// What it is about, as the agent shows it above the question: a
+    /// command, a file, an explanation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// The answers, in the agent's order.
+    pub options: Vec<String>,
 }
 
 /// What the program in a pane is doing.

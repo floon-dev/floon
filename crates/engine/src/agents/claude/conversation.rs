@@ -422,7 +422,9 @@ mod tests {
 
     fn chain(lines: &[Value]) -> Chain {
         let mut chain = Chain::default();
-        lines.iter().for_each(|line| chain.add(line));
+        for line in lines {
+            chain.add(line);
+        }
         chain
     }
 

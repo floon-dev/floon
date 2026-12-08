@@ -138,10 +138,18 @@ impl Monitor {
             .iter()
             .filter(|(pane, _)| workspace.find_pane(**pane).is_some())
             .map(|(pane, program)| {
-                let agent = program.agent.map(|kind| AgentActivity {
-                    kind,
-                    state: self.agent_state(*pane, kind, terminals, now),
-                    session: session_ids.remove(pane),
+                let agent = program.agent.map(|kind| {
+                    let state = self.agent_state(*pane, kind, terminals, now);
+                    let asking = state == AgentState::NeedsInput;
+                    let screen = asking.then(|| terminals.screen(*pane)).flatten();
+                    AgentActivity {
+                        kind,
+                        state,
+                        session: session_ids.remove(pane),
+                        question: screen
+                            .and_then(|screen| agents::question(&screen))
+                            .map(|asked| asked.question),
+                    }
                 });
                 let activity = PaneActivity {
                     program: program.name.clone(),

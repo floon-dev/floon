@@ -152,6 +152,17 @@
         "kind": {
           "$ref": "#/$defs/AgentKind"
         },
+        "question": {
+          "description": "What it asks, while it asks something floon can read from its\nscreen: a permission, a choice.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Question"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "session": {
           "description": "Id of the session it works on, where known: from its command line,\nor the session in its folder that changed since it started.",
           "type": [
@@ -858,6 +869,16 @@
           "description": "The workspace could not be saved.",
           "type": "string",
           "const": "cannot_save"
+        },
+        {
+          "description": "No agent runs in the pane named.",
+          "type": "string",
+          "const": "no_agent"
+        },
+        {
+          "description": "The agent no longer asks the question answered.",
+          "type": "string",
+          "const": "question_gone"
         }
       ]
     },
@@ -2130,6 +2151,39 @@
         "new_branch",
         "head",
         "commits"
+      ]
+    },
+    "Question": {
+      "description": "What an agent asks the user, with the answers to choose from: what an\napp shows as a card with a button for each.",
+      "type": "object",
+      "properties": {
+        "detail": {
+          "description": "What it is about, as the agent shows it above the question: a\ncommand, a file, an explanation.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Names the question while it is asked. An answer names it, so that\nit never lands on a question asked since.",
+          "type": "string"
+        },
+        "options": {
+          "description": "The answers, in the agent's order.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "text": {
+          "description": "The question, e.g. `Do you want to proceed?`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text",
+        "options"
       ]
     },
     "Refusal": {

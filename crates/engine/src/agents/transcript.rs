@@ -156,7 +156,7 @@ mod tests {
         let (_, values) = LinesFile::open(&path, 13).unwrap();
         assert_eq!(values, [serde_json::json!({"n": 3})]);
         let (mut lines, values) = LinesFile::open(&path, 12).unwrap();
-        assert!(values.is_empty());
+        assert_eq!(values, Vec::<Value>::new());
         assert!(!lines.reaches_start());
 
         let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
@@ -164,7 +164,7 @@ mod tests {
         let Grown::Lines(grown) = lines.grown().unwrap() else { panic!("not grown") };
         assert_eq!(grown, [serde_json::json!({"n": 4}), serde_json::json!({"n": 5})]);
         let Grown::Lines(grown) = lines.grown().unwrap() else { panic!("not grown") };
-        assert!(grown.is_empty());
+        assert_eq!(grown, Vec::<Value>::new());
 
         std::fs::write(&path, "{}\n").unwrap();
         assert!(matches!(lines.grown().unwrap(), Grown::Rewritten));

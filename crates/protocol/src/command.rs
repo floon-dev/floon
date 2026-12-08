@@ -147,6 +147,24 @@ pub enum Command {
         pane: PaneId,
         input: PaneInput,
     },
+    /// Writes a prompt to the agent in a pane and sends it off, as that
+    /// agent takes one. An agent at work takes it after its turn.
+    Prompt {
+        pane: PaneId,
+        text: String,
+    },
+    /// Answers the question the agent in a pane asks, with the option at
+    /// `option` of [`Question::options`](crate::Question). Refused when
+    /// the agent no longer asks `question`, a [`Question::id`](crate::Question).
+    Answer {
+        pane: PaneId,
+        question: String,
+        option: usize,
+    },
+    /// Stops the turn of the agent in a pane, as the user would.
+    Interrupt {
+        pane: PaneId,
+    },
     /// Save the workspace and stop all terminals.
     Shutdown,
 }
@@ -238,9 +256,12 @@ impl Command {
             Self::CloseTab { tab } | Self::MoveTab { tab, .. } | Self::ResizeSplit { tab, .. } => {
                 Some(Target::Tab(*tab))
             }
-            Self::SplitPane { pane, .. } | Self::ClosePane { pane } | Self::Pane { pane, .. } => {
-                Some(Target::Pane(*pane))
-            }
+            Self::SplitPane { pane, .. }
+            | Self::ClosePane { pane }
+            | Self::Pane { pane, .. }
+            | Self::Prompt { pane, .. }
+            | Self::Answer { pane, .. }
+            | Self::Interrupt { pane } => Some(Target::Pane(*pane)),
             Self::Rename { target, .. } => Some(*target),
             Self::View(command) => command.target(),
             Self::CreateProject { .. }

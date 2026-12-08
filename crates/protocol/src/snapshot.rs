@@ -340,6 +340,7 @@ mod tests {
                 kind: AgentKind::ClaudeCode,
                 state: AgentState::NeedsInput,
                 session: None,
+                question: None,
             }),
             ..PaneActivity::default()
         };
@@ -367,6 +368,7 @@ mod tests {
             kind: AgentKind::ClaudeCode,
             state: AgentState::NeedsInput,
             session: Some("a".into()),
+            question: None,
         };
         let activity = Activity {
             panes: HashMap::from([(

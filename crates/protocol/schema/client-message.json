@@ -575,6 +575,71 @@
           ]
         },
         {
+          "description": "Writes a prompt to the agent in a pane and sends it off, as that\nagent takes one. An agent at work takes it after its turn.",
+          "type": "object",
+          "properties": {
+            "pane": {
+              "$ref": "#/$defs/PaneId"
+            },
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "prompt"
+            }
+          },
+          "required": [
+            "type",
+            "pane",
+            "text"
+          ]
+        },
+        {
+          "description": "Answers the question the agent in a pane asks, with the option at\n`option` of [`Question::options`](crate::Question). Refused when\nthe agent no longer asks `question`, a [`Question::id`](crate::Question).",
+          "type": "object",
+          "properties": {
+            "option": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "pane": {
+              "$ref": "#/$defs/PaneId"
+            },
+            "question": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "answer"
+            }
+          },
+          "required": [
+            "type",
+            "pane",
+            "question",
+            "option"
+          ]
+        },
+        {
+          "description": "Stops the turn of the agent in a pane, as the user would.",
+          "type": "object",
+          "properties": {
+            "pane": {
+              "$ref": "#/$defs/PaneId"
+            },
+            "type": {
+              "type": "string",
+              "const": "interrupt"
+            }
+          },
+          "required": [
+            "type",
+            "pane"
+          ]
+        },
+        {
           "description": "Save the workspace and stop all terminals.",
           "type": "object",
           "properties": {
