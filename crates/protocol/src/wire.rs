@@ -54,7 +54,7 @@ pub enum ClientMessage {
 pub struct Hello {
     /// The [`PROTOCOL_VERSION`] the client was built for.
     pub protocol: u32,
-    /// The client's name, e.g. `floon-android`.
+    /// The client's name, e.g. `floon-mobile`.
     pub client: String,
     /// The client's own version, for floon's log.
     pub version: String,
@@ -151,7 +151,7 @@ mod tests {
     use super::*;
 
     fn hello(protocol: u32) -> Hello {
-        Hello { protocol, client: "floon-android".into(), version: "1.0.0".into() }
+        Hello { protocol, client: "floon-mobile".into(), version: "1.0.0".into() }
     }
 
     #[test]
@@ -179,7 +179,7 @@ mod tests {
     fn messages_are_one_line_of_json() {
         let message = ClientMessage::Hello(hello(2));
         let line = serde_json::to_string(&message).unwrap();
-        assert_eq!(line, r#"{"hello":{"protocol":2,"client":"floon-android","version":"1.0.0"}}"#);
+        assert_eq!(line, r#"{"hello":{"protocol":2,"client":"floon-mobile","version":"1.0.0"}}"#);
         let command = ClientMessage::Request { id: RequestId(7), command: Command::Shutdown };
         let line = serde_json::to_string(&command).unwrap();
         assert_eq!(line, r#"{"request":{"id":7,"command":{"type":"shutdown"}}}"#);

@@ -433,6 +433,26 @@
           ]
         },
         {
+          "description": "The panes whose agents' conversations the sender shows: the\nengine sends each now and whenever it goes on, in\n[`Event::Conversation`](crate::Event), and stops for those not\nnamed any more.",
+          "type": "object",
+          "properties": {
+            "panes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PaneId"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "watch_conversations"
+            }
+          },
+          "required": [
+            "type",
+            "panes"
+          ]
+        },
+        {
           "description": "Creates, renames or trashes a file or folder.",
           "type": "object",
           "properties": {
@@ -1117,7 +1137,7 @@
       "type": "object",
       "properties": {
         "client": {
-          "description": "The client's name, e.g. `floon-android`.",
+          "description": "The client's name, e.g. `floon-mobile`.",
           "type": "string"
         },
         "protocol": {

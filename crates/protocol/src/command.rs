@@ -109,6 +109,13 @@ pub enum Command {
     WatchFolders {
         folders: Vec<PathBuf>,
     },
+    /// The panes whose agents' conversations the sender shows: the
+    /// engine sends each now and whenever it goes on, in
+    /// [`Event::Conversation`](crate::Event), and stops for those not
+    /// named any more.
+    WatchConversations {
+        panes: Vec<PaneId>,
+    },
     /// Creates, renames or trashes a file or folder.
     File(FileOp),
     /// Finds files and folders in `roots` (and below) whose path matches
@@ -238,6 +245,7 @@ impl Command {
             Self::View(command) => command.target(),
             Self::CreateProject { .. }
             | Self::WatchFolders { .. }
+            | Self::WatchConversations { .. }
             | Self::File(_)
             | Self::FindFiles { .. }
             | Self::Git(_)

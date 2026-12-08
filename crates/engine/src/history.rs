@@ -202,10 +202,27 @@ pub(crate) fn json_lines(text: &str) -> impl Iterator<Item = Value> + '_ {
 
 /// Seconds since 1970 of a UTC time like `2026-11-30T08:53:06.281Z`.
 pub(crate) fn unix_time(text: &str) -> Option<u64> {
+    unix_millis(text).map(|millis| millis / 1000)
+}
+
+/// Milliseconds since 1970 of a UTC time like `2026-11-30T08:53:06.281Z`;
+/// digits past the milliseconds are left out.
+pub(crate) fn unix_millis(text: &str) -> Option<u64> {
     let number = |range: std::ops::Range<usize>| text.get(range)?.parse::<u64>().ok();
     if text.get(10..11) != Some("T") || !text.ends_with('Z') {
         return None;
     }
+    let fraction = match text.get(19..text.len() - 1)? {
+        "" => 0,
+        digits => {
+            let digits = digits.strip_prefix('.')?;
+            if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let millis: String = digits.chars().chain("00".chars()).take(3).collect();
+            millis.parse::<u64>().ok()?
+        }
+    };
     let (year, month, day) = (number(0..4)?, number(5..7)?, number(8..10)?);
     let (hour, minute, second) = (number(11..13)?, number(14..16)?, number(17..19)?);
     if !(1970..10_000).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
@@ -219,7 +236,7 @@ pub(crate) fn unix_time(text: &str) -> Option<u64> {
     let day_of_year = (153 * month + 2) / 5 + day - 1;
     let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
     let days = (era * 146_097 + day_of_era).checked_sub(719_468)?;
-    Some(days * 86_400 + hour * 3_600 + minute * 60 + second)
+    Some((days * 86_400 + hour * 3_600 + minute * 60 + second) * 1000 + fraction)
 }
 
 /// A string field of a JSON object.
@@ -264,6 +281,11 @@ mod tests {
         assert_eq!(unix_time("2000-03-01T00:00:00.000Z"), Some(951_868_800));
         assert_eq!(unix_time("2026-11-30T08:53:06.281Z"), Some(1_796_028_786));
         assert_eq!(unix_time("2026-11-30 08:53"), None);
+        assert_eq!(unix_millis("2026-11-30T08:53:06.281Z"), Some(1_796_028_786_281));
+        assert_eq!(unix_millis("1970-01-01T00:00:01.5Z"), Some(1_500));
+        assert_eq!(unix_millis("1970-01-01T00:00:01.123456Z"), Some(1_123));
+        assert_eq!(unix_millis("1970-01-01T00:00:01Z"), Some(1_000));
+        assert_eq!(unix_millis("1970-01-01T00:00:01.Z"), None);
     }
 
     #[test]

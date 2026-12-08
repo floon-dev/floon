@@ -12,6 +12,7 @@ mod agent;
 mod branches;
 mod changes;
 mod command;
+mod conversation;
 mod event;
 mod file_op;
 mod files;
@@ -33,6 +34,9 @@ pub use changes::{
     ChangeGroup, ChangeList, ChangeRow, ChangeRowKind, Check, Inclusion, RowKey, change_place,
 };
 pub use command::{Command, PaneInput, RequestId, ViewCommand};
+pub use conversation::{
+    Content, Conversation, ConversationUpdate, Entry, Note, ToolCall, ToolState,
+};
 pub use event::{Attention, ErrorCode, Event};
 pub use file_op::{FileOp, NameError, entry_path};
 pub use files::{

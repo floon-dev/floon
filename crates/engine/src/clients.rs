@@ -4,7 +4,7 @@
 //! to the client that asked, the rest to all.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
         Arc, RwLock,
@@ -182,6 +182,8 @@ pub(crate) struct Viewer {
     overview: Option<Arc<Overview>>,
     /// The folders its file browser shows.
     folders: Vec<PathBuf>,
+    /// The panes whose agents' conversations it shows.
+    conversations: Vec<PaneId>,
 }
 
 /// The connected clients, each with its own view, and where their events
@@ -196,7 +198,9 @@ impl Clients {
     fn add(&mut self, connect: Connect, view: Arc<View>) {
         let Connect { client, kind, events } = connect;
         self.outbox.add(client, events);
-        self.viewers.insert(client, Viewer { kind, view, overview: None, folders: Vec::new() });
+        let viewer =
+            Viewer { kind, view, overview: None, folders: Vec::new(), conversations: Vec::new() };
+        self.viewers.insert(client, viewer);
     }
 
     /// Forgets `client`; whether it was connected.
@@ -230,6 +234,32 @@ impl Clients {
     /// Sends `event` to every client.
     pub(crate) fn all(&self, event: &Event) {
         self.outbox.all(event);
+    }
+
+    /// Takes the panes whose conversations `client` shows; returns those
+    /// new to it, `None` for a client not connected.
+    pub(crate) fn watch_conversations(
+        &mut self,
+        client: ClientId,
+        panes: Vec<PaneId>,
+    ) -> Option<Vec<PaneId>> {
+        let viewer = self.viewers.get_mut(&client)?;
+        let new = panes.iter().copied().filter(|pane| !viewer.conversations.contains(pane));
+        let new = new.collect();
+        viewer.conversations = panes;
+        Some(new)
+    }
+
+    /// The panes whose conversations any client shows.
+    pub(crate) fn conversations_watched(&self) -> HashSet<PaneId> {
+        self.viewers.values().flat_map(|viewer| viewer.conversations.iter().copied()).collect()
+    }
+
+    /// The clients that show the conversation in `pane`.
+    pub(crate) fn watching_conversation(&self, pane: PaneId) -> Vec<ClientId> {
+        let watching =
+            self.viewers.iter().filter(|(_, viewer)| viewer.conversations.contains(&pane));
+        watching.map(|(&id, _)| id).collect()
     }
 
     /// Sends each client in another process its overview, worked out from
@@ -272,6 +302,7 @@ impl Engine {
         if self.clients.remove(client) {
             self.search.forget(client);
             self.watch_folders();
+            self.read_conversations();
             self.show_terminals();
         }
     }

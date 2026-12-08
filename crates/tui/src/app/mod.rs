@@ -565,8 +565,11 @@ impl App {
             }
             Event::Error { message, .. } => self.toast(message, ToastKind::Error),
             // The overview is drawn from the workspace, view and activity
-            // this interface has already.
-            Event::Overview { .. } | Event::ShutdownComplete => return false,
+            // this interface has already; conversations are for apps that
+            // show agents as a chat.
+            Event::Overview { .. } | Event::Conversation { .. } | Event::ShutdownComplete => {
+                return false;
+            }
         }
         true
     }

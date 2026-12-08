@@ -1,0 +1,186 @@
+//! Reading agents' conversations: what the handlers share. A handler
+//! follows a session with its own [`Transcript`], as each agent keeps its
+//! record in a format of its own; [`LinesFile`] reads the JSON Lines files
+//! most of them write, from the end, and on as they grow.
+
+use std::{
+    fs::File,
+    io::{self, Read, Seek, SeekFrom},
+    path::{Path, PathBuf},
+};
+
+use protocol::Conversation;
+use serde_json::Value;
+
+/// How many entries a conversation starts with; it grows from there while
+/// it is watched.
+pub(crate) const ENTRIES: usize = 200;
+
+/// Characters an entry's text keeps: a reply is cut after them.
+const TEXT_LENGTH: usize = 32 * 1024;
+
+/// Lines and characters a tool's output keeps.
+const OUTPUT_LINES: usize = 12;
+const OUTPUT_LENGTH: usize = 1200;
+
+/// Follows the conversation of one session of an agent.
+pub(crate) trait Transcript: Send {
+    /// The conversation as it is now, when it changed since the last
+    /// read; `None` while it did not, or cannot be read. Reads the file
+    /// system: called from a background worker.
+    fn read(&mut self) -> Option<Conversation>;
+}
+
+/// A JSON Lines file, read from its end and then on as it grows.
+#[derive(Debug)]
+pub(crate) struct LinesFile {
+    path: PathBuf,
+    /// Where reading started: 0 when it holds the whole file.
+    start: u64,
+    /// Where the next line starts, after the last whole line read.
+    end: u64,
+}
+
+/// What a file gained since it was last read.
+#[derive(Debug)]
+pub(crate) enum Grown {
+    /// Lines added at its end, maybe none.
+    Lines(Vec<Value>),
+    /// It was written anew, shorter: to read again from the end.
+    Rewritten,
+}
+
+impl LinesFile {
+    /// Opens `path` and reads the lines of its last `window` bytes, the
+    /// first of them whole.
+    pub(crate) fn open(path: &Path, window: u64) -> io::Result<(Self, Vec<Value>)> {
+        let mut file = File::open(path)?;
+        let len = file.metadata()?.len();
+        // From the byte before the window: a window that begins within a
+        // line skips to the next one, one that begins with a line keeps it.
+        let before = len.saturating_sub(window).saturating_sub(1);
+        file.seek(SeekFrom::Start(before))?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        let skip = if len <= window {
+            0
+        } else {
+            bytes.iter().position(|&b| b == b'\n').map_or(bytes.len(), |at| at + 1)
+        };
+        let mut lines = Self { path: path.to_owned(), start: before + skip as u64, end: 0 };
+        lines.end = lines.start;
+        let values = lines.take(&bytes[skip..]);
+        Ok((lines, values))
+    }
+
+    /// Whether the lines read reach back to the start of the file.
+    pub(crate) fn reaches_start(&self) -> bool {
+        self.start == 0
+    }
+
+    /// The lines added since the last read.
+    pub(crate) fn grown(&mut self) -> io::Result<Grown> {
+        let mut file = File::open(&self.path)?;
+        let len = file.metadata()?.len();
+        if len < self.end {
+            return Ok(Grown::Rewritten);
+        }
+        if len == self.end {
+            return Ok(Grown::Lines(Vec::new()));
+        }
+        file.seek(SeekFrom::Start(self.end))?;
+        let mut bytes = Vec::new();
+        file.by_ref().take(len - self.end).read_to_end(&mut bytes)?;
+        Ok(Grown::Lines(self.take(&bytes)))
+    }
+
+    /// The values of the whole lines of `bytes`, read from `end`; a line
+    /// still being written is left for the next read.
+    fn take(&mut self, bytes: &[u8]) -> Vec<Value> {
+        let whole = bytes.iter().rposition(|&b| b == b'\n').map_or(0, |at| at + 1);
+        self.end += whole as u64;
+        bytes[..whole]
+            .split(|&b| b == b'\n')
+            .filter(|line| !line.is_empty())
+            .filter_map(|line| serde_json::from_slice(line).ok())
+            .collect()
+    }
+}
+
+/// `text` cut to the length an entry keeps.
+pub(crate) fn capped(text: &str) -> String {
+    cut(text.trim(), TEXT_LENGTH)
+}
+
+/// The start of a tool's output: its first lines, cut to a short length.
+pub(crate) fn excerpt(text: &str) -> Option<String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let lines: Vec<&str> = text.lines().take(OUTPUT_LINES).collect();
+    let mut excerpt = cut(&lines.join("\n"), OUTPUT_LENGTH);
+    if lines.len() < text.lines().count() && !excerpt.ends_with('…') {
+        excerpt.push('…');
+    }
+    Some(excerpt)
+}
+
+/// `text` cut after `length` characters, marked with `…`.
+fn cut(text: &str, length: usize) -> String {
+    match text.char_indices().nth(length) {
+        Some((at, _)) => format!("{}…", text[..at].trim_end()),
+        None => text.to_owned(),
+    }
+}
+
+/// The first string among the values of `input`, a tool's arguments: what
+/// a tool works on, where nothing better is known.
+pub(crate) fn first_text(input: &Value) -> Option<String> {
+    input.as_object()?.values().find_map(Value::as_str).map(str::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    use super::*;
+
+    #[test]
+    fn a_file_is_read_from_its_end_and_on_as_it_grows() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.jsonl");
+        std::fs::write(&path, "{\"n\":1}\n{\"n\":2}\n{\"n\":3}\n{\"n\":").unwrap();
+        // A window that starts with the third line keeps it; one that
+        // starts within it skips it.
+        let (_, values) = LinesFile::open(&path, 13).unwrap();
+        assert_eq!(values, [serde_json::json!({"n": 3})]);
+        let (mut lines, values) = LinesFile::open(&path, 12).unwrap();
+        assert!(values.is_empty());
+        assert!(!lines.reaches_start());
+
+        let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        write!(file, "4}}\n{{\"n\":5}}\n").unwrap();
+        let Grown::Lines(grown) = lines.grown().unwrap() else { panic!("not grown") };
+        assert_eq!(grown, [serde_json::json!({"n": 4}), serde_json::json!({"n": 5})]);
+        let Grown::Lines(grown) = lines.grown().unwrap() else { panic!("not grown") };
+        assert!(grown.is_empty());
+
+        std::fs::write(&path, "{}\n").unwrap();
+        assert!(matches!(lines.grown().unwrap(), Grown::Rewritten));
+        let (lines, values) = LinesFile::open(&path, 1 << 20).unwrap();
+        assert!(lines.reaches_start());
+        assert_eq!(values.len(), 1);
+    }
+
+    #[test]
+    fn outputs_keep_their_first_lines() {
+        assert_eq!(excerpt("  \n"), None);
+        assert_eq!(excerpt("ok\n").as_deref(), Some("ok"));
+        let long = (1..=20).map(|n| n.to_string()).collect::<Vec<_>>().join("\n");
+        let shown = excerpt(&long).unwrap();
+        assert!(shown.starts_with("1\n2\n") && shown.ends_with("12…"));
+        assert_eq!(cut("abcdef", 3), "abc…");
+        assert_eq!(cut("abc", 3), "abc");
+    }
+}

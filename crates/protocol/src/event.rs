@@ -6,8 +6,8 @@ use model::{PaneId, View, Workspace};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Activity, AgentSessions, Folder, Found, GitAction, GitReply, GitStatus, Overview, RequestId,
-    Screenshot,
+    Activity, AgentSessions, ConversationUpdate, Folder, Found, GitAction, GitReply, GitStatus,
+    Overview, RequestId, Screenshot,
 };
 
 /// A notification from the engine.
@@ -50,6 +50,12 @@ pub enum Event {
     /// The screenshots taken since the engine was asked to watch for
     /// them, the latest first; sent after every change.
     Screenshots { screenshots: Arc<Vec<Screenshot>> },
+    /// The conversation of the agent in a pane the receiver watches
+    /// ([`Command::WatchConversations`](crate::Command)): all of it first,
+    /// then what changed. `None` when there is none to show: no agent
+    /// runs there, its session is not known yet, or floon cannot read its
+    /// agent's conversations.
+    Conversation { pane: PaneId, update: Option<ConversationUpdate> },
     /// Saved agent sessions changed.
     Sessions { sessions: Arc<AgentSessions> },
     /// Something could not be done: a request of the receiver's, named by

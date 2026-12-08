@@ -44,6 +44,7 @@ pub(crate) fn apply(
         Command::View(command) => apply_view(workspace, view, command)?,
         Command::Pane { .. }
         | Command::WatchFolders { .. }
+        | Command::WatchConversations { .. }
         | Command::File(_)
         | Command::FindFiles { .. }
         | Command::Git(_)

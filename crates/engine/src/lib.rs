@@ -18,6 +18,7 @@ mod attention;
 mod background;
 mod clients;
 mod commands;
+mod conversations;
 mod file_ops;
 mod folders;
 mod git;
@@ -48,6 +49,7 @@ use crate::{
     attention::Tracker,
     background::{Done, Worker},
     clients::{Clients, Incoming, Route},
+    conversations::{Conversations, Read, Readers},
     folders::{FolderChannels, Folders},
     git_requests::{Finished, GitWork},
     history::History,
@@ -121,6 +123,7 @@ pub fn start(saved: Saved, store: Option<StateStore>, cwd: &Path) -> Started {
     let (search, indexed) = Search::new();
     let (git_work, git_finished) = GitWork::new();
     let (screenshots, screenshot_changes) = Screenshots::new();
+    let (conversations, conversations_read) = Conversations::new();
 
     let mut engine = Engine {
         workspace: Arc::new(workspace),
@@ -138,6 +141,7 @@ pub fn start(saved: Saved, store: Option<StateStore>, cwd: &Path) -> Started {
         search,
         git_work,
         screenshots,
+        conversations,
         activity: Arc::default(),
         agent_sessions: Arc::default(),
         launches: HashMap::new(),
@@ -169,6 +173,7 @@ pub fn start(saved: Saved, store: Option<StateStore>, cwd: &Path) -> Started {
         indexed,
         git_finished,
         screenshot_changes,
+        conversations_read,
     };
     tokio::spawn(engine.run(channels));
 
@@ -186,6 +191,7 @@ struct Channels {
     indexed: UnboundedReceiver<Arc<search::Index>>,
     git_finished: UnboundedReceiver<Finished>,
     screenshot_changes: UnboundedReceiver<PathBuf>,
+    conversations_read: UnboundedReceiver<Done<Readers, Read>>,
 }
 
 struct Engine {
@@ -211,6 +217,8 @@ struct Engine {
     git_work: GitWork,
     /// Screenshots taken lately, once a user interface asks for them.
     screenshots: Screenshots,
+    /// The agents' conversations that clients watch.
+    conversations: Conversations,
     activity: Arc<Activity>,
     agent_sessions: Arc<AgentSessions>,
     /// Commands to type into new shells once they show their prompt.
@@ -286,6 +294,7 @@ impl Engine {
                 }
                 Some(index) = channels.indexed.recv() => self.search.indexed(index, self.clients.outbox()),
                 Some(finished) = channels.git_finished.recv() => self.on_git_finished(finished),
+                Some(done) = channels.conversations_read.recv() => self.on_conversations_read(done),
                 Some(path) = channels.screenshot_changes.recv() => {
                     let list = self.screenshots.changed(path, Instant::now());
                     self.publish_screenshots(list);
@@ -348,6 +357,7 @@ impl Engine {
             self.scan();
         }
         self.publish_activity();
+        self.read_conversations();
     }
 
     /// Takes a client's request; returns whether the engine is to stop.
@@ -384,6 +394,7 @@ impl Engine {
                 self.launch_split(route, pane, axis, &launch);
             }
             Command::WatchFolders { folders } => self.show_folders(route.client, folders),
+            Command::WatchConversations { panes } => self.watch_conversations(route.client, panes),
             Command::File(op) => self.file_op(route, op),
             Command::FindFiles { roots, query } => {
                 self.search.find(route, roots, query, self.clients.outbox());

@@ -1,0 +1,611 @@
+//! Claude Code's conversations, from its session files.
+//!
+//! Every line of a session file with a `uuid` names its `parentUuid`: the
+//! conversation is the chain from the last line back. A rewound
+//! conversation leaves its abandoned branch in the file, off the chain; a
+//! compacted one starts anew with a line whose `logicalParentUuid` leads
+//! on. An answer of the API comes in one line per part (thinking, text,
+//! each tool call), with the message's id; the results of tool calls come
+//! in the user's lines, by the call's id.
+//!
+//! Session files grow to hundreds of megabytes: they are read from the
+//! end, only as far back as the entries shown, then on as they grow.
+
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
+
+use protocol::{AgentKind, Content, Conversation, Entry, Note, ToolCall, ToolState};
+use serde_json::Value;
+
+use super::{command, config_dir, tag};
+use crate::{
+    agents::transcript::{self, ENTRIES, Grown, LinesFile, Transcript},
+    history::{clean, text, unix_millis},
+};
+
+/// Bytes read from the end of a session file first; more, up to the
+/// most, while that holds too few entries.
+const WINDOW: u64 = 4 << 20;
+const MOST: u64 = 64 << 20;
+
+/// The file of session `id`: Claude Code keeps it in the folder of the
+/// folder it started in, which may not be the pane's any more.
+pub(super) fn find(id: &str) -> Option<PathBuf> {
+    find_in(&config_dir()?, id)
+}
+
+/// The file of session `id` in the configuration folder `config`.
+fn find_in(config: &Path, id: &str) -> Option<PathBuf> {
+    let projects = config.join("projects");
+    let name = format!("{id}.jsonl");
+    std::fs::read_dir(projects)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|folder| folder.path().join(&name))
+        .find(|path| path.is_file())
+}
+
+/// Follows a session of Claude Code.
+#[derive(Debug)]
+pub(super) struct ClaudeTranscript {
+    session: String,
+    path: PathBuf,
+    /// `None` until read, and after the file was written anew.
+    file: Option<LinesFile>,
+    chain: Chain,
+    /// The conversation last read.
+    last: Option<Conversation>,
+}
+
+impl ClaudeTranscript {
+    pub(super) fn new(session: &str, path: PathBuf) -> Self {
+        Self { session: session.to_owned(), path, file: None, chain: Chain::default(), last: None }
+    }
+
+    /// Reads the file from the end, as far back as it takes to fill the
+    /// conversation, or as far as is reasonable.
+    fn open(&mut self) -> Option<()> {
+        let mut window = WINDOW;
+        loop {
+            let (file, lines) = LinesFile::open(&self.path, window)
+                .inspect_err(|err| tracing::debug!(%err, path = %self.path.display(), "unread"))
+                .ok()?;
+            self.chain = Chain::default();
+            for line in &lines {
+                self.chain.add(line);
+            }
+            let short = self.chain.walk().reaches_beyond && !file.reaches_start();
+            self.file = Some(file);
+            if !short || window >= MOST {
+                return Some(());
+            }
+            window *= 4;
+        }
+    }
+}
+
+impl Transcript for ClaudeTranscript {
+    fn read(&mut self) -> Option<Conversation> {
+        match self.file.as_mut().map(LinesFile::grown) {
+            None | Some(Ok(Grown::Rewritten)) => self.open()?,
+            Some(Ok(Grown::Lines(lines))) if lines.is_empty() => return None,
+            Some(Ok(Grown::Lines(lines))) => lines.iter().for_each(|line| self.chain.add(line)),
+            Some(Err(err)) => {
+                tracing::debug!(%err, path = %self.path.display(), "unread");
+                return None;
+            }
+        }
+        let walk = self.chain.walk();
+        let conversation = Conversation {
+            agent: AgentKind::ClaudeCode,
+            session: self.session.clone(),
+            entries: walk.entries,
+            earlier: walk.earlier,
+        };
+        if self.last.as_ref() == Some(&conversation) {
+            return None;
+        }
+        self.last = Some(conversation.clone());
+        Some(conversation)
+    }
+}
+
+/// The lines read, linked to their parents.
+#[derive(Debug, Default)]
+struct Chain {
+    nodes: HashMap<String, Node>,
+    /// The last line of the main conversation: where the chain ends.
+    leaf: Option<String>,
+    /// How each tool call went, by its id.
+    results: HashMap<String, Outcome>,
+    /// Where the conversation shown starts, once it was walked: it grows
+    /// from there as long as the chain passes it.
+    first: Option<String>,
+}
+
+/// A line of the file.
+#[derive(Debug)]
+struct Node {
+    parent: Option<String>,
+    /// The API message the line is a part of, for an answer's lines.
+    message: Option<String>,
+    entries: Vec<Entry>,
+}
+
+/// How a tool call went.
+#[derive(Debug, Clone)]
+struct Outcome {
+    state: ToolState,
+    output: Option<String>,
+}
+
+/// The conversation, walked back from the end.
+#[derive(Debug, Default)]
+struct Walk {
+    entries: Vec<Entry>,
+    /// Earlier entries were left out.
+    earlier: bool,
+    /// It went back to a line not read: the file holds more before.
+    reaches_beyond: bool,
+}
+
+impl Chain {
+    fn add(&mut self, line: &Value) {
+        let Some(uuid) = text(line, "uuid") else { return };
+        record_results(line, &mut self.results);
+        let parent = text(line, "parentUuid").or_else(|| text(line, "logicalParentUuid"));
+        let at = text(line, "timestamp").as_deref().and_then(unix_millis);
+        let entries = entries(line, &uuid, at);
+        let message = text(&line["message"], "id");
+        if line["isSidechain"] != true {
+            self.leaf = Some(uuid.clone());
+        }
+        self.nodes.insert(uuid, Node { parent, message, entries });
+    }
+
+    /// The conversation from where it was shown first, else its last
+    /// [`ENTRIES`] entries. One that no longer passes its first entry, as
+    /// it was rewound before it, starts anew.
+    fn walk(&mut self) -> Walk {
+        let (walk, first) = self
+            .walk_from(self.first.as_deref())
+            .or_else(|| self.walk_from(None))
+            .unwrap_or_default();
+        self.first = first;
+        walk
+    }
+
+    /// The conversation from the leaf back to the line `first`, or to
+    /// [`ENTRIES`] entries without one, and the id of the line it starts
+    /// with; `None` if the chain does not pass `first`.
+    fn walk_from(&self, first: Option<&str>) -> Option<(Walk, Option<String>)> {
+        let mut path: Vec<(&str, &Node)> = Vec::new();
+        let mut count = 0;
+        let mut walk = Walk::default();
+        let mut passed = false;
+        let mut at = self.leaf.as_deref();
+        while let Some(id) = at {
+            let Some((id, node)) = self.nodes.get_key_value(id) else {
+                walk.reaches_beyond = true;
+                walk.earlier = true;
+                break;
+            };
+            path.push((id, node));
+            count += node.entries.len();
+            if first.map_or(count >= ENTRIES, |first| first == id) {
+                passed = true;
+                walk.earlier = node.parent.is_some();
+                break;
+            }
+            at = node.parent.as_deref();
+        }
+        if first.is_some() && !passed {
+            return None;
+        }
+        let first = path.last().map(|(id, _)| (*id).to_owned());
+        walk.entries = merge(path.iter().rev().map(|(_, node)| *node), &self.results);
+        Some((walk, first))
+    }
+}
+
+/// The entries of `nodes`, in order: the parts of one answer's text made
+/// one reply, and each tool call with how it went.
+fn merge<'a>(
+    nodes: impl Iterator<Item = &'a Node>,
+    results: &HashMap<String, Outcome>,
+) -> Vec<Entry> {
+    let mut entries: Vec<Entry> = Vec::new();
+    let mut last_message: Option<&str> = None;
+    for node in nodes {
+        for entry in &node.entries {
+            let mut entry = entry.clone();
+            if let Content::Tool(call) = &mut entry.content
+                && let Some(outcome) = results.get(&entry.id)
+            {
+                call.state = outcome.state;
+                call.output.clone_from(&outcome.output);
+            }
+            let same_answer = node.message.is_some() && node.message.as_deref() == last_message;
+            if same_answer
+                && let Content::Reply { text: more } = &entry.content
+                && let Some(Entry { content: Content::Reply { text }, .. }) = entries.last_mut()
+            {
+                text.push_str("\n\n");
+                text.push_str(more);
+                continue;
+            }
+            entries.push(entry);
+        }
+        if !node.entries.is_empty() {
+            last_message = node.message.as_deref();
+        }
+    }
+    entries
+}
+
+/// The entries a line adds to the conversation.
+fn entries(line: &Value, uuid: &str, at: Option<u64>) -> Vec<Entry> {
+    let entry = |id: String, content| Entry { id, at, content };
+    match line["type"].as_str() {
+        Some("user") => {
+            user(line).map(|content| entry(uuid.to_owned(), content)).into_iter().collect()
+        }
+        Some("assistant") if line["isApiErrorMessage"] == true => {
+            let content = Content::Note { note: Note::Error, text: answer_text(line) };
+            vec![entry(uuid.to_owned(), content)]
+        }
+        Some("assistant") => parts(&line["message"]["content"])
+            .enumerate()
+            .filter_map(|(index, part)| {
+                let id = || if index == 0 { uuid.to_owned() } else { format!("{uuid}.{index}") };
+                match part["type"].as_str()? {
+                    "text" => {
+                        let text = transcript::capped(part["text"].as_str()?);
+                        (!text.is_empty()).then(|| entry(id(), Content::Reply { text }))
+                    }
+                    "tool_use" => {
+                        let call = ToolCall {
+                            name: text(part, "name")?,
+                            summary: summary(part["name"].as_str()?, &part["input"]),
+                            state: ToolState::Running,
+                            output: None,
+                        };
+                        Some(entry(text(part, "id")?, Content::Tool(call)))
+                    }
+                    _ => None,
+                }
+            })
+            .collect(),
+        Some("system") if line["subtype"] == "compact_boundary" => {
+            vec![entry(uuid.to_owned(), Content::Note { note: Note::Compacted, text: None })]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// What the user's line says: a prompt, a command, an interruption; not
+/// the tool results, notes and reminders Claude Code sends as the user's.
+fn user(line: &Value) -> Option<Content> {
+    let quiet = ["isMeta", "isCompactSummary", "isVisibleInTranscriptOnly"];
+    if quiet.iter().any(|key| line[key] == true) || line["promptSource"] == "system" {
+        return None;
+    }
+    if line["origin"]["kind"].as_str().is_some_and(|kind| kind != "human") {
+        return None;
+    }
+    let content = &line["message"]["content"];
+    if parts(content).any(|part| part["type"] == "tool_result") {
+        return None;
+    }
+    let text = match content {
+        Value::String(text) => text.clone(),
+        _ => parts(content).filter_map(|part| part["text"].as_str()).collect::<Vec<_>>().join("\n"),
+    };
+    let images = parts(content).filter(|part| part["type"] == "image").count();
+    let text = text.trim();
+    if text.starts_with("[Request interrupted by user") {
+        return Some(Content::Note { note: Note::Interrupted, text: None });
+    }
+    let text = if text.starts_with('<') {
+        // A command, or the output Claude Code shows of one.
+        command(text)
+            .map(|name| match tag(text, "command-args").map(str::trim) {
+                Some(args) if !args.is_empty() => format!("{name} {args}"),
+                _ => name,
+            })
+            .or_else(|| tag(text, "bash-input").map(|input| format!("!{input}")))?
+    } else {
+        transcript::capped(text)
+    };
+    let images = u32::try_from(images).unwrap_or(u32::MAX);
+    (!text.is_empty() || images > 0).then_some(Content::Prompt { text, images })
+}
+
+/// The text of an answer, e.g. an error's message.
+fn answer_text(line: &Value) -> Option<String> {
+    let texts: Vec<&str> =
+        parts(&line["message"]["content"]).filter_map(|part| part["text"].as_str()).collect();
+    (!texts.is_empty()).then(|| transcript::capped(&texts.join("\n")))
+}
+
+/// Takes the results of tool calls a line carries.
+fn record_results(line: &Value, results: &mut HashMap<String, Outcome>) {
+    if line["type"] != "user" {
+        return;
+    }
+    for part in parts(&line["message"]["content"]).filter(|part| part["type"] == "tool_result") {
+        let Some(id) = text(part, "tool_use_id") else { continue };
+        let output = match &part["content"] {
+            Value::String(text) => text.clone(),
+            content => parts(content)
+                .filter_map(|part| part["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        };
+        let state = if part["is_error"] != true {
+            ToolState::Done
+        } else if is_refusal(&output) {
+            ToolState::Denied
+        } else {
+            ToolState::Failed
+        };
+        results.insert(id, Outcome { state, output: transcript::excerpt(&output) });
+    }
+}
+
+/// Whether a tool's error says the user did not allow it.
+fn is_refusal(output: &str) -> bool {
+    output.contains("doesn't want to proceed") || output.contains("user rejected")
+}
+
+/// What a tool call works on, in a line.
+fn summary(name: &str, input: &Value) -> String {
+    let field = |key: &str| input[key].as_str().map(str::to_owned);
+    let found = match name {
+        "Bash" => field("command"),
+        "Read" | "Write" | "Edit" | "MultiEdit" => field("file_path"),
+        "NotebookEdit" => field("notebook_path"),
+        "Grep" | "Glob" => field("pattern"),
+        "WebFetch" => field("url"),
+        "WebSearch" => field("query"),
+        "Task" | "Agent" => field("description"),
+        "Skill" => field("skill"),
+        "TodoWrite" => input["todos"].as_array().map(|todos| format!("{} tasks", todos.len())),
+        _ => None,
+    };
+    found
+        .or_else(|| transcript::first_text(input))
+        .and_then(|text| clean(&text))
+        .unwrap_or_default()
+}
+
+/// The parts of a message's content; none for a plain string.
+fn parts(content: &Value) -> impl Iterator<Item = &Value> {
+    content.as_array().into_iter().flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn line(uuid: &str, parent: Option<&str>, rest: &Value) -> Value {
+        let mut line =
+            json!({"uuid": uuid, "parentUuid": parent, "timestamp": "1970-01-01T00:00:01.000Z"});
+        line.as_object_mut().unwrap().extend(rest.as_object().unwrap().clone());
+        line
+    }
+
+    fn prompt(uuid: &str, parent: Option<&str>, text: &str) -> Value {
+        line(
+            uuid,
+            parent,
+            &json!({"type": "user", "promptSource": "typed", "message": {"content": text}}),
+        )
+    }
+
+    fn answer(uuid: &str, parent: &str, message: &str, part: &Value) -> Value {
+        line(
+            uuid,
+            Some(parent),
+            &json!({"type": "assistant", "message": {"id": message, "content": [part]}}),
+        )
+    }
+
+    fn result(uuid: &str, parent: &str, call: &str, output: &str, error: bool) -> Value {
+        let part = json!({"type": "tool_result", "tool_use_id": call, "content": output, "is_error": error});
+        line(uuid, Some(parent), &json!({"type": "user", "message": {"content": [part]}}))
+    }
+
+    fn chain(lines: &[Value]) -> Chain {
+        let mut chain = Chain::default();
+        lines.iter().for_each(|line| chain.add(line));
+        chain
+    }
+
+    fn kinds(entries: &[Entry]) -> Vec<String> {
+        entries
+            .iter()
+            .map(|entry| match &entry.content {
+                Content::Prompt { text, .. } => format!("prompt {text}"),
+                Content::Reply { text } => format!("reply {text}"),
+                Content::Tool(call) => format!("{} {} {:?}", call.name, call.summary, call.state),
+                Content::Note { note, .. } => format!("{note:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_conversation_is_its_prompts_replies_and_tool_calls() {
+        let lines = [
+            prompt("p", None, "list the files"),
+            answer("a1", "p", "m1", &json!({"type": "thinking", "thinking": ""})),
+            answer("a2", "a1", "m1", &json!({"type": "text", "text": "Sure."})),
+            answer(
+                "a3",
+                "a2",
+                "m1",
+                &json!({"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls -la"}}),
+            ),
+            result("r", "a3", "t1", "a\nb", false),
+            line("h", Some("r"), &json!({"type": "attachment", "attachment": {}})),
+            answer("a4", "h", "m2", &json!({"type": "text", "text": "Two files."})),
+            answer("a5", "a4", "m2", &json!({"type": "text", "text": "Both small."})),
+        ];
+        let walk = chain(&lines).walk();
+        assert_eq!(
+            kinds(&walk.entries),
+            [
+                "prompt list the files",
+                "reply Sure.",
+                "Bash ls -la Done",
+                "reply Two files.\n\nBoth small."
+            ]
+        );
+        assert!(!walk.earlier);
+        let Content::Tool(call) = &walk.entries[2].content else { panic!() };
+        assert_eq!(call.output.as_deref(), Some("a\nb"));
+        assert_eq!(walk.entries[0].at, Some(1000));
+    }
+
+    #[test]
+    fn a_rewound_conversation_follows_the_branch_taken() {
+        let lines = [
+            prompt("p1", None, "first"),
+            answer("a1", "p1", "m1", &json!({"type": "text", "text": "one"})),
+            prompt("p2", Some("a1"), "abandoned"),
+            answer("a2", "p2", "m2", &json!({"type": "text", "text": "gone"})),
+            prompt("p3", Some("a1"), "taken"),
+        ];
+        let walk = chain(&lines).walk();
+        assert_eq!(kinds(&walk.entries), ["prompt first", "reply one", "prompt taken"]);
+    }
+
+    #[test]
+    fn compacted_conversations_go_on_past_the_summary() {
+        let boundary =
+            json!({"type": "system", "subtype": "compact_boundary", "logicalParentUuid": "a1"});
+        let summary = json!({"type": "user", "isCompactSummary": true, "message": {"content": "This session is being continued"}});
+        let lines = [
+            prompt("p1", None, "before"),
+            answer("a1", "p1", "m1", &json!({"type": "text", "text": "long work"})),
+            line("c", None, &boundary),
+            line("s", Some("c"), &summary),
+            prompt("p2", Some("s"), "after"),
+        ];
+        let walk = chain(&lines).walk();
+        assert_eq!(
+            kinds(&walk.entries),
+            ["prompt before", "reply long work", "Compacted", "prompt after"]
+        );
+    }
+
+    #[test]
+    fn what_claude_code_sends_as_the_user_is_not_a_prompt() {
+        let lines = [
+            prompt(
+                "p1",
+                None,
+                "<command-name>/model</command-name>\n<command-args>opus</command-args>",
+            ),
+            prompt("p2", Some("p1"), "<local-command-stdout>Set model</local-command-stdout>"),
+            line(
+                "p3",
+                Some("p2"),
+                &json!({"type": "user", "isMeta": true, "message": {"content": "Caveat"}}),
+            ),
+            line(
+                "p4",
+                Some("p3"),
+                &json!({"type": "user", "origin": {"kind": "task-notification"}, "message": {"content": "done"}}),
+            ),
+            prompt("p5", Some("p4"), "[Request interrupted by user]"),
+            prompt("p6", Some("p5"), "<bash-input>git status</bash-input>"),
+        ];
+        let walk = chain(&lines).walk();
+        assert_eq!(
+            kinds(&walk.entries),
+            ["prompt /model opus", "Interrupted", "prompt !git status"]
+        );
+    }
+
+    #[test]
+    fn refused_and_failed_tool_calls_say_so() {
+        let call = |id: &str| json!({"type": "tool_use", "id": id, "name": "Edit", "input": {"file_path": "/src/a.rs"}});
+        let lines = [
+            prompt("p", None, "edit"),
+            answer("a1", "p", "m1", &call("t1")),
+            answer("a2", "a1", "m1", &call("t2")),
+            answer("a3", "a2", "m1", &call("t3")),
+            result("r1", "a3", "t1", "The user doesn't want to proceed with this tool use.", true),
+            result("r2", "r1", "t2", "File has not been read yet", true),
+        ];
+        let walk = chain(&lines).walk();
+        assert_eq!(
+            kinds(&walk.entries),
+            [
+                "prompt edit",
+                "Edit /src/a.rs Denied",
+                "Edit /src/a.rs Failed",
+                "Edit /src/a.rs Running"
+            ]
+        );
+    }
+
+    #[test]
+    fn long_conversations_start_with_their_last_entries_and_grow_from_there() {
+        let mut lines = vec![prompt("0", None, "p0")];
+        for n in 1..=ENTRIES + 10 {
+            lines.push(prompt(&n.to_string(), Some(&(n - 1).to_string()), &format!("p{n}")));
+        }
+        let mut chain = chain(&lines);
+        let walk = chain.walk();
+        assert_eq!(walk.entries.len(), ENTRIES);
+        assert!(walk.earlier);
+        let last = ENTRIES + 10;
+        chain.add(&prompt("new", Some(&last.to_string()), "more"));
+        let walk = chain.walk();
+        assert_eq!(walk.entries.len(), ENTRIES + 1, "grows from the first entry shown");
+        // Rewound before the first entry shown: it starts anew.
+        chain.add(&prompt("back", Some("3"), "again"));
+        let walk = chain.walk();
+        assert_eq!(kinds(&walk.entries).last().map(String::as_str), Some("prompt again"));
+        assert_eq!(walk.entries.len(), 5);
+        assert!(!walk.earlier);
+    }
+
+    #[test]
+    fn tools_are_summed_up_by_what_they_work_on() {
+        assert_eq!(summary("Bash", &json!({"command": "cargo  test\n-p x"})), "cargo test -p x");
+        assert_eq!(summary("TodoWrite", &json!({"todos": [1, 2]})), "2 tasks");
+        assert_eq!(summary("mcp__x__y", &json!({"n": 1, "query": "who"})), "who");
+        assert_eq!(summary("Other", &json!({})), "");
+    }
+
+    /// Reads a real session, to compare with what Claude Code shows:
+    /// `FLOON_SESSION=<file> cargo test -p engine claude_session -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "reads a session file named in FLOON_SESSION"]
+    fn claude_session() {
+        let path = PathBuf::from(std::env::var("FLOON_SESSION").unwrap());
+        let id = path.file_stem().unwrap().to_string_lossy().into_owned();
+        let conversation = ClaudeTranscript::new(&id, path).read().unwrap();
+        for line in kinds(&conversation.entries) {
+            println!("{}", line.chars().take(160).collect::<String>().replace('\n', " ⏎ "));
+        }
+        println!("earlier: {}, entries: {}", conversation.earlier, conversation.entries.len());
+    }
+
+    #[test]
+    fn sessions_are_found_in_any_folder() {
+        let config = tempfile::tempdir().unwrap();
+        let folder = config.path().join("projects").join("-code-app");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("ab-1.jsonl"), "").unwrap();
+        assert_eq!(find_in(config.path(), "ab-1"), Some(folder.join("ab-1.jsonl")));
+        assert_eq!(find_in(config.path(), "ab-2"), None);
+    }
+}

@@ -4,12 +4,14 @@
 //! but letters and digits turned into `-`. Its lines carry the folder, the
 //! git branch, the titles Claude gives the session and the prompts.
 
+mod conversation;
+
 use std::path::{Path, PathBuf};
 
 use protocol::{AgentKind, AgentSession};
 use serde_json::Value;
 
-use super::{Agent, option_value};
+use super::{Agent, Transcript, option_value};
 use crate::history::{SessionFiles, clean, json_lines, session_files, text, unix_time};
 
 pub(super) struct Claude;
@@ -41,6 +43,11 @@ impl Agent for Claude {
 
     fn sessions(&self, folders: &[PathBuf], files: &mut SessionFiles) -> Vec<AgentSession> {
         config_dir().map_or_else(Vec::new, |config| sessions_in(&config, folders, files))
+    }
+
+    fn transcript(&self, id: &str) -> Option<Box<dyn Transcript>> {
+        let path = conversation::find(id)?;
+        Some(Box::new(conversation::ClaudeTranscript::new(id, path)))
     }
 }
 
@@ -101,7 +108,7 @@ fn parse(path: &Path, head: &str, tail: &str, updated: u64) -> Option<AgentSessi
         if prompt.is_none() {
             prompt = typed_prompt(&line);
         }
-        slash_command = slash_command.or_else(|| command(&line));
+        slash_command = slash_command.or_else(|| typed_command(&line));
     }
     // The latest title of each kind; a name the user gave wins over a
     // generated one, which Claude Code writes right after it.
@@ -157,14 +164,24 @@ fn typed_prompt(line: &Value) -> Option<String> {
 
 /// The slash command the user ran in a line, like `/model`: what names a
 /// session in which nothing else was typed.
-fn command(line: &Value) -> Option<String> {
+fn typed_command(line: &Value) -> Option<String> {
     if line["type"] != "user" || line["isMeta"] == true || line["isSidechain"] == true {
         return None;
     }
-    let content = line["message"]["content"].as_str()?;
-    let start = content.find("<command-name>")? + "<command-name>".len();
-    let end = start + content[start..].find("</command-name>")?;
-    Some(content[start..end].to_owned()).filter(|name| name.starts_with('/'))
+    command(line["message"]["content"].as_str()?)
+}
+
+/// The slash command a message runs, like `/model`.
+fn command(text: &str) -> Option<String> {
+    tag(text, "command-name").map(str::to_owned).filter(|name| name.starts_with('/'))
+}
+
+/// What a message holds between `<name>` and `</name>`: Claude Code sends
+/// commands and their output in tags.
+fn tag<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+    let start = text.find(&format!("<{name}>"))? + name.len() + 2;
+    let end = start + text[start..].find(&format!("</{name}>"))?;
+    Some(&text[start..end])
 }
 
 /// Text the user typed rather than what the program sends along, which

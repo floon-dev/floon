@@ -503,6 +503,39 @@
         "time"
       ]
     },
+    "ConversationUpdate": {
+      "description": "What changed in a conversation since the last one sent, or all of it.",
+      "type": "object",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentKind"
+        },
+        "earlier": {
+          "description": "Earlier entries were left out.",
+          "type": "boolean"
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Entry"
+          }
+        },
+        "full": {
+          "description": "Whether `entries` holds the whole conversation, which replaces what\nthe client had: the first time, and when the conversation changed\nother than by going on. Else `entries` holds the entries that\nchanged, which replace those with their id, and the new ones, which\nfollow in their order.",
+          "type": "boolean"
+        },
+        "session": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent",
+        "session",
+        "full",
+        "entries",
+        "earlier"
+      ]
+    },
     "Cursor": {
       "description": "Visible cursor in viewport coordinates.",
       "type": "object",
@@ -682,6 +715,108 @@
             "path"
           ]
         }
+      ]
+    },
+    "Entry": {
+      "description": "One thing said or done in a conversation.",
+      "type": "object",
+      "properties": {
+        "at": {
+          "description": "When, in milliseconds since 1970, where the agent records it.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "id": {
+          "description": "Names the entry within its session: an entry that changes, like a\ntool call that finished, keeps it.",
+          "type": "string"
+        }
+      },
+      "oneOf": [
+        {
+          "description": "What the user wrote: a prompt, or a command like `/model`.",
+          "type": "object",
+          "properties": {
+            "images": {
+              "description": "How many images came with it.",
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "prompt"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ]
+        },
+        {
+          "description": "What the agent wrote, in Markdown.",
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "reply"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ]
+        },
+        {
+          "description": "A tool the agent used.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "tool"
+            }
+          },
+          "$ref": "#/$defs/ToolCall",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "Something that happened in the conversation.",
+          "type": "object",
+          "properties": {
+            "note": {
+              "$ref": "#/$defs/Note"
+            },
+            "text": {
+              "description": "Says more, where there is more to say: an error's message.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "note"
+            }
+          },
+          "required": [
+            "type",
+            "note"
+          ]
+        }
+      ],
+      "required": [
+        "id"
       ]
     },
     "EntryKind": {
@@ -938,6 +1073,33 @@
           "required": [
             "type",
             "screenshots"
+          ]
+        },
+        {
+          "description": "The conversation of the agent in a pane the receiver watches\n([`Command::WatchConversations`](crate::Command)): all of it first,\nthen what changed. `None` when there is none to show: no agent\nruns there, its session is not known yet, or floon cannot read its\nagent's conversations.",
+          "type": "object",
+          "properties": {
+            "pane": {
+              "$ref": "#/$defs/PaneId"
+            },
+            "type": {
+              "type": "string",
+              "const": "conversation"
+            },
+            "update": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ConversationUpdate"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "pane"
           ]
         },
         {
@@ -1671,6 +1833,26 @@
         "context",
         "added",
         "removed"
+      ]
+    },
+    "Note": {
+      "description": "What happened in a conversation besides what was said.",
+      "oneOf": [
+        {
+          "description": "The agent summarised what came before, to go on with less.",
+          "type": "string",
+          "const": "compacted"
+        },
+        {
+          "description": "The user stopped the agent's turn.",
+          "type": "string",
+          "const": "interrupted"
+        },
+        {
+          "description": "The agent's turn failed, e.g. as its service did not answer.",
+          "type": "string",
+          "const": "error"
+        }
       ]
     },
     "Operation": {
@@ -2938,6 +3120,57 @@
           "description": "What changed in their repositories.",
           "type": "string",
           "const": "git"
+        }
+      ]
+    },
+    "ToolCall": {
+      "description": "A tool the agent used, and how it went.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The agent's name of the tool, e.g. `Bash` or `Edit`.",
+          "type": "string"
+        },
+        "output": {
+          "description": "The start of what it returned.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/ToolState"
+        },
+        "summary": {
+          "description": "What it works on, in a line: the command, the file, the pattern.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "summary",
+        "state"
+      ]
+    },
+    "ToolState": {
+      "description": "How a tool call went.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "done",
+            "failed"
+          ]
+        },
+        {
+          "description": "It runs, or waits for the user's permission.",
+          "type": "string",
+          "const": "running"
+        },
+        {
+          "description": "The user did not allow it.",
+          "type": "string",
+          "const": "denied"
         }
       ]
     },

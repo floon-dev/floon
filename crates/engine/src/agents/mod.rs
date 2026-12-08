@@ -23,6 +23,7 @@ mod gemini;
 mod opencode;
 mod recognised;
 mod search_path;
+mod transcript;
 
 use std::{
     collections::HashMap,
@@ -34,6 +35,7 @@ use model::PaneId;
 use protocol::{AgentKind, AgentSession, AgentState};
 use term::{ProgramStatus, Screen};
 
+pub(crate) use self::transcript::Transcript;
 use crate::history::SessionFiles;
 
 /// What floon knows about one coding agent. Everything but recognising
@@ -80,6 +82,14 @@ pub(crate) trait Agent: Sync {
     /// Reads the file system: called from a background worker.
     fn sessions(&self, _folders: &[PathBuf], _files: &mut SessionFiles) -> Vec<AgentSession> {
         Vec::new()
+    }
+
+    /// Follows the conversation of session `id`, a plain id; `None` where
+    /// floon cannot read the agent's conversations, or finds no record of
+    /// the session. Reads the file system: called from a background
+    /// worker.
+    fn transcript(&self, _id: &str) -> Option<Box<dyn Transcript>> {
+        None
     }
 }
 
@@ -131,9 +141,20 @@ pub(crate) fn start(agent: AgentKind) -> Option<String> {
 /// The command that continues the session `id` of `agent`; `None` if
 /// floon cannot, or the id is not plain enough to type into a shell.
 pub(crate) fn resume(agent: AgentKind, id: &str) -> Option<String> {
-    let plain =
-        !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    plain.then(|| of(agent).resume(id)).flatten()
+    is_plain(id).then(|| of(agent).resume(id)).flatten()
+}
+
+/// Follows the conversation of the session `id` of `agent`; `None` if
+/// floon cannot, or the id is not plain enough to name a file.
+pub(crate) fn transcript(agent: AgentKind, id: &str) -> Option<Box<dyn Transcript>> {
+    is_plain(id).then(|| of(agent).transcript(id)).flatten()
+}
+
+/// Whether a session's id is only letters, digits, `-` and `_`: safe to
+/// type into a shell and to name a file with. Ids come from command lines
+/// and agents' files.
+fn is_plain(id: &str) -> bool {
+    !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 /// The session an agent's command line names.
