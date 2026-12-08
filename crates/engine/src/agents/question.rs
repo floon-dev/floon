@@ -2,8 +2,9 @@
 //! screen: whether they ask at all ([`asks_user`]), and what, with which
 //! answers ([`question`]). Agents show a permission or a choice as a
 //! question above a numbered list, the chosen option behind a pointer
-//! (`❯ 1. Yes`), and take the number as the answer; older programs ask
-//! `(y/n)` and take the letter and Enter.
+//! (`❯ 1. Yes`), and take the number as the answer. Some lists have no
+//! numbers: the pointer moves with the arrow keys and Enter chooses. Older
+//! programs ask `(y/n)` and take the letter and Enter.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -118,7 +119,7 @@ fn option(line: &str) -> Option<Choice<'_>> {
 /// The question in the last lines of `text`, with its answers.
 fn read(text: &str) -> Option<Asked> {
     let lines = bottom(text);
-    numbered(&lines).or_else(|| yes_no(&lines))
+    numbered(&lines).or_else(|| pointed(text)).or_else(|| yes_no(&lines))
 }
 
 /// A question above a numbered list, answered by the option's number. The
@@ -139,9 +140,94 @@ fn numbered(lines: &[&str]) -> Option<Asked> {
     if labels.len() < 2 {
         return None;
     }
-    let (text, detail) = asked_above(&lines[..start])?;
+    let (text, detail) = asked_in(&lines[..start])?;
     let answers = ('1'..='9').take(labels.len()).map(|digit| vec![key(KeyCode::Char(digit))]);
     Some(Asked { question: question_of(text, detail, &labels), answers: answers.collect() })
+}
+
+/// A question above a list without numbers, with a hint below it such as
+/// `Enter to confirm`: answered by moving the pointer to the option and
+/// Enter. The options are the lines whose text starts where the pointed
+/// one's does.
+fn pointed(text: &str) -> Option<Asked> {
+    let lines = bottom_raw(text);
+    let at = lines.iter().rposition(|line| {
+        let line = line.trim_start();
+        line.starts_with(POINTERS) && option(line).is_none()
+    })?;
+    if !lines[at + 1..].iter().any(|line| line.to_lowercase().contains("enter to")) {
+        return None;
+    }
+    let column = label_column(lines[at])?;
+    let in_list = |line: &&&str| {
+        line.chars().take_while(|c| c.is_whitespace() || POINTERS.contains(c)).count() == column
+            && !line.trim().is_empty()
+    };
+    let first = at - lines[..at].iter().rev().take_while(in_list).count();
+    let last = at + lines[at + 1..].iter().take_while(in_list).count();
+    let labels: Vec<&str> = lines[first..=last]
+        .iter()
+        .map(|line| {
+            line.trim_start_matches(|c: char| c.is_whitespace() || POINTERS.contains(&c)).trim_end()
+        })
+        .collect();
+    if labels.len() < 2 || labels.len() > 9 {
+        return None;
+    }
+    let above: Vec<&str> = lines[..first].iter().map(|line| line.trim()).collect();
+    let (text, detail) = asked_in(&above)?;
+    let pointer = at - first;
+    let answers = (0..labels.len()).map(|option| {
+        let (code, moves) = if option < pointer {
+            (KeyCode::Up, pointer - option)
+        } else {
+            (KeyCode::Down, option - pointer)
+        };
+        let mut keys = vec![key(code); moves];
+        keys.push(key(KeyCode::Enter));
+        keys
+    });
+    Some(Asked { question: question_of(text, detail, &labels), answers: answers.collect() })
+}
+
+/// The last lines of `text` that hold anything, as [`bottom`], their
+/// indentation kept and a box's left edge taken off.
+fn bottom_raw(text: &str) -> Vec<&str> {
+    let mut lines: Vec<&str> = text
+        .lines()
+        .rev()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            let line = line.trim_end_matches(|c: char| c.is_whitespace() || FRAME.contains(&c));
+            line.strip_prefix(['│', '┃']).unwrap_or(line)
+        })
+        .take(PROMPT_LINES)
+        .collect();
+    lines.reverse();
+    lines
+}
+
+/// Where the label of an option starts, in characters: after its indent
+/// and pointer.
+fn label_column(line: &str) -> Option<usize> {
+    let column = line.chars().take_while(|c| c.is_whitespace() || POINTERS.contains(c)).count();
+    (column < line.chars().count()).then_some(column)
+}
+
+/// The question in the lines above a list: the last of the prompt's lines
+/// (back to its rule or box) that asks, as far as its question mark, with
+/// what is said above it; or else the last line.
+fn asked_in<'a>(lines: &[&'a str]) -> Option<(&'a str, Option<String>)> {
+    let prompt = lines.iter().rposition(|line| line.is_empty()).map_or(0, |at| at + 1);
+    let asking = lines[prompt..].iter().rposition(|line| line.contains('?')).map(|at| prompt + at);
+    match asking {
+        Some(at) => {
+            let line = lines[at];
+            let text = &line[..=line.rfind('?')?];
+            Some((text, detail_above(&lines[..at])))
+        }
+        None => asked_above(lines),
+    }
 }
 
 /// A question that asks `(y/n)`, answered by the letter and Enter.
@@ -258,6 +344,60 @@ mod tests {
         assert_eq!(asked.question.text, "Run tests? (Y)es/(N)o [Yes]:");
         assert_eq!(asked.question.options, ["Yes", "No"]);
         assert_eq!(asked.keys(1), Some([key(KeyCode::Char('n')), key(KeyCode::Enter)].as_slice()));
+    }
+
+    /// Claude Code asks this in a folder it does not know yet.
+    const TRUST: &str = "\
+────────────────────────────────────────
+ Accessing workspace:
+
+ /home/me/work
+
+ Quick safety check: Is this a project you created or one you trust? (Like your own code, a
+ well-known open source project, or work from your team).
+
+ Security guide
+
+ ❯ 1. Yes, I trust this folder
+   2. No, exit
+";
+
+    #[test]
+    fn the_question_is_the_line_that_asks() {
+        let asked = read(TRUST).unwrap();
+        assert_eq!(
+            asked.question.text,
+            "Quick safety check: Is this a project you created or one you trust?"
+        );
+        assert_eq!(asked.question.options, ["Yes, I trust this folder", "No, exit"]);
+        // Not a line of the agent's output, above its prompt.
+        let earlier = "● Shall I go on?\n────\nPick one\n❯ 1. A\n  2. B";
+        assert_eq!(read(earlier).unwrap().question.text, "Pick one");
+    }
+
+    #[test]
+    fn lists_without_numbers_are_answered_with_arrows_and_enter() {
+        let unnumbered = TRUST.replace(
+            "❯ 1. Yes, I trust this folder\n   2. No, exit",
+            "❯ No, exit\n   Yes, I trust this folder",
+        ) + "\n Enter to confirm · Esc to cancel\n";
+        let asked = read(&unnumbered).unwrap();
+        assert_eq!(
+            asked.question.text,
+            "Quick safety check: Is this a project you created or one you trust?"
+        );
+        assert_eq!(asked.question.detail.as_deref(), Some("Accessing workspace:\n/home/me/work"));
+        assert_eq!(asked.question.options, ["No, exit", "Yes, I trust this folder"]);
+        assert_eq!(asked.keys(0), Some([key(KeyCode::Enter)].as_slice()));
+        assert_eq!(asked.keys(1), Some([key(KeyCode::Down), key(KeyCode::Enter)].as_slice()));
+        // The pointer further down: up to the first.
+        let moved = unnumbered.replace("❯ No, exit\n   Yes", "  No, exit\n ❯ Yes");
+        assert_eq!(
+            read(&moved).unwrap().keys(0),
+            Some([key(KeyCode::Up), key(KeyCode::Enter)].as_slice())
+        );
+        // Without a hint to press Enter, a pointer is no question.
+        assert!(read("Steps:\n❯ build\n  test").is_none());
     }
 
     #[test]
