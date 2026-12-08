@@ -19,6 +19,34 @@ use crate::{
     git::{self, Repository},
 };
 
+/// The folder of a project, as given, with `~` for the home folder; why
+/// it cannot be one otherwise.
+pub fn project_folder(folder: &Path) -> Result<PathBuf, String> {
+    if folder.as_os_str().is_empty() {
+        return Err("Enter the folder of the project".to_owned());
+    }
+    let root = expand_home(folder);
+    if root.is_dir() { Ok(root) } else { Err(format!("{} is not a folder", folder.display())) }
+}
+
+/// The folder `path` names, with `~` for the home folder and without a
+/// trailing `/`, which other programs leave out of the folders they name.
+/// `~user` is not expanded.
+#[must_use]
+pub fn expand_home(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    let in_home = match text.strip_prefix('~') {
+        Some("") => Some(""),
+        Some(rest) => rest.strip_prefix('/'),
+        None => None,
+    };
+    let path = match (in_home, std::env::home_dir()) {
+        (Some(rest), Some(home)) => home.join(rest),
+        _ => path.to_owned(),
+    };
+    path.components().collect()
+}
+
 /// A finished listing: the folder, which listing of it, and the result.
 pub(crate) type Listed = (PathBuf, u64, Folder);
 
@@ -266,6 +294,34 @@ impl Folders {
         let folder = Arc::new(folder);
         self.sent.insert(path, Arc::clone(&folder));
         Some(folder)
+    }
+
+    /// The listings sent so far of `folders`.
+    pub(crate) fn listings(&self, folders: &[PathBuf]) -> Vec<(PathBuf, Arc<Folder>)> {
+        folders
+            .iter()
+            .filter_map(|folder| Some((folder.clone(), Arc::clone(self.sent.get(folder)?))))
+            .collect()
+    }
+
+    /// What git said so far about the repositories `folders` are in, each
+    /// once.
+    pub(crate) fn statuses(&self, folders: &[PathBuf]) -> Vec<(PathBuf, Arc<GitStatus>)> {
+        let mut statuses: Vec<(PathBuf, Arc<GitStatus>)> = Vec::new();
+        for work_tree in folders.iter().filter_map(|folder| self.repository_of(folder)) {
+            if let Some(status) = self.repositories.sent.get(work_tree)
+                && !statuses.iter().any(|(known, _)| known == work_tree)
+            {
+                statuses.push((work_tree.to_owned(), Arc::clone(status)));
+            }
+        }
+        statuses
+    }
+
+    /// The work tree of the repository the watched `folder` is in.
+    pub(crate) fn repository_of(&self, folder: &Path) -> Option<&Path> {
+        let repository = self.repositories.of.get(folder)?.as_ref()?;
+        Some(&repository.work_tree)
     }
 
     fn list(&mut self, folder: PathBuf) {

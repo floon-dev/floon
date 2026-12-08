@@ -1,0 +1,378 @@
+//! The user interfaces connected to the engine: floon's own terminal
+//! interface, and later apps in other processes. Each has its own view of
+//! the workspace and receives its own events; the answers to a request go
+//! to the client that asked, the rest to all.
+
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, RwLock,
+        atomic::{AtomicU64, Ordering},
+    },
+};
+
+use model::{PaneId, View, Workspace};
+use protocol::{
+    Attention, Command, ErrorCode, Event, Folder, GitStatus, Overview, RequestId, Snapshot,
+};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+
+use crate::{Engine, attention};
+
+/// Names a connected client, for as long as it is connected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ClientId(u64);
+
+/// Where a client runs, which decides what it may ask for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClientKind {
+    /// floon's own interface, in floon's process: it may stop floon, and
+    /// its view is the one saved.
+    Local,
+    /// An app in another process, e.g. on a phone.
+    Remote,
+}
+
+/// What reaches the engine from its clients.
+#[derive(Debug)]
+pub(crate) enum Incoming {
+    Connect(Connect),
+    Request {
+        client: ClientId,
+        request: RequestId,
+        command: Command,
+    },
+    Disconnect(ClientId),
+    /// Stop, as the system asks: the window closed, or the process is to
+    /// end.
+    Shutdown,
+}
+
+/// A client to connect: who it is, and where its events go.
+#[derive(Debug)]
+pub(crate) struct Connect {
+    client: ClientId,
+    kind: ClientKind,
+    events: UnboundedSender<Event>,
+}
+
+/// Connects clients to a running engine.
+#[derive(Debug, Clone)]
+pub struct EngineHandle {
+    incoming: UnboundedSender<Incoming>,
+    next_client: Arc<AtomicU64>,
+}
+
+impl EngineHandle {
+    pub(crate) fn new(incoming: UnboundedSender<Incoming>) -> Self {
+        Self { incoming, next_client: Arc::new(AtomicU64::new(1)) }
+    }
+
+    /// Connects a client: it receives its [`Event::Model`] first, then
+    /// what runs and what git does, then every change.
+    #[must_use]
+    pub fn connect(&self, kind: ClientKind) -> Client {
+        let (client, connect) = self.client(kind);
+        if self.incoming.send(Incoming::Connect(connect)).is_err() {
+            tracing::debug!("client not connected: engine stopped");
+        }
+        client
+    }
+
+    /// A new client, and what connects it to the engine.
+    pub(crate) fn client(&self, kind: ClientKind) -> (Client, Connect) {
+        let client = ClientId(self.next_client.fetch_add(1, Ordering::Relaxed));
+        let (events_tx, events) = tokio::sync::mpsc::unbounded_channel();
+        let connection =
+            Connection { client, incoming: self.incoming.clone(), next_request: AtomicU64::new(1) };
+        (Client { connection, events }, Connect { client, kind, events: events_tx })
+    }
+
+    /// Has the engine save and stop, as on quit, without being a client:
+    /// for the system's signals.
+    pub fn shut_down(&self) {
+        let _ = self.incoming.send(Incoming::Shutdown);
+    }
+}
+
+/// A connected client: where it sends requests, and its events.
+#[derive(Debug)]
+pub struct Client {
+    pub connection: Connection,
+    pub events: UnboundedReceiver<Event>,
+}
+
+/// Sends a client's requests; disconnects it when dropped.
+#[derive(Debug)]
+pub struct Connection {
+    client: ClientId,
+    incoming: UnboundedSender<Incoming>,
+    next_request: AtomicU64,
+}
+
+impl Connection {
+    /// Sends a request; the answers to it carry the id returned. After
+    /// the engine stopped, requests are dropped.
+    pub fn send(&self, command: Command) -> RequestId {
+        let request = RequestId(self.next_request.fetch_add(1, Ordering::Relaxed));
+        let message = Incoming::Request { client: self.client, request, command };
+        if self.incoming.send(message).is_err() {
+            tracing::debug!("request dropped: engine stopped");
+        }
+        request
+    }
+}
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        let _ = self.incoming.send(Incoming::Disconnect(self.client));
+    }
+}
+
+/// Delivers events to clients, also from the engine's background jobs.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Outbox(Arc<RwLock<HashMap<ClientId, UnboundedSender<Event>>>>);
+
+impl Outbox {
+    fn add(&self, client: ClientId, events: UnboundedSender<Event>) {
+        self.0.write().unwrap_or_else(std::sync::PoisonError::into_inner).insert(client, events);
+    }
+
+    fn remove(&self, client: ClientId) {
+        self.0.write().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&client);
+    }
+
+    /// Sends `event` to one client.
+    pub(crate) fn to(&self, client: ClientId, event: Event) {
+        let clients = self.0.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(events) = clients.get(&client) {
+            let _ = events.send(event);
+        }
+    }
+
+    /// Sends `event` to every client.
+    fn all(&self, event: &Event) {
+        let clients = self.0.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        for events in clients.values() {
+            let _ = events.send(event.clone());
+        }
+    }
+
+    /// Tells `route`'s client that its request could not be done.
+    pub(crate) fn error(&self, route: Route, code: ErrorCode, message: String) {
+        self.to(route.client, Event::Error { request: Some(route.request), code, message });
+    }
+}
+
+/// Where the answers to a request go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Route {
+    pub(crate) client: ClientId,
+    pub(crate) request: RequestId,
+}
+
+/// What the engine keeps of a connected client.
+#[derive(Debug)]
+pub(crate) struct Viewer {
+    pub(crate) kind: ClientKind,
+    pub(crate) view: Arc<View>,
+    /// The overview it was sent last. floon's own interface, which works
+    /// it out from a [`Snapshot`] itself, is sent none.
+    overview: Option<Arc<Overview>>,
+    /// The folders its file browser shows.
+    folders: Vec<PathBuf>,
+}
+
+/// The connected clients, each with its own view, and where their events
+/// go: added and removed together.
+#[derive(Debug, Default)]
+pub(crate) struct Clients {
+    viewers: BTreeMap<ClientId, Viewer>,
+    outbox: Outbox,
+}
+
+impl Clients {
+    fn add(&mut self, connect: Connect, view: Arc<View>) {
+        let Connect { client, kind, events } = connect;
+        self.outbox.add(client, events);
+        self.viewers.insert(client, Viewer { kind, view, overview: None, folders: Vec::new() });
+    }
+
+    /// Forgets `client`; whether it was connected.
+    fn remove(&mut self, client: ClientId) -> bool {
+        self.outbox.remove(client);
+        self.viewers.remove(&client).is_some()
+    }
+
+    pub(crate) fn get(&self, client: ClientId) -> Option<&Viewer> {
+        self.viewers.get(&client)
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (ClientId, &Viewer)> {
+        self.viewers.iter().map(|(&id, viewer)| (id, viewer))
+    }
+
+    pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = (ClientId, &mut Viewer)> {
+        self.viewers.iter_mut().map(|(&id, viewer)| (id, viewer))
+    }
+
+    /// Where events go, for background jobs to answer.
+    pub(crate) fn outbox(&self) -> &Outbox {
+        &self.outbox
+    }
+
+    /// Sends `event` to one client.
+    pub(crate) fn to(&self, client: ClientId, event: Event) {
+        self.outbox.to(client, event);
+    }
+
+    /// Sends `event` to every client.
+    pub(crate) fn all(&self, event: &Event) {
+        self.outbox.all(event);
+    }
+
+    /// Sends each client in another process its overview, worked out from
+    /// `snapshot` with the client's own view, where it changed.
+    fn publish_overviews(&mut self, snapshot: Snapshot<'_>) {
+        for (&id, viewer) in &mut self.viewers {
+            if viewer.kind == ClientKind::Local {
+                continue;
+            }
+            let overview = Snapshot { view: &viewer.view, ..snapshot }.overview();
+            if viewer.overview.as_deref() != Some(&overview) {
+                let overview = Arc::new(overview);
+                viewer.overview = Some(Arc::clone(&overview));
+                self.outbox.to(id, Event::Overview { overview });
+            }
+        }
+    }
+}
+
+impl Engine {
+    /// Connects a client: it starts from the view saved, and learns what
+    /// there is.
+    pub(crate) fn connect(&mut self, connect: Connect) {
+        let (client, kind) = (connect.client, connect.kind);
+        tracing::info!(?client, ?kind, "client connected");
+        let mut view = (*self.saved_view).clone();
+        view.prune(&self.workspace);
+        let view = Arc::new(view);
+        self.clients.add(connect, Arc::clone(&view));
+        let workspace = Arc::clone(&self.workspace);
+        self.clients.to(client, Event::Model { workspace, view });
+        self.clients.to(client, Event::Activity { activity: Arc::clone(&self.activity) });
+        self.clients.to(client, Event::Sessions { sessions: Arc::clone(&self.agent_sessions) });
+        self.clients.to(client, Event::GitBusy { busy: self.git_work.busy() });
+        self.publish_overviews();
+    }
+
+    pub(crate) fn disconnect(&mut self, client: ClientId) {
+        tracing::info!(?client, "client disconnected");
+        if self.clients.remove(client) {
+            self.search.forget(client);
+            self.watch_folders();
+            self.show_terminals();
+        }
+    }
+
+    /// Copies of the workspace and of `client`'s view, to change.
+    pub(crate) fn model(&self, client: ClientId) -> (Workspace, View) {
+        let view = self.clients.get(client).map_or(&self.saved_view, |viewer| &viewer.view);
+        ((*self.workspace).clone(), (**view).clone())
+    }
+
+    /// Keeps the view of floon's own interface, to save.
+    pub(crate) fn remember_view(&mut self) {
+        let local = self.clients.iter().find(|(_, viewer)| viewer.kind == ClientKind::Local);
+        if let Some((_, viewer)) = local {
+            self.saved_view = Arc::clone(&viewer.view);
+        }
+    }
+
+    /// Takes the folders `client`'s file browser shows: watches what any
+    /// client shows, and sends `client` what is known already of the
+    /// folders new to it, which others may have watched before.
+    pub(crate) fn show_folders(&mut self, client: ClientId, folders: Vec<PathBuf>) {
+        let Some(viewer) = self.clients.viewers.get_mut(&client) else { return };
+        let new: Vec<PathBuf> =
+            folders.iter().filter(|folder| !viewer.folders.contains(folder)).cloned().collect();
+        viewer.folders = folders;
+        self.watch_folders();
+        for (path, folder) in self.folders.listings(&new) {
+            self.clients.to(client, Event::Folder { path, folder });
+        }
+        for (path, status) in self.folders.statuses(&new) {
+            self.clients.to(client, Event::GitStatus { path, status });
+        }
+    }
+
+    /// Watches the folders that any client's file browser shows.
+    fn watch_folders(&mut self) {
+        let mut folders: Vec<PathBuf> = Vec::new();
+        for (_, viewer) in self.clients.iter() {
+            for folder in &viewer.folders {
+                if !folders.contains(folder) {
+                    folders.push(folder.clone());
+                }
+            }
+        }
+        self.folders.watch(folders);
+    }
+
+    /// Sends a folder's new listing to the clients that show it.
+    pub(crate) fn publish_folder(&self, path: &Path, folder: &Arc<Folder>) {
+        for (id, viewer) in self.clients.iter() {
+            if viewer.folders.iter().any(|shown| shown == path) {
+                let (path, folder) = (path.to_owned(), Arc::clone(folder));
+                self.clients.to(id, Event::Folder { path, folder });
+            }
+        }
+    }
+
+    /// Sends what git says about the repository with the work tree `path`
+    /// to the clients that show a folder in it.
+    pub(crate) fn publish_status(&self, path: &Path, status: &Arc<GitStatus>) {
+        for (id, viewer) in self.clients.iter() {
+            let shows = viewer
+                .folders
+                .iter()
+                .any(|folder| self.folders.repository_of(folder) == Some(path));
+            if shows {
+                let (path, status) = (path.to_owned(), Arc::clone(status));
+                self.clients.to(id, Event::GitStatus { path, status });
+            }
+        }
+    }
+
+    /// Sends each client its overview, where it changed.
+    pub(crate) fn publish_overviews(&mut self) {
+        let snapshot = Snapshot {
+            workspace: &self.workspace,
+            view: &self.saved_view,
+            activity: &self.activity,
+            sessions: &self.agent_sessions,
+        };
+        self.clients.publish_overviews(snapshot);
+    }
+
+    /// Tells each client of the agents that ask for attention in the
+    /// projects it shows: hidden ones keep working without telling.
+    pub(crate) fn tell_attention(&self, told: &[(PaneId, Attention)]) {
+        for (id, viewer) in self.clients.iter() {
+            for (pane, attention) in attention::shown(&self.workspace, &viewer.view, told) {
+                self.clients.to(id, Event::Attention { pane, attention });
+            }
+        }
+    }
+
+    /// Tells every client.
+    pub(crate) fn emit(&self, event: &Event) {
+        self.clients.all(event);
+    }
+
+    /// Tells the client that asked that its request could not be done.
+    pub(crate) fn answer_error(&self, route: Route, code: ErrorCode, message: String) {
+        self.clients.outbox().error(route, code, message);
+    }
+}

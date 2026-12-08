@@ -26,8 +26,19 @@ What they share with this repository is the protocol, not code.
 | `cli` | The `floon` program |
 
 The terminal interface talks to the engine only through the protocol:
-it sends `Command`s and receives `Event`s. Another interface does the
-same, from another process.
+it connects as a client, sends `Command`s and receives `Event`s. Another
+interface does the same, from another process. The engine serves several
+clients at once (`crates/engine/src/clients.rs`):
+
+- Each client has **its own view**: which project, tab and pane it shows,
+  which panels are open. Its `model` event carries the workspace, which
+  all share, with its own view. The terminal interface's view is the one
+  saved.
+- The **answers** to a request go to the client that asked; everything
+  else goes to all.
+- What a client may ask depends on where it runs: `shutdown` and
+  `watch_screenshots` are refused from another process
+  (`Command::allowed_remotely`).
 
 ## Messages
 
@@ -35,30 +46,100 @@ A connection carries one JSON message per line, UTF-8, in both
 directions (`crates/protocol/src/wire.rs`):
 
 ```text
-client → {"hello":{"protocol":1,"client":"floon-android","version":"1.0.0"}}
-floon  → {"welcome":{"protocol":1,"revision":0,"floon":"0.2.0"}}
+client → {"hello":{"protocol":2,"client":"floon-android","version":"1.0.0"}}
+floon  → {"welcome":{"protocol":2,"revision":0,"floon":"0.2.0"}}
 floon  → {"event":{"type":"model","workspace":{…},"view":{…}}}
+floon  → {"event":{"type":"overview","overview":{…}}}
 client → {"watch_screens":{"panes":["01M95HMPYWDYKHX7F16SGAHVFN"]}}
-floon  → {"screen":{"pane":"01M95HMPYWDYKHX7F16SGAHVFN","screen":{…}}}
-client → {"command":{"type":"pane","pane":"01M9…","input":{"key":{…}}}}
+floon  → {"screen":{"pane":"01M95HMPYWDYKHX7F16SGAHVFN","update":{…}}}
+client → {"request":{"id":7,"command":{"type":"create_project","root":"~/code/app"}}}
+floon  → {"event":{"type":"error","request":7,"code":"not_a_folder","message":"…"}}
 ```
 
 - The client speaks first, with `hello`. floon answers `welcome`, or
   `refused` with what needs an update (`floon_too_old`,
   `client_too_old`), and closes.
-- Then floon sends every `event`, starting with the whole workspace
-  (`model`), and the `screen` of each pane the client watches.
-- The client sends `command`s, the same the terminal interface sends.
+- Then floon sends the client's `model` first, what runs (`activity`,
+  `sessions`), what git does (`git_busy`) and the `overview`, then every
+  change, and the `screen` of each pane the client watches.
+- A `folder` listing and a `git_status` go to the clients whose file
+  browser shows that folder (`watch_folders`), at once when another
+  client watched it before.
+- The client sends `request`s: a `Command`, the same the terminal
+  interface sends, with an `id` of its choice.
+
+## Requests and answers
+
+A client numbers its requests. Events that answer one carry its id in
+`request`:
+
+| Event | Answers |
+|---|---|
+| `error` | a request that could not be done; `request` is absent for errors of no request |
+| `git` | a `git` request: a plan to confirm, a result, a refusal |
+| `files_found` | a `find_files` request; only the latest query of a client is answered |
+
+`error` has a `code` to act on and a `message` to show:
+
+| Code | Meaning |
+|---|---|
+| `not_found` | the project, tab or pane is gone |
+| `not_a_folder` | a project's folder does not exist, or is no folder |
+| `not_allowed` | not allowed from this client |
+| `cannot_start` | a program could not start |
+| `cannot_change_file` | a file or folder could not be made, renamed, moved or deleted |
+| `cannot_save` | the workspace could not be saved |
+
+## What floon works out
+
+Decisions every interface needs are made once, in floon, so that an app
+only shows them:
+
+- **`overview`**: each pane's and tab's status (`idle`, `ready`,
+  `running`, `working`, `needs_input`) and label, the agents waiting for the user
+  (`waiting`) and those working, the projects shown and how many are
+  hidden. Sent to a client in another process when its overview
+  changed; floon's own interface works it out from the same code.
+  Hidden projects count nowhere.
+- **`attention`**: an agent started to wait for the user (`needs_you`),
+  or finished a turn of at least ten seconds (`done`). Sent once, to each
+  client that shows the agent's project: what an app notifies.
+- **`git_busy`**: which repository runs which git operation; an app
+  disables what would collide. A `commit` with `check_push` checks the
+  push once the commit is made, and answers with the plan to confirm.
+- **Folders**: `create_project` and `set_project_root` take `~` for the
+  home folder; floon checks that the folder exists.
+
+## Screens
+
+A `screen` message carries what changed on a pane's screen since the last
+one sent to the client (`crates/protocol/src/screen_update.rs`):
+
+```text
+{"cols":80,"rows":24,"full":false,
+ "lines":[{"y":3,"runs":[{"x":0,"width":4,"text":"$ ls","fg":{"indexed":2}}]}],
+ "cursor":{…},"info":{…}}
+```
+
+- `full` is true for the first screen of a pane and after a new size:
+  then `lines` holds every row; else only the rows that changed, the
+  others staying as they were.
+- A row is runs of text in one style, from its left edge; columns after
+  the last run are blank in the default colours. Colours and attributes
+  left out are the defaults.
+- `width` counts columns: a wide character takes two.
 
 ## Values
 
 - Names of messages, fields and enum values are `snake_case`.
-- Ids (`ProjectId`, `TabId`, `PaneId`) are ULID strings.
+- Ids (`ProjectId`, `TabId`, `PaneId`) are ULID strings; request ids are
+  numbers.
 - Sets of flags are lists of names: modifier keys `["shift","ctrl"]`,
   text attributes `["bold","underline"]`.
 - Paths are the computer's paths, where floon runs.
-- `Event::Screen`, which tells floon's own interface to read a screen,
-  is not sent: the `screen` message carries the screen itself.
+- `Event::Screen`, which tells floon's own interface to read a screen
+  in floon's process, is not part of the protocol and not in the
+  schemas: the `screen` message carries the update itself.
 
 ## Schemas
 
@@ -103,30 +184,30 @@ What each side must do:
 The protocol version is not floon's version: floon 0.4 and 0.5 may well
 speak the same protocol.
 
+A release fails when its schemas differ from the previous release's while
+neither number was raised (`scripts/check-protocol.sh`, run by the release
+workflow).
+
 ## Not there yet
 
-The messages and the handshake are defined; floon does not accept
-connections yet. Still to come:
+The messages, the handshake and serving several clients are there;
+floon does not accept connections from other processes yet. Still to
+come, with the mobile app:
 
 1. **A background service** that runs the engine on its own, so that it
    keeps running when the terminal interface closes, and that the
    terminal interface connects to like any other.
 2. **A transport**: a local socket for the desktop app; for the phone, a
    network connection with pairing (e.g. a code floon shows) and
-   encryption.
-3. **A view per client.** `Event::Model` carries the receiver's view of
-   the workspace; today the engine keeps one, shared by all.
-4. **Lighter screens.** A screen is sent whole, each cell an object: a
-   large pane is hundreds of kilobytes. The phone needs changed rows only,
-   with runs of cells of one style, and no more than a few a second.
-5. **Answers matched to requests.** Several clients ask at once; a
-   command should carry an id the answer repeats, so that an error or a
-   git result reaches the client that asked.
-6. **Decisions in floon, not in each client.** Some work the terminal
-   interface does itself would have to be done again in every app:
-   - the order of git steps (commit, then push; update now, or ask
-     before a merge) and which repositories are busy;
-   - noticing that an agent finished its turn, or started to wait for
-     the user, for notifications, which the phone needs most;
-   - checking a new project's folder and expanding `~`, which only
-     floon's computer can do.
+   encryption. It turns `request`s into the engine's requests of a
+   remote client, and the engine's events into messages.
+3. **Screens at a pace**: the transport sends a watched pane's
+   `ScreenUpdate::between` the screen it sent last and the newest, a few
+   times a second at most.
+4. **Terminal sizes**: a pane has one size; when a phone and the
+   computer show the same pane, one of them decides it.
+5. **Permissions** for remote clients beyond the commands refused today,
+   e.g. a pairing that may only watch.
+6. **Screenshots for others**: `screenshots` goes to every client, but
+   only floon's own interface may choose the folder watched; an app would
+   need its own way to see them.

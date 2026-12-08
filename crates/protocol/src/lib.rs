@@ -16,6 +16,8 @@ mod event;
 mod file_op;
 mod files;
 mod git;
+mod overview;
+mod screen_update;
 mod screenshot;
 mod search;
 pub mod shell;
@@ -30,8 +32,8 @@ pub use branches::{
 pub use changes::{
     ChangeGroup, ChangeList, ChangeRow, ChangeRowKind, Check, Inclusion, RowKey, change_place,
 };
-pub use command::{Command, PaneInput, ViewCommand};
-pub use event::{Event, ScreenSource};
+pub use command::{Command, PaneInput, RequestId, ViewCommand};
+pub use event::{Attention, ErrorCode, Event};
 pub use file_op::{FileOp, NameError, entry_path};
 pub use files::{
     Changes, EntryKind, FileStatus, Folder, FolderEntry, GitStatus, Listings, RowKind, Tree,
@@ -41,6 +43,8 @@ pub use git::{
     CommitInfo, DiffLine, DiffSource, FileDiff, GitAction, GitReply, GitRequest, Hunk, LineKind,
     Operation, PushPlan, Refusal, Unpublished, UpdatePlan, Upstream, count,
 };
+pub use overview::{Overview, Summary};
+pub use screen_update::{Line, Run, ScreenUpdate};
 pub use screenshot::{MAX_SCREENSHOTS, Screenshot};
 pub use search::{FileMatch, Found};
 pub use snapshot::{Snapshot, Status};

@@ -14,6 +14,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The protocol is compared with the previous release's.
+          fetch-depth: 0
       - name: Tag matches the workspace version
         run: |
           version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "cli") | .version')
@@ -21,6 +24,8 @@ jobs:
             echo "::error::tag $GITHUB_REF_NAME does not match workspace version $version"
             exit 1
           fi
+      - name: Protocol numbers raised where the protocol changed
+        run: scripts/check-protocol.sh "$GITHUB_REF_NAME"
 
   build:
     needs: verify

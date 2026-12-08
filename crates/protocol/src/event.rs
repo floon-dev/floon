@@ -1,12 +1,14 @@
 //! What the engine tells user interfaces.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 use model::{PaneId, View, Workspace};
-use screen::Screen;
 use serde::{Deserialize, Serialize};
 
-use crate::{Activity, AgentSessions, Folder, Found, GitReply, GitStatus, Screenshot};
+use crate::{
+    Activity, AgentSessions, Folder, Found, GitAction, GitReply, GitStatus, Overview, RequestId,
+    Screenshot,
+};
 
 /// A notification from the engine.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -15,10 +17,22 @@ pub enum Event {
     /// The workspace or the receiver's view of it changed; carries both,
     /// complete, so that they never disagree.
     Model { workspace: Arc<Workspace>, view: Arc<View> },
-    /// The screen of a pane changed; read it through a [`ScreenSource`].
+    /// The screen of a pane changed: for floon's own interface, which
+    /// reads it from the engine's terminals. Not part of the protocol
+    /// between processes, where `ServerMessage::Screen` carries the screen
+    /// itself.
+    #[serde(skip)]
     Screen { pane: PaneId },
     /// Programs in panes started or stopped.
     Activity { activity: Arc<Activity> },
+    /// What the receiver shows, worked out: each pane's and tab's status
+    /// and label, the agents waiting, the projects shown. Sent to clients
+    /// in other processes whenever it changes, so that none works it out
+    /// itself; floon's own interface asks a [`Snapshot`](crate::Snapshot).
+    Overview { overview: Arc<Overview> },
+    /// An agent in a project the receiver shows started to wait for the
+    /// user, or finished a long turn: worth a notification.
+    Attention { pane: PaneId, attention: Attention },
     /// What a watched folder contains, first and after every change.
     Folder { path: PathBuf, folder: Arc<Folder> },
     /// What git says about the repository with the work tree `path`, one
@@ -26,21 +40,68 @@ pub enum Event {
     GitStatus { path: PathBuf, status: Arc<GitStatus> },
     /// The answer to [`Command::FindFiles`](crate::Command): what matches
     /// `query` in `roots`. Sent again when reading the folders finished.
-    FilesFound { roots: Vec<PathBuf>, query: String, found: Arc<Found> },
-    /// The answer to a [`Command::Git`](crate::Command).
-    Git(GitReply),
+    FilesFound { request: RequestId, roots: Vec<PathBuf>, query: String, found: Arc<Found> },
+    /// The answer to a [`Command::Git`](crate::Command), to the client that
+    /// asked.
+    Git { request: RequestId, reply: GitReply },
+    /// The repositories where a git operation runs, and which; sent to all
+    /// whenever it changes. Another one there waits until it ends.
+    GitBusy { busy: BTreeMap<PathBuf, GitAction> },
     /// The screenshots taken since the engine was asked to watch for
     /// them, the latest first; sent after every change.
     Screenshots { screenshots: Arc<Vec<Screenshot>> },
     /// Saved agent sessions changed.
     Sessions { sessions: Arc<AgentSessions> },
-    /// A command could not be carried out.
-    Error { message: String },
+    /// Something could not be done: a request of the receiver's, named by
+    /// `request`, or without one something floon did on its own, which all
+    /// are told.
+    Error {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<RequestId>,
+        code: ErrorCode,
+        /// Says what went wrong, for people.
+        message: String,
+    },
     /// All terminals are stopped and the workspace and view are saved.
     ShutdownComplete,
 }
 
-/// Read access to the latest screen of every pane.
-pub trait ScreenSource: Send + Sync {
-    fn screen(&self, pane: PaneId) -> Option<Arc<Screen>>;
+/// Why an agent asks for attention.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Attention {
+    /// It asks the user something and waits.
+    NeedsYou,
+    /// It finished a turn that took a while.
+    Done,
+}
+
+/// What kind of thing went wrong, for a client to react to; the message
+/// says it for people.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    /// The project, tab, pane or split named does not exist (any more).
+    NotFound,
+    /// A folder named is not one.
+    NotAFolder,
+    /// The request is not allowed from this client.
+    NotAllowed,
+    /// A terminal, an agent or a session could not be started.
+    CannotStart,
+    /// A file or folder could not be made, renamed, moved or deleted.
+    CannotChangeFile,
+    /// The workspace could not be saved.
+    CannotSave,
+}
+
+impl From<&model::Error> for ErrorCode {
+    fn from(err: &model::Error) -> Self {
+        match err {
+            model::Error::ProjectNotFound(_)
+            | model::Error::TabNotFound(_)
+            | model::Error::PaneNotFound(_)
+            | model::Error::SplitNotFound => Self::NotFound,
+        }
+    }
 }

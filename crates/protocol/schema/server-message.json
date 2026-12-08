@@ -75,7 +75,7 @@
       ]
     },
     {
-      "description": "Something changed; see [`Event`]. [`Event::Screen`] is not sent:\n[`ServerMessage::Screen`] carries the screen itself.",
+      "description": "Something changed; see [`Event`]. [`Event::Screen`], which is not\npart of the protocol, is not sent: [`ServerMessage::Screen`]\ncarries the screen itself.",
       "type": "object",
       "properties": {
         "event": {
@@ -88,7 +88,7 @@
       ]
     },
     {
-      "description": "The screen of a pane the client watches.",
+      "description": "The screen of a pane the client watches: all of it first, then\nwhat changed.",
       "type": "object",
       "properties": {
         "screen": {
@@ -97,13 +97,13 @@
             "pane": {
               "$ref": "#/$defs/PaneId"
             },
-            "screen": {
-              "$ref": "#/$defs/Screen"
+            "update": {
+              "$ref": "#/$defs/ScreenUpdate"
             }
           },
           "required": [
             "pane",
-            "screen"
+            "update"
           ]
         }
       },
@@ -277,6 +277,21 @@
         }
       ]
     },
+    "Attention": {
+      "description": "Why an agent asks for attention.",
+      "oneOf": [
+        {
+          "description": "It asks the user something and waits.",
+          "type": "string",
+          "const": "needs_you"
+        },
+        {
+          "description": "It finished a turn that took a while.",
+          "type": "string",
+          "const": "done"
+        }
+      ]
+    },
     "Attrs": {
       "type": "array",
       "items": {
@@ -398,56 +413,6 @@
         "recent",
         "local",
         "remote"
-      ]
-    },
-    "Cell": {
-      "description": "One grid cell.",
-      "type": "object",
-      "properties": {
-        "attrs": {
-          "$ref": "#/$defs/Attrs"
-        },
-        "bg": {
-          "$ref": "#/$defs/Color"
-        },
-        "fg": {
-          "$ref": "#/$defs/Color"
-        },
-        "symbol": {
-          "description": "Grapheme cluster; empty for a blank cell.",
-          "type": "string"
-        },
-        "width": {
-          "$ref": "#/$defs/CellWidth"
-        }
-      },
-      "required": [
-        "symbol",
-        "width",
-        "fg",
-        "bg",
-        "attrs"
-      ]
-    },
-    "CellWidth": {
-      "description": "How many columns a cell occupies.",
-      "oneOf": [
-        {
-          "type": "string",
-          "enum": [
-            "narrow"
-          ]
-        },
-        {
-          "description": "First half of a double-width character.",
-          "type": "string",
-          "const": "wide"
-        },
-        {
-          "description": "Second half of a double-width character; must not be drawn.",
-          "type": "string",
-          "const": "spacer"
-        }
       ]
     },
     "Color": {
@@ -726,6 +691,41 @@
         "file"
       ]
     },
+    "ErrorCode": {
+      "description": "What kind of thing went wrong, for a client to react to; the message\nsays it for people.",
+      "oneOf": [
+        {
+          "description": "The project, tab, pane or split named does not exist (any more).",
+          "type": "string",
+          "const": "not_found"
+        },
+        {
+          "description": "A folder named is not one.",
+          "type": "string",
+          "const": "not_a_folder"
+        },
+        {
+          "description": "The request is not allowed from this client.",
+          "type": "string",
+          "const": "not_allowed"
+        },
+        {
+          "description": "A terminal, an agent or a session could not be started.",
+          "type": "string",
+          "const": "cannot_start"
+        },
+        {
+          "description": "A file or folder could not be made, renamed, moved or deleted.",
+          "type": "string",
+          "const": "cannot_change_file"
+        },
+        {
+          "description": "The workspace could not be saved.",
+          "type": "string",
+          "const": "cannot_save"
+        }
+      ]
+    },
     "Event": {
       "description": "A notification from the engine.",
       "oneOf": [
@@ -751,23 +751,6 @@
           ]
         },
         {
-          "description": "The screen of a pane changed; read it through a [`ScreenSource`].",
-          "type": "object",
-          "properties": {
-            "pane": {
-              "$ref": "#/$defs/PaneId"
-            },
-            "type": {
-              "type": "string",
-              "const": "screen"
-            }
-          },
-          "required": [
-            "type",
-            "pane"
-          ]
-        },
-        {
           "description": "Programs in panes started or stopped.",
           "type": "object",
           "properties": {
@@ -782,6 +765,44 @@
           "required": [
             "type",
             "activity"
+          ]
+        },
+        {
+          "description": "What the receiver shows, worked out: each pane's and tab's status\nand label, the agents waiting, the projects shown. Sent to clients\nin other processes whenever it changes, so that none works it out\nitself; floon's own interface asks a [`Snapshot`](crate::Snapshot).",
+          "type": "object",
+          "properties": {
+            "overview": {
+              "$ref": "#/$defs/Overview"
+            },
+            "type": {
+              "type": "string",
+              "const": "overview"
+            }
+          },
+          "required": [
+            "type",
+            "overview"
+          ]
+        },
+        {
+          "description": "An agent in a project the receiver shows started to wait for the\nuser, or finished a long turn: worth a notification.",
+          "type": "object",
+          "properties": {
+            "attention": {
+              "$ref": "#/$defs/Attention"
+            },
+            "pane": {
+              "$ref": "#/$defs/PaneId"
+            },
+            "type": {
+              "type": "string",
+              "const": "attention"
+            }
+          },
+          "required": [
+            "type",
+            "pane",
+            "attention"
           ]
         },
         {
@@ -836,6 +857,9 @@
             "query": {
               "type": "string"
             },
+            "request": {
+              "$ref": "#/$defs/RequestId"
+            },
             "roots": {
               "type": "array",
               "items": {
@@ -849,23 +873,51 @@
           },
           "required": [
             "type",
+            "request",
             "roots",
             "query",
             "found"
           ]
         },
         {
-          "description": "The answer to a [`Command::Git`](crate::Command).",
+          "description": "The answer to a [`Command::Git`](crate::Command), to the client that\nasked.",
           "type": "object",
           "properties": {
+            "reply": {
+              "$ref": "#/$defs/GitReply"
+            },
+            "request": {
+              "$ref": "#/$defs/RequestId"
+            },
             "type": {
               "type": "string",
               "const": "git"
             }
           },
-          "$ref": "#/$defs/GitReply",
           "required": [
-            "type"
+            "type",
+            "request",
+            "reply"
+          ]
+        },
+        {
+          "description": "The repositories where a git operation runs, and which; sent to all\nwhenever it changes. Another one there waits until it ends.",
+          "type": "object",
+          "properties": {
+            "busy": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/GitAction"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "git_busy"
+            }
+          },
+          "required": [
+            "type",
+            "busy"
           ]
         },
         {
@@ -906,11 +958,25 @@
           ]
         },
         {
-          "description": "A command could not be carried out.",
+          "description": "Something could not be done: a request of the receiver's, named by\n`request`, or without one something floon did on its own, which all\nare told.",
           "type": "object",
           "properties": {
+            "code": {
+              "$ref": "#/$defs/ErrorCode"
+            },
             "message": {
+              "description": "Says what went wrong, for people.",
               "type": "string"
+            },
+            "request": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RequestId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "type": {
               "type": "string",
@@ -919,6 +985,7 @@
           },
           "required": [
             "type",
+            "code",
             "message"
           ]
         },
@@ -1469,42 +1536,6 @@
         "files"
       ]
     },
-    "GridSize": {
-      "description": "Size of a terminal grid in cells, plus the pixel size of one cell\n(needed for image protocols and size reports; `0` means unknown).",
-      "type": "object",
-      "properties": {
-        "cell_height_px": {
-          "type": "integer",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0
-        },
-        "cell_width_px": {
-          "type": "integer",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0
-        },
-        "cols": {
-          "type": "integer",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0
-        },
-        "rows": {
-          "type": "integer",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0
-        }
-      },
-      "required": [
-        "cols",
-        "rows",
-        "cell_width_px",
-        "cell_height_px"
-      ]
-    },
     "History": {
       "description": "The commits of a branch, newest first, for looking through them; or\nthose incoming: those of the branch's upstream it lacks, which an\nupdate brings in.",
       "type": "object",
@@ -1612,6 +1643,28 @@
         }
       ]
     },
+    "Line": {
+      "description": "A row of the screen, from its left edge. Columns after the last run are\nblank in the default colors.",
+      "type": "object",
+      "properties": {
+        "runs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Run"
+          }
+        },
+        "y": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "required": [
+        "y",
+        "runs"
+      ]
+    },
     "LineKind": {
       "type": "string",
       "enum": [
@@ -1629,6 +1682,61 @@
         "cherry_pick",
         "revert",
         "bisect"
+      ]
+    },
+    "Overview": {
+      "description": "What the receiver shows, from its view of the workspace.",
+      "type": "object",
+      "properties": {
+        "hidden": {
+          "description": "How many projects are hidden.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "panes": {
+          "description": "Every pane's status and label.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Summary"
+          }
+        },
+        "projects": {
+          "description": "The projects shown, in their order; the others are hidden.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProjectId"
+          }
+        },
+        "tabs": {
+          "description": "Every tab's: its most urgent pane's status, and its label.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Summary"
+          }
+        },
+        "waiting": {
+          "description": "The agents waiting for the user, in the projects shown, in the\nworkspace's order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PaneId"
+          }
+        },
+        "working": {
+          "description": "The agents working, in the projects shown.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PaneId"
+          }
+        }
+      },
+      "required": [
+        "panes",
+        "tabs",
+        "waiting",
+        "working",
+        "projects",
+        "hidden"
       ]
     },
     "Pane": {
@@ -2243,6 +2351,12 @@
         }
       ]
     },
+    "RequestId": {
+      "description": "Names a request of one client: the answers to it repeat it. Clients\ncount their own; two clients may use the same.",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
     "Result_of_Array_of_Tuple_of_string_and_FileStatus_or_string": {
       "oneOf": [
         {
@@ -2471,37 +2585,39 @@
         }
       ]
     },
-    "Screen": {
-      "description": "Immutable snapshot of the visible terminal viewport.\n\nRead from elsewhere (another process), it is checked: one cell for each\nof `cols × rows`, neither of them 0.",
+    "Run": {
+      "description": "Neighbouring cells of one style. `text` takes `width` columns, from\ncolumn `x`; a wide character takes two of them.",
       "type": "object",
       "properties": {
-        "cells": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/Cell"
-          }
+        "attrs": {
+          "$ref": "#/$defs/Attrs"
         },
-        "cursor": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Cursor"
-            },
-            {
-              "type": "null"
-            }
-          ]
+        "bg": {
+          "$ref": "#/$defs/Color"
         },
-        "info": {
-          "$ref": "#/$defs/ScreenInfo"
+        "fg": {
+          "$ref": "#/$defs/Color"
         },
-        "size": {
-          "$ref": "#/$defs/GridSize"
+        "text": {
+          "type": "string"
+        },
+        "width": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "x": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
         }
       },
       "required": [
-        "size",
-        "cells",
-        "info"
+        "x",
+        "width",
+        "text"
       ]
     },
     "ScreenInfo": {
@@ -2530,6 +2646,54 @@
         "mouse_tracking",
         "alternate_screen",
         "scroll"
+      ]
+    },
+    "ScreenUpdate": {
+      "description": "What changed on a screen, or all of it.",
+      "type": "object",
+      "properties": {
+        "cols": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "cursor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Cursor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "full": {
+          "description": "Whether `lines` holds every row, as for the first screen of a pane\nor a new size; else only the rows that changed, the others staying\nas they were.",
+          "type": "boolean"
+        },
+        "info": {
+          "$ref": "#/$defs/ScreenInfo"
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Line"
+          }
+        },
+        "rows": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "required": [
+        "cols",
+        "rows",
+        "full",
+        "lines",
+        "info"
       ]
     },
     "Screenshot": {
@@ -2612,6 +2776,53 @@
         "ratio",
         "first",
         "second"
+      ]
+    },
+    "Status": {
+      "description": "What a pane (or the most urgent pane of a tab) is doing, from the least\nto the most urgent.",
+      "oneOf": [
+        {
+          "description": "Only the shell runs.",
+          "type": "string",
+          "const": "idle"
+        },
+        {
+          "description": "An agent is done with its turn and asks nothing.",
+          "type": "string",
+          "const": "ready"
+        },
+        {
+          "description": "Some program runs.",
+          "type": "string",
+          "const": "running"
+        },
+        {
+          "description": "An agent works on its own.",
+          "type": "string",
+          "const": "working"
+        },
+        {
+          "description": "An agent asks the user something.",
+          "type": "string",
+          "const": "needs_input"
+        }
+      ]
+    },
+    "Summary": {
+      "description": "What a pane or tab shows of itself: how it is doing, and its name.",
+      "type": "object",
+      "properties": {
+        "label": {
+          "description": "What it is called: the name the user gave, else what runs in it.",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/Status"
+        }
+      },
+      "required": [
+        "status",
+        "label"
       ]
     },
     "SwitchPlan": {

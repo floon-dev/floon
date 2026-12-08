@@ -5,8 +5,8 @@ use std::{
     sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard},
 };
 
+use crate::ScreenSource;
 use model::PaneId;
-use protocol::ScreenSource;
 use term::{Screen, TerminalHandle};
 
 #[derive(Debug, Default)]

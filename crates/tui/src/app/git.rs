@@ -36,7 +36,7 @@ impl App {
     pub(super) fn send_git(&mut self, request: GitRequest) {
         if let Some(action) = request.action() {
             let repository = request.repository().to_owned();
-            self.tools.changes.busy.insert(repository, action);
+            self.tools.changes.asked.insert(repository, action);
         }
         self.engine.send(Command::Git(request));
     }
@@ -44,7 +44,7 @@ impl App {
     /// A button of the git panel.
     pub(super) fn on_git_button(&mut self, button: GitButton) {
         let Some(repository) = self.tools.changes.repository().map(Path::to_owned) else { return };
-        if self.tools.changes.busy.contains_key(&repository)
+        if self.tools.changes.busy(&repository).is_some()
             && matches!(button, GitButton::Update | GitButton::Push)
         {
             return;
@@ -79,7 +79,7 @@ impl App {
     pub(super) fn fetch_branches(&mut self) {
         let Some(choice) = self.picker.as_mut().and_then(Picker::branch_choice) else { return };
         let repository = choice.repository.clone();
-        if choice.fetching || self.tools.changes.busy.contains_key(&repository) {
+        if choice.fetching || self.tools.changes.busy(&repository).is_some() {
             return;
         }
         choice.fetching = true;
@@ -128,7 +128,7 @@ impl App {
         let repositories = &self.tools.changes.list.repositories;
         let Some((repository, _)) = repositories.get(index) else { return };
         let repository = repository.clone();
-        if !self.tools.changes.busy.contains_key(&repository) {
+        if self.tools.changes.busy(&repository).is_none() {
             self.send_git(GitRequest::CheckPush { repository });
         }
     }
@@ -150,7 +150,7 @@ impl App {
             self.toast(text, ToastKind::Info);
             return;
         }
-        if self.tools.changes.busy.contains_key(&repository) {
+        if self.tools.changes.busy(&repository).is_some() {
             return;
         }
         self.send_git(GitRequest::CheckDelete { repository, branch: branch.name });
@@ -213,14 +213,12 @@ impl App {
     /// asked. What is missing is said below the message.
     pub(super) fn commit(&mut self, push: bool) {
         let changes = &mut self.tools.changes;
-        match changes.commits() {
+        // With `push`, the engine checks the push once the commit is made,
+        // and the push dialog opens on its reply.
+        match changes.commits(push) {
             Ok(commits) => {
                 changes.error = None;
                 changes.commit_missed = false;
-                if push {
-                    let repositories = commits.iter().map(|c| c.repository().to_owned());
-                    changes.push_after_commit.extend(repositories);
-                }
                 for commit in commits {
                     self.send_git(commit);
                 }
@@ -235,7 +233,7 @@ impl App {
 
     pub(super) fn on_git_reply(&mut self, reply: GitReply) {
         if let Some((repository, _)) = reply.finishes() {
-            self.tools.changes.busy.remove(repository);
+            self.tools.changes.asked.remove(repository);
         }
         match reply {
             GitReply::UpdateChecked { repository, result } => match result {
@@ -292,25 +290,20 @@ impl App {
                 if action == GitAction::Commit {
                     let changes = &mut self.tools.changes;
                     // The message is used up once every commit is made.
-                    let waiting = changes.busy.values().any(|action| *action == GitAction::Commit);
+                    let waiting = changes.runs(GitAction::Commit);
                     if !waiting && !changes.commit_missed {
                         changes.message.clear();
                         changes.part = Part::List;
-                    }
-                    if changes.push_after_commit.remove(&repository) {
-                        self.send_git(GitRequest::CheckPush { repository });
                     }
                 }
             }
             GitReply::Refused { repository, action, refusal } => {
                 let changes = &mut self.tools.changes;
-                changes.push_after_commit.remove(&repository);
                 changes.commit_missed |= action == GitAction::Commit;
                 self.refused(&repository, action, &refusal);
             }
-            GitReply::Failed { repository, action, message } => {
+            GitReply::Failed { action, message, .. } => {
                 let changes = &mut self.tools.changes;
-                changes.push_after_commit.remove(&repository);
                 changes.commit_missed |= action == GitAction::Commit;
                 let title = format!("Could not {}", action.verb());
                 let lines: Vec<String> = message.lines().map(str::to_owned).collect();
@@ -481,7 +474,7 @@ impl App {
                 if let Some(open) = &self.commits {
                     let repository = open.of.repository().to_owned();
                     self.close_commits();
-                    if !self.tools.changes.busy.contains_key(&repository) {
+                    if self.tools.changes.busy(&repository).is_none() {
                         self.send_git(GitRequest::CheckUpdate { repository });
                     }
                 }

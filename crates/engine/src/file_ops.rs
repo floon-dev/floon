@@ -5,16 +5,16 @@
 
 use std::{fs, io, path::Path};
 
-use protocol::{Event, FileOp};
+use protocol::{ErrorCode, FileOp};
 
-use crate::Engine;
+use crate::{Engine, Route};
 
 impl Engine {
-    pub(crate) fn file_op(&self, op: FileOp) {
-        let events = self.events.clone();
+    pub(crate) fn file_op(&self, route: Route, op: FileOp) {
+        let outbox = self.clients.outbox().clone();
         tokio::task::spawn_blocking(move || {
             if let Err(message) = apply(&op) {
-                let _ = events.send(Event::Error { message });
+                outbox.error(route, ErrorCode::CannotChangeFile, message);
             }
         });
     }

@@ -6,26 +6,21 @@
 //! directions. The client speaks first, with [`ClientMessage::Hello`]; floon
 //! answers with [`ServerMessage::Welcome`] or [`ServerMessage::Refused`],
 //! then sends the [`Event`]s, and the screens of the panes the client asked
-//! for. A client reads screens from these messages, not through a
-//! [`ScreenSource`](crate::ScreenSource), which only works in floon's own
-//! process.
+//! for, as [`ServerMessage::Screen`].
 //!
 //! [`PROTOCOL_VERSION`] says which messages both sides understand. Clients
 //! are built against the JSON schema of these messages (`schema/` in this
 //! crate), which floon publishes with every release.
 
-use std::sync::Arc;
-
 use model::PaneId;
-use screen::Screen;
 use serde::{Deserialize, Serialize};
 
-use crate::{Command, Event};
+use crate::{Command, Event, RequestId, ScreenUpdate};
 
 /// The version of the protocol, raised with every change a client built
 /// for the previous one would not understand: a message or field removed
 /// or renamed, a meaning changed.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// Raised with every addition to the protocol that keeps its version: a
 /// message, a command, an event, an optional field, a value of an enum.
@@ -35,8 +30,8 @@ pub const PROTOCOL_VERSION: u32 = 1;
 pub const PROTOCOL_REVISION: u32 = 0;
 
 /// The oldest version floon still speaks with: clients get time to update
-/// once the protocol changes.
-pub const OLDEST_PROTOCOL_VERSION: u32 = 1;
+/// once the protocol changes. Version 1 never had a client.
+pub const OLDEST_PROTOCOL_VERSION: u32 = 2;
 
 /// A message from a client to floon.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -44,11 +39,13 @@ pub const OLDEST_PROTOCOL_VERSION: u32 = 1;
 pub enum ClientMessage {
     /// The first message: who is connecting, and which protocol it speaks.
     Hello(Hello),
-    /// A request, as the terminal interface sends them.
-    Command(Command),
+    /// A request, as the terminal interface sends them. The answers to it
+    /// carry its `id`; some commands are refused here
+    /// ([`Command::allowed_remotely`]).
+    Request { id: RequestId, command: Command },
     /// The panes whose screens the client shows: floon sends each now and
-    /// whenever it changes, in [`ServerMessage::Screen`], and stops for
-    /// those not named any more.
+    /// whenever it changes, in [`ServerMessage::Screen`], a few times a
+    /// second at most, and stops for those not named any more.
     WatchScreens { panes: Vec<PaneId> },
 }
 
@@ -86,11 +83,13 @@ pub enum ServerMessage {
         oldest: u32,
         newest: u32,
     },
-    /// Something changed; see [`Event`]. [`Event::Screen`] is not sent:
-    /// [`ServerMessage::Screen`] carries the screen itself.
+    /// Something changed; see [`Event`]. [`Event::Screen`], which is not
+    /// part of the protocol, is not sent: [`ServerMessage::Screen`]
+    /// carries the screen itself.
     Event(Event),
-    /// The screen of a pane the client watches.
-    Screen { pane: PaneId, screen: Arc<Screen> },
+    /// The screen of a pane the client watches: all of it first, then
+    /// what changed.
+    Screen { pane: PaneId, update: ScreenUpdate },
 }
 
 /// Why floon refused a client.
@@ -178,12 +177,12 @@ mod tests {
 
     #[test]
     fn messages_are_one_line_of_json() {
-        let message = ClientMessage::Hello(hello(1));
+        let message = ClientMessage::Hello(hello(2));
         let line = serde_json::to_string(&message).unwrap();
-        assert_eq!(line, r#"{"hello":{"protocol":1,"client":"floon-android","version":"1.0.0"}}"#);
-        let command = ClientMessage::Command(Command::Shutdown);
+        assert_eq!(line, r#"{"hello":{"protocol":2,"client":"floon-android","version":"1.0.0"}}"#);
+        let command = ClientMessage::Request { id: RequestId(7), command: Command::Shutdown };
         let line = serde_json::to_string(&command).unwrap();
-        assert_eq!(line, r#"{"command":{"type":"shutdown"}}"#);
+        assert_eq!(line, r#"{"request":{"id":7,"command":{"type":"shutdown"}}}"#);
         assert_eq!(serde_json::from_str::<ClientMessage>(&line).unwrap(), command);
     }
 
@@ -209,7 +208,8 @@ mod tests {
 
     /// The checked-in schemas match the messages. After a change of the
     /// protocol: `FLOON_WRITE_SCHEMA=1 cargo test -p protocol`, and raise
-    /// [`PROTOCOL_VERSION`] if the change breaks clients.
+    /// [`PROTOCOL_REVISION`], or [`PROTOCOL_VERSION`] if the change breaks
+    /// clients; a release checks it (`scripts/check-protocol.sh`).
     #[test]
     fn schemas_are_up_to_date() {
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("schema");

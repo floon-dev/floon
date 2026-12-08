@@ -3,8 +3,8 @@
 //! Each searched folder is read once into an index of the paths below it
 //! (what git ignores left out, like editors do), and read again in the
 //! background when a search comes after a while. A query is matched
-//! against an index on a blocking thread; a newer query cancels it, so
-//! only the latest is answered.
+//! against an index on a blocking thread; a newer query of the same client
+//! cancels it, so only each client's latest is answered.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -23,7 +23,7 @@ use nucleo_matcher::{
 use protocol::{EntryKind, Event, FileMatch, Found};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
-use crate::background::unwinding;
+use crate::{ClientId, Route, background::unwinding, clients::Outbox};
 
 /// Matches sent at most; nobody reads further down.
 const LIMIT: usize = 200;
@@ -57,10 +57,18 @@ pub(crate) struct Search {
     /// Folders whose index is out of date: something in them changed.
     changed: HashSet<PathBuf>,
     built: UnboundedSender<Arc<Index>>,
-    /// The latest query, answered again when an index it waits for is
-    /// ready.
-    latest: Option<(Vec<PathBuf>, String)>,
-    /// Counts queries; a match job whose number is not the latest stops.
+    /// Each client's latest query, answered again when an index it waits
+    /// for is ready.
+    latest: HashMap<ClientId, Asked>,
+}
+
+/// A client's query.
+struct Asked {
+    route: Route,
+    roots: Vec<PathBuf>,
+    query: String,
+    /// Counts the client's queries; a match job whose number is not the
+    /// latest stops.
     generation: Arc<AtomicU64>,
 }
 
@@ -72,23 +80,28 @@ impl Search {
             building: HashSet::new(),
             changed: HashSet::new(),
             built,
-            latest: None,
-            generation: Arc::default(),
+            latest: HashMap::new(),
         };
         (search, finished)
     }
 
-    /// Answers `query` in `roots` through `events`, reading the folders
-    /// first where needed.
+    /// Answers `query` in `roots` to the client that asked, reading the
+    /// folders first where needed.
     pub(crate) fn find(
         &mut self,
+        route: Route,
         roots: Vec<PathBuf>,
         query: String,
-        events: &UnboundedSender<Event>,
+        outbox: &Outbox,
     ) {
         let searched = outermost(&roots);
+        let generation =
+            self.latest.remove(&route.client).map(|latest| latest.generation).unwrap_or_default();
+        self.latest.insert(route.client, Asked { route, roots, query, generation });
         // Indexes of folders no longer searched are dropped.
-        self.indexes.retain(|root, _| searched.contains(root));
+        let wanted: Vec<PathBuf> =
+            self.latest.values().flat_map(|asked| outermost(&asked.roots)).collect();
+        self.indexes.retain(|root, _| wanted.contains(root));
         for root in &searched {
             // Read again once something in it changed, or after a while,
             // for changes that were not seen.
@@ -106,8 +119,15 @@ impl Search {
                 });
             }
         }
-        self.latest = Some((roots, query));
-        self.answer(events);
+        self.answer(route.client, outbox);
+    }
+
+    /// Forgets a client that went away.
+    pub(crate) fn forget(&mut self, client: ClientId) {
+        if let Some(asked) = self.latest.remove(&client) {
+            // Its matching still running stops.
+            asked.generation.fetch_add(1, Ordering::Relaxed);
+        }
     }
 
     /// Notes that something at `path` changed: the indexes it is in are
@@ -118,32 +138,41 @@ impl Search {
     }
 
     /// Takes a finished index, and answers the latest query again with it.
-    pub(crate) fn indexed(&mut self, index: Arc<Index>, events: &UnboundedSender<Event>) {
+    pub(crate) fn indexed(&mut self, index: Arc<Index>, outbox: &Outbox) {
         self.building.remove(&index.root);
-        let wanted =
-            self.latest.as_ref().is_some_and(|(roots, _)| outermost(roots).contains(&index.root));
-        if !wanted {
+        let waiting: Vec<ClientId> = self
+            .latest
+            .iter()
+            .filter(|(_, asked)| outermost(&asked.roots).contains(&index.root))
+            .map(|(client, _)| *client)
+            .collect();
+        if waiting.is_empty() {
             return;
         }
         self.indexes.insert(index.root.clone(), index);
-        self.answer(events);
+        for client in waiting {
+            self.answer(client, outbox);
+        }
     }
 
-    fn answer(&self, events: &UnboundedSender<Event>) {
-        let Some((roots, query)) = self.latest.clone() else { return };
+    /// Answers `client`'s latest query with the indexes there are.
+    fn answer(&self, client: ClientId, outbox: &Outbox) {
+        let Some(latest) = self.latest.get(&client) else { return };
+        let (route, roots, query) = (latest.route, latest.roots.clone(), latest.query.clone());
         let searched = outermost(&roots);
         let indexes: Vec<Arc<Index>> =
             searched.iter().filter_map(|root| self.indexes.get(root).cloned()).collect();
         let indexing = indexes.len() < searched.len();
-        let generation = self.generation.fetch_add(1, Ordering::Relaxed) + 1;
-        let latest = Arc::clone(&self.generation);
-        let events = events.clone();
+        let generation = latest.generation.fetch_add(1, Ordering::Relaxed) + 1;
+        let current = Arc::clone(&latest.generation);
+        let outbox = outbox.clone();
         tokio::task::spawn_blocking(move || {
-            let cancelled = || latest.load(Ordering::Relaxed) != generation;
+            let cancelled = || current.load(Ordering::Relaxed) != generation;
             if let Some(mut found) = find(&indexes, &query, cancelled) {
                 found.indexing = indexing;
                 let found = Arc::new(found);
-                let _ = events.send(Event::FilesFound { roots, query, found });
+                let request = route.request;
+                outbox.to(route.client, Event::FilesFound { request, roots, query, found });
             }
         });
     }

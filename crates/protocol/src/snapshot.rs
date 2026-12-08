@@ -7,7 +7,12 @@
 
 use model::{PaneId, Project, ProjectId, Tab, Target, View, Workspace};
 
-use crate::{Activity, AgentActivity, AgentSession, AgentSessions, AgentState, PaneActivity};
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    Activity, AgentActivity, AgentSession, AgentSessions, AgentState, Overview, PaneActivity,
+    overview::Summary,
+};
 
 /// The engine's state at one moment, as a user interface received it.
 #[derive(Debug, Clone, Copy)]
@@ -22,7 +27,20 @@ pub struct Snapshot<'a> {
 
 /// What a pane (or the most urgent pane of a tab) is doing, from the least
 /// to the most urgent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum Status {
     /// Only the shell runs.
     Idle,
@@ -36,7 +54,50 @@ pub enum Status {
     NeedsInput,
 }
 
+impl Status {
+    /// The status of a pane doing `activity`.
+    #[must_use]
+    pub fn of(activity: Option<&PaneActivity>) -> Self {
+        match activity {
+            Some(PaneActivity { agent: Some(agent), .. }) => match agent.state {
+                AgentState::Idle => Self::Ready,
+                AgentState::Working => Self::Working,
+                AgentState::NeedsInput => Self::NeedsInput,
+            },
+            Some(activity) if activity.busy => Self::Running,
+            _ => Self::Idle,
+        }
+    }
+}
+
 impl<'a> Snapshot<'a> {
+    /// What the receiver shows, worked out, for interfaces that do not
+    /// ask a snapshot themselves.
+    #[must_use]
+    pub fn overview(&self) -> Overview {
+        let workspace = self.workspace;
+        let panes = workspace
+            .panes()
+            .map(|pane| {
+                (pane.id, Summary::new(self.pane_status(pane.id), self.pane_label(pane.id)))
+            })
+            .collect();
+        let tabs = workspace
+            .projects
+            .iter()
+            .flat_map(|project| &project.tabs)
+            .map(|tab| (tab.id, Summary::new(self.tab_status(tab), self.tab_label(tab))))
+            .collect();
+        Overview {
+            panes,
+            tabs,
+            waiting: self.panes_with(Status::NeedsInput),
+            working: self.panes_with(Status::Working),
+            projects: self.view.visible_projects(workspace).map(|project| project.id).collect(),
+            hidden: self.view.hidden_count(workspace),
+        }
+    }
+
     // ---- what is shown -------------------------------------------------
 
     #[must_use]
@@ -88,15 +149,7 @@ impl<'a> Snapshot<'a> {
 
     #[must_use]
     pub fn pane_status(&self, pane: PaneId) -> Status {
-        match self.pane_activity(pane) {
-            Some(PaneActivity { agent: Some(agent), .. }) => match agent.state {
-                AgentState::Idle => Status::Ready,
-                AgentState::Working => Status::Working,
-                AgentState::NeedsInput => Status::NeedsInput,
-            },
-            Some(activity) if activity.busy => Status::Running,
-            _ => Status::Idle,
-        }
+        Status::of(self.pane_activity(pane))
     }
 
     /// The most urgent status of the tab's panes.

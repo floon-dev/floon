@@ -8,6 +8,25 @@ use serde::{Deserialize, Serialize};
 
 use crate::{FileOp, GitRequest, Launch};
 
+/// Names a request of one client: the answers to it repeat it. Clients
+/// count their own; two clients may use the same.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
+#[serde(transparent)]
+pub struct RequestId(pub u64);
+
 /// A request to change the workspace or the view of it, or to interact
 /// with a terminal.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -182,6 +201,23 @@ pub enum ViewCommand {
 }
 
 impl Command {
+    /// Whether a client in another process may send it: not stopping
+    /// floon, nor choosing which of the computer's folders it watches for
+    /// screenshots, which only floon's own interface does.
+    #[must_use]
+    pub fn allowed_remotely(&self) -> bool {
+        !matches!(self, Self::Shutdown | Self::WatchScreenshots { .. })
+    }
+
+    /// The folder a command makes a project's root, to check and to
+    /// expand where floon runs.
+    pub fn project_root_mut(&mut self) -> Option<&mut PathBuf> {
+        match self {
+            Self::CreateProject { root, .. } | Self::SetProjectRoot { root, .. } => Some(root),
+            _ => None,
+        }
+    }
+
     /// The project, tab or pane the command is about, if one.
     #[must_use]
     pub fn target(&self) -> Option<Target> {

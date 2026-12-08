@@ -6,7 +6,7 @@
 //! and the buttons to commit.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashSet},
     path::{Path, PathBuf},
 };
 
@@ -58,10 +58,11 @@ pub struct ChangesView {
     pub message: TextArea,
     /// Why committing could not start, shown below the message.
     pub error: Option<String>,
-    /// Operations running, by repository.
-    pub busy: HashMap<PathBuf, GitAction>,
-    /// Repositories to push once their commit is done.
-    pub push_after_commit: HashSet<PathBuf>,
+    /// Operations running, by repository, as the engine tells.
+    pub running: BTreeMap<PathBuf, GitAction>,
+    /// Operations this interface asked for, until their reply: the
+    /// engine's word that they run may still be on its way.
+    pub asked: BTreeMap<PathBuf, GitAction>,
     /// A commit of those started together was not made: the message
     /// stays, for the files still ticked.
     pub commit_missed: bool,
@@ -139,7 +140,19 @@ impl ChangesView {
     /// Whether any git operation runs, for the spinner.
     #[must_use]
     pub fn is_busy(&self) -> bool {
-        !self.busy.is_empty()
+        !self.running.is_empty() || !self.asked.is_empty()
+    }
+
+    /// The git operation that runs in `repository`, if one.
+    #[must_use]
+    pub fn busy(&self, repository: &Path) -> Option<GitAction> {
+        self.asked.get(repository).or_else(|| self.running.get(repository)).copied()
+    }
+
+    /// Whether an operation `action` runs in any repository.
+    #[must_use]
+    pub fn runs(&self, action: GitAction) -> bool {
+        self.asked.values().chain(self.running.values()).any(|running| *running == action)
     }
 
     pub fn select(&mut self, index: usize) {
@@ -214,7 +227,7 @@ impl ChangesView {
 
     /// The commits to make of the ticked files, one per repository, with
     /// the message typed; or why there is none.
-    pub fn commits(&self) -> Result<Vec<GitRequest>, String> {
+    pub fn commits(&self, push: bool) -> Result<Vec<GitRequest>, String> {
         let files = self.inclusion.files(&self.changes);
         if files.is_empty() {
             return Err("Tick the files to commit".into());
@@ -222,7 +235,7 @@ impl ChangesView {
         if self.message.is_empty() {
             return Err("Enter a commit message".into());
         }
-        if files.keys().any(|repository| self.busy.contains_key(repository)) {
+        if files.keys().any(|repository| self.busy(repository).is_some()) {
             return Err("Wait for git to finish".into());
         }
         let message = self.message.value().trim().to_owned();
@@ -232,6 +245,7 @@ impl ChangesView {
                 repository,
                 files,
                 message: message.clone(),
+                check_push: push,
             })
             .collect())
     }
@@ -475,7 +489,7 @@ fn render_summary(
     let Some(repository) = view.repository().map(Path::to_owned) else { return };
     let mut right = row.right().saturating_sub(1);
     // Buttons, or what runs.
-    if let Some(action) = view.busy.get(&repository) {
+    if let Some(action) = view.busy(&repository) {
         let text = format!("{} {}…", ctx.spinner, action.doing());
         let x = right.saturating_sub(text_width(&text));
         put(buf, x, row.y, &text, ctx.theme.muted, right);
@@ -650,6 +664,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
+    use std::collections::HashMap;
 
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
@@ -703,7 +718,7 @@ mod tests {
         view.select(4);
         view.key(key(KeyCode::Char(' ')));
         assert_eq!(view.ticked(), 1);
-        assert_eq!(view.commits(), Err("Enter a commit message".into()));
+        assert_eq!(view.commits(false), Err("Enter a commit message".into()));
         view.key(key(KeyCode::Tab));
         for c in "Add it".chars() {
             view.key(key(KeyCode::Char(c)));
@@ -711,11 +726,12 @@ mod tests {
         let alt_enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT);
         assert_eq!(view.key(alt_enter), Some(ChangeOutcome::Commit { push: false }));
         assert_eq!(
-            view.commits(),
+            view.commits(false),
             Ok(vec![GitRequest::Commit {
                 repository: "/r".into(),
                 files: vec!["/r/new.rs".into()],
                 message: "Add it".into(),
+                check_push: false,
             }])
         );
     }

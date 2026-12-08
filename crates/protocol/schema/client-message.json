@@ -17,20 +17,32 @@
       ]
     },
     {
-      "description": "A request, as the terminal interface sends them.",
+      "description": "A request, as the terminal interface sends them. The answers to it\ncarry its `id`; some commands are refused here\n([`Command::allowed_remotely`]).",
       "type": "object",
       "properties": {
-        "command": {
-          "$ref": "#/$defs/Command"
+        "request": {
+          "type": "object",
+          "properties": {
+            "command": {
+              "$ref": "#/$defs/Command"
+            },
+            "id": {
+              "$ref": "#/$defs/RequestId"
+            }
+          },
+          "required": [
+            "id",
+            "command"
+          ]
         }
       },
       "additionalProperties": false,
       "required": [
-        "command"
+        "request"
       ]
     },
     {
-      "description": "The panes whose screens the client shows: floon sends each now and\nwhenever it changes, in [`ServerMessage::Screen`], and stops for\nthose not named any more.",
+      "description": "The panes whose screens the client shows: floon sends each now and\nwhenever it changes, in [`ServerMessage::Screen`], a few times a\nsecond at most, and stops for those not named any more.",
       "type": "object",
       "properties": {
         "watch_screens": {
@@ -788,9 +800,12 @@
           ]
         },
         {
-          "description": "Commits `files` (changed files of `repository`, by absolute path)\nas they are on disk, with `message`; other changes, staged or not,\nstay as they are.",
+          "description": "Commits `files` (changed files of `repository`, by absolute path)\nas they are on disk, with `message`; other changes, staged or not,\nstay as they are. With `check_push`, a commit made goes on to\n[`GitRequest::CheckPush`], answered to the same request, so that the\npush can be confirmed.",
           "type": "object",
           "properties": {
+            "check_push": {
+              "type": "boolean"
+            },
             "files": {
               "type": "array",
               "items": {
@@ -1516,6 +1531,12 @@
         "head",
         "commits"
       ]
+    },
+    "RequestId": {
+      "description": "Names a request of one client: the answers to it repeat it. Clients\ncount their own; two clients may use the same.",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
     },
     "Scroll": {
       "description": "Viewport scrolling.",

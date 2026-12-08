@@ -1,16 +1,11 @@
 //! What the user's actions do: commands to the engine, dialogs to confirm
 //! or name things, the clipboard, and what the interface tells the user.
 
-use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-    time::{Duration, Instant},
-};
+use std::path::{Path, PathBuf};
 
 use model::{Axis, PaneId, ProjectId, Target, Tool};
 use protocol::{
-    Activity, Command, EntryKind, FileOp, GitRequest, Launch, PaneInput, Snapshot, Status,
-    ViewCommand,
+    Attention, Command, EntryKind, FileOp, GitRequest, Launch, PaneInput, Status, ViewCommand,
 };
 use ratatui::layout::Position;
 
@@ -31,66 +26,20 @@ use crate::{
     },
 };
 
-/// How long an agent must have worked for its finishing to be told.
-const FINISHED_TURN: Duration = Duration::from_secs(10);
-
-/// The agents that stopped working and are done, not asking, after a turn
-/// of at least [`FINISHED_TURN`]; `since` keeps when each that works now
-/// started.
-fn finished_turns(
-    since: &mut HashMap<PaneId, Instant>,
-    working: &[PaneId],
-    ready: &[PaneId],
-    now: Instant,
-) -> Vec<PaneId> {
-    let mut finished = Vec::new();
-    since.retain(|pane, started| {
-        let still = working.contains(pane);
-        if !still && ready.contains(pane) && now.duration_since(*started) >= FINISHED_TURN {
-            finished.push(*pane);
-        }
-        still
-    });
-    for pane in working {
-        since.entry(*pane).or_insert(now);
-    }
-    finished
-}
-
 impl App {
-    /// A desktop notification for each agent that just started asking,
-    /// while the window is in the background.
-    pub(super) fn notify_new_requests(&self, before: &Activity) {
+    /// A desktop notification of what an agent needs, while the window
+    /// is in the background. The engine tells only agents shown.
+    pub(super) fn notify(&self, pane: PaneId, attention: Attention) {
         if self.window_focused || !self.options.config.ui.notifications {
             return;
         }
         let state = self.snapshot();
-        let waited = Snapshot { activity: before, ..state }.panes_with(Status::NeedsInput);
-        for pane in state.panes_with(Status::NeedsInput) {
-            if waited.contains(&pane) {
-                continue;
-            }
-            let title = format!("{} needs you", state.pane_label(pane));
-            desktop::notify(&title, &wording::pane_place(&state, pane).unwrap_or_default());
-        }
-    }
-
-    /// A desktop notification for each agent that finished a turn of at
-    /// least [`FINISHED_TURN`], while the window is in the background.
-    /// Shorter turns are left out: a redraw alone can look like work.
-    pub(super) fn notify_finished_turns(&mut self, now: Instant) {
-        let state = self.snapshot();
-        let working = state.panes_with(Status::Working);
-        let ready = state.panes_with(Status::Ready);
-        let finished = finished_turns(&mut self.working_since, &working, &ready, now);
-        if self.window_focused || !self.options.config.ui.notifications {
-            return;
-        }
-        let state = self.snapshot();
-        for pane in finished {
-            let title = format!("{} is done", state.pane_label(pane));
-            desktop::notify(&title, &wording::pane_place(&state, pane).unwrap_or_default());
-        }
+        let label = state.pane_label(pane);
+        let title = match attention {
+            Attention::NeedsYou => format!("{label} needs you"),
+            Attention::Done => format!("{label} is done"),
+        };
+        desktop::notify(&title, &wording::pane_place(&state, pane).unwrap_or_default());
     }
 
     /// Window title: the app, the active project, and how many agents wait.
@@ -132,7 +81,9 @@ impl App {
     pub(super) fn perform(&mut self, action: Action) -> bool {
         match action {
             Action::Command(Command::Git(request)) => self.send_git(request),
-            Action::Command(command) => self.engine.send(command),
+            Action::Command(command) => {
+                self.engine.send(command);
+            }
             Action::Rename(target) => {
                 // Only a name the user gave is edited; an empty field goes
                 // back to the default, which follows what runs.
@@ -273,7 +224,9 @@ impl App {
                 let action = Action::Command(command);
                 self.dialog = Some(Dialog::confirm(title, vec![line], "Close", action));
             }
-            None => self.engine.send(command),
+            None => {
+                self.engine.send(command);
+            }
         }
     }
 
@@ -286,10 +239,10 @@ impl App {
                 self.engine.send(Command::Rename { target: *target, name: value });
                 None
             }
-            OnConfirm::CreateProject => project_folder(&value)
+            OnConfirm::CreateProject => engine::project_folder(Path::new(&value))
                 .map(|root| self.engine.send(Command::CreateProject { name: None, root }))
                 .err(),
-            OnConfirm::ChangeFolder(project) => project_folder(&value)
+            OnConfirm::ChangeFolder(project) => engine::project_folder(Path::new(&value))
                 .map(|root| self.engine.send(Command::SetProjectRoot { project: *project, root }))
                 .err(),
             OnConfirm::ProjectSettings(_) => match &dialog.settings {
@@ -349,7 +302,7 @@ impl App {
         let root = if folder == views::display_path(&project.root) {
             None
         } else {
-            Some(project_folder(folder)?).filter(|root| *root != project.root)
+            Some(engine::project_folder(Path::new(folder))?).filter(|root| *root != project.root)
         };
         let mut commands = Vec::new();
         if name != project.name {
@@ -567,60 +520,5 @@ fn still_running(count: usize) -> String {
         "1 program is still running".into()
     } else {
         format!("{count} programs are still running")
-    }
-}
-
-/// The folder of a project, as typed; why it cannot be one otherwise.
-fn project_folder(folder: &str) -> Result<PathBuf, String> {
-    if folder.is_empty() {
-        return Err("Enter the folder of the project".to_owned());
-    }
-    let root = expand_home(folder);
-    if root.is_dir() { Ok(root) } else { Err(format!("{folder} is not a folder")) }
-}
-
-/// The folder `path` names, with `~` for the home folder and without a
-/// trailing `/`, which other programs leave out of the folders they name.
-/// `~user` is not expanded.
-pub(super) fn expand_home(path: &str) -> PathBuf {
-    let in_home = match path.strip_prefix('~') {
-        Some("") => Some(""),
-        Some(rest) => rest.strip_prefix('/'),
-        None => None,
-    };
-    let path = match (in_home, std::env::home_dir()) {
-        (Some(rest), Some(home)) => home.join(rest),
-        _ => PathBuf::from(path),
-    };
-    path.components().collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_long_turns_that_end_ready_are_told() {
-        let (long, short, asks) = (PaneId::new(), PaneId::new(), PaneId::new());
-        let start = Instant::now();
-        let mut since = HashMap::new();
-        let all = [long, short, asks];
-        assert_eq!(finished_turns(&mut since, &all, &[], start), []);
-        // A redraw later: the short one is new to work.
-        since.insert(short, start + Duration::from_secs(9));
-        let end = start + Duration::from_secs(12);
-        assert_eq!(finished_turns(&mut since, &[], &[long, short], end), [long]);
-        // The one asking now is told by its own notification; none is
-        // remembered as working any longer.
-        assert!(since.is_empty());
-    }
-
-    #[test]
-    fn expands_only_the_users_own_home() {
-        let home = std::env::home_dir().unwrap();
-        assert_eq!(expand_home("~"), home);
-        assert_eq!(expand_home("~/code/"), home.join("code"));
-        assert_eq!(expand_home("~other/code"), PathBuf::from("~other/code"));
-        assert_eq!(expand_home("/tmp/"), PathBuf::from("/tmp"));
     }
 }

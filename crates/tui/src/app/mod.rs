@@ -15,10 +15,11 @@ use std::{
 };
 
 use crossterm::event::{Event as InputEvent, EventStream, MouseEvent, MouseEventKind};
-use engine::{EngineHandle, Started};
+use engine::ScreenSource;
+use engine::{Connection, Started};
 use futures::StreamExt;
 use model::{PaneId, PanelKind, ProjectId, TabId, View, Workspace};
-use protocol::{Activity, AgentSessions, Command, Event, PaneInput, ScreenSource};
+use protocol::{Activity, AgentSessions, Command, Event, PaneInput};
 use ratatui::layout::{Position, Rect};
 use screen::{CursorShape, GridSize, MouseButton};
 use store::Config;
@@ -89,7 +90,8 @@ pub struct Options {
 
 /// Runs the user interface until the user quits.
 pub async fn run(started: Started, mut options: Options) -> Result<()> {
-    let Started { handle, events, screens, workspace, view } = started;
+    let Started { client, screens, .. } = started;
+    let engine::Client { connection, events } = client;
     let (config_tx, config_changes) = mpsc::unbounded_channel();
     let _watcher = store::watch_file(&options.config_path, move || {
         let _ = config_tx.send(());
@@ -102,7 +104,7 @@ pub async fn run(started: Started, mut options: Options) -> Result<()> {
     let picker = crate::thumbnails::query_picker();
     let mut guard = ScreenGuard::enter()?;
     let problems = std::mem::take(&mut options.problems);
-    let mut app = App::new(handle, screens, (workspace, view), options, (&theme, picker));
+    let mut app = App::new(connection, screens, options, (&theme, picker));
     for problem in problems {
         app.toasts.push(Toast::new(problem, ToastKind::Error).lasting(STARTUP_PROBLEM));
     }
@@ -194,7 +196,7 @@ struct Shown {
 }
 
 struct App {
-    engine: EngineHandle,
+    engine: Connection,
     screens: Arc<dyn ScreenSource>,
     workspace: Arc<Workspace>,
     /// How this interface shows the workspace.
@@ -246,9 +248,6 @@ struct App {
     tab_strip: TabStrip,
     /// Whether the terminal window is in front; terminals report changes.
     window_focused: bool,
-    /// Since when each agent that works has been working, to tell when it
-    /// finishes a turn.
-    working_since: HashMap<PaneId, Instant>,
     /// The window title last set.
     title: String,
     dialog: Option<Dialog>,
@@ -291,9 +290,8 @@ struct App {
 
 impl App {
     fn new(
-        engine: EngineHandle,
+        engine: Connection,
         screens: Arc<dyn ScreenSource>,
-        (workspace, view): (Arc<Workspace>, Arc<View>),
         options: Options,
         (theme, picker): (&Theme, ratatui_image::picker::Picker),
     ) -> Self {
@@ -308,8 +306,9 @@ impl App {
         Self {
             engine,
             screens,
-            workspace,
-            view,
+            // Until the engine's first event, its model.
+            workspace: Arc::default(),
+            view: Arc::default(),
             activity: Arc::default(),
             agent_sessions: Arc::default(),
             options,
@@ -338,7 +337,6 @@ impl App {
             menu: None,
             tab_strip: TabStrip::default(),
             window_focused: true,
-            working_since: HashMap::new(),
             title: String::new(),
             dialog: None,
             picker: None,
@@ -374,6 +372,11 @@ impl App {
         // anew on each pass, which events arriving often would postpone
         // for good.
         let mut drawn_at = Instant::now();
+        // What the engine sent on connecting, the model first, shows in
+        // the first frame.
+        while let Ok(event) = events.try_recv() {
+            self.on_engine_event(event);
+        }
         self.update_title();
         self.refresh_tools();
         self.watch_screenshots();
@@ -518,7 +521,7 @@ impl App {
                 self.update_title();
                 self.refresh_tools();
             }
-            Event::FilesFound { roots, query, found } => {
+            Event::FilesFound { roots, query, found, .. } => {
                 return self.tools.files.search.answer(&roots, &query, found);
             }
             Event::GitStatus { path, status } => {
@@ -530,7 +533,8 @@ impl App {
                 self.refresh_tools();
                 self.request_diff();
             }
-            Event::Git(reply) => self.on_git_reply(reply),
+            Event::Git { reply, .. } => self.on_git_reply(reply),
+            Event::GitBusy { busy } => self.tools.changes.running = busy,
             Event::Folder { path, folder } => {
                 // Only listings of folders still shown are kept.
                 if !self.tools.files.tree.folders.contains(&path) {
@@ -542,9 +546,7 @@ impl App {
                 self.refresh_tools();
             }
             Event::Activity { activity } => {
-                let before = std::mem::replace(&mut self.activity, activity);
-                self.notify_new_requests(&before);
-                self.notify_finished_turns(Instant::now());
+                self.activity = activity;
                 self.update_title();
             }
             Event::Sessions { sessions } => {
@@ -557,8 +559,14 @@ impl App {
             }
             Event::Screenshots { screenshots } => self.shelf.update(screenshots),
             Event::Screen { pane } => return self.layout.pane(pane).is_some(),
-            Event::Error { message } => self.toast(message, ToastKind::Error),
-            Event::ShutdownComplete => return false,
+            Event::Attention { pane, attention } => {
+                self.notify(pane, attention);
+                return false;
+            }
+            Event::Error { message, .. } => self.toast(message, ToastKind::Error),
+            // The overview is drawn from the workspace, view and activity
+            // this interface has already.
+            Event::Overview { .. } | Event::ShutdownComplete => return false,
         }
         true
     }
@@ -679,7 +687,8 @@ impl App {
     /// where the system saves them.
     fn watch_screenshots(&self) {
         let folder = self.options.config.screenshots.folder.trim();
-        let folder = (!folder.is_empty()).then(|| perform::expand_home(folder));
+        let folder =
+            (!folder.is_empty()).then(|| engine::expand_home(std::path::Path::new(folder)));
         self.engine.send(Command::WatchScreenshots { folder });
     }
 

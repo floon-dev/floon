@@ -9,10 +9,10 @@
 use std::path::PathBuf;
 
 use model::{Axis, PaneId, ProjectId, Target};
-use protocol::{Event, Launch, shell};
+use protocol::{ErrorCode, Launch, shell};
 use term::{KeyCode, KeyInput, Modifiers};
 
-use crate::{Engine, agents};
+use crate::{Engine, Route, agents};
 
 /// The shell command that carries out `launch`; `None` for an agent floon
 /// cannot start, or a session id not plain enough to type into a shell.
@@ -39,17 +39,23 @@ fn pane_name(launch: &Launch) -> Option<String> {
 impl Engine {
     /// Opens a tab that runs `launch`; a session open in a pane already is
     /// focused there instead.
-    pub(crate) fn launch(&mut self, project: ProjectId, launch: &Launch, cwd: Option<PathBuf>) {
-        let (mut workspace, mut view) = self.model();
+    pub(crate) fn launch(
+        &mut self,
+        route: Route,
+        project: ProjectId,
+        launch: &Launch,
+        cwd: Option<PathBuf>,
+    ) {
+        let (mut workspace, mut view) = self.model(route.client);
         if let Launch::Resume { agent, id } = launch
             && let Some(pane) = self.activity.pane_with_session(*agent, id)
             && view.reveal_pane(&workspace, pane).is_ok()
         {
-            return self.replace(workspace, view);
+            return self.replace(route, workspace, view);
         }
         let Some(command) = command(launch) else {
-            self.emit(Event::Error { message: "This session cannot be continued".into() });
-            return;
+            let message = "This session cannot be continued".to_owned();
+            return self.answer_error(route, ErrorCode::CannotStart, message);
         };
         // A session continues in its own folder, which may be below the root.
         let cwd = match launch {
@@ -63,25 +69,25 @@ impl Engine {
             .and_then(|tab| view.reveal_tab(&workspace, tab).map(|()| tab));
         let tab = match added {
             Ok(tab) => tab,
-            Err(err) => return self.emit(Event::Error { message: err.to_string() }),
+            Err(err) => return self.answer_error(route, (&err).into(), err.to_string()),
         };
         let Some(pane) = workspace.find_tab(tab).map(|(_, tab)| tab.first_pane()) else { return };
-        self.start(workspace, view, pane, launch, command);
+        self.start(route, workspace, view, pane, launch, command);
     }
 
     /// Splits `pane`; the new pane runs `launch`.
-    pub(crate) fn launch_split(&mut self, pane: PaneId, axis: Axis, launch: &Launch) {
+    pub(crate) fn launch_split(&mut self, route: Route, pane: PaneId, axis: Axis, launch: &Launch) {
         let Some(command) = command(launch) else {
-            self.emit(Event::Error { message: "This cannot be started".into() });
-            return;
+            let message = "This cannot be started".to_owned();
+            return self.answer_error(route, ErrorCode::CannotStart, message);
         };
-        let (mut workspace, mut view) = self.model();
+        let (mut workspace, mut view) = self.model(route.client);
         let split = workspace
             .split_pane(pane, axis)
             .and_then(|new| view.focus_pane(&workspace, new).map(|()| new));
         match split {
-            Ok(new) => self.start(workspace, view, new, launch, command),
-            Err(err) => self.emit(Event::Error { message: err.to_string() }),
+            Ok(new) => self.start(route, workspace, view, new, launch, command),
+            Err(err) => self.answer_error(route, (&err).into(), err.to_string()),
         }
     }
 
@@ -89,6 +95,7 @@ impl Engine {
     /// once its shell is ready.
     fn start(
         &mut self,
+        route: Route,
         mut workspace: model::Workspace,
         view: model::View,
         pane: PaneId,
@@ -100,7 +107,7 @@ impl Engine {
         }
         // Before the terminal starts: one that cannot start forgets it.
         self.launches.insert(pane, command);
-        self.replace(workspace, view);
+        self.replace(route, workspace, view);
     }
 
     /// Types the command waiting for `pane`'s shell, which just drew its

@@ -101,8 +101,16 @@ pub enum GitRequest {
     Update { plan: UpdatePlan },
     /// Commits `files` (changed files of `repository`, by absolute path)
     /// as they are on disk, with `message`; other changes, staged or not,
-    /// stay as they are.
-    Commit { repository: PathBuf, files: Vec<PathBuf>, message: String },
+    /// stay as they are. With `check_push`, a commit made goes on to
+    /// [`GitRequest::CheckPush`], answered to the same request, so that the
+    /// push can be confirmed.
+    Commit {
+        repository: PathBuf,
+        files: Vec<PathBuf>,
+        message: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        check_push: bool,
+    },
     /// Checks what pushing would send; answered with
     /// [`GitReply::PushChecked`].
     CheckPush { repository: PathBuf },

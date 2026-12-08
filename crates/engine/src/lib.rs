@@ -1,8 +1,10 @@
 //! The session engine.
 //!
-//! The engine owns the [`Workspace`], the user interface's [`View`] of it
-//! and one terminal per pane. User interfaces send [`Command`]s and receive
-//! [`Event`]s; they read screens through the shared [`ScreenSource`]. The engine runs as a single task, so
+//! The engine owns the [`Workspace`], each connected user interface's
+//! [`View`] of it and one terminal per pane. User interfaces connect as
+//! [`Client`]s, send [`Command`]s and receive [`Event`]s; the answers to a
+//! request reach the client that asked. floon's own interface reads screens
+//! through the shared [`ScreenSource`]. The engine runs as a single task, so
 //! all state changes are serialized without locks; anything that blocks
 //! (reading `/proc`, `.git` and session files, saving) runs on
 //! [`background`] workers, so input is never held up.
@@ -12,7 +14,9 @@
 //! terminals of a saved workspace on start.
 
 mod agents;
+mod attention;
 mod background;
+mod clients;
 mod commands;
 mod file_ops;
 mod folders;
@@ -34,13 +38,16 @@ use std::{
 };
 
 use model::{PaneId, ProjectId, View, Workspace};
-use protocol::{Activity, AgentSessions, Command, Event, PaneInput, ScreenSource};
+use protocol::{Activity, AgentSessions, Command, ErrorCode, Event, PaneInput};
 use store::{Saved, StateError, StateStore};
 use term::{GhosttyEmulator, GridSize, SpawnSpec, TerminalEvent, TerminalSession};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
+pub use crate::clients::{Client, ClientId, ClientKind, Connection, EngineHandle};
 use crate::{
+    attention::Tracker,
     background::{Done, Worker},
+    clients::{Clients, Incoming, Route},
     folders::{FolderChannels, Folders},
     git_requests::{Finished, GitWork},
     history::History,
@@ -52,6 +59,7 @@ use crate::{
 };
 
 pub use file_ops::is_text;
+pub use folders::{expand_home, project_folder};
 
 /// How often agent states are updated.
 const TICK: Duration = Duration::from_millis(250);
@@ -70,35 +78,25 @@ const STATUS_EVERY: u32 = 20;
 /// Size of a terminal until the user interface reports the real one.
 const INITIAL_SIZE: GridSize = GridSize::new(80, 24);
 
-/// Sends commands to a running engine.
-#[derive(Debug, Clone)]
-pub struct EngineHandle {
-    commands: UnboundedSender<Command>,
+/// Read access to the latest screen of every pane, for floon's own
+/// interface, in the engine's process.
+pub trait ScreenSource: Send + Sync {
+    fn screen(&self, pane: PaneId) -> Option<Arc<term::Screen>>;
 }
 
-impl EngineHandle {
-    /// Sends a command. After the engine stopped, commands are dropped.
-    pub fn send(&self, command: Command) {
-        if self.commands.send(command).is_err() {
-            tracing::debug!("command dropped: engine stopped");
-        }
-    }
-}
-
-/// A started engine and the channels to talk to it.
+/// A started engine: floon's own interface connected to it, and how to
+/// connect others.
 pub struct Started {
     pub handle: EngineHandle,
-    pub events: UnboundedReceiver<Event>,
+    /// floon's own interface, whose view is saved. Its first event is its
+    /// [`Event::Model`].
+    pub client: Client,
     pub screens: Arc<dyn ScreenSource>,
-    /// The workspace at start, before the first [`Event::Model`].
-    pub workspace: Arc<Workspace>,
-    /// The view at start, before the first [`Event::Model`].
-    pub view: Arc<View>,
 }
 
 impl std::fmt::Debug for Started {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Started").field("handle", &self.handle).finish_non_exhaustive()
+        f.debug_struct("Started").field("client", &self.client).finish_non_exhaustive()
     }
 }
 
@@ -113,8 +111,7 @@ pub fn start(saved: Saved, store: Option<StateStore>, cwd: &Path) -> Started {
         let project = workspace.add_project(None, cwd.to_owned());
         let _ = view.select_project(&workspace, project);
     }
-    let (commands_tx, commands) = mpsc::unbounded_channel();
-    let (events_tx, events) = mpsc::unbounded_channel();
+    let (incoming_tx, incoming) = mpsc::unbounded_channel();
     let (terminal_tx, terminal_events) = mpsc::unbounded_channel();
     let (observer, observations) = Worker::new("observe", Processes::default());
     let (scanner, scans) = Worker::new("scan sessions", History::default());
@@ -127,9 +124,10 @@ pub fn start(saved: Saved, store: Option<StateStore>, cwd: &Path) -> Started {
 
     let mut engine = Engine {
         workspace: Arc::new(workspace),
-        view: Arc::new(view),
+        saved_view: Arc::new(view),
+        clients: Clients::default(),
+        attention: Tracker::default(),
         terminals: Arc::clone(&terminals),
-        events: events_tx,
         terminal_events: terminal_tx,
         store,
         monitor: Monitor::default(),
@@ -143,6 +141,7 @@ pub fn start(saved: Saved, store: Option<StateStore>, cwd: &Path) -> Started {
         activity: Arc::default(),
         agent_sessions: Arc::default(),
         launches: HashMap::new(),
+        made_by: HashMap::new(),
         failed: HashSet::new(),
         hidden: HashSet::new(),
         unstarted: VecDeque::new(),
@@ -153,11 +152,15 @@ pub fn start(saved: Saved, store: Option<StateStore>, cwd: &Path) -> Started {
         save_failing: false,
         shutting_down: false,
     };
+    let handle = EngineHandle::new(incoming_tx);
+    // floon's own interface connects first, so that its view is the one
+    // the terminals start for.
+    let (client, connect) = handle.client(ClientKind::Local);
+    engine.connect(connect);
     engine.reconcile();
     engine.show_terminals();
-    let (workspace, view) = (Arc::clone(&engine.workspace), Arc::clone(&engine.view));
     let channels = Channels {
-        commands,
+        incoming,
         terminal_events,
         observations,
         scans,
@@ -169,18 +172,12 @@ pub fn start(saved: Saved, store: Option<StateStore>, cwd: &Path) -> Started {
     };
     tokio::spawn(engine.run(channels));
 
-    Started {
-        handle: EngineHandle { commands: commands_tx },
-        events,
-        screens: terminals,
-        workspace,
-        view,
-    }
+    Started { handle, client, screens: terminals }
 }
 
 /// Everything the engine listens to.
 struct Channels {
-    commands: UnboundedReceiver<Command>,
+    incoming: UnboundedReceiver<Incoming>,
     terminal_events: UnboundedReceiver<(PaneId, TerminalEvent)>,
     observations: UnboundedReceiver<Done<Processes, Observation>>,
     scans: UnboundedReceiver<Done<History, AgentSessions>>,
@@ -193,9 +190,13 @@ struct Channels {
 
 struct Engine {
     workspace: Arc<Workspace>,
-    view: Arc<View>,
+    /// The view saved: floon's own interface's, the last it had.
+    saved_view: Arc<View>,
+    /// The connected interfaces, each with its own view.
+    clients: Clients,
+    /// Agents' turns, for telling when one finished.
+    attention: Tracker,
     terminals: Arc<Terminals>,
-    events: UnboundedSender<Event>,
     terminal_events: UnboundedSender<(PaneId, TerminalEvent)>,
     store: Option<StateStore>,
     monitor: Monitor,
@@ -214,6 +215,9 @@ struct Engine {
     agent_sessions: Arc<AgentSessions>,
     /// Commands to type into new shells once they show their prompt.
     launches: HashMap<PaneId, String>,
+    /// The request that made each pane whose terminal has not started
+    /// yet: if it cannot start, the client that asked is told.
+    made_by: HashMap<PaneId, Route>,
     /// Panes whose terminal could not start; not tried again.
     failed: HashSet<PaneId>,
     /// Terminals told that no one sees them: they take snapshots of
@@ -236,9 +240,16 @@ impl Engine {
         self.scan();
         loop {
             tokio::select! {
-                command = channels.commands.recv() => match command {
-                    Some(Command::Shutdown) | None => break,
-                    Some(command) => self.execute(command),
+                incoming = channels.incoming.recv() => match incoming {
+                    None | Some(Incoming::Shutdown) => break,
+                    Some(Incoming::Connect(connect)) => self.connect(connect),
+                    Some(Incoming::Disconnect(client)) => self.disconnect(client),
+                    Some(Incoming::Request { client, request, command }) => {
+                        let route = Route { client, request };
+                        if self.request(route, command) {
+                            break;
+                        }
+                    }
                 },
                 Some((pane, event)) = channels.terminal_events.recv() => {
                     self.on_terminal_event(pane, event);
@@ -260,20 +271,20 @@ impl Engine {
                 Some(listed) = channels.folders.listed.recv() => {
                     let path = listed.0.clone();
                     if let Some(folder) = self.folders.listed(listed) {
-                        self.emit(Event::Folder { path, folder });
+                        self.publish_folder(&path, &folder);
                     }
                 }
                 Some(statused) = channels.folders.statused.recv() => {
                     let path = statused.0.clone();
                     if let Some(status) = self.folders.statused(statused) {
-                        self.emit(Event::GitStatus { path, status });
+                        self.publish_status(&path, &status);
                     }
                 }
                 Some(path) = channels.folders.changed.recv() => {
                     self.search.changed(&path);
                     self.folders.changed(&path);
                 }
-                Some(index) = channels.indexed.recv() => self.search.indexed(index, &self.events),
+                Some(index) = channels.indexed.recv() => self.search.indexed(index, self.clients.outbox()),
                 Some(finished) = channels.git_finished.recv() => self.on_git_finished(finished),
                 Some(path) = channels.screenshot_changes.recv() => {
                     let list = self.screenshots.changed(path, Instant::now());
@@ -294,7 +305,7 @@ impl Engine {
 
     fn publish_screenshots(&self, list: Option<Arc<Vec<protocol::Screenshot>>>) {
         if let Some(screenshots) = list {
-            self.emit(Event::Screenshots { screenshots });
+            self.emit(&Event::Screenshots { screenshots });
         }
     }
 
@@ -308,7 +319,11 @@ impl Engine {
                     self.save_failing = true;
                     tracing::error!(%err, "could not save the workspace");
                     let message = format!("Could not save the workspace: {err}");
-                    self.emit(Event::Error { message });
+                    self.emit(&Event::Error {
+                        request: None,
+                        code: ErrorCode::CannotSave,
+                        message,
+                    });
                 }
             }
             Some(Ok(())) => self.save_failing = false,
@@ -335,26 +350,45 @@ impl Engine {
         self.publish_activity();
     }
 
-    fn execute(&mut self, command: Command) {
-        let new_folder =
-            matches!(command, Command::CreateProject { .. } | Command::SetProjectRoot { .. });
-        match command {
-            Command::SetProjectRoot { root, .. } if !root.is_dir() => {
-                let message = format!("{} is not a folder", root.display());
-                self.emit(Event::Error { message });
-                return;
+    /// Takes a client's request; returns whether the engine is to stop.
+    fn request(&mut self, route: Route, command: Command) -> bool {
+        let Some(viewer) = self.clients.get(route.client) else { return false };
+        if viewer.kind == ClientKind::Remote && !command.allowed_remotely() {
+            let message = "Not allowed from another device".to_owned();
+            self.answer_error(route, ErrorCode::NotAllowed, message);
+            return false;
+        }
+        if command == Command::Shutdown {
+            return true;
+        }
+        self.execute(route, command);
+        false
+    }
+
+    fn execute(&mut self, route: Route, mut command: Command) {
+        // A project's folder is checked here, where it is, for every
+        // interface; `~` is the home folder.
+        let new_folder = command.project_root_mut().is_some();
+        if let Some(root) = command.project_root_mut() {
+            match folders::project_folder(root) {
+                Ok(checked) => *root = checked,
+                Err(message) => return self.answer_error(route, ErrorCode::NotAFolder, message),
             }
+        }
+        match command {
             Command::Pane { pane, input } => self.send_to_pane(pane, input),
             Command::CreateTab { project, launch: Some(launch), cwd } => {
-                self.launch(project, &launch, cwd);
+                self.launch(route, project, &launch, cwd);
             }
             Command::SplitPane { pane, axis, launch: Some(launch) } => {
-                self.launch_split(pane, axis, &launch);
+                self.launch_split(route, pane, axis, &launch);
             }
-            Command::WatchFolders { folders } => self.folders.watch(folders),
-            Command::File(op) => self.file_op(op),
-            Command::FindFiles { roots, query } => self.search.find(roots, query, &self.events),
-            Command::Git(request) => self.git(request),
+            Command::WatchFolders { folders } => self.show_folders(route.client, folders),
+            Command::File(op) => self.file_op(route, op),
+            Command::FindFiles { roots, query } => {
+                self.search.find(route, roots, query, self.clients.outbox());
+            }
+            Command::Git(request) => self.git(route, request),
             Command::WatchScreenshots { folder } => self.screenshots.watch(folder),
             Command::DismissScreenshot { path } => {
                 let list = self.screenshots.dismiss(&path);
@@ -365,10 +399,10 @@ impl Engine {
                 self.publish_screenshots(list);
             }
             command => {
-                let (mut workspace, mut view) = self.model();
+                let (mut workspace, mut view) = self.model(route.client);
                 match commands::apply(&mut workspace, &mut view, command) {
-                    Ok(()) => self.replace(workspace, view),
-                    Err(err) => self.emit(Event::Error { message: err.to_string() }),
+                    Ok(()) => self.replace(route, workspace, view),
+                    Err(err) => self.answer_error(route, (&err).into(), err.to_string()),
                 }
             }
         }
@@ -408,7 +442,7 @@ impl Engine {
                 // No one sees a hidden terminal's screen; the user
                 // interface would only wake up for nothing.
                 if !self.hidden.contains(&pane) {
-                    self.emit(Event::Screen { pane });
+                    self.emit(&Event::Screen { pane });
                 }
             }
             TerminalEvent::Status(status) => {
@@ -423,44 +457,76 @@ impl Engine {
                 self.launches.remove(&pane);
                 // A pane whose program ended is closed, like in other multiplexers.
                 if !self.shutting_down && self.workspace.find_pane(pane).is_some() {
-                    let (mut workspace, view) = self.model();
+                    let mut workspace = (*self.workspace).clone();
                     if workspace.remove_pane(pane).is_ok() {
-                        self.replace(workspace, view);
+                        self.replace_workspace(workspace);
                     }
                 }
             }
         }
     }
 
-    /// Copies of the workspace and view, to change.
-    fn model(&self) -> (Workspace, View) {
-        ((*self.workspace).clone(), (*self.view).clone())
+    /// Takes a changed workspace and the changed view of the client that
+    /// asked.
+    fn replace(&mut self, route: Route, workspace: Workspace, view: View) {
+        self.change(workspace, Some((route, view)));
     }
 
-    /// Takes a changed workspace and view: the view follows what went
-    /// away, terminals start and stop to match, and the user interface
-    /// learns what changed. Every change of the model goes through here.
-    fn replace(&mut self, workspace: Workspace, mut view: View) {
-        view.follow(&self.workspace, &workspace);
-        let workspace_changed = workspace != *self.workspace;
-        if !workspace_changed && view == *self.view {
+    /// Takes a workspace that changed without a client's asking, e.g. a
+    /// pane whose program ended.
+    fn replace_workspace(&mut self, workspace: Workspace) {
+        self.change(workspace, None);
+    }
+
+    /// Every change of the model goes through here: each view follows what
+    /// went away, terminals start and stop to match, and each client
+    /// learns what changed for it.
+    fn change(&mut self, workspace: Workspace, asked: Option<(Route, View)>) {
+        let before = Arc::clone(&self.workspace);
+        let workspace_changed = workspace != *before;
+        // A terminal that cannot start is told to the client that made
+        // its pane.
+        if let Some((route, _)) = &asked {
+            for pane in workspace.panes().filter(|pane| before.find_pane(pane.id).is_none()) {
+                self.made_by.insert(pane.id, *route);
+            }
+        }
+        let mut asked = asked.map(|(route, view)| (route.client, view));
+        let mut changed = Vec::new();
+        for (id, viewer) in self.clients.iter_mut() {
+            let mut view = match asked.take_if(|(client, _)| *client == id) {
+                Some((_, view)) => view,
+                None if workspace_changed => (*viewer.view).clone(),
+                None => continue,
+            };
+            view.follow(&before, &workspace);
+            if view != *viewer.view {
+                viewer.view = Arc::new(view);
+                changed.push(id);
+            }
+        }
+        if !workspace_changed && changed.is_empty() {
             return;
         }
         if workspace_changed {
             self.workspace = Arc::new(workspace);
             self.reconcile();
         }
-        self.view = Arc::new(view);
+        self.remember_view();
         self.show_terminals();
         self.unsaved = true;
-        self.emit(Event::Model {
-            workspace: Arc::clone(&self.workspace),
-            view: Arc::clone(&self.view),
-        });
+        for (id, viewer) in self.clients.iter() {
+            if workspace_changed || changed.contains(&id) {
+                let workspace = Arc::clone(&self.workspace);
+                let view = Arc::clone(&viewer.view);
+                self.clients.to(id, Event::Model { workspace, view });
+            }
+        }
         if workspace_changed {
             // Closed panes leave the activity right away.
             self.publish_activity();
         }
+        self.publish_overviews();
     }
 
     /// Starts terminals for new panes and stops those of removed panes.
@@ -470,6 +536,7 @@ impl Engine {
         self.failed.retain(|pane| wanted.iter().any(|(id, _)| id == pane));
         // A command waits only for a terminal that exists or will.
         self.launches.retain(|pane, _| wanted.iter().any(|(id, _)| id == pane));
+        self.made_by.retain(|pane, _| wanted.iter().any(|(id, _)| id == pane));
         for pane in self.terminals.ids() {
             if !wanted.iter().any(|(id, _)| *id == pane) {
                 self.stop(pane);
@@ -499,23 +566,31 @@ impl Engine {
         let sink = Box::new(move |event| {
             let _ = events.send((pane, event));
         });
+        let made_by = self.made_by.remove(&pane);
         match TerminalSession::spawn(&spec, INITIAL_SIZE, GhosttyEmulator::factory(), sink) {
             Ok(handle) => self.terminals.insert(pane, handle),
             Err(err) => {
                 tracing::error!(%pane, %err, "could not start terminal");
                 self.failed.insert(pane);
                 self.launches.remove(&pane);
-                self.emit(Event::Error { message: format!("Could not start a terminal: {err}") });
+                let message = format!("Could not start a terminal: {err}");
+                let code = ErrorCode::CannotStart;
+                if let Some(route) = made_by {
+                    self.answer_error(route, code, message);
+                } else {
+                    self.emit(&Event::Error { request: None, code, message });
+                }
             }
         }
     }
 
-    /// The panes on display: those of the tab shown.
+    /// The panes on display: those of the tab each client shows.
     fn shown_panes(&self) -> HashSet<PaneId> {
-        self.view
-            .active_tab(&self.workspace)
-            .map(|tab| tab.panes.iter().map(|pane| pane.id).collect())
-            .unwrap_or_default()
+        self.clients
+            .iter()
+            .filter_map(|(_, viewer)| viewer.view.active_tab(&self.workspace))
+            .flat_map(|tab| tab.panes.iter().map(|pane| pane.id))
+            .collect()
     }
 
     /// Starts the next terminal waiting to.
@@ -576,13 +651,13 @@ impl Engine {
 
     fn on_observation(&mut self, observation: Observation) {
         let cwds = self.monitor.update(observation);
-        let (mut workspace, view) = self.model();
+        let mut workspace = (*self.workspace).clone();
         let mut moved = false;
         for (pane, cwd) in &cwds {
             moved |= workspace.set_pane_cwd(*pane, cwd).unwrap_or(false);
         }
         if moved {
-            self.replace(workspace, view);
+            self.replace_workspace(workspace);
         }
     }
 
@@ -596,8 +671,11 @@ impl Engine {
             Instant::now(),
         );
         if activity != *self.activity {
-            self.activity = Arc::new(activity);
-            self.emit(Event::Activity { activity: Arc::clone(&self.activity) });
+            let before = std::mem::replace(&mut self.activity, Arc::new(activity));
+            self.emit(&Event::Activity { activity: Arc::clone(&self.activity) });
+            let told = self.attention.between(&before, &self.activity, Instant::now());
+            self.tell_attention(&told);
+            self.publish_overviews();
         }
     }
 
@@ -627,14 +705,16 @@ impl Engine {
     fn on_scan(&mut self, sessions: AgentSessions) {
         if sessions != *self.agent_sessions {
             self.agent_sessions = Arc::new(sessions);
-            self.emit(Event::Sessions { sessions: Arc::clone(&self.agent_sessions) });
+            self.emit(&Event::Sessions { sessions: Arc::clone(&self.agent_sessions) });
+            // Labels follow the sessions' titles.
+            self.publish_overviews();
         }
     }
 
     /// Saves the workspace and view in the background, if they changed.
     fn save(&mut self) {
         let Some(store) = self.store.clone().filter(|_| self.unsaved) else { return };
-        let (workspace, view) = (Arc::clone(&self.workspace), Arc::clone(&self.view));
+        let (workspace, view) = (Arc::clone(&self.workspace), Arc::clone(&self.saved_view));
         if self.writer.start(move |()| store.save(&workspace, &view)) {
             self.unsaved = false;
         }
@@ -651,18 +731,14 @@ impl Engine {
         }
         if self.unsaved
             && let Some(store) = &self.store
-            && let Err(err) = store.save(&self.workspace, &self.view)
+            && let Err(err) = store.save(&self.workspace, &self.saved_view)
         {
             tracing::error!(%err, "could not save the workspace");
         }
         for pane in self.terminals.ids() {
             self.stop(pane);
         }
-        self.emit(Event::ShutdownComplete);
-    }
-
-    fn emit(&self, event: Event) {
-        let _ = self.events.send(event);
+        self.emit(&Event::ShutdownComplete);
     }
 }
 

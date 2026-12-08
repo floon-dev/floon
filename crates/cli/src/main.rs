@@ -236,7 +236,7 @@ fn shut_down_on_signals(engine: engine::EngineHandle) {
             _ = hangup.recv() => tracing::info!("terminal closed"),
             _ = terminate.recv() => tracing::info!("asked to terminate"),
         }
-        engine.send(protocol::Command::Shutdown);
+        engine.shut_down();
     });
     #[cfg(not(unix))]
     drop(engine);

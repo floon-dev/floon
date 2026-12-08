@@ -2,8 +2,9 @@
 
 use std::{sync::Arc, time::Duration};
 
+use engine::{ClientKind, Connection};
 use model::{Axis, View, Workspace};
-use protocol::{Command, Event, PaneInput};
+use protocol::{Command, ErrorCode, Event, PaneInput, RequestId, ViewCommand};
 use store::{Saved, StateStore};
 use term::{KeyCode, KeyInput, Modifiers};
 use tokio::{sync::mpsc::UnboundedReceiver, time::timeout};
@@ -24,7 +25,7 @@ async fn wait_for(
                     *workspace = new_workspace;
                     *view = new_view;
                 }
-                Event::Error { message } => panic!("engine error: {message}"),
+                Event::Error { message, .. } => panic!("engine error: {message}"),
                 _ => {}
             }
         }
@@ -33,11 +34,32 @@ async fn wait_for(
     .expect("the expected change");
 }
 
+/// The workspace and the client's view, which the engine sends first.
+async fn first_model(events: &mut UnboundedReceiver<Event>) -> (Arc<Workspace>, Arc<View>) {
+    match events.recv().await {
+        Some(Event::Model { workspace, view }) => (workspace, view),
+        other => panic!("not the model first: {other:?}"),
+    }
+}
+
+/// The first event `pick` takes, skipping others.
+async fn next<T>(events: &mut UnboundedReceiver<Event>, pick: impl Fn(Event) -> Option<T>) -> T {
+    timeout(Duration::from_secs(10), async {
+        loop {
+            if let Some(found) = pick(events.recv().await.expect("engine running")) {
+                return found;
+            }
+        }
+    })
+    .await
+    .expect("the expected event")
+}
+
 fn panes_shown(workspace: &Workspace, view: &View) -> usize {
     view.active_tab(workspace).map_or(0, |tab| tab.panes.len())
 }
 
-fn type_line(engine: &engine::EngineHandle, pane: model::PaneId, text: &str) {
+fn type_line(engine: &Connection, pane: model::PaneId, text: &str) {
     for c in text.chars() {
         let key = KeyInput::new(KeyCode::Char(c), Modifiers::empty());
         engine.send(Command::Pane { pane, input: PaneInput::Key(key) });
@@ -51,12 +73,16 @@ async fn splits_closes_exited_panes_and_saves_on_shutdown() {
     let dir = tempfile::tempdir().unwrap();
     let store = StateStore::new(dir.path().join("state.json"));
     let mut started = engine::start(Saved::default(), Some(store.clone()), dir.path());
-    let (mut workspace, mut view) = (Arc::clone(&started.workspace), Arc::clone(&started.view));
+    let (mut workspace, mut view) = first_model(&mut started.client.events).await;
     let first = view.focused_pane(&workspace).expect("default project with a pane");
 
-    started.handle.send(Command::SplitPane { pane: first, axis: Axis::Horizontal, launch: None });
+    started.client.connection.send(Command::SplitPane {
+        pane: first,
+        axis: Axis::Horizontal,
+        launch: None,
+    });
     // The new pane gets the focus.
-    wait_for(&mut started.events, &mut workspace, &mut view, |w, v| {
+    wait_for(&mut started.client.events, &mut workspace, &mut view, |w, v| {
         panes_shown(w, v) == 2 && v.focused_pane(w) != Some(first)
     })
     .await;
@@ -71,20 +97,137 @@ async fn splits_closes_exited_panes_and_saves_on_shutdown() {
     })
     .await
     .expect("second shell starts");
-    type_line(&started.handle, second, "sleep 30 & exit");
+    type_line(&started.client.connection, second, "sleep 30 & exit");
     // The exited pane is closed, though its job keeps the terminal open.
-    wait_for(&mut started.events, &mut workspace, &mut view, |w, v| {
+    wait_for(&mut started.client.events, &mut workspace, &mut view, |w, v| {
         panes_shown(w, v) == 1 && v.focused_pane(w) == Some(first)
     })
     .await;
 
-    started.handle.send(Command::Shutdown);
+    started.client.connection.send(Command::Shutdown);
     timeout(Duration::from_secs(10), async {
-        while !matches!(started.events.recv().await, Some(Event::ShutdownComplete) | None) {}
+        while !matches!(started.client.events.recv().await, Some(Event::ShutdownComplete) | None) {}
     })
     .await
     .expect("shutdown completes");
 
     let saved = store.load().unwrap().expect("workspace saved");
     assert_eq!(saved.view.focused_pane(&saved.workspace), Some(first));
+}
+
+/// The error answering `request`, skipping other events.
+async fn error_for(events: &mut UnboundedReceiver<Event>, request: RequestId) -> ErrorCode {
+    timeout(Duration::from_secs(10), async {
+        loop {
+            if let Event::Error { request: Some(id), code, .. } = events.recv().await.unwrap()
+                && id == request
+            {
+                return code;
+            }
+        }
+    })
+    .await
+    .expect("an error")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn clients_have_their_own_view_and_their_own_answers() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut started = engine::start(Saved::default(), None, dir.path());
+    let (mut workspace, mut view) = first_model(&mut started.client.events).await;
+    let mut phone = started.handle.connect(ClientKind::Remote);
+    let (mut phone_workspace, mut phone_view) = first_model(&mut phone.events).await;
+
+    // A second project, made by the phone: the phone shows it, the
+    // terminal interface stays where it was.
+    let other = tempfile::tempdir().unwrap();
+    let root = other.path().to_owned();
+    phone.connection.send(Command::CreateProject { name: Some("other".into()), root });
+    wait_for(&mut phone.events, &mut phone_workspace, &mut phone_view, |w, v| {
+        w.projects.len() == 2 && v.active_project(w).is_some_and(|p| p.name == "other")
+    })
+    .await;
+    wait_for(&mut started.client.events, &mut workspace, &mut view, |w, _| w.projects.len() == 2)
+        .await;
+    assert_eq!(view.active_project(&workspace).map(|p| p.id), Some(workspace.projects[0].id));
+
+    // What is not a folder is refused, to the one who asked.
+    let missing = dir.path().join("missing");
+    let request = phone.connection.send(Command::CreateProject { name: None, root: missing });
+    assert_eq!(error_for(&mut phone.events, request).await, ErrorCode::NotAFolder);
+
+    // A phone cannot stop floon.
+    let request = phone.connection.send(Command::Shutdown);
+    assert_eq!(error_for(&mut phone.events, request).await, ErrorCode::NotAllowed);
+    let first = workspace.projects[0].id;
+    phone.connection.send(ViewCommand::SelectProject { project: first }.into());
+    wait_for(&mut phone.events, &mut phone_workspace, &mut phone_view, |w, v| {
+        v.active_project(w).is_some_and(|p| p.id == first)
+    })
+    .await;
+
+    // None of the phone's errors reached the terminal interface.
+    while let Ok(event) = started.client.events.try_recv() {
+        assert!(!matches!(event, Event::Error { .. }), "{event:?}");
+    }
+    started.client.connection.send(Command::Shutdown);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_gets_what_others_watched_before() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "a").unwrap();
+    let folder = dir.path().to_owned();
+    let mut started = engine::start(Saved::default(), None, dir.path());
+    let watch = Command::WatchFolders { folders: vec![folder.clone()] };
+    started.client.connection.send(watch.clone());
+    let listed = |event| match event {
+        Event::Folder { path, folder } => Some((path, folder)),
+        _ => None,
+    };
+    let (path, listing) = next(&mut started.client.events, listed).await;
+    assert_eq!(path, folder);
+
+    // The folder is watched already: the phone gets its listing at once.
+    let mut phone = started.handle.connect(ClientKind::Remote);
+    phone.connection.send(watch);
+    assert_eq!(next(&mut phone.events, listed).await, (folder, listing));
+    started.client.connection.send(Command::Shutdown);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn overviews_follow_each_clients_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut started = engine::start(Saved::default(), None, dir.path());
+    let (mut workspace, mut view) = first_model(&mut started.client.events).await;
+    let project = workspace.projects[0].id;
+    let mut phone = started.handle.connect(ClientKind::Remote);
+    let overview = |event| match event {
+        Event::Overview { overview } => Some(overview),
+        _ => None,
+    };
+    assert_eq!(next(&mut phone.events, overview).await.projects, [project]);
+
+    // The phone hides the project marked to hide; the terminal interface
+    // still shows it. One project at least always shows.
+    let other = tempfile::tempdir().unwrap();
+    let root = other.path().to_owned();
+    started.client.connection.send(Command::CreateProject { name: None, root });
+    let hideable = Command::SetProjectHideable { project, hideable: true };
+    started.client.connection.send(hideable);
+    phone.connection.send(ViewCommand::SetHiding { hiding: true }.into());
+    let hidden =
+        next(&mut phone.events, |event| overview(event).filter(|overview| overview.hidden == 1))
+            .await;
+    assert_eq!(hidden.projects.len(), 1);
+    assert!(!hidden.projects.contains(&project));
+    wait_for(&mut started.client.events, &mut workspace, &mut view, |w, _| w.projects[0].hideable)
+        .await;
+    assert!(view.shows(&workspace, &workspace.projects[0]));
+
+    // floon's own interface works its overview out itself.
+    while let Ok(event) = started.client.events.try_recv() {
+        assert!(!matches!(event, Event::Overview { .. }), "{event:?}");
+    }
+    started.client.connection.send(Command::Shutdown);
 }

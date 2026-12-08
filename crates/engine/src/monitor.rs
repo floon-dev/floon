@@ -12,12 +12,11 @@ use std::{
 };
 
 use model::{PaneId, ProjectId, Workspace};
-use protocol::{
-    Activity, AgentActivity, AgentKind, AgentSessions, AgentState, PaneActivity, ScreenSource,
-};
+use protocol::{Activity, AgentActivity, AgentKind, AgentSessions, AgentState, PaneActivity};
 use term::TerminalHandle;
 
 use crate::{
+    ScreenSource,
     agents::{self, Signs, Turns},
     git,
     processes::{Processes, Program},
