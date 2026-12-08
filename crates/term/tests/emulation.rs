@@ -70,6 +70,24 @@ fn encodes_control_keys() {
 }
 
 #[test]
+fn encodes_long_key_sequences_after_others() {
+    // Programs that ask for every key reported (the kitty keyboard
+    // protocol, as Claude Code does) get sequences of a dozen bytes; keys
+    // typed together are encoded one after the other into one buffer.
+    let mut emulator = GhosttyEmulator::new(GridSize::new(20, 4)).unwrap();
+    emulator.feed(b"\x1b[>31u", &mut Vec::new());
+    let key = KeyInput::new(KeyCode::Down, Modifiers::CTRL | Modifiers::SHIFT);
+    for before in 0..32 {
+        for room in 0..8 {
+            let mut out = Vec::with_capacity(before + room);
+            out.resize(before, b'x');
+            emulator.encode_key(key, &mut out).unwrap();
+            assert!(out.len() > before, "nothing encoded after {before} bytes");
+        }
+    }
+}
+
+#[test]
 fn brackets_paste_when_the_program_asks_for_it() {
     let mut emulator = GhosttyEmulator::new(GridSize::new(20, 4)).unwrap();
     emulator.feed(b"\x1b[?2004h", &mut Vec::new());

@@ -26,6 +26,12 @@ use crate::{
 /// Lines of history kept per terminal.
 const SCROLLBACK_LINES: usize = 10_000;
 
+/// Room made in an output buffer before a key or mouse event is encoded
+/// into it, more than any sequence takes. libghostty-vt grows a buffer
+/// that already holds bytes by too little when a sequence does not fit,
+/// and the event would be lost.
+const SEQUENCE_ROOM: usize = 64;
+
 /// Cell size reported to programs when the outer terminal does not tell us.
 const FALLBACK_CELL_PX: (u16, u16) = (8, 16);
 
@@ -180,6 +186,7 @@ impl Emulator for GhosttyEmulator {
             .set_mods(ghostty_mods(input.modifiers))
             .set_utf8(text)
             .set_unshifted_codepoint(unshifted.unwrap_or('\0'));
+        out.reserve(SEQUENCE_ROOM);
         self.key_encoder
             .set_options_from_terminal(&self.terminal)
             .encode_to_vec(&self.key_event, out)?;
@@ -215,6 +222,7 @@ impl Emulator for GhosttyEmulator {
                 y: (f32::from(input.y) + 0.5) * cell_h,
             });
         let before = out.len();
+        out.reserve(SEQUENCE_ROOM);
         self.mouse_encoder
             .set_options_from_terminal(&self.terminal)
             .set_size(mouse::EncoderSize {
