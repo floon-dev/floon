@@ -120,7 +120,8 @@ pub enum ToRelay {
     /// From a device: reach `floon`, which invited with `token`, to pair.
     Pair { floon: Key, token: Token },
     /// From a device: the floons it works with, all of them. The relay
-    /// tells it which of them are online, and when that changes.
+    /// tells it at once whether each newly watched one is online or not,
+    /// and later when that changes.
     Watch { keys: Vec<Key> },
 }
 

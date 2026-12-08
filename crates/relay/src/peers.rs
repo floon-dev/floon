@@ -191,7 +191,8 @@ impl<Out> Peers<Out> {
         ])
     }
 
-    /// Sets the floons `device` watches; says which are online.
+    /// Sets the floons `device` watches; says whether each newly watched
+    /// one is online.
     pub fn watch(&mut self, device: Key, keys: Vec<Key>) -> Result<Notices, RelayError> {
         if keys.len() > MAX_LINKS {
             return Err(RelayError::TooMuch);
@@ -211,9 +212,16 @@ impl<Out> Peers<Out> {
         let mut notices = Vec::new();
         for floon in keys.iter().chain(&guest_of) {
             let new = self.watchers.entry(*floon).or_default().insert(device);
-            if new && self.peers.contains_key(floon) && self.linked(*floon, device) {
+            if !new {
+                continue;
+            }
+            // Each floon newly watched is either: the device need not wait
+            // to hear.
+            if self.peers.contains_key(floon) && self.linked(*floon, device) {
                 notices.push((device, FromRelay::Online { key: *floon }));
                 notices.push((*floon, FromRelay::Online { key: device }));
+            } else {
+                notices.push((device, FromRelay::Offline { key: *floon }));
             }
         }
         if let Some(peer) = self.peers.get_mut(&device) {
@@ -292,7 +300,8 @@ mod tests {
     #[test]
     fn watching_devices_hear_of_their_floons() {
         let mut peers = joined(&[PHONE]);
-        assert_eq!(peers.watch(key(PHONE), vec![key(FLOON)]).unwrap(), Notices::new());
+        let offline = vec![(key(PHONE), FromRelay::Offline { key: key(FLOON) })];
+        assert_eq!(peers.watch(key(PHONE), vec![key(FLOON)]).unwrap(), offline);
         peers.join(key(FLOON), 1, FLOON);
         let notices = peers.allow(key(FLOON), vec![key(PHONE)]).unwrap();
         assert!(notices.contains(&(key(PHONE), FromRelay::Online { key: key(FLOON) })));
