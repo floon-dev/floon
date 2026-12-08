@@ -214,7 +214,7 @@ from the command line.
 | Keys | Expo SecureStore (Keychain, Keystore) |
 | Connection, encryption | floon's Rust crate as a native module (uniffi) |
 | Push | APNs and FCM; a Notification Service Extension on iOS |
-| Protocol types | generated from the release's JSON schemas (quicktype) |
+| Protocol types | generated from floon's JSON schemas (json-schema-to-typescript) |
 
 ## What the engine adds
 
