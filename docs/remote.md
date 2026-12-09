@@ -113,10 +113,12 @@ of floon.
    `"denied"`). The secret is spent. The app keeps the floon, under the
    name floon told it.
 
-floon lists its paired devices with when each was last seen, and
-removes any of them: the relay drops the device's access at once. The
-status bar shows while a device is connected. floon connects to the
-relay only while a device is paired or being paired, and only from its
+floon lists its paired devices with when each was last seen. It
+disconnects any of them, which stays paired but is kept out until floon
+connects it again, and removes any of them; either way the relay drops
+the device's access at once. The status bar shows while a device is
+connected. floon connects to the relay only while a device it lets in
+is paired, or one is being paired, and only from its
 first window: a second window of floon on the same computer leaves the
 phones to the first.
 

@@ -3,8 +3,8 @@
 //! starts a session for each device. floon's interface drives it through a
 //! [`RemoteHandle`] and shows its [`RemoteState`].
 //!
-//! floon connects to the relay only while it has paired devices or an open
-//! invite: until a phone pairs, nothing leaves the computer.
+//! floon connects to the relay only while it has paired devices it lets in
+//! or an open invite: until a phone pairs, nothing leaves the computer.
 
 use std::{
     collections::HashMap,
@@ -91,6 +91,8 @@ pub struct DeviceState {
     pub connected: bool,
     /// When it was last connected, in seconds since 1970.
     pub seen: Option<u64>,
+    /// Disconnected by the user, until let in again.
+    pub paused: bool,
 }
 
 /// What floon's interface asks of the service.
@@ -100,6 +102,7 @@ enum Control {
     StopPairing,
     Decide(bool),
     Remove(Key),
+    Pause(Key, bool),
 }
 
 /// Drives the remote service; the service ends when the last handle is
@@ -129,6 +132,12 @@ impl RemoteHandle {
     /// Removes a paired device: it can no longer reach floon.
     pub fn remove(&self, key: Key) {
         let _ = self.control.send(Control::Remove(key));
+    }
+
+    /// Disconnects a paired device and keeps it out, or lets it in again;
+    /// either way it stays paired.
+    pub fn pause(&self, key: Key, paused: bool) {
+        let _ = self.control.send(Control::Pause(key, paused));
     }
 
     /// What the service shows, as it changes.
@@ -166,9 +175,7 @@ pub fn start(
         problem: None,
         state: state_tx,
     };
-    if !service.devices.list().is_empty() {
-        service.connect_if_needed();
-    }
+    service.connect_if_needed();
     service.publish();
     tokio::spawn(service.run(controls, arrivals, ended));
     Ok(RemoteHandle { control, state })
@@ -249,7 +256,17 @@ impl Service {
                     Err(err) => self.problem = Some(format!("Could not remove the device: {err}")),
                 }
                 self.sessions.remove(&key);
-                self.tell_relay(ToRelay::Allow { keys: self.devices.keys() });
+                self.tell_relay(ToRelay::Allow { keys: self.devices.allowed() });
+            }
+            Control::Pause(key, paused) => {
+                match self.devices.pause(key, paused) {
+                    Ok(()) => self.problem = None,
+                    Err(err) => self.problem = Some(format!("Could not change the device: {err}")),
+                }
+                if paused {
+                    self.sessions.remove(&key);
+                }
+                self.tell_relay(ToRelay::Allow { keys: self.devices.allowed() });
             }
         }
     }
@@ -267,13 +284,14 @@ impl Service {
                 scope: Scope::All,
                 paired: now(),
                 seen: Some(now()),
+                paused: false,
             };
             if let Err(err) = self.devices.add(device) {
                 self.problem = Some(format!("Could not keep the device: {err}"));
                 let _ = asked.decide.send(false);
                 return;
             }
-            self.tell_relay(ToRelay::Allow { keys: self.devices.keys() });
+            self.tell_relay(ToRelay::Allow { keys: self.devices.allowed() });
             tracing::info!(device = ?asked.device, "device paired");
         }
         let _ = asked.decide.send(allow);
@@ -283,7 +301,7 @@ impl Service {
         match arrival {
             Arrival::Ready => {
                 self.relay = RelayState::Connected;
-                self.tell_relay(ToRelay::Allow { keys: self.devices.keys() });
+                self.tell_relay(ToRelay::Allow { keys: self.devices.allowed() });
                 if let Some(invite) = &self.invite {
                     self.tell_relay(ToRelay::Invite { token: invite.token() });
                 }
@@ -326,8 +344,8 @@ impl Service {
                 }
             }
             Kind::Connect => {
-                let Some(device) = self.devices.get(from) else {
-                    tracing::debug!(device = ?from, "not paired");
+                let Some(device) = self.devices.get(from).filter(|device| !device.paused) else {
+                    tracing::debug!(device = ?from, "not paired, or paused");
                     return;
                 };
                 let role = device.role;
@@ -439,7 +457,7 @@ impl Service {
     /// disconnects when there is not.
     fn connect_if_needed(&mut self) {
         let needed =
-            !self.devices.list().is_empty() || self.invite.is_some() || self.asking.is_some();
+            !self.devices.allowed().is_empty() || self.invite.is_some() || self.asking.is_some();
         if needed && self.link.is_none() {
             let Some(identity) = self.identity().cloned() else { return };
             self.link = Some(RelayLink::start(
@@ -489,6 +507,7 @@ impl Service {
                     platform: device.platform.clone(),
                     connected: self.sessions.contains_key(&device.key),
                     seen: device.seen,
+                    paused: device.paused,
                 })
                 .collect(),
             problem: self.problem.clone(),

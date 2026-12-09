@@ -1,5 +1,5 @@
 //! The phone dialog: pairing a phone with the code it scans, allowing it
-//! once it asks, and the phones paired, to remove.
+//! once it asks, and the phones paired, to disconnect or remove.
 
 use std::{sync::Arc, time::Duration};
 
@@ -11,14 +11,16 @@ use ratatui::{
 };
 use remote::{RelayState, RemoteState};
 
-use super::{ViewContext, ago, centered, floating_card, put, text_width, truncate};
+use super::{
+    ViewContext, ago, centered, fill_rounded, floating_card, lift_text, put, text_width, truncate,
+};
 use crate::hit::{Hit, HitMap, PhoneHit};
 
 /// Columns and rows between the frame and the content.
 const PAD: (u16, u16) = (4, 2);
 
 /// Width of the dialog without a code to scan.
-const WIDTH: u16 = 62;
+const WIDTH: u16 = 72;
 
 /// Modules of white around the code, which cameras need to find it.
 const QUIET: usize = 2;
@@ -173,7 +175,7 @@ fn render_invite(
         };
         put(buf, inner.x, y + 1, &status, ctx.theme.muted, right);
     }
-    vec![(PhoneHit::StopPairing, "Cancel", false)]
+    vec![(PhoneHit::CopyLink, "Copy link", false), (PhoneHit::StopPairing, "Cancel", false)]
 }
 
 fn render_phones(
@@ -200,46 +202,64 @@ fn render_phones(
         put(buf, inner.x, y, "No phone paired yet.", ctx.theme.muted, right);
         y += 1;
     }
+    let outside = ctx.theme.surface_color();
     for (index, device) in remote.devices.iter().enumerate() {
         let row = Rect::new(inner.x, y, inner.width, 1);
         let lit = index == dialog.selected;
+        let select = Hit::Phone(PhoneHit::Select(index));
+        let buttons = [
+            (PhoneHit::Pause(index), if device.paused { "Connect" } else { "Disconnect" }),
+            (PhoneHit::Remove(index), "Remove"),
+        ];
+        let pointed =
+            ctx.hovered(select) || buttons.iter().any(|&(hit, _)| ctx.hovered(Hit::Phone(hit)));
         if lit {
-            buf.set_style(row, ctx.theme.selected);
+            fill_rounded(buf, row, ctx.theme.highlight, outside);
+        } else if pointed {
+            fill_rounded(buf, row, ctx.theme.hover, outside);
         }
+        hits.add(row, select);
+        // The buttons show on the row lit or pointed at; the text ends
+        // before them.
+        let shown = lit || pointed;
+        let buttons_width: u16 = buttons.iter().map(|&(_, label)| text_width(label) + 2).sum();
+        let text_right = if shown { right.saturating_sub(buttons_width + 2) } else { right };
         let (dot, dot_style) = if device.connected {
             ("●", Style::new().fg(ctx.theme.accent))
         } else {
             ("○", ctx.theme.muted)
         };
-        put(buf, inner.x, y, dot, dot_style, right);
-        put(buf, inner.x + 2, y, &device.name, bold, right);
-        let seen = match (device.connected, device.seen) {
-            (true, _) => "connected".to_owned(),
-            (false, Some(seen)) => format!("seen {}", ago(ctx.now, seen)),
-            (false, None) => "never connected".to_owned(),
+        let x = inner.x + 1;
+        put(buf, x, y, dot, dot_style, text_right);
+        put(buf, x + 2, y, &device.name, bold, text_right);
+        let seen = match (device.paused, device.connected, device.seen) {
+            (true, _, _) => "disconnected".to_owned(),
+            (false, true, _) => "connected".to_owned(),
+            (false, false, Some(seen)) => format!("seen {}", ago(ctx.now, seen)),
+            (false, false, None) => "never connected".to_owned(),
         };
-        put(
-            buf,
-            inner.x + 3 + text_width(&device.name),
-            y,
-            &format!("· {seen}"),
-            ctx.theme.muted,
-            right,
-        );
-        let remove_hit = Hit::Phone(PhoneHit::Remove(index));
-        if lit || ctx.hovered(remove_hit) {
-            let label = " Remove ";
-            let style = if ctx.hovered(remove_hit) {
-                ctx.theme.filled_hover(ctx.theme.danger)
-            } else {
-                ctx.theme.button
-            };
-            hits.add(
-                put(buf, right.saturating_sub(text_width(label)), y, label, style, right),
-                remove_hit,
-            );
-        } else {
-            hits.add(row, Hit::Phone(PhoneHit::Select(index)));
+        let after_name = x + 3 + text_width(&device.name);
+        put(buf, after_name, y, &format!("· {seen}"), ctx.theme.muted, text_right);
+        if lit {
+            lift_text(buf, row, ctx.theme.highlight);
+        }
+        if shown {
+            // Words at the row's end, the one pointed at filled.
+            let words = if lit { ctx.theme.highlight } else { ctx.theme.button };
+            let mut x = right.saturating_sub(1);
+            for &(hit, label) in buttons.iter().rev() {
+                let label = format!(" {label} ");
+                x = x.saturating_sub(text_width(&label));
+                let hit = Hit::Phone(hit);
+                let style = match (hit, ctx.hovered(hit)) {
+                    (Hit::Phone(PhoneHit::Remove(_)), true) => {
+                        ctx.theme.filled_hover(ctx.theme.danger)
+                    }
+                    (_, true) => ctx.theme.filled_hover(ctx.theme.accent),
+                    (_, false) => words,
+                };
+                hits.add(put(buf, x, y, &label, style, right), hit);
+            }
         }
         y += 1;
     }
@@ -251,9 +271,13 @@ fn render_phones(
         (None, RelayState::Connecting) => {
             (format!("Connecting to {}…", host(relay)), ctx.theme.muted)
         }
-        (None, RelayState::Off) => {
+        (None, RelayState::Off) if remote.devices.is_empty() => {
             ("Nothing leaves this computer until a phone pairs.".into(), ctx.theme.muted)
         }
+        (None, RelayState::Off) => (
+            "Nothing leaves this computer while every phone is disconnected.".into(),
+            ctx.theme.muted,
+        ),
     };
     put(buf, inner.x, y + 1, &truncate(&status, usize::from(inner.width)), style, right);
     vec![(PhoneHit::Close, "Close", false), (PhoneHit::Pair, "Pair a phone", true)]

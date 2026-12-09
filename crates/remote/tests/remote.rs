@@ -180,7 +180,7 @@ async fn state_until<T>(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_phone_pairs_works_comes_back_and_is_removed() {
+async fn a_phone_pairs_works_comes_back_is_disconnected_and_removed() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let relay = format!("ws://{}", listener.local_addr().unwrap());
     tokio::spawn(relay::serve(listener, relay::Config::default()));
@@ -233,6 +233,28 @@ async fn a_phone_pairs_works_comes_back_and_is_removed() {
     phone.tell(&ToRelay::Ping).await;
     assert!(matches!(phone.next().await, Got::Relay(FromRelay::Pong)));
     phone.tell(&ToRelay::Watch { keys: vec![floon] }).await;
+    phone.until_online().await;
+    phone.handshake(None).await;
+    assert!(matches!(phone.hello().await, ServerMessage::Welcome { .. }));
+
+    // Disconnected, it stays paired but cannot reach floon, which leaves
+    // the relay: no phone it lets in remains.
+    let key = state.borrow().devices[0].key;
+    handle.pause(key, true);
+    state_until(&mut state, |s| {
+        (s.devices[0].paused && s.relay == remote::RelayState::Off).then_some(())
+    })
+    .await;
+    loop {
+        if let Got::Relay(FromRelay::Offline { key }) = phone.next().await
+            && key == floon
+        {
+            break;
+        }
+    }
+
+    // Connected again, it reaches floon as before.
+    handle.pause(key, false);
     phone.until_online().await;
     phone.handshake(None).await;
     assert!(matches!(phone.hello().await, ServerMessage::Welcome { .. }));

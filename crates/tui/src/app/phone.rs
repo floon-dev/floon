@@ -1,5 +1,6 @@
-//! The phone dialog's behaviour: pairing a phone, allowing it, removing
-//! phones; and what changes in the remote service show.
+//! The phone dialog's behaviour: pairing a phone, allowing it,
+//! disconnecting and removing phones; and what changes in the remote
+//! service show.
 
 use std::{sync::Arc, time::Instant};
 
@@ -71,6 +72,7 @@ impl App {
             KeyCode::Char('y') | KeyCode::Enter if asking => PhoneHit::Allow,
             KeyCode::Char('n') | KeyCode::Esc if asking => PhoneHit::Deny,
             KeyCode::Esc if pairing => PhoneHit::StopPairing,
+            KeyCode::Char('c') if pairing => PhoneHit::CopyLink,
             _ if asking || pairing => return,
             KeyCode::Esc | KeyCode::Char('q') => PhoneHit::Close,
             KeyCode::Enter | KeyCode::Char('p') => PhoneHit::Pair,
@@ -84,6 +86,9 @@ impl App {
             }
             KeyCode::Delete | KeyCode::Backspace => {
                 PhoneHit::Remove(self.phone.as_ref().map_or(0, |phone| phone.selected))
+            }
+            KeyCode::Char('d') => {
+                PhoneHit::Pause(self.phone.as_ref().map_or(0, |phone| phone.selected))
             }
             _ => return,
         };
@@ -112,6 +117,14 @@ impl App {
         match hit {
             PhoneHit::Pair => remote.pair(),
             PhoneHit::StopPairing => remote.stop_pairing(),
+            PhoneHit::CopyLink => {
+                let Some(invite) = &self.remote.invite else { return };
+                let link = invite.link.clone();
+                match self.clipboard.copy(&link) {
+                    Ok(()) => self.toast("Link copied: paste it in the app", ToastKind::Info),
+                    Err(err) => self.toast(format!("Copy failed: {err}"), ToastKind::Error),
+                }
+            }
             PhoneHit::Allow => remote.decide(true),
             PhoneHit::Deny => remote.decide(false),
             PhoneHit::Close => self.phone = None,
@@ -123,6 +136,11 @@ impl App {
             PhoneHit::Remove(index) => {
                 if let Some(device) = self.remote.devices.get(index) {
                     remote.remove(device.key);
+                }
+            }
+            PhoneHit::Pause(index) => {
+                if let Some(device) = self.remote.devices.get(index) {
+                    remote.pause(device.key, !device.paused);
                 }
             }
         }

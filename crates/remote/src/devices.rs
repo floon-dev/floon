@@ -35,6 +35,10 @@ pub struct Device {
     /// When it was last connected, in seconds since 1970.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen: Option<u64>,
+    /// Disconnected by the user: it stays paired but may not connect until
+    /// the user lets it in again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub paused: bool,
 }
 
 /// The paired devices, and where they are kept.
@@ -74,9 +78,10 @@ impl Devices {
         self.list.iter().find(|device| device.key == key)
     }
 
+    /// The keys of the devices that may connect: all but those paused.
     #[must_use]
-    pub fn keys(&self) -> Vec<Key> {
-        self.list.iter().map(|device| device.key).collect()
+    pub fn allowed(&self) -> Vec<Key> {
+        self.list.iter().filter(|device| !device.paused).map(|device| device.key).collect()
     }
 
     /// Adds `device`, in place of an earlier pairing of the same key.
@@ -94,6 +99,18 @@ impl Devices {
             return Ok(false);
         }
         self.save().map(|()| true)
+    }
+
+    /// Keeps the device with `key` from connecting, or lets it in again.
+    pub fn pause(&mut self, key: Key, paused: bool) -> std::io::Result<()> {
+        let Some(device) = self.list.iter_mut().find(|device| device.key == key) else {
+            return Ok(());
+        };
+        if device.paused == paused {
+            return Ok(());
+        }
+        device.paused = paused;
+        self.save()
     }
 
     /// Notes that the device with `key` was connected at `now`.
@@ -126,6 +143,7 @@ mod tests {
             scope: Scope::All,
             paired: 1,
             seen: None,
+            paused: false,
         }
     }
 
@@ -138,10 +156,25 @@ mod tests {
         devices.add(device(2)).unwrap();
         devices.seen(Key([2; 32]), 5).unwrap();
         let loaded = Devices::load(&path).unwrap();
-        assert_eq!(loaded.keys(), [Key([1; 32]), Key([2; 32])]);
+        assert_eq!(loaded.allowed(), [Key([1; 32]), Key([2; 32])]);
         assert_eq!(loaded.get(Key([2; 32])).unwrap().seen, Some(5));
         assert!(devices.remove(Key([1; 32])).unwrap());
         assert!(!devices.remove(Key([1; 32])).unwrap());
-        assert_eq!(Devices::load(&path).unwrap().keys(), [Key([2; 32])]);
+        assert_eq!(Devices::load(&path).unwrap().allowed(), [Key([2; 32])]);
+    }
+
+    #[test]
+    fn paused_devices_stay_paired_but_are_not_allowed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("devices.json");
+        let mut devices = Devices::load(&path).unwrap();
+        devices.add(device(1)).unwrap();
+        devices.add(device(2)).unwrap();
+        devices.pause(Key([1; 32]), true).unwrap();
+        let loaded = Devices::load(&path).unwrap();
+        assert_eq!(loaded.list().len(), 2);
+        assert_eq!(loaded.allowed(), [Key([2; 32])]);
+        devices.pause(Key([1; 32]), false).unwrap();
+        assert_eq!(Devices::load(&path).unwrap().allowed(), [Key([1; 32]), Key([2; 32])]);
     }
 }

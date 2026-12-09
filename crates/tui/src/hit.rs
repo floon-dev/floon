@@ -262,6 +262,8 @@ pub enum PhoneHit {
     /// Shows a code to pair a phone with.
     Pair,
     StopPairing,
+    /// Copies the link the code holds, to open on a phone without a camera.
+    CopyLink,
     /// Allows the phone that asks.
     Allow,
     Deny,
@@ -270,6 +272,9 @@ pub enum PhoneHit {
     Select(usize),
     /// Removes the phone at the index.
     Remove(usize),
+    /// Disconnects the phone at the index and keeps it out, or lets it in
+    /// again.
+    Pause(usize),
 }
 
 impl Hit {
@@ -331,6 +336,8 @@ impl Hit {
             Self::Shell(ShellButton::Screenshots) => "Show or hide screenshots",
             Self::Shell(ShellButton::Phone) => "Work with your agents from your phone",
             Self::Phone(PhoneHit::Remove(_)) => "Remove: it can no longer reach floon",
+            Self::Phone(PhoneHit::Pause(_)) => "Disconnect it until you connect it again; it stays paired",
+            Self::Phone(PhoneHit::CopyLink) => "Copy the link the code holds, to paste on a phone or an emulator",
             Self::ScrollScreenshots(true) => "Older screenshots",
             Self::ScrollScreenshots(false) => "Newer screenshots",
             Self::ClearScreenshots => "Remove all from the list; the files stay",
