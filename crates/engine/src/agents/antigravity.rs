@@ -20,7 +20,7 @@ use serde_json::Value;
 use super::{
     Agent, Transcript, option_value,
     steps::{Lines, Steps, StepsTranscript},
-    transcript::{self, capped, excerpt},
+    transcript::{self, Image, capped, excerpt},
 };
 use crate::history::{SessionFiles, clean, open_database, text, unix_millis};
 
@@ -154,10 +154,19 @@ enum Step {
         error: Option<String>,
         at: Option<u64>,
     },
-    /// How a tool call went: the steps after an answer, one per call.
-    Outcome { state: ToolState, output: Option<String> },
+    /// How a tool call went: the steps after an answer, one per call,
+    /// with the images it returned.
+    Outcome { state: ToolState, output: Option<String>, images: Vec<Media> },
     /// Anything else.
     Other,
+}
+
+/// An image a tool returned: a file Antigravity CLI keeps beside the
+/// transcript, in `media`.
+#[derive(Debug, Clone, PartialEq)]
+struct Media {
+    media_type: String,
+    path: PathBuf,
 }
 
 /// A tool the model called.
@@ -187,6 +196,21 @@ impl Steps for Record {
     ) -> Vec<(u64, Entry)> {
         entries(steps, range)
     }
+
+    /// The images of a call are in the step of its outcome, `tool` being
+    /// `<answer>.<call>`.
+    fn image(
+        steps: &BTreeMap<u64, Step>,
+        records: &mut Lines,
+        tool: &str,
+        index: usize,
+    ) -> Option<Image> {
+        let (answer, call) = tool.split_once('.')?;
+        let outcome = answer.parse::<u64>().ok()? + call.parse::<u64>().ok()?;
+        let Some(Step::Outcome { images, .. }) = steps.get(&outcome) else { return None };
+        let media = images.get(index)?;
+        transcript::file_image(&media.path, &media.media_type, records.path().parent()?)
+    }
 }
 
 /// The step `line` records.
@@ -215,7 +239,7 @@ fn step(line: &Value) -> Step {
                 "ERROR" | "CANCELED" => ToolState::Failed,
                 _ => ToolState::Running,
             };
-            Step::Outcome { state, output: excerpt(&output(content)) }
+            Step::Outcome { state, output: excerpt(&output(content)), images: media(line) }
         }
         _ => Step::Other,
     }
@@ -258,6 +282,21 @@ fn call(value: &Value) -> Call {
     Call { name, summary: found.and_then(|text| clean(&text)).unwrap_or_default() }
 }
 
+/// The images a step holds, given as `file://` addresses.
+fn media(line: &Value) -> Vec<Media> {
+    line["media"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|media| {
+            let media_type =
+                media["mime_type"].as_str().filter(|kind| kind.starts_with("image/"))?;
+            let path = media["uri"].as_str()?.strip_prefix("file://")?;
+            Some(Media { media_type: media_type.to_owned(), path: PathBuf::from(path) })
+        })
+        .collect()
+}
+
 /// What a tool returned, without the times Antigravity CLI puts first.
 fn output(content: &str) -> String {
     content
@@ -298,9 +337,11 @@ fn entries(
                 }
                 for (number, call) in (1..).zip(calls) {
                     let outcome = steps.get(&(index + number));
-                    let (state, output) = match outcome {
-                        Some(Step::Outcome { state, output }) => (*state, output.clone()),
-                        _ => (ToolState::Running, None),
+                    let (state, output, images) = match outcome {
+                        Some(Step::Outcome { state, output, images }) => {
+                            (*state, output.clone(), images.len())
+                        }
+                        _ => (ToolState::Running, None, 0),
                     };
                     entries.push(entry(
                         format!("{index}.{number}"),
@@ -311,7 +352,7 @@ fn entries(
                             state,
                             output,
                             change: None,
-                            images: 0,
+                            images: u32::try_from(images).unwrap_or(u32::MAX),
                         },
                     ));
                 }
@@ -472,6 +513,38 @@ mod tests {
         file.write_all(outcome(11, "DONE", "Command output:\nMi 9. Dez", None).as_bytes()).unwrap();
         let grown = transcript.read().unwrap();
         assert_eq!(kinds(&grown)[8], "10.1: run_command date Done Command output:\nMi 9. Dez");
+    }
+
+    #[test]
+    fn images_tools_returned_are_read_from_beside_the_transcript() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("transcript.jsonl");
+        std::fs::create_dir(dir.path().join("media")).unwrap();
+        let shown = dir.path().join("media/step_2_media_0.png");
+        std::fs::write(&shown, b"AAA").unwrap();
+        let read = serde_json::json!([{"name": "read_file", "args": {"Path": "\"/src/a.png\""}}]);
+        let media = |uri: String| serde_json::json!({"mime_type": "image/png", "uri": uri});
+        let steps = [
+            prompt(0, "Look at a.png"),
+            answer(1, "", &read, "DONE"),
+            line(
+                2,
+                &serde_json::json!({"source": "MODEL", "type": "GENERIC", "status": "DONE",
+                    "content": "Showing binary file of type image/png",
+                    "media": [media(format!("file://{}", shown.display())),
+                        media("file:///etc/passwd".to_owned())]}),
+            ),
+        ];
+        std::fs::write(&path, steps.concat()).unwrap();
+        let mut transcript = StepsTranscript::<Record>::new("c", Lines::new(path));
+        let conversation = transcript.read().unwrap();
+        let Content::Tool { images, .. } = &conversation.entries[1].content else { panic!() };
+        assert_eq!(*images, 2);
+        let image = transcript.image("1.1", 0).unwrap();
+        assert_eq!((image.media_type.as_str(), image.data.as_str()), ("image/png", "QUFB"));
+        // Only files beside the transcript are read.
+        assert_eq!(transcript.image("1.1", 1), None);
+        assert_eq!(transcript.image("1.2", 0), None);
     }
 
     #[test]

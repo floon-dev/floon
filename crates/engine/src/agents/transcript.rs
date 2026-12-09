@@ -9,6 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use protocol::{Conversation, Entry};
 use serde_json::Value;
 
@@ -83,6 +84,25 @@ pub(crate) fn data_image(address: &str) -> Option<Image> {
     let media_type = head.strip_suffix(";base64")?;
     (data.len() <= MOST_IMAGE)
         .then(|| Image { media_type: media_type.to_owned(), data: data.to_owned() })
+}
+
+/// The image in the file at `path`, of `media_type`, within
+/// [`MOST_IMAGE`] once in base64: only one in the folder `within`, where
+/// the agent keeps its own, whatever its record names.
+pub(crate) fn file_image(path: &Path, media_type: &str, within: &Path) -> Option<Image> {
+    let path = path.canonicalize().ok()?;
+    if !path.starts_with(within.canonicalize().ok()?) {
+        return None;
+    }
+    let mut file = File::open(&path).ok()?;
+    // Base64 takes 4 bytes for every 3.
+    let most = MOST_IMAGE as u64 / 4 * 3;
+    if file.metadata().ok()?.len() > most {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
+    Some(Image { media_type: media_type.to_owned(), data: STANDARD.encode(bytes) })
 }
 
 /// Looks back from the end of the file at `path`, within
@@ -362,6 +382,19 @@ mod tests {
         // Lines that hold the needle but are not taken are passed over.
         let first = |line: &Value| (line["n"] == 1).then_some(1);
         assert_eq!(find_back_by(&path, b"\"a\"", 7, first).unwrap(), Some(1));
+    }
+
+    #[test]
+    fn image_files_are_read_only_where_the_agent_keeps_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let logs = dir.path().join("logs");
+        std::fs::create_dir(&logs).unwrap();
+        std::fs::write(logs.join("a.png"), b"AAA").unwrap();
+        std::fs::write(dir.path().join("b.png"), b"BBB").unwrap();
+        let image = file_image(&logs.join("a.png"), "image/png", &logs).unwrap();
+        assert_eq!((image.media_type.as_str(), image.data.as_str()), ("image/png", "QUFB"));
+        assert_eq!(file_image(&logs.join("../b.png"), "image/png", &logs), None);
+        assert_eq!(file_image(&logs.join("c.png"), "image/png", &logs), None);
     }
 
     #[test]
