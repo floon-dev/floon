@@ -18,6 +18,14 @@ struct Args {
     /// Connections from one address at most.
     #[arg(long, default_value_t = 64)]
     max_per_address: usize,
+    /// Connections at most.
+    #[arg(long, default_value_t = 10_000)]
+    max_connections: usize,
+    /// A host the relay is reached at, as clients dial it (`relay.example`,
+    /// `relay.example:8443`); repeat for more. A relay others use must name
+    /// its hosts: a hello then proves a key only here.
+    #[arg(long = "host")]
+    hosts: Vec<String>,
 }
 
 #[tokio::main]
@@ -30,8 +38,12 @@ async fn main() -> std::io::Result<()> {
     let args = Args::parse();
     let listener = TcpListener::bind(args.listen).await?;
     tracing::info!(listen = %args.listen, "relay running");
-    let config =
-        relay::Config { behind_proxy: args.behind_proxy, max_per_address: args.max_per_address };
+    let config = relay::Config {
+        behind_proxy: args.behind_proxy,
+        max_per_address: args.max_per_address,
+        max_connections: args.max_connections,
+        hosts: args.hosts,
+    };
     tokio::select! {
         () = relay::serve(listener, config) => {}
         _ = tokio::signal::ctrl_c() => tracing::info!("stopped"),

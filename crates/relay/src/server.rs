@@ -12,7 +12,7 @@ use std::{
     net::{IpAddr, SocketAddr},
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -37,7 +37,8 @@ use crate::{
     wire::{self, FromRelay, Key, MAX_FRAME, PATH, RelayError, ToRelay},
 };
 
-/// How long the other side may take to answer the challenge.
+/// How long the other side may take to open the WebSocket, and then to
+/// answer the challenge.
 const HELLO_WITHIN: Duration = Duration::from_secs(10);
 
 /// A connection that sends nothing for this long, not even the answer to
@@ -62,13 +63,27 @@ pub struct Config {
     /// Read the sender's address from `X-Forwarded-For`, as set by a
     /// reverse proxy in front, which must then be the only way in.
     pub behind_proxy: bool,
-    /// Connections from one address at most.
+    /// Connections from one address at most; an IPv6 address counts with
+    /// its /64, which one user is given whole.
     pub max_per_address: usize,
+    /// Connections at most, those still opening included.
+    pub max_connections: usize,
+    /// The hosts the relay is reached at, as clients dial them
+    /// (`relay.example`, `relay.example:8443`). A hello proves a key only
+    /// for the host it names, so that a relay cannot pass on to this one
+    /// a proof made for it: a relay others use must name its hosts. Left
+    /// empty, as for one at home, the host each client asks for counts.
+    pub hosts: Vec<String>,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { behind_proxy: false, max_per_address: 64 }
+        Self {
+            behind_proxy: false,
+            max_per_address: 64,
+            max_connections: 10_000,
+            hosts: Vec::new(),
+        }
     }
 }
 
@@ -93,6 +108,8 @@ impl Outbox {
 struct Relay {
     peers: Mutex<Peers<Outbox>>,
     connections: AtomicU64,
+    /// Connections open, those still opening included.
+    open: AtomicUsize,
     addresses: Mutex<HashMap<IpAddr, usize>>,
     config: Config,
 }
@@ -134,6 +151,34 @@ pub async fn serve(listener: TcpListener, config: Config) {
     }
 }
 
+/// Counts a connection while it lasts.
+struct Open(Arc<Relay>);
+
+impl Open {
+    fn take(relay: &Arc<Relay>) -> Option<Self> {
+        let open = relay.open.fetch_add(1, Ordering::Relaxed);
+        let taken = Self(relay.clone());
+        (open < relay.config.max_connections).then_some(taken)
+    }
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        self.0.open.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// What an address counts as: an IPv6 address as its /64.
+fn counted(address: IpAddr) -> IpAddr {
+    match address {
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => IpAddr::V4(v4),
+            None => IpAddr::V6((u128::from(v6) & !u128::from(u64::MAX)).into()),
+        },
+        v4 @ IpAddr::V4(_) => v4,
+    }
+}
+
 /// Counts a connection of an address while it lasts.
 struct Slot {
     relay: Arc<Relay>,
@@ -142,6 +187,7 @@ struct Slot {
 
 impl Slot {
     fn take(relay: &Arc<Relay>, address: IpAddr) -> Option<Self> {
+        let address = counted(address);
         let mut addresses = relay.addresses.lock().unwrap_or_else(PoisonError::into_inner);
         let count = addresses.entry(address).or_default();
         if *count >= relay.config.max_per_address {
@@ -165,14 +211,43 @@ impl Drop for Slot {
 }
 
 async fn connection(relay: Arc<Relay>, stream: TcpStream, address: SocketAddr) {
+    // Counted from the start, so that connections that never finish
+    // opening cannot pile up.
+    let Some(_open) = Open::take(&relay) else {
+        tracing::debug!("too many connections");
+        return;
+    };
+    // Behind a proxy, the address is only known from the request.
+    let direct = if relay.config.behind_proxy {
+        None
+    } else {
+        let Some(slot) = Slot::take(&relay, address.ip()) else {
+            tracing::debug!("too many connections from one address");
+            return;
+        };
+        Some(slot)
+    };
     let mut forwarded = None;
+    let mut host = String::new();
     let behind_proxy = relay.config.behind_proxy;
+    let hosts = &relay.config.hosts;
     let check = |request: &Request, response: Response| -> Result<Response, ErrorResponse> {
-        if request.uri().path() != PATH {
+        let refuse = |status| {
             let mut refusal = ErrorResponse::new(None);
-            *refusal.status_mut() = StatusCode::NOT_FOUND;
-            return Err(refusal);
+            *refusal.status_mut() = status;
+            Err(refusal)
+        };
+        if request.uri().path() != PATH {
+            return refuse(StatusCode::NOT_FOUND);
         }
+        let asked = request.headers().get("host").and_then(|value| value.to_str().ok());
+        let Some(asked) = asked.map(wire::host::normalized) else {
+            return refuse(StatusCode::BAD_REQUEST);
+        };
+        if !hosts.is_empty() && !hosts.iter().any(|known| wire::host::normalized(known) == asked) {
+            return refuse(StatusCode::MISDIRECTED_REQUEST);
+        }
+        host = asked;
         if behind_proxy {
             forwarded = request
                 .headers()
@@ -186,21 +261,25 @@ async fn connection(relay: Arc<Relay>, stream: TcpStream, address: SocketAddr) {
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_FRAME))
         .max_frame_size(Some(MAX_FRAME));
-    let Ok(socket) =
-        tokio_tungstenite::accept_hdr_async_with_config(stream, check, Some(config)).await
-    else {
+    let opening = tokio_tungstenite::accept_hdr_async_with_config(stream, check, Some(config));
+    let Ok(Ok(socket)) = tokio::time::timeout(HELLO_WITHIN, opening).await else {
         return;
     };
-    let address = forwarded.unwrap_or(address.ip());
-    let Some(_slot) = Slot::take(&relay, address) else {
-        tracing::debug!("too many connections from one address");
-        return;
+    let _slot = if let Some(slot) = direct {
+        slot
+    } else {
+        let Some(slot) = Slot::take(&relay, forwarded.unwrap_or(address.ip())) else {
+            tracing::debug!("too many connections from one address");
+            return;
+        };
+        slot
     };
-    connected(&relay, socket).await;
+    connected(&relay, socket, &host).await;
 }
 
-/// Runs a connection from the challenge to its end.
-async fn connected(relay: &Arc<Relay>, socket: WebSocketStream<TcpStream>) {
+/// Runs a connection from the challenge to its end; `host` is the relay's
+/// as the other side dialed it.
+async fn connected(relay: &Arc<Relay>, socket: WebSocketStream<TcpStream>, host: &str) {
     let (mut sink, mut stream) = socket.split();
     let challenge = wire::new_secret();
     if sink.send(text(&FromRelay::Challenge { relay: Key::of(&challenge) })).await.is_err() {
@@ -209,7 +288,7 @@ async fn connected(relay: &Arc<Relay>, socket: WebSocketStream<TcpStream>) {
     let hello = tokio::time::timeout(HELLO_WITHIN, stream.next()).await;
     let key = match hello {
         Ok(Some(Ok(Message::Text(hello)))) => match serde_json::from_str(&hello) {
-            Ok(ToRelay::Hello { key, proof }) if wire::verify(&challenge, &key, &proof) => {
+            Ok(ToRelay::Hello { key, proof }) if wire::verify(&challenge, &key, &proof, host) => {
                 Some(key)
             }
             _ => None,
@@ -355,5 +434,55 @@ impl Budget {
         }
         self.bytes -= cost;
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_ipv6_address_counts_as_its_64() {
+        let one: IpAddr = "2001:db8:1:2:aaaa::1".parse().unwrap();
+        let other: IpAddr = "2001:db8:1:2:bbbb::2".parse().unwrap();
+        assert_eq!(counted(one), counted(other));
+        assert_ne!(counted(one), counted("2001:db8:1:3::1".parse().unwrap()));
+        let mapped: IpAddr = "::ffff:192.0.2.1".parse().unwrap();
+        assert_eq!(counted(mapped), "192.0.2.1".parse::<IpAddr>().unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_relay_that_names_its_hosts_is_reached_only_at_them() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = listener.local_addr().unwrap();
+        let config = Config { hosts: vec!["relay.example".into()], ..Config::default() };
+        tokio::spawn(serve(listener, config));
+        let refused = tokio_tungstenite::connect_async(format!("ws://{at}{PATH}")).await;
+        assert!(refused.is_err());
+    }
+
+    #[tokio::test]
+    async fn connections_still_opening_count() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = listener.local_addr().unwrap();
+        let config = Config { max_connections: 2, ..Config::default() };
+        tokio::spawn(serve(listener, config));
+        // Two connections that never open the WebSocket hold the places.
+        let _held = [TcpStream::connect(at).await.unwrap(), TcpStream::connect(at).await.unwrap()];
+        let third = TcpStream::connect(at).await.unwrap();
+        let closed = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                third.readable().await.unwrap();
+                let mut byte = [0; 1];
+                // The relay says nothing before the WebSocket opens: what
+                // can be read is the end.
+                match third.try_read(&mut byte) {
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {}
+                    _ => return,
+                }
+            }
+        })
+        .await;
+        assert!(closed.is_ok(), "the third connection was not turned away");
     }
 }

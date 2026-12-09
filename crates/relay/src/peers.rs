@@ -2,8 +2,8 @@
 //! in memory only. A floon says which devices may reach it each time it
 //! connects, so nothing needs to outlive the process.
 //!
-//! Two keys are linked when a floon allows a device, or a device paired
-//! with one of the floon's invites and is still connected. Each change
+//! Two keys are linked when a floon allows a device that watches it, or a
+//! device paired with one of the floon's invites and is still connected. Each change
 //! returns what to tell whom; sending it is the caller's.
 
 use std::{
@@ -197,9 +197,20 @@ impl<Out> Peers<Out> {
         if keys.len() > MAX_LINKS {
             return Err(RelayError::TooMuch);
         }
+        let keys: HashSet<Key> = keys.into_iter().collect();
+        // Floons it no longer watches are no longer linked with it.
+        let Some(peer) = self.peers.get(&device) else { return Ok(Vec::new()) };
+        let lost: Vec<Key> = peer
+            .watching
+            .iter()
+            .copied()
+            .filter(|floon| !keys.contains(floon) && self.linked(*floon, device))
+            .filter(|floon| {
+                self.peers.get(floon).is_some_and(|peer| !peer.guests.contains(&device))
+            })
+            .collect();
         let Some(peer) = self.peers.get_mut(&device) else { return Ok(Vec::new()) };
         let before = std::mem::take(&mut peer.watching);
-        let keys: HashSet<Key> = keys.into_iter().collect();
         // Floons it paired with stay watched while it is connected.
         let guest_of: Vec<Key> = before
             .iter()
@@ -209,8 +220,17 @@ impl<Out> Peers<Out> {
         for floon in before.difference(&keys) {
             self.unwatch(device, *floon);
         }
+        // What it watches links it: recorded before asking who is linked.
+        let watching: HashSet<Key> = keys.into_iter().chain(guest_of).collect();
+        if let Some(peer) = self.peers.get_mut(&device) {
+            peer.watching.clone_from(&watching);
+        }
         let mut notices = Vec::new();
-        for floon in keys.iter().chain(&guest_of) {
+        for floon in lost {
+            notices.push((device, FromRelay::Offline { key: floon }));
+            notices.push((floon, FromRelay::Offline { key: device }));
+        }
+        for floon in &watching {
             let new = self.watchers.entry(*floon).or_default().insert(device);
             if !new {
                 continue;
@@ -223,9 +243,6 @@ impl<Out> Peers<Out> {
             } else {
                 notices.push((device, FromRelay::Offline { key: *floon }));
             }
-        }
-        if let Some(peer) = self.peers.get_mut(&device) {
-            peer.watching = keys.into_iter().chain(guest_of).collect();
         }
         Ok(notices)
     }
@@ -253,12 +270,16 @@ impl<Out> Peers<Out> {
         self.peers.get(&key).map(|peer| &peer.out)
     }
 
-    /// Whether one of the two allows the other or has it as a guest.
+    /// Whether one of the two, a floon, allows the other or has it as a
+    /// guest, and the other, a device, watches it. Both must want it: a
+    /// stranger who allows a floon, whose key is in every invite, does not
+    /// reach it by that.
     fn linked(&self, a: Key, b: Key) -> bool {
-        let links = |from: Key, to: Key| {
+        let links = |floon: Key, device: Key| {
             self.peers
-                .get(&from)
-                .is_some_and(|peer| peer.allows.contains(&to) || peer.guests.contains(&to))
+                .get(&floon)
+                .is_some_and(|peer| peer.allows.contains(&device) || peer.guests.contains(&device))
+                && self.peers.get(&device).is_some_and(|peer| peer.watching.contains(&floon))
         };
         links(a, b) || links(b, a)
     }
@@ -289,10 +310,34 @@ mod tests {
         let mut peers = joined(&[FLOON, PHONE, STRANGER]);
         assert_eq!(peers.route(key(PHONE), key(FLOON)), Err(RelayError::Unreachable));
         let notices = peers.allow(key(FLOON), vec![key(PHONE)]).unwrap();
-        // The phone does not watch the floon yet: no one is told.
+        // The phone does not watch the floon yet: no one is told, nothing
+        // goes through.
         assert_eq!(notices, Notices::new());
+        assert_eq!(peers.route(key(PHONE), key(FLOON)), Err(RelayError::Unreachable));
+        peers.watch(key(PHONE), vec![key(FLOON)]).unwrap();
         assert_eq!(peers.route(key(PHONE), key(FLOON)), Ok(&FLOON));
         assert_eq!(peers.route(key(FLOON), key(PHONE)), Ok(&PHONE));
+        assert_eq!(peers.route(key(STRANGER), key(FLOON)), Err(RelayError::Unreachable));
+        assert_eq!(peers.route(key(FLOON), key(STRANGER)), Err(RelayError::Unreachable));
+    }
+
+    #[test]
+    fn a_device_that_stops_watching_a_floon_is_offline_to_it() {
+        let mut peers = joined(&[FLOON, PHONE]);
+        peers.allow(key(FLOON), vec![key(PHONE)]).unwrap();
+        peers.watch(key(PHONE), vec![key(FLOON)]).unwrap();
+        let notices = peers.watch(key(PHONE), vec![]).unwrap();
+        assert!(notices.contains(&(key(FLOON), FromRelay::Offline { key: key(PHONE) })));
+        assert!(notices.contains(&(key(PHONE), FromRelay::Offline { key: key(FLOON) })));
+        assert_eq!(peers.route(key(PHONE), key(FLOON)), Err(RelayError::Unreachable));
+    }
+
+    #[test]
+    fn a_stranger_who_allows_a_floon_does_not_reach_it() {
+        let mut peers = joined(&[FLOON, STRANGER]);
+        // The floon's key is in every invite: anyone may know it.
+        peers.allow(key(STRANGER), vec![key(FLOON)]).unwrap();
+        peers.watch(key(STRANGER), vec![key(FLOON)]).unwrap();
         assert_eq!(peers.route(key(STRANGER), key(FLOON)), Err(RelayError::Unreachable));
         assert_eq!(peers.route(key(FLOON), key(STRANGER)), Err(RelayError::Unreachable));
     }

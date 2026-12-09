@@ -34,8 +34,10 @@ pub const MAX_FRAME: usize = KEY_LEN + MAX_BODY;
 
 const KEY_LEN: usize = 32;
 
-/// What a [`Proof`] is about, so that it means nothing elsewhere.
-const PROOF_CONTEXT: &[u8] = b"floon relay v1 hello";
+/// What a [`Proof`] is about, so that it means nothing elsewhere. Since
+/// v2 it names the relay's host too, so that a relay cannot pass on to
+/// another a proof made for it.
+const PROOF_CONTEXT: &[u8] = b"floon relay v2 hello";
 
 /// What a [`Token`] is made from, so that it says nothing of the secret.
 const TOKEN_CONTEXT: &[u8] = b"floon relay v1 pairing token";
@@ -166,29 +168,59 @@ pub enum RelayError {
     Replaced,
 }
 
-/// The [`Proof`] that whoever holds `secret` answers `challenge` with.
+/// The [`Proof`] that whoever holds `secret` answers `challenge` with,
+/// for the relay at `host` (see [`host`]).
 #[must_use]
-pub fn prove(secret: &StaticSecret, challenge: &Key) -> Proof {
+pub fn prove(secret: &StaticSecret, challenge: &Key, host: &str) -> Proof {
     let shared = secret.diffie_hellman(&PublicKey::from(challenge.0));
-    Proof(proof_mac(shared.as_bytes(), challenge, &Key::of(secret)).finalize().into_bytes().into())
+    let mac = proof_mac(shared.as_bytes(), challenge, &Key::of(secret), host);
+    Proof(mac.finalize().into_bytes().into())
 }
 
 /// Whether `proof` shows that `key`'s secret half answered the challenge
-/// made with `challenge`.
+/// made with `challenge`, for the relay at `host`.
 #[must_use]
-pub fn verify(challenge: &StaticSecret, key: &Key, proof: &Proof) -> bool {
+pub fn verify(challenge: &StaticSecret, key: &Key, proof: &Proof, host: &str) -> bool {
     let shared = challenge.diffie_hellman(&PublicKey::from(key.0));
     // A key of low order makes a secret anyone knows.
     shared.was_contributory()
-        && proof_mac(shared.as_bytes(), &Key::of(challenge), key).verify_slice(&proof.0).is_ok()
+        && proof_mac(shared.as_bytes(), &Key::of(challenge), key, host)
+            .verify_slice(&proof.0)
+            .is_ok()
 }
 
-fn proof_mac(shared: &[u8; KEY_LEN], challenge: &Key, key: &Key) -> Blake2sMac256 {
+fn proof_mac(shared: &[u8; KEY_LEN], challenge: &Key, key: &Key, host: &str) -> Blake2sMac256 {
     let mut mac = Blake2sMac256::new_from_slice(shared).expect("32 bytes is a valid key");
     mac.update(PROOF_CONTEXT);
     mac.update(&challenge.0);
     mac.update(&key.0);
+    // Last, after parts of fixed length: nothing else can be read as it.
+    mac.update(host::normalized(host).as_bytes());
     mac
+}
+
+/// A relay's host as a proof names it.
+pub mod host {
+    /// `host`, with its port if it has one, as a client dials it: in
+    /// lower case, without the default ports 80 and 443, which a `Host`
+    /// header may or may not carry.
+    #[must_use]
+    pub fn normalized(host: &str) -> String {
+        let host = host.trim().to_ascii_lowercase();
+        match host.strip_suffix(":443").or_else(|| host.strip_suffix(":80")) {
+            Some(bare) => bare.to_owned(),
+            None => host,
+        }
+    }
+
+    /// The host of a relay's address, `wss://relay.example:8443/…`.
+    #[must_use]
+    pub fn of_url(url: &str) -> String {
+        let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        // Credentials are not part of the host.
+        normalized(authority.rsplit_once('@').map_or(authority, |(_, host)| host))
+    }
 }
 
 /// The token of an invite whose pairing secret is `secret`.
@@ -237,12 +269,24 @@ mod tests {
     fn proofs_hold_only_for_the_key_that_made_them() {
         let challenge = new_secret();
         let device = new_secret();
-        let proof = prove(&device, &Key::of(&challenge));
-        assert!(verify(&challenge, &Key::of(&device), &proof));
-        assert!(!verify(&challenge, &Key::of(&new_secret()), &proof));
-        assert!(!verify(&new_secret(), &Key::of(&device), &proof));
+        let proof = prove(&device, &Key::of(&challenge), "relay.example");
+        assert!(verify(&challenge, &Key::of(&device), &proof, "relay.example"));
+        assert!(verify(&challenge, &Key::of(&device), &proof, "Relay.Example:443"));
+        assert!(!verify(&challenge, &Key::of(&new_secret()), &proof, "relay.example"));
+        assert!(!verify(&new_secret(), &Key::of(&device), &proof, "relay.example"));
+        // Made for one relay, it proves nothing at another.
+        assert!(!verify(&challenge, &Key::of(&device), &proof, "other.example"));
         // A key of low order proves nothing.
-        assert!(!verify(&challenge, &Key([0; 32]), &Proof([0; 32])));
+        assert!(!verify(&challenge, &Key([0; 32]), &Proof([0; 32]), "relay.example"));
+    }
+
+    #[test]
+    fn hosts_are_read_as_clients_dial_them() {
+        assert_eq!(host::of_url("wss://Relay.Example/v1"), "relay.example");
+        assert_eq!(host::of_url("wss://relay.example:443"), "relay.example");
+        assert_eq!(host::of_url("ws://127.0.0.1:8797/"), "127.0.0.1:8797");
+        assert_eq!(host::of_url("ws://[::1]:8797"), "[::1]:8797");
+        assert_eq!(host::of_url("wss://user@relay.example/v1"), "relay.example");
     }
 
     #[test]
@@ -276,7 +320,8 @@ mod tests {
     #[test]
     fn proofs_are_the_apps() {
         // The app's test (src/link/relay.test.ts) proves the same.
-        let proof = prove(&StaticSecret::from([3; 32]), &Key::of(&StaticSecret::from([5; 32])));
-        assert_eq!(proof.to_text(), "LqIYVEycB2vWh_7IRpMVGxD9mWEXMivasc-3cGwuYsU");
+        let challenge = Key::of(&StaticSecret::from([5; 32]));
+        let proof = prove(&StaticSecret::from([3; 32]), &challenge, "relay.example");
+        assert_eq!(proof.to_text(), "Yam5H3L-bMO285oWalI2UFomj5d5glOhi_CsflFdKNc");
     }
 }

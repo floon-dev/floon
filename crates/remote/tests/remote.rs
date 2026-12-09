@@ -34,6 +34,7 @@ enum Got {
 
 impl Phone {
     async fn connect(relay: &str, secret: [u8; 32], floon: Key) -> Self {
+        let host = wire::host::of_url(relay);
         let (socket, _) =
             tokio_tungstenite::connect_async(format!("{relay}{}", wire::PATH)).await.unwrap();
         let mut phone = Self { secret, socket, floon, channel: None };
@@ -43,7 +44,7 @@ impl Phone {
         let static_secret = x25519_dalek::StaticSecret::from(secret);
         let hello = ToRelay::Hello {
             key: Key::of(&static_secret),
-            proof: wire::prove(&static_secret, &relay),
+            proof: wire::prove(&static_secret, &relay, &host),
         };
         phone.tell(&hello).await;
         assert!(matches!(phone.next().await, Got::Relay(FromRelay::Ready)));

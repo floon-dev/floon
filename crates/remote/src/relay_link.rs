@@ -131,8 +131,11 @@ async fn connect(
         FromRelay::Challenge { relay } => relay,
         other => return Err(Lost::before(format!("no challenge: {other:?}"))),
     };
-    let hello =
-        ToRelay::Hello { key: identity.key(), proof: wire::prove(identity.secret(), &challenge) };
+    let host = wire::host::of_url(url);
+    let hello = ToRelay::Hello {
+        key: identity.key(),
+        proof: wire::prove(identity.secret(), &challenge, &host),
+    };
     sink.send(text(&hello)).await.map_err(Lost::before)?;
     match next_text(&mut stream).await.map_err(Lost::before)? {
         FromRelay::Ready => {}

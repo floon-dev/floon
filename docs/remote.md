@@ -153,12 +153,15 @@ WebSocket at `/v1`, each side:
 
 - proves it holds its key: the relay sends a key made for this
   connection alone (`challenge`), and the other side answers with its
-  key and a BLAKE2s MAC over both keys, keyed with their X25519 shared
-  secret (`hello`), which only the holder of the key can make;
+  key and a BLAKE2s MAC over both keys and the relay's host as it
+  dialed it, keyed with their X25519 shared secret (`hello`), which only
+  the holder of the key can make, and which holds at no other relay: a
+  relay others use is told its hosts (`floon-relay --host`);
 - sends binary frames of the receiver's key and the ciphertext, and
   receives them with the sender's key in its place, only between keys
-  that floon linked: the devices it `allow`s, and a device that `pair`s
-  with the token of one of its `invite`s;
+  that both want it: a floon and a device it `allow`s that `watch`es
+  it, or a device that `pair`s with the token of one of its `invite`s.
+  A floon's key is in every invite: knowing it reaches nothing;
 - `watch`es the floons it works with, and is told at once whether each
   is online, and later when that changes.
 - may `ping`, answered `pong`: a phone, whose network changes under it
@@ -169,9 +172,11 @@ A device keeps one connection for all its floons; a floon one for all
 its devices. The relay is stateless: it keeps nothing on disk and
 stores no messages; floon tells it its devices again whenever it
 connects, and a floon that is offline is shown as offline. It limits
-connections per address, frames' size and each connection's bytes per
-second, and closes a connection that falls behind rather than drop
-frames.
+connections in all and per address (an IPv6 address counts with its
+/64), counted from the moment they arrive, gives a connection 10 seconds
+to open its WebSocket and 10 more to answer the challenge, limits
+frames' size and each connection's bytes per second, and closes a
+connection that falls behind rather than drop frames.
 
 The relay knows which keys connect, when, from where, and how many
 bytes they send. It does not know names, projects, prompts or answers.
