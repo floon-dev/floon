@@ -77,6 +77,14 @@ pub(crate) struct Image {
     pub(crate) data: String,
 }
 
+/// The image a `data:` address holds in base64, within [`MOST_IMAGE`].
+pub(crate) fn data_image(address: &str) -> Option<Image> {
+    let (head, data) = address.strip_prefix("data:")?.split_once(',')?;
+    let media_type = head.strip_suffix(";base64")?;
+    (data.len() <= MOST_IMAGE)
+        .then(|| Image { media_type: media_type.to_owned(), data: data.to_owned() })
+}
+
 /// Looks back from the end of the file at `path`, within
 /// [`IMAGES_WITHIN`], through the lines that contain `needle`, the last
 /// first, for one that `take` takes something of.

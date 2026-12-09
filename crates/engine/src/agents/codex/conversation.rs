@@ -8,7 +8,7 @@
 //! to the model's tools (`custom_tool_call`, `function_call`) and their
 //! outputs only tie an image looked at to the output that holds it.
 
-use std::{collections::BTreeMap, ops::RangeBounds, path::Path};
+use std::{collections::BTreeMap, ops::RangeBounds};
 
 use protocol::{AgentKind, Content, Entry, FileChange, Note, ToolState};
 use serde_json::Value;
@@ -16,8 +16,8 @@ use serde_json::Value;
 use crate::{
     agents::{
         changes,
-        steps::Steps,
-        transcript::{self, Image, MOST_IMAGE, capped, excerpt},
+        steps::{Lines, Steps},
+        transcript::{self, Image, capped, excerpt},
     },
     history::{clean, text, unix_millis},
 };
@@ -70,6 +70,8 @@ pub(super) struct Tool {
 
 impl Steps for Rollout {
     type Step = Step;
+
+    type Records = Lines;
 
     const AGENT: AgentKind = AgentKind::Codex;
 
@@ -140,7 +142,12 @@ impl Steps for Rollout {
     /// An image looked at is in the output of the call that looked: the
     /// first output after it, of the call last made before it, as the
     /// how-manieth of the images that call looked at.
-    fn image(steps: &BTreeMap<u64, Step>, path: &Path, tool: &str, index: usize) -> Option<Image> {
+    fn image(
+        steps: &BTreeMap<u64, Step>,
+        records: &mut Lines,
+        tool: &str,
+        index: usize,
+    ) -> Option<Image> {
         let number: u64 = tool.parse().ok()?;
         let (&made, call) = steps.range(..number).rev().find_map(|(at, step)| match step {
             Step::Call { id } => Some((at, id)),
@@ -148,7 +155,7 @@ impl Steps for Rollout {
         })?;
         let before = steps.range(made..number).filter(|(_, step)| looks(step)).count();
         let needle = format!("\"call_id\":{}", serde_json::to_string(call).ok()?);
-        transcript::find_back(path, needle.as_bytes(), |line| {
+        transcript::find_back(records.path(), needle.as_bytes(), |line| {
             let payload = &line["payload"];
             let output = payload["type"].as_str().is_some_and(|kind| kind.ends_with("_output"));
             if !output || payload["call_id"] != call.as_str() {
@@ -332,11 +339,7 @@ fn images_of(payload: &Value) -> impl Iterator<Item = &Value> {
 
 /// An image of an output, given as a `data:` address.
 fn image_in(part: &Value) -> Option<Image> {
-    let address = part["image_url"].as_str()?;
-    let (head, data) = address.strip_prefix("data:")?.split_once(',')?;
-    let media_type = head.strip_suffix(";base64")?;
-    (data.len() <= MOST_IMAGE)
-        .then(|| Image { media_type: media_type.to_owned(), data: data.to_owned() })
+    transcript::data_image(part["image_url"].as_str()?)
 }
 
 #[cfg(test)]
@@ -420,7 +423,7 @@ mod tests {
             response(8, &json!({"type": "custom_tool_call_output", "call_id": "c1", "output": []})),
             event(9, &json!({"type": "turn_aborted", "reason": "interrupted"})),
         ]);
-        let mut transcript = StepsTranscript::<Rollout>::new("s", path);
+        let mut transcript = StepsTranscript::<Rollout>::new("s", Lines::new(path));
         let conversation = transcript.read().unwrap();
         assert_eq!(
             kinds(&conversation),
@@ -460,7 +463,7 @@ mod tests {
                 "output": [{"type": "input_text", "text": "ok"}, image("QUFB"), image("QkJC")]}),
             ),
         ]);
-        let mut transcript = StepsTranscript::<Rollout>::new("s", path);
+        let mut transcript = StepsTranscript::<Rollout>::new("s", Lines::new(path));
         let conversation = transcript.read().unwrap();
         assert_eq!(
             kinds(&conversation),

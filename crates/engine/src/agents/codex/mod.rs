@@ -13,7 +13,10 @@ use std::path::{Path, PathBuf};
 use protocol::{AgentKind, AgentSession};
 
 use self::conversation::Rollout;
-use super::{Agent, Transcript, steps::StepsTranscript};
+use super::{
+    Agent, Transcript,
+    steps::{Lines, StepsTranscript},
+};
 use crate::history::{SessionFiles, clean, folder_list, open_database};
 
 pub(super) struct Codex;
@@ -58,8 +61,9 @@ impl Agent for Codex {
         let path = rollout(&database, id)
             .inspect_err(|err| tracing::debug!(%err, "cannot find the rollout of a Codex session"))
             .ok()??;
-        path.is_file()
-            .then(|| Box::new(StepsTranscript::<Rollout>::new(id, path)) as Box<dyn Transcript>)
+        path.is_file().then(|| {
+            Box::new(StepsTranscript::<Rollout>::new(id, Lines::new(path))) as Box<dyn Transcript>
+        })
     }
 }
 

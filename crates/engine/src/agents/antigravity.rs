@@ -19,7 +19,7 @@ use serde_json::Value;
 
 use super::{
     Agent, Transcript, option_value,
-    steps::{Steps, StepsTranscript},
+    steps::{Lines, Steps, StepsTranscript},
     transcript::{self, capped, excerpt},
 };
 use crate::history::{SessionFiles, clean, open_database, text, unix_millis};
@@ -56,8 +56,9 @@ impl Agent for Antigravity {
 
     fn transcript(&self, id: &str) -> Option<Box<dyn Transcript>> {
         let path = home()?.join("brain").join(id).join(".system_generated/logs/transcript.jsonl");
-        path.is_file()
-            .then(|| Box::new(StepsTranscript::<Record>::new(id, path)) as Box<dyn Transcript>)
+        path.is_file().then(|| {
+            Box::new(StepsTranscript::<Record>::new(id, Lines::new(path))) as Box<dyn Transcript>
+        })
     }
 }
 
@@ -171,6 +172,8 @@ struct Record;
 
 impl Steps for Record {
     type Step = Step;
+
+    type Records = Lines;
 
     const AGENT: AgentKind = AgentKind::Antigravity;
 
@@ -445,7 +448,7 @@ mod tests {
             answer(10, "", &run("date"), "DONE"),
         ];
         std::fs::write(&path, steps.concat()).unwrap();
-        let mut transcript = StepsTranscript::<Record>::new("c", path.clone());
+        let mut transcript = StepsTranscript::<Record>::new("c", Lines::new(path.clone()));
         let conversation = transcript.read().unwrap();
         assert_eq!(
             kinds(&conversation),
@@ -478,7 +481,7 @@ mod tests {
         let steps: Vec<String> =
             (0..500).map(|index| prompt(index, &format!("n{index}"))).collect();
         std::fs::write(&path, steps.concat()).unwrap();
-        let mut transcript = StepsTranscript::<Record>::new("c", path);
+        let mut transcript = StepsTranscript::<Record>::new("c", Lines::new(path));
         let conversation = transcript.read().unwrap();
         assert_eq!(conversation.entries.len(), ENTRIES);
         assert_eq!(conversation.entries[0].id, "300");
