@@ -267,15 +267,32 @@ async fn clients_in_other_processes_speak_the_wire_protocol() {
         started.screens.clone(),
         Role::Watcher,
         "9.9.9",
-    );
+    )
+    .with_attachments(dir.path().join("attachments"));
     phone.receive(ClientMessage::Request { id: RequestId(1), command: Command::Shutdown });
     let hello = Hello { protocol: PROTOCOL_VERSION, client: "test".into(), version: "1".into() };
-    phone.receive(ClientMessage::Hello(hello));
+    phone.receive(ClientMessage::Hello(hello.clone()));
     let welcome = next_message(&mut phone, |m| match m {
-        ServerMessage::Welcome { floon, .. } => Some(floon),
+        ServerMessage::Welcome { floon, attachments, .. } => Some((floon, attachments)),
         _ => None,
     });
-    assert_eq!(welcome.await, "9.9.9");
+    // A watcher writes no prompts, and so brings no files.
+    assert_eq!(welcome.await, ("9.9.9".to_owned(), None));
+
+    // Who writes prompts learns what files may come with them.
+    let mut owner = engine::WireClient::new(
+        started.handle.clone(),
+        started.screens.clone(),
+        Role::Owner,
+        "9.9.9",
+    )
+    .with_attachments(dir.path().join("attachments"));
+    owner.receive(ClientMessage::Hello(hello));
+    let limits = next_message(&mut owner, |m| match m {
+        ServerMessage::Welcome { attachments, .. } => Some(attachments),
+        _ => None,
+    });
+    assert_eq!(limits.await.map(|limits| limits.files), Some(10));
 
     // Answers carry the client's own ids; a watcher may not write prompts.
     let prompt = Command::Prompt { pane, text: "hi".into(), attachments: Vec::new() };

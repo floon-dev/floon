@@ -105,7 +105,9 @@ impl WireClient {
                 if self.client.is_some() || self.ended {
                     return;
                 }
-                let answer = greet(&hello, &self.floon);
+                // Files come only where they are kept, from who writes prompts.
+                let takes_files = self.attachments.is_some() && self.role.writes_prompts();
+                let answer = greet(&hello, &self.floon, takes_files.then_some(attachments::LIMITS));
                 if matches!(answer, ServerMessage::Welcome { .. }) {
                     tracing::info!(
                         client = hello.client,

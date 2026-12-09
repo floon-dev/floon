@@ -20,6 +20,15 @@ pub enum Role {
     Watcher,
 }
 
+impl Role {
+    /// Whether the person writes prompts to agents, and so brings files
+    /// with them.
+    #[must_use]
+    pub fn writes_prompts(self) -> bool {
+        !matches!(self, Self::Watcher)
+    }
+}
+
 impl Command {
     /// Whether a client in another process, of a person with `role`, may
     /// send it.
@@ -71,5 +80,8 @@ mod tests {
         assert!(prompt.allowed_for(Role::Collaborator) && !close.allowed_for(Role::Collaborator));
         assert!(watch.allowed_for(Role::Watcher) && !prompt.allowed_for(Role::Watcher));
         assert!(!Command::Shutdown.allowed_for(Role::Owner));
+        for role in [Role::Owner, Role::Collaborator, Role::Watcher] {
+            assert_eq!(role.writes_prompts(), prompt.allowed_for(role));
+        }
     }
 }

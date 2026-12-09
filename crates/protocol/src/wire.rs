@@ -73,6 +73,10 @@ pub enum ServerMessage {
         revision: u32,
         /// floon's version.
         floon: String,
+        /// What may come with a prompt, where this connection takes files:
+        /// the client offers no more. Added in revision 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attachments: Option<AttachmentLimits>,
     },
     /// The answer to a [`Hello`] floon cannot speak with; the connection
     /// ends after it.
@@ -92,6 +96,15 @@ pub enum ServerMessage {
     Screen { pane: PaneId, update: ScreenUpdate },
 }
 
+/// The files a connection takes with a prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AttachmentLimits {
+    /// The most files one prompt brings.
+    pub files: u32,
+    /// The largest file, in bytes, decoded.
+    pub bytes: u32,
+}
+
 /// Why floon refused a client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -104,9 +117,10 @@ pub enum Refusal {
     ClientTooOld,
 }
 
-/// floon's answer to a client's [`Hello`].
+/// floon's answer to a client's [`Hello`], on a connection that takes
+/// `attachments` with prompts, if any.
 #[must_use]
-pub fn greet(hello: &Hello, floon: &str) -> ServerMessage {
+pub fn greet(hello: &Hello, floon: &str, attachments: Option<AttachmentLimits>) -> ServerMessage {
     let reason = if hello.protocol > PROTOCOL_VERSION {
         Some(Refusal::FloonTooOld)
     } else if hello.protocol < OLDEST_PROTOCOL_VERSION {
@@ -124,6 +138,7 @@ pub fn greet(hello: &Hello, floon: &str) -> ServerMessage {
             protocol: hello.protocol,
             revision: PROTOCOL_REVISION,
             floon: floon.to_owned(),
+            attachments,
         },
     }
 }
@@ -156,18 +171,20 @@ mod tests {
 
     #[test]
     fn clients_of_known_versions_are_welcome() {
-        let answer = greet(&hello(PROTOCOL_VERSION), "0.2.0");
+        let limits = AttachmentLimits { files: 10, bytes: 1024 };
+        let answer = greet(&hello(PROTOCOL_VERSION), "0.2.0", Some(limits));
         let welcome = ServerMessage::Welcome {
             protocol: PROTOCOL_VERSION,
             revision: PROTOCOL_REVISION,
             floon: "0.2.0".into(),
+            attachments: Some(limits),
         };
         assert_eq!(answer, welcome);
     }
 
     #[test]
     fn clients_of_unknown_versions_learn_what_to_update() {
-        let refused = |protocol| match greet(&hello(protocol), "0.2.0") {
+        let refused = |protocol| match greet(&hello(protocol), "0.2.0", None) {
             ServerMessage::Refused { reason, .. } => Some(reason),
             _ => None,
         };

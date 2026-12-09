@@ -59,6 +59,8 @@ floon  → {"event":{"type":"error","request":7,"code":"not_a_folder","message":
 - The client speaks first, with `hello`. floon answers `welcome`, or
   `refused` with what needs an update (`floon_too_old`,
   `client_too_old`), and closes.
+- Where the client may bring files with prompts, `welcome` says how many
+  and how large (`attachments`); it offers no more.
 - Then floon sends the client's `model` first, what runs (`activity`,
   `sessions`), what git does (`git_busy`) and the `overview`, then every
   change, and the `screen` of each pane the client watches.

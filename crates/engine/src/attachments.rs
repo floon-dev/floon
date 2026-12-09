@@ -12,13 +12,17 @@ use std::{
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use protocol::{Attachment, Content, Conversation, PromptFile};
+use protocol::{Attachment, Content, Conversation, PromptFile, wire::AttachmentLimits};
+
+/// What a prompt brings at most, as floon tells the clients that bring
+/// files when they connect.
+pub const LIMITS: AttachmentLimits = AttachmentLimits { files: 10, bytes: 10 * 1024 * 1024 };
 
 /// The most files one prompt brings.
-pub const MAX_ATTACHMENTS: usize = 10;
+const MAX_ATTACHMENTS: usize = LIMITS.files as usize;
 
 /// The largest file, decoded.
-pub const MAX_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;
+const MAX_ATTACHMENT_BYTES: usize = LIMITS.bytes as usize;
 
 /// How long attachments are kept: long enough for the agent to look at
 /// them again later in its session.

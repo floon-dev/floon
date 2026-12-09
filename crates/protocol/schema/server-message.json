@@ -10,6 +10,17 @@
         "welcome": {
           "type": "object",
           "properties": {
+            "attachments": {
+              "description": "What may come with a prompt, where this connection takes files:\nthe client offers no more. Added in revision 1.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AttachmentLimits"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "floon": {
               "description": "floon's version.",
               "type": "string"
@@ -286,6 +297,28 @@
           "type": "string",
           "const": "needs_input"
         }
+      ]
+    },
+    "AttachmentLimits": {
+      "description": "The files a connection takes with a prompt.",
+      "type": "object",
+      "properties": {
+        "bytes": {
+          "description": "The largest file, in bytes, decoded.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "files": {
+          "description": "The most files one prompt brings.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "files",
+        "bytes"
       ]
     },
     "Attention": {

@@ -221,7 +221,8 @@ Writing a prompt is one command; floon pastes it and submits it as
 that agent needs. Interrupting an agent (Esc) is one too.
 
 Photos and files come with a prompt (`attachments`, since revision 1),
-at most ten of 10 MB each. floon keeps them in `remote/attachments` of
+at most ten of 10 MB each: `welcome` tells a client that may bring them
+these limits, and the client offers no more. floon keeps them in `remote/attachments` of
 its data folder, each prompt's in a folder of its own that only the user
 can read, for a week. The prompt names their paths first, as a file
 dropped into the terminal would be: Claude Code then attaches an image
@@ -273,6 +274,7 @@ All additions to protocol 2; each raises `PROTOCOL_REVISION`.
 |---|---|
 | `watch_conversations` command, `conversation` event | The conversations a client shows: all first, then what changed |
 | `prompt` command | Writes a prompt to an agent and submits it, with the files that come with it |
+| `attachments` in `welcome` | How many files, and how large, a prompt may bring on this connection |
 | `answer` command | Picks an option of the question an agent asks |
 | `interrupt` command | Stops an agent's turn |
 | A question with each pane's activity | What an agent asks, with its options |
