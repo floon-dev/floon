@@ -2187,6 +2187,17 @@
             "string",
             "null"
           ]
+        },
+        "session": {
+          "description": "The agent session that runs in the pane, where known: continued in\nit when floon starts again.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -3222,6 +3233,22 @@
         "total",
         "offset",
         "visible"
+      ]
+    },
+    "SessionRef": {
+      "description": "An agent's session, by its id.",
+      "type": "object",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentKind"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent",
+        "id"
       ]
     },
     "Side": {

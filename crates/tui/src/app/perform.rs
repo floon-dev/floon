@@ -134,22 +134,7 @@ impl App {
                 self.send_unless_busy(Command::CloseTab { tab }, "Close tab?", busy);
             }
             Action::RemoveProject(project) => self.ask_to_remove(project),
-            Action::RequestQuit => {
-                let state = self.snapshot();
-                let busy = self.workspace.panes().filter(|pane| state.pane_busy(pane.id)).count();
-                if busy == 0 {
-                    return true;
-                }
-                self.dialog = Some(Dialog::confirm(
-                    &format!("Quit {}?", meta::APP_DISPLAY_NAME),
-                    vec![
-                        format!("{}.", still_running(busy)),
-                        "The layout is saved; running programs are stopped.".into(),
-                    ],
-                    "Quit",
-                    Action::Quit,
-                ));
-            }
+            Action::RequestQuit => return self.request_quit(),
             Action::Edit { file, cwd, split } => self.edit(file, cwd, split),
             Action::InsertPath(path) => self.insert_path(&path),
             Action::PasteScreenshot { path, pane } => self.paste_screenshot(path, pane),
@@ -177,6 +162,27 @@ impl App {
             Action::ShowChanges(path) => self.show_changes(&path),
             Action::Quit => return true,
         }
+        false
+    }
+
+    /// Quits at once unless that would interrupt programs: then asks
+    /// first. Returns whether to quit now.
+    fn request_quit(&mut self) -> bool {
+        let state = self.snapshot();
+        let busy =
+            self.workspace.panes().filter(|pane| state.pane_interrupted_by_quit(pane.id)).count();
+        if busy == 0 {
+            return true;
+        }
+        self.dialog = Some(Dialog::confirm(
+            &format!("Quit {}?", meta::APP_DISPLAY_NAME),
+            vec![
+                format!("{}.", still_running(busy)),
+                "Programs are stopped; agents' sessions continue next time.".into(),
+            ],
+            "Quit",
+            Action::Quit,
+        ));
         false
     }
 

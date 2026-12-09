@@ -214,6 +214,17 @@ impl<'a> Snapshot<'a> {
         self.pane_activity(pane).is_some_and(|activity| activity.busy)
     }
 
+    /// Whether quitting would interrupt the pane's program: one other
+    /// than the shell runs, but not an agent that is idle, whose session
+    /// continues when floon starts again.
+    #[must_use]
+    pub fn pane_interrupted_by_quit(&self, pane: PaneId) -> bool {
+        self.pane_activity(pane).is_some_and(|activity| {
+            activity.busy
+                && !activity.agent.as_ref().is_some_and(|agent| agent.state == AgentState::Idle)
+        })
+    }
+
     /// The git branch of a project's folder.
     #[must_use]
     pub fn project_branch(&self, project: ProjectId) -> Option<&'a str> {
@@ -357,6 +368,52 @@ mod tests {
         assert_eq!(waiting(&view), vec![at_work, at_home]);
         view.set_hiding(true);
         assert_eq!(waiting(&view), vec![at_work]);
+    }
+
+    #[test]
+    fn quitting_interrupts_programs_and_agents_at_work_but_not_idle_agents() {
+        let mut workspace = Workspace::default();
+        let project = workspace.add_project(None, "/src".into());
+        let pane = workspace.project(project).unwrap().tabs[0].first_pane();
+        let view = View::default();
+        let sessions = AgentSessions::default();
+        let interrupted = |activity: Option<PaneActivity>| {
+            let activity = Activity {
+                panes: activity.into_iter().map(|activity| (pane, activity)).collect(),
+                ..Activity::default()
+            };
+            Snapshot {
+                workspace: &workspace,
+                view: &view,
+                activity: &activity,
+                sessions: &sessions,
+            }
+            .pane_interrupted_by_quit(pane)
+        };
+        let agent = |state| PaneActivity {
+            program: "claude".into(),
+            busy: true,
+            agent: Some(AgentActivity {
+                kind: AgentKind::ClaudeCode,
+                state,
+                session: Some("abc".into()),
+                question: None,
+            }),
+            branch: None,
+        };
+        assert!(!interrupted(None));
+        assert!(!interrupted(Some(PaneActivity {
+            program: "bash".into(),
+            ..PaneActivity::default()
+        })));
+        assert!(interrupted(Some(PaneActivity {
+            program: "top".into(),
+            busy: true,
+            ..PaneActivity::default()
+        })));
+        assert!(!interrupted(Some(agent(AgentState::Idle))));
+        assert!(interrupted(Some(agent(AgentState::Working))));
+        assert!(interrupted(Some(agent(AgentState::NeedsInput))));
     }
 
     #[test]

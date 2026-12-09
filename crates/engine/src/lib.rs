@@ -44,8 +44,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use model::{PaneId, ProjectId, View, Workspace};
-use protocol::{Activity, AgentSessions, Command, ErrorCode, Event, MOST_NAMED, PaneInput};
+use model::{PaneId, ProjectId, SessionRef, View, Workspace};
+use protocol::{
+    Activity, AgentActivity, AgentSessions, Command, ErrorCode, Event, MOST_NAMED, PaneInput,
+};
 use store::{Saved, StateError, StateStore};
 use term::{GhosttyEmulator, GridSize, SpawnSpec, TerminalEvent, TerminalSession};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
@@ -132,6 +134,7 @@ pub fn start(saved: Saved, store: Option<StateStore>, cwd: &Path) -> Started {
     let (screenshots, screenshot_changes) = Screenshots::new();
     let (conversations, conversations_read) = Conversations::new();
 
+    let launches = resumes(&workspace);
     let mut engine = Engine {
         workspace: Arc::new(workspace),
         saved_view: Arc::new(view),
@@ -151,7 +154,8 @@ pub fn start(saved: Saved, store: Option<StateStore>, cwd: &Path) -> Started {
         conversations,
         activity: Arc::default(),
         agent_sessions: Arc::default(),
-        launches: HashMap::new(),
+        launches,
+        agents_seen: HashSet::new(),
         made_by: HashMap::new(),
         failed: HashSet::new(),
         hidden: HashSet::new(),
@@ -230,6 +234,9 @@ struct Engine {
     agent_sessions: Arc<AgentSessions>,
     /// Commands to type into new shells once they show their prompt.
     launches: HashMap<PaneId, String>,
+    /// Panes in which an agent's session was seen running since floon
+    /// started: once it ends there, the pane forgets it.
+    agents_seen: HashSet<PaneId>,
     /// The request that made each pane whose terminal has not started
     /// yet: if it cannot start, the client that asked is told.
     made_by: HashMap<PaneId, Route>,
@@ -583,6 +590,7 @@ impl Engine {
         self.failed.retain(|pane| wanted.iter().any(|(id, _)| id == pane));
         // A command waits only for a terminal that exists or will.
         self.launches.retain(|pane, _| wanted.iter().any(|(id, _)| id == pane));
+        self.agents_seen.retain(|pane| wanted.iter().any(|(id, _)| id == pane));
         self.made_by.retain(|pane, _| wanted.iter().any(|(id, _)| id == pane));
         for pane in self.terminals.ids() {
             if !wanted.iter().any(|(id, _)| *id == pane) {
@@ -718,11 +726,37 @@ impl Engine {
             Instant::now(),
         );
         if activity != *self.activity {
+            self.remember_sessions(&activity);
             let before = std::mem::replace(&mut self.activity, Arc::new(activity));
             self.emit(&Event::Activity { activity: Arc::clone(&self.activity) });
             let told = self.attention.between(&before, &self.activity, Instant::now());
             self.tell_attention(&told);
             self.publish_overviews();
+        }
+    }
+
+    /// Notes in each pane the agent session that runs there, to continue
+    /// it when floon starts again; a pane whose agent ended forgets it.
+    fn remember_sessions(&mut self, activity: &Activity) {
+        let mut workspace = (*self.workspace).clone();
+        let mut changed = false;
+        for pane in self.workspace.panes() {
+            let agent = activity.pane(pane.id).and_then(|pane| pane.agent.as_ref());
+            let session = match agent {
+                Some(AgentActivity { kind, session: Some(id), .. }) => {
+                    self.agents_seen.insert(pane.id);
+                    Some(SessionRef { agent: *kind, id: id.clone() })
+                }
+                // Ended here. Until then, a session waiting to be
+                // continued stays, and so does the one noted while the
+                // agent's own is not known yet.
+                None if self.agents_seen.remove(&pane.id) => None,
+                Some(_) | None => continue,
+            };
+            changed |= workspace.set_pane_session(pane.id, session).unwrap_or(false);
+        }
+        if changed {
+            self.replace_workspace(workspace);
         }
     }
 
@@ -792,4 +826,43 @@ impl Engine {
 /// `dir` if it still exists, otherwise the home directory.
 fn existing_dir(dir: &Path) -> Option<PathBuf> {
     if dir.is_dir() { Some(dir.to_owned()) } else { std::env::home_dir() }
+}
+
+/// The commands that continue the agent sessions of `workspace`'s panes,
+/// typed once their terminals start.
+fn resumes(workspace: &Workspace) -> HashMap<PaneId, String> {
+    workspace
+        .panes()
+        .filter_map(|pane| {
+            let session = pane.session.as_ref()?;
+            Some((pane.id, agents::resume(session.agent, &session.id)?))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use model::AgentKind;
+
+    use super::*;
+
+    #[test]
+    fn panes_continue_the_sessions_they_remember() {
+        let mut workspace = Workspace::default();
+        let project = workspace.add_project(None, "/src".into());
+        let tab = workspace.add_tab(project, None).unwrap();
+        let resumed = workspace.project(project).unwrap().tabs[0].first_pane();
+        let unsafe_id = workspace.find_tab(tab).unwrap().1.first_pane();
+        let plain = workspace.split_pane(resumed, model::Axis::Horizontal).unwrap();
+        let remember = |workspace: &mut Workspace, pane, id: &str| {
+            let session = SessionRef { agent: AgentKind::ClaudeCode, id: id.into() };
+            workspace.set_pane_session(pane, Some(session)).unwrap();
+        };
+        remember(&mut workspace, resumed, "abc-1");
+        remember(&mut workspace, unsafe_id, "x; rm -rf ~");
+        let launches = resumes(&workspace);
+        assert_eq!(launches.len(), 1);
+        assert!(launches[&resumed].contains("abc-1"));
+        assert!(!launches.contains_key(&plain));
+    }
 }

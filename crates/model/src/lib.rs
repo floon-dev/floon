@@ -9,11 +9,13 @@
 //! it consistent. Running processes are not part of the model: the engine
 //! starts one terminal per pane.
 
+mod agent;
 mod ids;
 mod layout;
 mod view;
 mod workspace;
 
+pub use agent::{AgentKind, SessionRef};
 pub use ids::{PaneId, ProjectId, TabId};
 pub use layout::{Axis, Branch, Layout, Split, SplitPath};
 pub use view::{Panel, PanelKind, Side, Tool, View};

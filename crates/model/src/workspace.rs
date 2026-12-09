@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Axis, Branch, Layout, PaneId, ProjectId, Split, TabId};
+use crate::{Axis, Branch, Layout, PaneId, ProjectId, SessionRef, Split, TabId};
 
 /// Errors of model operations.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -122,6 +122,10 @@ pub struct Pane {
     pub name: Option<String>,
     /// Working directory to start in (kept up to date while running).
     pub cwd: PathBuf,
+    /// The agent session that runs in the pane, where known: continued in
+    /// it when floon starts again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionRef>,
 }
 
 /// A group of panes arranged in a layout.
@@ -136,7 +140,7 @@ pub struct Tab {
 
 impl Tab {
     fn new(cwd: PathBuf) -> Self {
-        let pane = Pane { id: PaneId::new(), name: None, cwd };
+        let pane = Pane { id: PaneId::new(), name: None, cwd, session: None };
         Self { id: TabId::new(), name: None, layout: Layout::Pane(pane.id), panes: vec![pane] }
     }
 
@@ -326,7 +330,7 @@ impl Workspace {
     pub fn split_pane(&mut self, id: PaneId, axis: Axis) -> Result<PaneId> {
         let tab = self.tab_of_pane_mut(id)?;
         let cwd = tab.pane(id).map(|pane| pane.cwd.clone()).ok_or(Error::PaneNotFound(id))?;
-        let new = Pane { id: PaneId::new(), name: None, cwd };
+        let new = Pane { id: PaneId::new(), name: None, cwd, session: None };
         tab.layout.split(id, axis, new.id);
         let new_id = new.id;
         tab.panes.push(new);
@@ -360,6 +364,17 @@ impl Workspace {
             return Ok(false);
         }
         cwd.clone_into(&mut pane.cwd);
+        Ok(true)
+    }
+
+    /// Notes the agent session that runs in a pane, or that none does;
+    /// returns whether it changed.
+    pub fn set_pane_session(&mut self, id: PaneId, session: Option<SessionRef>) -> Result<bool> {
+        let pane = self.tab_of_pane_mut(id)?.pane_mut(id).ok_or(Error::PaneNotFound(id))?;
+        if pane.session == session {
+            return Ok(false);
+        }
+        pane.session = session;
         Ok(true)
     }
 
@@ -457,6 +472,7 @@ fn default_project_name(root: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::AgentKind;
 
     fn workspace() -> (Workspace, ProjectId) {
         let mut ws = Workspace::default();
@@ -474,7 +490,7 @@ mod tests {
         let broken = ws.tab_mut(tab).unwrap();
         // A pane listed but not laid out, one laid out but not listed, one
         // listed in another tab too and a share that is not a number.
-        broken.panes.push(Pane { id: PaneId::new(), name: None, cwd: "/x".into() });
+        broken.panes.push(Pane { id: PaneId::new(), name: None, cwd: "/x".into(), session: None });
         broken.panes.push(first_pane);
         broken.panes.retain(|p| p.id != other);
         broken.layout.split_at_mut(&[]).unwrap().ratio = f32::NAN;
@@ -484,6 +500,22 @@ mod tests {
         assert_eq!(tab.layout, Layout::Pane(pane));
         assert_eq!(tab.panes.iter().map(|p| p.id).collect::<Vec<_>>(), vec![pane]);
         assert_eq!(ws.project(project).unwrap().tabs[0].panes.len(), 1);
+    }
+
+    #[test]
+    fn panes_remember_their_agents_session() {
+        let (mut ws, project) = workspace();
+        let pane = ws.project(project).unwrap().tabs[0].first_pane();
+        let session = SessionRef { agent: AgentKind::ClaudeCode, id: "abc".into() };
+        assert!(ws.set_pane_session(pane, Some(session.clone())).unwrap());
+        assert!(!ws.set_pane_session(pane, Some(session.clone())).unwrap());
+        let saved = serde_json::to_string(&ws).unwrap();
+        let loaded: Workspace = serde_json::from_str(&saved).unwrap();
+        assert_eq!(loaded.find_pane(pane).unwrap().2.session, Some(session));
+        assert!(ws.set_pane_session(pane, None).unwrap());
+        // Saved before panes had sessions, or without one: none.
+        let saved = serde_json::to_string(&ws).unwrap();
+        assert!(!saved.contains("session"));
     }
 
     #[test]
