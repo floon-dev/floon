@@ -6,13 +6,17 @@
 //! It keeps its sessions in a database, `opencode/opencode.db` in the data
 //! folder (`$XDG_DATA_HOME`, else `~/.local/share`, on macOS too), with
 //! their folder and title: in the table `session_v2` since `OpenCode` 2,
-//! `session` before. `opencode --session <id>` continues one.
+//! `session` before. `opencode --session <id>` continues one. Their
+//! conversations are there too ([`conversation`]).
+
+mod conversation;
 
 use std::path::{Path, PathBuf};
 
 use protocol::{AgentKind, AgentSession};
 
-use super::{Agent, option_value};
+use self::conversation::{Messages, Session};
+use super::{Agent, Transcript, option_value, steps::StepsTranscript};
 use crate::history::{SessionFiles, clean, folder_list, open_database};
 
 pub(super) struct OpenCode;
@@ -47,6 +51,11 @@ impl Agent for OpenCode {
         query(&database, folders)
             .inspect_err(|err| tracing::debug!(%err, "cannot read the sessions of OpenCode"))
             .unwrap_or_default()
+    }
+
+    fn transcript(&self, id: &str) -> Option<Box<dyn Transcript>> {
+        let database = database().filter(|database| database.is_file())?;
+        Some(Box::new(StepsTranscript::<Session>::new(id, Messages::new(database, id))))
     }
 }
 
