@@ -1,6 +1,6 @@
 # floon
 
-> floon is a terminal workspace for coding agents, for Linux and macOS. It organizes your work into projects, tabs and split terminals in one terminal window, and shows what Claude Code, Codex, Gemini CLI and OpenCode are doing in each of them. Free and open source, MIT licensed.
+> floon is a terminal workspace for coding agents, for Linux and macOS. It organizes your work into projects, tabs and split terminals in one terminal window, and shows what Claude Code, Codex, Antigravity and OpenCode are doing in each of them. Free and open source, MIT licensed.
 
 floon runs inside your own terminal emulator. Everything works with the mouse; keyboard shortcuts are optional.
 

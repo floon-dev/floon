@@ -29,12 +29,12 @@ impl Agent for Claude {
         &["claude-code", "@anthropic-ai"]
     }
 
-    fn program(&self) -> Option<&'static str> {
-        Some("claude")
+    fn program(&self) -> &'static str {
+        "claude"
     }
 
-    fn resume(&self, id: &str) -> Option<String> {
-        Some(format!("claude --resume {id}"))
+    fn resume(&self, id: &str) -> String {
+        format!("claude --resume {id}")
     }
 
     fn session_argument(&self, command: &[String]) -> Option<String> {

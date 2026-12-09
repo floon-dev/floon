@@ -7,7 +7,7 @@
 //! handler and a line in [`of`], which the compiler asks for.
 //!
 //! An agent is recognised by its process: the executable name, or for
-//! agents running on an interpreter (`node`, `python`, …) by the script.
+//! agents running on an interpreter (`node`, `bun`, `deno`) by the script.
 //! Whose turn it is, the agent tells where it can: most report their state
 //! (OSC 7501: Claude Code, Codex, Antigravity CLI, `OpenCode`). An agent
 //! that tells nothing is working while its
@@ -22,7 +22,6 @@ mod claude;
 mod codex;
 mod opencode;
 mod question;
-mod recognised;
 mod search_path;
 mod transcript;
 
@@ -42,9 +41,8 @@ pub(crate) use self::{
 };
 use crate::history::SessionFiles;
 
-/// What floon knows about one coding agent. Everything but recognising
-/// the process is optional: an agent floon only recognises is still shown
-/// with its state, guessed from its screen.
+/// What floon knows about one coding agent: how to recognise its process
+/// and start it; the rest where the agent allows it.
 pub(crate) trait Agent: Sync {
     fn kind(&self) -> AgentKind;
 
@@ -56,17 +54,12 @@ pub(crate) trait Agent: Sync {
         &[]
     }
 
-    /// The program that starts a new session; `None` if floon does not
-    /// start the agent.
-    fn program(&self) -> Option<&'static str> {
-        None
-    }
+    /// The program that starts a new session.
+    fn program(&self) -> &'static str;
 
     /// The command that continues the session `id`, which is plain enough
     /// to type into a shell.
-    fn resume(&self, _id: &str) -> Option<String> {
-        None
-    }
+    fn resume(&self, id: &str) -> String;
 
     /// The session its command line names, e.g. `claude --resume <id>`.
     fn session_argument(&self, _command: &[String]) -> Option<String> {
@@ -109,10 +102,6 @@ pub(crate) fn of(kind: AgentKind) -> &'static dyn Agent {
         AgentKind::Codex => &codex::Codex,
         AgentKind::Antigravity => &antigravity::Antigravity,
         AgentKind::OpenCode => &opencode::OpenCode,
-        AgentKind::Aider => &recognised::AIDER,
-        AgentKind::CursorAgent => &recognised::CURSOR_AGENT,
-        AgentKind::Amp => &recognised::AMP,
-        AgentKind::Copilot => &recognised::COPILOT,
     }
 }
 
@@ -140,15 +129,15 @@ impl Signs {
     }
 }
 
-/// The command that starts a new session of `agent`, if floon can.
-pub(crate) fn start(agent: AgentKind) -> Option<String> {
-    of(agent).program().map(str::to_owned)
+/// The command that starts a new session of `agent`.
+pub(crate) fn start(agent: AgentKind) -> String {
+    of(agent).program().to_owned()
 }
 
-/// The command that continues the session `id` of `agent`; `None` if
-/// floon cannot, or the id is not plain enough to type into a shell.
+/// The command that continues the session `id` of `agent`; `None` if the
+/// id is not plain enough to type into a shell.
 pub(crate) fn resume(agent: AgentKind, id: &str) -> Option<String> {
-    is_plain(id).then(|| of(agent).resume(id)).flatten()
+    is_plain(id).then(|| of(agent).resume(id))
 }
 
 /// Follows the conversation of the session `id` of `agent`; `None` if
@@ -188,23 +177,18 @@ fn option_value(command: &[String], options: &[&str]) -> Option<String> {
     None
 }
 
-/// The agents floon can start whose program is on the `PATH` of the
-/// user's shell. Reads the file system and, the first time, starts the
+/// The agents whose program is on the `PATH` of the user's shell. Reads the file system and, the first time, starts the
 /// shell: call it from a background worker.
 pub(crate) fn installed() -> Vec<AgentKind> {
     let path = search_path::get();
     all()
-        .filter(|agent| {
-            agent.program().is_some_and(|program| {
-                std::env::split_paths(&path).any(|dir| dir.join(program).is_file())
-            })
-        })
+        .filter(|agent| std::env::split_paths(&path).any(|dir| dir.join(agent.program()).is_file()))
         .map(Agent::kind)
         .collect()
 }
 
 /// Programs that run agents written as scripts.
-const INTERPRETERS: [&str; 5] = ["node", "bun", "deno", "python", "python3"];
+const INTERPRETERS: [&str; 3] = ["node", "bun", "deno"];
 
 /// The agent a process runs, from its name and command line.
 pub(crate) fn detect(name: &str, command: &[String]) -> Option<AgentKind> {
@@ -212,8 +196,7 @@ pub(crate) fn detect(name: &str, command: &[String]) -> Option<AgentKind> {
     if let Some(agent) = all().find(|agent| agent.names().contains(&name.as_str())) {
         return Some(agent.kind());
     }
-    let interpreter = INTERPRETERS.iter().any(|i| name == *i || name.starts_with("python3."));
-    if !interpreter {
+    if !INTERPRETERS.contains(&name.as_str()) {
         return None;
     }
     let script = command.iter().skip(1).find(|arg| !arg.starts_with('-'))?.to_ascii_lowercase();
@@ -313,9 +296,8 @@ mod tests {
             Some("claude --resume ab-12")
         );
         assert_eq!(resume(AgentKind::ClaudeCode, "x; rm -rf ~"), None);
-        assert_eq!(start(AgentKind::ClaudeCode).as_deref(), Some("claude"));
-        assert_eq!(start(AgentKind::Codex).as_deref(), Some("codex"));
-        assert_eq!(start(AgentKind::Aider), None);
+        assert_eq!(start(AgentKind::ClaudeCode), "claude");
+        assert_eq!(start(AgentKind::Codex), "codex");
     }
 
     #[test]
@@ -339,10 +321,7 @@ mod tests {
             Some(AgentKind::OpenCode)
         );
         assert_eq!(detect("node", &args(&["node", "server.js"])), None);
-        assert_eq!(
-            detect("python3.12", &args(&["python3.12", "/bin/aider"])),
-            Some(AgentKind::Aider)
-        );
+        assert_eq!(detect("python3", &args(&["python3", "/bin/opencode"])), None);
     }
 
     #[test]

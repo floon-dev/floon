@@ -30,12 +30,12 @@ impl Agent for OpenCode {
         &["opencode"]
     }
 
-    fn program(&self) -> Option<&'static str> {
-        Some("opencode")
+    fn program(&self) -> &'static str {
+        "opencode"
     }
 
-    fn resume(&self, id: &str) -> Option<String> {
-        Some(format!("opencode --session {id}"))
+    fn resume(&self, id: &str) -> String {
+        format!("opencode --session {id}")
     }
 
     fn session_argument(&self, command: &[String]) -> Option<String> {

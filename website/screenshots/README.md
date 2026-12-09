@@ -6,7 +6,7 @@ the build in `target/debug`, in a terminal (Ptyxis) on a hidden display
 installed floon or its saved workspace. `stage/` is not in git.
 
 Needs: `Xvfb`, `ptyxis`, Python 3 with Pillow, `node`, and the agents
-that are to be shown (`claude`, `codex`, `gemini`, `opencode`).
+that are to be shown (`claude`, `codex`, `agy`, `opencode`).
 
 ## Taking a picture again
 
@@ -52,13 +52,12 @@ prints go into the `width` and `height` of the `<img>`.
 ## Good to know
 
 - The agents in the stage are your own, with your own logins. `claude`
-  and `gemini` are wrappers in `stage/bin`, `codex` and `opencode` are
-  links to the real programs. Their folders in the staged home are links
-  to the real ones (`~/.claude`, `~/.codex`, `~/.gemini`, and OpenCode's
-  folders under `~/.config`, `~/.local/share`, `~/.local/state` and
-  `~/.cache`), so the sessions are saved there, under the stage's paths.
-- Gemini CLI drops a session that never got an answer, and floon then
-  no longer lists it.
+  and `agy` (Antigravity) are wrappers in `stage/bin`, `codex` and
+  `opencode` are links to the real programs. Their folders in the staged
+  home are links to the real ones (`~/.claude`, `~/.codex`, `~/.gemini`
+  with Antigravity's, and OpenCode's folders under `~/.config`,
+  `~/.local/share`, `~/.local/state` and `~/.cache`), so the sessions
+  are saved there, under the stage's paths.
 - Start each agent, give it its task and take the picture while it works.
   `stage/claude-settings.json` keeps the agents to the Edit tool, so that
   their changes show as colored diffs.

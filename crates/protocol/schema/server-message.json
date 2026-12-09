@@ -191,25 +191,13 @@
       ]
     },
     "AgentKind": {
-      "description": "A coding agent the engine recognises by its process.",
-      "oneOf": [
-        {
-          "type": "string",
-          "enum": [
-            "claude_code",
-            "codex",
-            "open_code",
-            "aider",
-            "cursor_agent",
-            "amp",
-            "copilot"
-          ]
-        },
-        {
-          "description": "Antigravity CLI (`agy`), in place of Gemini CLI. Added in revision 5.",
-          "type": "string",
-          "const": "antigravity"
-        }
+      "description": "A coding agent floon supports: it recognises its process, starts it,\ntells its state and continues its sessions. Antigravity (Antigravity\nCLI, `agy`) took the place of Gemini CLI in revision 5, when the agents\nfloon only recognised were left out.",
+      "type": "string",
+      "enum": [
+        "claude_code",
+        "codex",
+        "antigravity",
+        "open_code"
       ]
     },
     "AgentSession": {

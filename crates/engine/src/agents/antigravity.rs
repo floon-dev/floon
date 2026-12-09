@@ -42,12 +42,12 @@ impl Agent for Antigravity {
         &["agy"]
     }
 
-    fn program(&self) -> Option<&'static str> {
-        Some("agy")
+    fn program(&self) -> &'static str {
+        "agy"
     }
 
-    fn resume(&self, id: &str) -> Option<String> {
-        Some(format!("agy --conversation {id}"))
+    fn resume(&self, id: &str) -> String {
+        format!("agy --conversation {id}")
     }
 
     fn session_argument(&self, command: &[String]) -> Option<String> {
@@ -497,7 +497,7 @@ mod tests {
         assert_eq!(named(&["agy", "-r", "4a7e"]).as_deref(), Some("4a7e"));
         assert_eq!(named(&["agy", "--resume=4a7e"]).as_deref(), Some("4a7e"));
         assert_eq!(named(&["agy", "-c"]), None);
-        assert_eq!(Antigravity.resume("4a7e-0b").as_deref(), Some("agy --conversation 4a7e-0b"));
+        assert_eq!(Antigravity.resume("4a7e-0b"), "agy --conversation 4a7e-0b");
     }
 
     #[test]

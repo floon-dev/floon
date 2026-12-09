@@ -416,7 +416,7 @@ mod tests {
         let pane = PaneId::new();
         assert_eq!(readers.read(vec![(pane, None, true)]), vec![(pane, None)]);
         // A session no agent's record holds: none either.
-        let unknown = Some((AgentKind::Aider, "x".to_owned()));
+        let unknown = Some((AgentKind::Codex, "x".to_owned()));
         assert_eq!(readers.read(vec![(pane, unknown, false)]), vec![(pane, None)]);
 
         // Panes not watched any more are forgotten.

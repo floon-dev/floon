@@ -60,7 +60,7 @@ CUTS = {
     "commit": ("git-commit", 112, 35, 156, 43),
 
     # 04 Resume. The new-tab picker with the saved sessions.
-    "sessions": ("picker4", 38, 9, 123, 28),
+    "sessions": ("picker5", 4, 9, 92, 28),
 
     # 05 Workspace. Cards that show a part of a wider picture cut it off
     # themselves, so these are wider than what shows on a big screen.

@@ -3,7 +3,10 @@
 
 use serde::{Deserialize, Serialize};
 
-/// A coding agent the engine recognises by its process.
+/// A coding agent floon supports: it recognises its process, starts it,
+/// tells its state and continues its sessions. Antigravity (Antigravity
+/// CLI, `agy`) took the place of Gemini CLI in revision 5, when the agents
+/// floon only recognised were left out.
 #[derive(
     Debug,
     Clone,
@@ -21,27 +24,13 @@ use serde::{Deserialize, Serialize};
 pub enum AgentKind {
     ClaudeCode,
     Codex,
-    /// Antigravity CLI (`agy`), in place of Gemini CLI. Added in revision 5.
     Antigravity,
     OpenCode,
-    Aider,
-    CursorAgent,
-    Amp,
-    Copilot,
 }
 
 impl AgentKind {
     /// Every agent floon knows.
-    pub const ALL: [Self; 8] = [
-        Self::ClaudeCode,
-        Self::Codex,
-        Self::Antigravity,
-        Self::OpenCode,
-        Self::Aider,
-        Self::CursorAgent,
-        Self::Amp,
-        Self::Copilot,
-    ];
+    pub const ALL: [Self; 4] = [Self::ClaudeCode, Self::Codex, Self::Antigravity, Self::OpenCode];
 
     /// Product name for display.
     #[must_use]
@@ -49,12 +38,8 @@ impl AgentKind {
         match self {
             Self::ClaudeCode => "Claude Code",
             Self::Codex => "Codex",
-            Self::Antigravity => "Antigravity CLI",
+            Self::Antigravity => "Antigravity",
             Self::OpenCode => "OpenCode",
-            Self::Aider => "Aider",
-            Self::CursorAgent => "Cursor Agent",
-            Self::Amp => "Amp",
-            Self::Copilot => "Copilot",
         }
     }
 }

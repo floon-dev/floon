@@ -221,11 +221,11 @@ mod tests {
     #[test]
     fn agents_get_different_keys() {
         let mut taken = Vec::new();
-        let keys: Vec<_> = ["Claude Code", "Codex", "Copilot", "Cursor Agent", "Amp"]
+        let keys: Vec<_> = ["Claude Code", "Codex", "Antigravity", "OpenCode"]
             .iter()
             .map(|name| free_letter(name, &mut taken))
             .collect();
-        assert_eq!(keys, [Some('c'), Some('o'), Some('p'), Some('u'), Some('a')]);
+        assert_eq!(keys, [Some('c'), Some('o'), Some('a'), Some('p')]);
         assert_eq!(free_letter("Ca", &mut taken), None);
     }
 }

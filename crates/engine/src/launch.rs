@@ -18,7 +18,7 @@ use crate::{Engine, Route, agents};
 /// cannot start, or a session id not plain enough to type into a shell.
 fn command(launch: &Launch) -> Option<String> {
     match launch {
-        Launch::Agent { agent } => agents::start(*agent),
+        Launch::Agent { agent } => Some(agents::start(*agent)),
         Launch::Resume { agent, id } => agents::resume(*agent, id),
         // A leading space keeps it out of the shell's history, where
         // shells are set up so, like Ubuntu's bash.

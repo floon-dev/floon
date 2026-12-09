@@ -27,12 +27,12 @@ impl Agent for Codex {
         &["@openai/codex"]
     }
 
-    fn program(&self) -> Option<&'static str> {
-        Some("codex")
+    fn program(&self) -> &'static str {
+        "codex"
     }
 
-    fn resume(&self, id: &str) -> Option<String> {
-        Some(format!("codex resume {id}"))
+    fn resume(&self, id: &str) -> String {
+        format!("codex resume {id}")
     }
 
     fn session_argument(&self, command: &[String]) -> Option<String> {
