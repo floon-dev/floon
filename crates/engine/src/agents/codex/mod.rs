@@ -3,13 +3,17 @@
 //!
 //! It keeps its sessions ("threads") in a database, `state_<n>.sqlite` in
 //! `~/.codex` (or `$CODEX_HOME`), with their folder, name and branch, and
-//! the file of each conversation; `codex resume <id>` continues one.
+//! the file of each conversation, its rollout (see [`conversation`]);
+//! `codex resume <id>` continues one.
+
+mod conversation;
 
 use std::path::{Path, PathBuf};
 
 use protocol::{AgentKind, AgentSession};
 
-use super::Agent;
+use self::conversation::Rollout;
+use super::{Agent, Transcript, steps::StepsTranscript};
 use crate::history::{SessionFiles, clean, folder_list, open_database};
 
 pub(super) struct Codex;
@@ -48,6 +52,27 @@ impl Agent for Codex {
             .inspect_err(|err| tracing::debug!(%err, "cannot read the sessions of Codex"))
             .unwrap_or_default()
     }
+
+    fn transcript(&self, id: &str) -> Option<Box<dyn Transcript>> {
+        let database = home().and_then(|home| database(&home))?;
+        let path = rollout(&database, id)
+            .inspect_err(|err| tracing::debug!(%err, "cannot find the rollout of a Codex session"))
+            .ok()??;
+        path.is_file()
+            .then(|| Box::new(StepsTranscript::<Rollout>::new(id, path)) as Box<dyn Transcript>)
+    }
+}
+
+/// The file of the session `id`, where its database names one.
+fn rollout(database: &Path, id: &str) -> rusqlite::Result<Option<PathBuf>> {
+    let Some(connection) = open_database(database) else { return Ok(None) };
+    let path: Option<String> = connection
+        .query_row("SELECT rollout_path FROM threads WHERE id = ?1", [id], |row| row.get(0))
+        .or_else(|err| match err {
+            rusqlite::Error::QueryReturnedNoRows => Ok(None),
+            err => Err(err),
+        })?;
+    Ok(path.filter(|path| !path.is_empty()).map(PathBuf::from))
 }
 
 /// Where Codex keeps its files.
