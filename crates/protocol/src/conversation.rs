@@ -41,6 +41,22 @@ pub struct PromptFile {
     pub id: String,
 }
 
+/// What a tool changed in a file: the parts that changed, with the lines
+/// around them, as git's diffs show them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct FileChange {
+    /// The file was made, not changed: every line is new.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub created: bool,
+    /// How many lines it added and removed, all told.
+    pub added: u32,
+    pub removed: u32,
+    pub hunks: Vec<crate::Hunk>,
+    /// Lines were left out of `hunks`, the change being long.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
+}
+
 /// What an entry holds.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case", tag = "type")]
@@ -68,6 +84,10 @@ pub enum Content {
         /// The start of what it returned.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         output: Option<String>,
+        /// What it changed in a file, where it edited or wrote one. Added
+        /// in revision 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        change: Option<Box<FileChange>>,
     },
     /// Something that happened in the conversation.
     Note {
@@ -195,8 +215,13 @@ mod tests {
     }
 
     fn tool(id: &str, state: ToolState) -> Entry {
-        let content =
-            Content::Tool { name: "Bash".into(), summary: "ls".into(), state, output: None };
+        let content = Content::Tool {
+            name: "Bash".into(),
+            summary: "ls".into(),
+            state,
+            output: None,
+            change: None,
+        };
         Entry { id: id.into(), at: Some(1), content }
     }
 

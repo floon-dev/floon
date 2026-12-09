@@ -36,7 +36,7 @@ pub use changes::{
 };
 pub use command::{Attachment, Command, PaneInput, RequestId, ViewCommand};
 pub use conversation::{
-    Content, Conversation, ConversationUpdate, Entry, Note, PromptFile, ToolState,
+    Content, Conversation, ConversationUpdate, Entry, FileChange, Note, PromptFile, ToolState,
 };
 pub use event::{Attention, ErrorCode, Event};
 pub use file_op::{FileOp, NameError, entry_path};

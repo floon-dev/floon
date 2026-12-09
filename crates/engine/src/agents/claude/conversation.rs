@@ -16,7 +16,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use protocol::{AgentKind, Content, Conversation, Entry, Note, ToolState};
+use protocol::{
+    AgentKind, Content, Conversation, DiffLine, Entry, FileChange, Hunk, LineKind, Note, ToolState,
+};
 use serde_json::Value;
 
 use super::{command, config_dir, tag};
@@ -139,6 +141,7 @@ struct Node {
 struct Outcome {
     state: ToolState,
     output: Option<String>,
+    change: Option<Box<FileChange>>,
 }
 
 /// The conversation, walked back from the end.
@@ -221,11 +224,12 @@ fn merge<'a>(
     for node in nodes {
         for entry in &node.entries {
             let mut entry = entry.clone();
-            if let Content::Tool { state, output, .. } = &mut entry.content
+            if let Content::Tool { state, output, change, .. } = &mut entry.content
                 && let Some(outcome) = results.get(&entry.id)
             {
                 *state = outcome.state;
                 output.clone_from(&outcome.output);
+                change.clone_from(&outcome.change);
             }
             let same_answer = node.message.is_some() && node.message.as_deref() == last_message;
             if same_answer
@@ -271,6 +275,7 @@ fn entries(line: &Value, uuid: &str, at: Option<u64>) -> Vec<Entry> {
                             summary: summary(part["name"].as_str()?, &part["input"]),
                             state: ToolState::Running,
                             output: None,
+                            change: None,
                         };
                         Some(entry(text(part, "id")?, tool))
                     }
@@ -335,7 +340,11 @@ fn record_results(line: &Value, results: &mut HashMap<String, Outcome>) {
     if line["type"] != "user" {
         return;
     }
-    for part in parts(&line["message"]["content"]).filter(|part| part["type"] == "tool_result") {
+    let calls: Vec<&Value> =
+        parts(&line["message"]["content"]).filter(|part| part["type"] == "tool_result").collect();
+    // What a tool did, as Claude Code keeps it beside a line's one result.
+    let single = calls.len() == 1;
+    for part in calls {
         let Some(id) = text(part, "tool_use_id") else { continue };
         let output = match &part["content"] {
             Value::String(text) => text.clone(),
@@ -351,7 +360,96 @@ fn record_results(line: &Value, results: &mut HashMap<String, Outcome>) {
         } else {
             ToolState::Failed
         };
-        results.insert(id, Outcome { state, output: transcript::excerpt(&output) });
+        let change = (single && state == ToolState::Done)
+            .then(|| file_change(&line["toolUseResult"]))
+            .flatten()
+            .map(Box::new);
+        results.insert(id, Outcome { state, output: transcript::excerpt(&output), change });
+    }
+}
+
+/// The most lines of a change shown, and the longest line.
+const CHANGE_LINES: usize = 400;
+const CHANGE_LINE_CHARS: usize = 400;
+
+/// What an edit or a write changed, from what Claude Code keeps of it: the
+/// patch it made, or for a file it created, the file.
+fn file_change(result: &Value) -> Option<FileChange> {
+    result["filePath"].as_str()?;
+    let created = result["type"] == "create";
+    let hunks: Vec<(u32, u32, Vec<String>)> = if created {
+        let content = result["content"].as_str()?;
+        let lines = content.strip_suffix('\n').unwrap_or(content).split('\n');
+        vec![(0, 1, lines.map(|line| format!("+{line}")).collect())]
+    } else {
+        result["structuredPatch"]
+            .as_array()?
+            .iter()
+            .filter_map(|hunk| {
+                let start = |key: &str| u32::try_from(hunk[key].as_u64()?).ok();
+                let lines = hunk["lines"]
+                    .as_array()?
+                    .iter()
+                    .filter_map(|line| line.as_str().map(str::to_owned));
+                Some((start("oldStart")?, start("newStart")?, lines.collect()))
+            })
+            .collect()
+    };
+    let count = |mark: char| {
+        let lines = hunks
+            .iter()
+            .flat_map(|(.., lines)| lines)
+            .filter(|line| line.starts_with(mark))
+            .count();
+        u32::try_from(lines).unwrap_or(u32::MAX)
+    };
+    let (added, removed) = (count('+'), count('-'));
+    if added == 0 && removed == 0 {
+        return None;
+    }
+    let mut room = CHANGE_LINES;
+    let mut cut = false;
+    let mut kept = Vec::new();
+    for (old_start, new_start, lines) in hunks {
+        if room == 0 {
+            cut = true;
+            break;
+        }
+        cut |= lines.len() > room;
+        let (mut old, mut new) = (old_start, new_start);
+        let mut diff: Vec<DiffLine> = lines
+            .into_iter()
+            .take(room)
+            .map(|line| {
+                let (mark, text) = line.split_at(line.chars().next().map_or(0, char::len_utf8));
+                let (kind, old_no, new_no) = match mark {
+                    "+" => (LineKind::Added, None, Some(new)),
+                    "-" => (LineKind::Removed, Some(old), None),
+                    _ => (LineKind::Context, Some(old), Some(new)),
+                };
+                old += u32::from(old_no.is_some());
+                new += u32::from(new_no.is_some());
+                DiffLine {
+                    kind,
+                    old: old_no,
+                    new: new_no,
+                    text: shortened(text, CHANGE_LINE_CHARS),
+                    changed: Vec::new(),
+                }
+            })
+            .collect();
+        room -= diff.len();
+        crate::git::words::mark(&mut diff);
+        kept.push(Hunk { old_start, new_start, context: String::new(), lines: diff });
+    }
+    Some(FileChange { created, added, removed, hunks: kept, cut })
+}
+
+/// `line`, at most `chars` characters long.
+fn shortened(line: &str, chars: usize) -> String {
+    match line.char_indices().nth(chars) {
+        Some((at, _)) => format!("{}…", &line[..at]),
+        None => line.to_owned(),
     }
 }
 
@@ -532,6 +630,57 @@ mod tests {
             kinds(&walk.entries),
             ["prompt /model opus", "Interrupted", "prompt !git status"]
         );
+    }
+
+    #[test]
+    fn edits_and_writes_say_what_they_changed() {
+        let edit = json!({
+            "filePath": "/code/a.rs",
+            "structuredPatch": [{"oldStart": 3, "oldLines": 2, "newStart": 3, "newLines": 2, "lines": [" keep", "-old", "+new"]}],
+        });
+        let change = file_change(&edit).unwrap();
+        assert_eq!(
+            (change.added, change.removed, change.created, change.cut),
+            (1, 1, false, false)
+        );
+        let lines: Vec<_> = change.hunks[0]
+            .lines
+            .iter()
+            .map(|line| (line.kind, line.old, line.new, line.text.as_str()))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                (LineKind::Context, Some(3), Some(3), "keep"),
+                (LineKind::Removed, Some(4), None, "old"),
+                (LineKind::Added, None, Some(4), "new"),
+            ]
+        );
+
+        let created = json!({"type": "create", "filePath": "/code/b.txt", "content": "one\ntwo\n", "structuredPatch": []});
+        let change = file_change(&created).unwrap();
+        assert!(change.created);
+        let texts: Vec<_> = change.hunks[0].lines.iter().map(|line| line.text.as_str()).collect();
+        assert_eq!(texts, ["one", "two"]);
+
+        let long: Vec<String> = (0..CHANGE_LINES + 5).map(|n| format!("+{n}")).collect();
+        let edit = json!({"filePath": "/c", "structuredPatch": [{"oldStart": 1, "newStart": 1, "lines": long}]});
+        let change = file_change(&edit).unwrap();
+        assert_eq!(
+            (change.added as usize, change.hunks[0].lines.len(), change.cut),
+            (CHANGE_LINES + 5, CHANGE_LINES, true)
+        );
+
+        // Reads, and results of other tools, change nothing.
+        assert_eq!(file_change(&json!({"type": "text", "file": {}})), None);
+
+        // The call shows it once it went well.
+        let call = json!({"type": "tool_use", "id": "t1", "name": "Edit", "input": {"file_path": "/code/a.rs"}});
+        let mut done = result("r", "a", "t1", "ok", false);
+        done["toolUseResult"] = edit;
+        let walk = chain(&[prompt("p", None, "fix"), answer("a", "p", "m1", &call), done]).walk();
+        let Content::Tool { change, .. } = &walk.entries[1].content else { panic!() };
+        assert!(change.as_ref().is_some_and(|change| change.cut));
     }
 
     #[test]

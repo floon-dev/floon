@@ -14,7 +14,7 @@ const MIN_SAME: f32 = 0.4;
 
 /// Marks the changed words of each removed line and the added line that
 /// takes its place.
-pub(super) fn mark(lines: &mut [DiffLine]) {
+pub(crate) fn mark(lines: &mut [DiffLine]) {
     let mut at = 0;
     while at < lines.len() {
         let removed = run(lines, at, LineKind::Removed);

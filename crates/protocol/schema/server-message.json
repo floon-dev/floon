@@ -845,6 +845,17 @@
           "description": "A tool the agent used, and how it went.",
           "type": "object",
           "properties": {
+            "change": {
+              "description": "What it changed in a file, where it edited or wrote one. Added\nin revision 1.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FileChange"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "name": {
               "description": "The agent's name of the tool, e.g. `Bash` or `Edit`.",
               "type": "string"
@@ -1284,6 +1295,42 @@
             "type"
           ]
         }
+      ]
+    },
+    "FileChange": {
+      "description": "What a tool changed in a file: the parts that changed, with the lines\naround them, as git's diffs show them.",
+      "type": "object",
+      "properties": {
+        "added": {
+          "description": "How many lines it added and removed, all told.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "created": {
+          "description": "The file was made, not changed: every line is new.",
+          "type": "boolean"
+        },
+        "cut": {
+          "description": "Lines were left out of `hunks`, the change being long.",
+          "type": "boolean"
+        },
+        "hunks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Hunk"
+          }
+        },
+        "removed": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "added",
+        "removed",
+        "hunks"
       ]
     },
     "FileDiff": {

@@ -11,7 +11,7 @@ pub(crate) mod ops;
 #[cfg(test)]
 mod ops_tests;
 mod run;
-mod words;
+pub(crate) mod words;
 
 use std::{
     collections::HashMap,
