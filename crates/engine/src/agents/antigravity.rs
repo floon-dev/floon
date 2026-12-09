@@ -144,8 +144,8 @@ fn database_time(text: &str) -> Option<u64> {
 /// A step of a conversation, as far as it is shown.
 #[derive(Debug, Clone, PartialEq)]
 enum Step {
-    /// What the user typed.
-    Prompt { text: String, at: Option<u64> },
+    /// What the user typed, and how many images they pasted with it.
+    Prompt { text: String, images: usize, at: Option<u64> },
     /// What the model answered: text, tools to call, or both.
     Answer {
         text: Option<String>,
@@ -219,9 +219,8 @@ fn step(line: &Value) -> Step {
     let content = line["content"].as_str().unwrap_or_default();
     let status = line["status"].as_str().unwrap_or_default();
     match (line["type"].as_str(), line["source"].as_str()) {
-        (Some("USER_INPUT"), Some("USER_EXPLICIT")) => {
-            typed(content).map_or(Step::Other, |text| Step::Prompt { text, at })
-        }
+        (Some("USER_INPUT"), Some("USER_EXPLICIT")) => typed(content)
+            .map_or(Step::Other, |text| Step::Prompt { text, images: media(line).len(), at }),
         (Some("PLANNER_RESPONSE"), _) => {
             let calls = line["tool_calls"].as_array().into_iter().flatten().map(call).collect();
             let (end, error) = match status {
@@ -282,7 +281,8 @@ fn call(value: &Value) -> Call {
     Call { name, summary: found.and_then(|text| clean(&text)).unwrap_or_default() }
 }
 
-/// The images a step holds, given as `file://` addresses.
+/// The images a step holds: those a tool returned, as `file://`
+/// addresses; those the user pasted, as paths.
 fn media(line: &Value) -> Vec<Media> {
     line["media"]
         .as_array()
@@ -291,7 +291,8 @@ fn media(line: &Value) -> Vec<Media> {
         .filter_map(|media| {
             let media_type =
                 media["mime_type"].as_str().filter(|kind| kind.starts_with("image/"))?;
-            let path = media["uri"].as_str()?.strip_prefix("file://")?;
+            let uri = media["uri"].as_str()?;
+            let path = uri.strip_prefix("file://").unwrap_or(uri);
             Some(Media { media_type: media_type.to_owned(), path: PathBuf::from(path) })
         })
         .collect()
@@ -322,10 +323,14 @@ fn entries(
     for (&index, step) in steps.range(range) {
         let entry = |id: String, at, content| (index, Entry { id, at, content });
         match step {
-            Step::Prompt { text, at } => entries.push(entry(
+            Step::Prompt { text, images, at } => entries.push(entry(
                 index.to_string(),
                 *at,
-                Content::Prompt { text: text.clone(), images: 0, files: Vec::new() },
+                Content::Prompt {
+                    text: text.clone(),
+                    images: u32::try_from(*images).unwrap_or(u32::MAX),
+                    files: Vec::new(),
+                },
             )),
             Step::Answer { text, calls, end, error, at } => {
                 if let Some(text) = text {
@@ -545,6 +550,25 @@ mod tests {
         // Only files beside the transcript are read.
         assert_eq!(transcript.image("1.1", 1), None);
         assert_eq!(transcript.image("1.2", 0), None);
+    }
+
+    #[test]
+    fn images_pasted_with_a_prompt_are_counted() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("transcript.jsonl");
+        let pasted = line(
+            0,
+            &serde_json::json!({"source": "USER_EXPLICIT", "type": "USER_INPUT",
+                "content": "<USER_REQUEST>\nWhat is it?\n</USER_REQUEST>",
+                "media": [{"mime_type": "image/png", "uri": "/b/.user_uploaded/u.png"}]}),
+        );
+        std::fs::write(&path, pasted).unwrap();
+        let mut transcript = StepsTranscript::<Record>::new("c", Lines::new(path));
+        let conversation = transcript.read().unwrap();
+        let Content::Prompt { text, images, .. } = &conversation.entries[0].content else {
+            panic!("no prompt")
+        };
+        assert_eq!((text.as_str(), *images), ("What is it?", 1));
     }
 
     #[test]
