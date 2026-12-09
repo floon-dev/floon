@@ -34,8 +34,10 @@ pub use branches::{
 pub use changes::{
     ChangeGroup, ChangeList, ChangeRow, ChangeRowKind, Check, Inclusion, RowKey, change_place,
 };
-pub use command::{Command, PaneInput, RequestId, ViewCommand};
-pub use conversation::{Content, Conversation, ConversationUpdate, Entry, Note, ToolState};
+pub use command::{Attachment, Command, PaneInput, RequestId, ViewCommand};
+pub use conversation::{
+    Content, Conversation, ConversationUpdate, Entry, Note, PromptFile, ToolState,
+};
 pub use event::{Attention, ErrorCode, Event};
 pub use file_op::{FileOp, NameError, entry_path};
 pub use files::{

@@ -56,6 +56,9 @@ pub enum Event {
     /// runs there, its session is not known yet, or floon cannot read its
     /// agent's conversations.
     Conversation { pane: PaneId, update: Option<ConversationUpdate> },
+    /// The answer to [`Command::ReadAttachment`](crate::Command): the
+    /// file, in base64.
+    Attachment { request: RequestId, file: String, data: String },
     /// Saved agent sessions changed.
     Sessions { sessions: Arc<AgentSessions> },
     /// Something could not be done: a request of the receiver's, named by

@@ -594,7 +594,10 @@ impl App {
             // The overview is drawn from the workspace, view and activity
             // this interface has already; conversations are for apps that
             // show agents as a chat.
-            Event::Overview { .. } | Event::Conversation { .. } | Event::ShutdownComplete => {
+            Event::Overview { .. }
+            | Event::Conversation { .. }
+            | Event::Attachment { .. }
+            | Event::ShutdownComplete => {
                 return false;
             }
         }

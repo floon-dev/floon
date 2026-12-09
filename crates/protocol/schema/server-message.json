@@ -798,6 +798,13 @@
           "description": "What the user wrote: a prompt, or a command like `/model`.",
           "type": "object",
           "properties": {
+            "files": {
+              "description": "The files that came with it from a device, which `text` no\nlonger names. Added in revision 1.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PromptFile"
+              }
+            },
             "images": {
               "description": "How many images came with it.",
               "type": "integer",
@@ -1188,6 +1195,31 @@
           "required": [
             "type",
             "pane"
+          ]
+        },
+        {
+          "description": "The answer to [`Command::ReadAttachment`](crate::Command): the\nfile, in base64.",
+          "type": "object",
+          "properties": {
+            "data": {
+              "type": "string"
+            },
+            "file": {
+              "type": "string"
+            },
+            "request": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "type": {
+              "type": "string",
+              "const": "attachment"
+            }
+          },
+          "required": [
+            "type",
+            "request",
+            "file",
+            "data"
           ]
         },
         {
@@ -2180,6 +2212,24 @@
     "ProjectId": {
       "description": "Identifies a project.",
       "type": "string"
+    },
+    "PromptFile": {
+      "description": "A file that came with a prompt from a device, kept by floon for a\nwhile: [`Command::ReadAttachment`](crate::Command) reads it while it is.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Which kept file it is, for reading it.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Its name, as it came.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "id"
+      ]
     },
     "PushPlan": {
       "description": "What pushing would send, as checked.",

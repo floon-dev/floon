@@ -81,6 +81,24 @@
         "copilot"
       ]
     },
+    "Attachment": {
+      "description": "A change of the sender's [`View`](model::View): what it shows, not\nwhat the workspace contains.\nA file that comes with a prompt.",
+      "type": "object",
+      "properties": {
+        "data": {
+          "description": "Its content, in standard base64.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The file's name, as the agent will see it: `photo.jpg`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "data"
+      ]
+    },
     "Axis": {
       "description": "Direction in which a split divides its area.",
       "oneOf": [
@@ -578,6 +596,13 @@
           "description": "Writes a prompt to the agent in a pane and sends it off, as that\nagent takes one. An agent at work takes it after its turn.",
           "type": "object",
           "properties": {
+            "attachments": {
+              "description": "Files that come with it, such as photos, from a client that has\nthem where floon cannot read them: floon keeps them, and the\nprompt names them where the agent reads them. Added in revision 1.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Attachment"
+              }
+            },
             "pane": {
               "$ref": "#/$defs/PaneId"
             },
@@ -620,6 +645,23 @@
             "pane",
             "question",
             "option"
+          ]
+        },
+        {
+          "description": "Reads a file that came with a prompt, a\n[`PromptFile::id`](crate::PromptFile); answered with\n[`Event::Attachment`](crate::Event). Only from paired devices, and\nonly while floon keeps it. Added in revision 1.",
+          "type": "object",
+          "properties": {
+            "file": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "read_attachment"
+            }
+          },
+          "required": [
+            "type",
+            "file"
           ]
         },
         {
@@ -1842,7 +1884,6 @@
       ]
     },
     "ViewCommand": {
-      "description": "A change of the sender's [`View`](model::View): what it shows, not\nwhat the workspace contains.",
       "oneOf": [
         {
           "type": "object",

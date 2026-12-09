@@ -278,7 +278,7 @@ async fn clients_in_other_processes_speak_the_wire_protocol() {
     assert_eq!(welcome.await, "9.9.9");
 
     // Answers carry the client's own ids; a watcher may not write prompts.
-    let prompt = Command::Prompt { pane, text: "hi".into() };
+    let prompt = Command::Prompt { pane, text: "hi".into(), attachments: Vec::new() };
     phone.receive(ClientMessage::Request { id: RequestId(41), command: prompt });
     let refused = next_message(&mut phone, |m| match m {
         ServerMessage::Event(Event::Error { request, code, .. }) => Some((request, code)),

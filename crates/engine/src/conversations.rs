@@ -83,7 +83,8 @@ impl Readers {
                 }
                 *reader = fresh;
             }
-            if let Some(conversation) = reader.transcript.as_mut().and_then(|t| t.read()) {
+            if let Some(mut conversation) = reader.transcript.as_mut().and_then(|t| t.read()) {
+                crate::attachments::name_files(&mut conversation);
                 read.push((pane, Some(Arc::new(conversation))));
             }
         }

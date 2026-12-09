@@ -50,6 +50,7 @@ pub(crate) fn apply(
         | Command::WatchConversations { .. }
         | Command::File(_)
         | Command::FindFiles { .. }
+        | Command::ReadAttachment { .. }
         | Command::Git(_)
         | Command::WatchScreenshots { .. }
         | Command::DismissScreenshot { .. }

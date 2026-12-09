@@ -218,6 +218,15 @@ three sources, each where it is best:
 Writing a prompt is one command; floon pastes it and submits it as
 that agent needs. Interrupting an agent (Esc) is one too.
 
+Photos and files come with a prompt (`attachments`, since revision 1),
+at most ten of 10 MB each. floon keeps them in `remote/attachments` of
+its data folder, each prompt's in a folder of its own that only the user
+can read, for a week. The prompt names their paths first, as a file
+dropped into the terminal would be: Claude Code then attaches an image
+as an image, and every agent can read a file. Only paired devices bring
+files; floon refuses them from other clients, which have the files
+themselves.
+
 Claude Code comes first, then Codex, Gemini CLI and OpenCode. An agent
 without a conversation reader still works in the app: its status, its
 questions, the live view and prompts.
@@ -261,7 +270,7 @@ All additions to protocol 2; each raises `PROTOCOL_REVISION`.
 | Addition | What |
 |---|---|
 | `watch_conversations` command, `conversation` event | The conversations a client shows: all first, then what changed |
-| `prompt` command | Writes a prompt to an agent and submits it |
+| `prompt` command | Writes a prompt to an agent and submits it, with the files that come with it |
 | `answer` command | Picks an option of the question an agent asks |
 | `interrupt` command | Stops an agent's turn |
 | A question with each pane's activity | What an agent asks, with its options |

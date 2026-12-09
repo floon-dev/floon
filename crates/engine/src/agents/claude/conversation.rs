@@ -320,7 +320,7 @@ fn user(line: &Value) -> Option<Content> {
         transcript::capped(text)
     };
     let images = u32::try_from(images).unwrap_or(u32::MAX);
-    (!text.is_empty() || images > 0).then_some(Content::Prompt { text, images })
+    (!text.is_empty() || images > 0).then_some(Content::Prompt { text, images, files: Vec::new() })
 }
 
 /// The text of an answer, e.g. an error's message.

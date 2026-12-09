@@ -406,6 +406,7 @@ impl Service {
             departures: link.departures(),
             ended: self.ended_tx.clone(),
             approval,
+            attachments: self.options.folder.join("attachments"),
         };
         // A session of before ends as its frames stop.
         self.sessions.insert(device, Running { id: self.next_session, frames: frames_tx });

@@ -50,6 +50,7 @@ impl Command {
                 | Self::WatchFolders { .. }
                 | Self::WatchConversations { .. }
                 | Self::FindFiles { .. }
+                | Self::ReadAttachment { .. }
         )
     }
 }
@@ -63,7 +64,7 @@ mod tests {
     #[test]
     fn roles_allow_what_they_say() {
         let pane = PaneId::new();
-        let prompt = Command::Prompt { pane, text: "hi".into() };
+        let prompt = Command::Prompt { pane, text: "hi".into(), attachments: Vec::new() };
         let watch = Command::WatchConversations { panes: vec![pane] };
         let close = Command::ClosePane { pane };
         assert!(prompt.allowed_for(Role::Owner) && close.allowed_for(Role::Owner));

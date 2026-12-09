@@ -152,6 +152,11 @@ pub enum Command {
     Prompt {
         pane: PaneId,
         text: String,
+        /// Files that come with it, such as photos, from a client that has
+        /// them where floon cannot read them: floon keeps them, and the
+        /// prompt names them where the agent reads them. Added in revision 1.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<Attachment>,
     },
     /// Answers the question the agent in a pane asks, with the option at
     /// `option` of [`Question::options`](crate::Question). Refused when
@@ -160,6 +165,13 @@ pub enum Command {
         pane: PaneId,
         question: String,
         option: usize,
+    },
+    /// Reads a file that came with a prompt, a
+    /// [`PromptFile::id`](crate::PromptFile); answered with
+    /// [`Event::Attachment`](crate::Event). Only from paired devices, and
+    /// only while floon keeps it. Added in revision 1.
+    ReadAttachment {
+        file: String,
     },
     /// Stops the turn of the agent in a pane, as the user would.
     Interrupt {
@@ -171,6 +183,15 @@ pub enum Command {
 
 /// A change of the sender's [`View`](model::View): what it shows, not
 /// what the workspace contains.
+/// A file that comes with a prompt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Attachment {
+    /// The file's name, as the agent will see it: `photo.jpg`.
+    pub name: String,
+    /// Its content, in standard base64.
+    pub data: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case", tag = "action")]
 pub enum ViewCommand {
@@ -269,6 +290,7 @@ impl Command {
             | Self::WatchConversations { .. }
             | Self::File(_)
             | Self::FindFiles { .. }
+            | Self::ReadAttachment { .. }
             | Self::Git(_)
             | Self::WatchScreenshots { .. }
             | Self::DismissScreenshot { .. }

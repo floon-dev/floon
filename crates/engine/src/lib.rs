@@ -15,6 +15,7 @@
 
 mod agent_input;
 mod agents;
+mod attachments;
 mod attention;
 mod background;
 mod clients;
@@ -392,7 +393,20 @@ impl Engine {
         }
         match command {
             Command::Pane { pane, input } => self.send_to_pane(pane, input),
-            Command::Prompt { pane, text } => self.prompt(route, pane, text),
+            Command::Prompt { pane, text, attachments } => {
+                if attachments.is_empty() {
+                    self.prompt(route, pane, text);
+                } else {
+                    // Kept by the client's connection where it takes them.
+                    let message = "Files come with prompts only from paired devices".to_owned();
+                    self.answer_error(route, ErrorCode::NotAllowed, message);
+                }
+            }
+            Command::ReadAttachment { .. } => {
+                // Read by the client's connection, where they are kept.
+                let message = "Files are read only by paired devices".to_owned();
+                self.answer_error(route, ErrorCode::NotAllowed, message);
+            }
             Command::Answer { pane, question, option } => {
                 self.answer(route, pane, &question, option);
             }

@@ -6,19 +6,20 @@
 
 use std::{
     collections::{HashMap, VecDeque},
+    path::PathBuf,
     sync::Arc,
     time::Duration,
 };
 
 use model::PaneId;
 use protocol::{
-    Event, Role, ScreenUpdate,
+    Command, ErrorCode, Event, Role, ScreenUpdate,
     wire::{ClientMessage, ServerMessage, greet},
 };
 use term::Screen;
 use tokio::time::Instant;
 
-use crate::{Client, ClientKind, EngineHandle, ScreenSource};
+use crate::{Client, ClientKind, EngineHandle, ScreenSource, attachments};
 
 /// How often a watched screen is sent at most: often enough to follow an
 /// agent's output, rarely enough that a busy terminal costs little.
@@ -40,6 +41,9 @@ pub struct WireClient {
     /// Messages ready to go out.
     ready: VecDeque<ServerMessage>,
     ended: bool,
+    /// Where the files that come with prompts are kept; without it, none
+    /// are taken.
+    attachments: Option<PathBuf>,
 }
 
 #[derive(Default)]
@@ -75,7 +79,15 @@ impl WireClient {
             last_screens: None,
             ready: VecDeque::new(),
             ended: false,
+            attachments: None,
         }
+    }
+
+    /// Takes the files that come with prompts, keeping them in `folder`.
+    #[must_use]
+    pub fn with_attachments(mut self, folder: PathBuf) -> Self {
+        self.attachments = Some(folder);
+        self
     }
 
     /// Whether the connection is over: floon refused the client, or
@@ -107,6 +119,41 @@ impl WireClient {
                 self.ready.push_back(answer);
             }
             ClientMessage::Request { id, command } => {
+                if self.client.is_none() {
+                    return;
+                }
+                // Files are kept and read here, by the connection of a paired
+                // device; the engine refuses them from any other client, and
+                // what this device may not do.
+                let folder = self.attachments.clone().filter(|_| command.allowed_for(self.role));
+                let command = match (command, folder) {
+                    (Command::ReadAttachment { file }, Some(folder)) => {
+                        let event = match attachments::read(&folder, &file) {
+                            Ok(data) => Event::Attachment { request: id, file, data },
+                            Err(message) => Event::Error {
+                                request: Some(id),
+                                code: ErrorCode::NotFound,
+                                message,
+                            },
+                        };
+                        self.ready.push_back(ServerMessage::Event(event));
+                        return;
+                    }
+                    (Command::Prompt { pane, text, attachments }, Some(folder))
+                        if !attachments.is_empty() =>
+                    {
+                        match attachments::attach(&folder, &attachments, &text) {
+                            Ok(text) => Command::Prompt { pane, text, attachments: Vec::new() },
+                            Err(message) => {
+                                let code = ErrorCode::CannotChangeFile;
+                                let error = Event::Error { request: Some(id), code, message };
+                                self.ready.push_back(ServerMessage::Event(error));
+                                return;
+                            }
+                        }
+                    }
+                    (command, _) => command,
+                };
                 if let Some(client) = &self.client {
                     client.connection.send_as(id, command);
                 }

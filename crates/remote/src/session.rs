@@ -2,7 +2,7 @@
 //! what the device sends, has the engine do it, and seals what the engine
 //! says back. A device that pairs first waits for the user to allow it.
 
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 use engine::{EngineHandle, ScreenSource, WireClient};
 use protocol::{
@@ -39,6 +39,8 @@ pub(crate) struct Session {
     pub(crate) ended: mpsc::UnboundedSender<(Key, u64)>,
     /// For a device that pairs: whether the user allows it.
     pub(crate) approval: Option<oneshot::Receiver<bool>>,
+    /// Where the files that come with its prompts are kept.
+    pub(crate) attachments: PathBuf,
 }
 
 impl Session {
@@ -60,7 +62,8 @@ impl Session {
             }
         }
         let mut client =
-            WireClient::new(self.engine.clone(), self.screens.clone(), self.role, meta::VERSION);
+            WireClient::new(self.engine.clone(), self.screens.clone(), self.role, meta::VERSION)
+                .with_attachments(self.attachments.clone());
         loop {
             let woke = tokio::select! {
                 frame = self.frames.recv() => Woke::Frame(frame),

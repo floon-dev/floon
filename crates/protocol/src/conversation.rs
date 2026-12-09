@@ -31,6 +31,16 @@ pub struct Entry {
     pub content: Content,
 }
 
+/// A file that came with a prompt from a device, kept by floon for a
+/// while: [`Command::ReadAttachment`](crate::Command) reads it while it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PromptFile {
+    /// Its name, as it came.
+    pub name: String,
+    /// Which kept file it is, for reading it.
+    pub id: String,
+}
+
 /// What an entry holds.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case", tag = "type")]
@@ -41,6 +51,10 @@ pub enum Content {
         /// How many images came with it.
         #[serde(default, skip_serializing_if = "is_zero")]
         images: u32,
+        /// The files that came with it from a device, which `text` no
+        /// longer names. Added in revision 1.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        files: Vec<PromptFile>,
     },
     /// What the agent wrote, in Markdown.
     Reply { text: String },
@@ -228,7 +242,7 @@ mod tests {
         let prompt = Entry {
             id: "p".into(),
             at: None,
-            content: Content::Prompt { text: "go".into(), images: 0 },
+            content: Content::Prompt { text: "go".into(), images: 0, files: Vec::new() },
         };
         let json = serde_json::to_string(&prompt).unwrap();
         assert_eq!(json, r#"{"id":"p","type":"prompt","text":"go"}"#);
