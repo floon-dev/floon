@@ -76,7 +76,7 @@ impl Processes {
             ProcessRefreshKind::nothing()
                 .with_cwd(UpdateKind::Always)
                 // Read every time: a program that execs another keeps its
-                // id, e.g. `env node gemini`, or a shell starting a command.
+                // id, e.g. `env node opencode`, or a shell starting a command.
                 .with_cmd(UpdateKind::Always),
         );
 
@@ -112,8 +112,7 @@ impl Processes {
 
 /// The name of a program: the kernel's (`comm`), but the one it was started
 /// as where that is a thread's name. Node 24 names its main thread
-/// `MainThread`, which the kernel then reports for every Node program,
-/// e.g. Gemini CLI.
+/// `MainThread`, which the kernel then reports for every Node program.
 fn program_name(kernel: &str, command: &[String]) -> String {
     let started = command
         .first()
@@ -131,8 +130,8 @@ mod tests {
 
     #[test]
     fn node_programs_are_named_as_started() {
-        let gemini = ["/n/bin/node".to_owned(), "/n/bin/gemini".to_owned()];
-        assert_eq!(program_name("MainThread", &gemini), "node");
+        let script = ["/n/bin/node".to_owned(), "/n/bin/opencode".to_owned()];
+        assert_eq!(program_name("MainThread", &script), "node");
         assert_eq!(program_name("vim", &["vim".to_owned()]), "vim");
         assert_eq!(program_name("MainThread", &[]), "MainThread");
     }

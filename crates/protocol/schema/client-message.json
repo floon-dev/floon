@@ -69,16 +69,24 @@
   "$defs": {
     "AgentKind": {
       "description": "A coding agent the engine recognises by its process.",
-      "type": "string",
-      "enum": [
-        "claude_code",
-        "codex",
-        "gemini",
-        "open_code",
-        "aider",
-        "cursor_agent",
-        "amp",
-        "copilot"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "claude_code",
+            "codex",
+            "open_code",
+            "aider",
+            "cursor_agent",
+            "amp",
+            "copilot"
+          ]
+        },
+        {
+          "description": "Antigravity CLI (`agy`), in place of Gemini CLI. Added in revision 5.",
+          "type": "string",
+          "const": "antigravity"
+        }
       ]
     },
     "Attachment": {

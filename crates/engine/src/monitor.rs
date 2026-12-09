@@ -180,11 +180,8 @@ impl Monitor {
         now: Instant,
     ) -> AgentState {
         let screen = terminals.screen(pane);
-        let signs = Signs {
-            reported: self.turns.reported(pane),
-            title: screen.as_ref().map_or("", |screen| screen.info().title.as_str()),
-        };
-        if let Some(state) = agents::of(kind).state(&signs) {
+        let signs = Signs { reported: self.turns.reported(pane) };
+        if let Some(state) = agents::of(kind).state(signs) {
             state
         } else if self.turns.working(pane, now) {
             AgentState::Working

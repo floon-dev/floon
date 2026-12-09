@@ -37,8 +37,9 @@ const QUESTIONS: [&str; 14] = [
     "(y/n)",
 ];
 
-/// Pointers agents draw in front of the chosen option of a list.
-const POINTERS: [char; 4] = ['❯', '›', '▶', '→'];
+/// Pointers agents draw in front of the chosen option of a list:
+/// Antigravity CLI's is a plain `>`.
+const POINTERS: [char; 5] = ['❯', '›', '▶', '→', '>'];
 
 /// Characters of the boxes and rules agents draw around prompts.
 const FRAME: [char; 8] = ['│', '╭', '╮', '╰', '╯', '─', '┃', '━'];
@@ -146,7 +147,7 @@ fn numbered(lines: &[&str]) -> Option<Asked> {
 }
 
 /// A question above a list without numbers, with a hint below it such as
-/// `Enter to confirm`: answered by moving the pointer to the option and
+/// `Enter to confirm` (Antigravity CLI: `enter Confirm`): answered by moving the pointer to the option and
 /// Enter. The options are the lines whose text starts where the pointed
 /// one's does.
 fn pointed(text: &str) -> Option<Asked> {
@@ -155,13 +156,18 @@ fn pointed(text: &str) -> Option<Asked> {
         let line = line.trim_start();
         line.starts_with(POINTERS) && option(line).is_none()
     })?;
-    if !lines[at + 1..].iter().any(|line| line.to_lowercase().contains("enter to")) {
+    let hint = |line: &&str| {
+        let line = line.to_lowercase();
+        line.contains("enter to") || line.contains("enter confirm")
+    };
+    if !lines[at + 1..].iter().any(hint) {
         return None;
     }
     let column = label_column(lines[at])?;
     let in_list = |line: &&&str| {
         line.chars().take_while(|c| c.is_whitespace() || POINTERS.contains(c)).count() == column
             && !line.trim().is_empty()
+            && !hint(line)
     };
     let first = at - lines[..at].iter().rev().take_while(in_list).count();
     let last = at + lines[at + 1..].iter().take_while(in_list).count();
@@ -319,6 +325,57 @@ mod tests {
         assert_eq!(question.options[1], "Yes, and don't ask again for rm commands in /src/app");
         assert_eq!(asked.keys(2), Some([key(KeyCode::Char('3'))].as_slice()));
         assert_eq!(asked.keys(3), None);
+    }
+
+    #[test]
+    fn permissions_behind_a_plain_pointer_are_read() {
+        let screen = "\
+> Run the shell command: date
+● Ran (date) (ctrl+o to expand)
+Command
+────────────────────────────────────────
+Requesting permission for:
+   date
+Run this command?
+> 1. Yes, run command
+  2. Yes, and always allow in this conversation for commands that start with 'date'
+  3. Yes, and always allow for commands that start with 'date' (Persist to settings.json)
+  4. No, cancel
+  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command
+esc to cancel                                         Gemini 4 Hydrogen · high
+";
+        assert!(asks(screen));
+        let asked = read(screen).unwrap();
+        assert_eq!(asked.question.text, "Run this command?");
+        assert_eq!(asked.question.detail.as_deref(), Some("Requesting permission for:\ndate"));
+        assert_eq!(asked.question.options.len(), 4);
+        assert_eq!(asked.question.options[3], "No, cancel");
+        assert_eq!(asked.keys(3), Some([key(KeyCode::Char('4'))].as_slice()));
+        // Its input line, idle, asks nothing.
+        assert!(!asks("  Created hello.txt.\n────\n>\n────\n? for shortcuts      Gemini 4"));
+    }
+
+    #[test]
+    fn a_folder_to_trust_is_answered_with_arrows_and_enter() {
+        let screen = "\
+Accessing workspace:
+
+/src/shop
+
+Do you trust the contents of this project?
+
+Antigravity CLI requires permission to read, edit, and execute files here.
+
+> Yes, I trust this folder
+  No, exit
+
+  ↑/↓ Navigate · enter Confirm
+";
+        let asked = read(screen).unwrap();
+        assert_eq!(asked.question.text, "Do you trust the contents of this project?");
+        assert_eq!(asked.question.options, ["Yes, I trust this folder", "No, exit"]);
+        let down_enter = [key(KeyCode::Down), key(KeyCode::Enter)];
+        assert_eq!(asked.keys(1), Some(down_enter.as_slice()));
     }
 
     #[test]

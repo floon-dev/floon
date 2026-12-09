@@ -123,7 +123,7 @@ pub struct Pane {
     /// Working directory to start in (kept up to date while running).
     pub cwd: PathBuf,
     /// The agent session that runs in the pane, where known: continued in
-    /// it when floon starts again.
+    /// it when floon starts again. Added in revision 5.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<SessionRef>,
 }

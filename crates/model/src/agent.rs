@@ -21,7 +21,8 @@ use serde::{Deserialize, Serialize};
 pub enum AgentKind {
     ClaudeCode,
     Codex,
-    Gemini,
+    /// Antigravity CLI (`agy`), in place of Gemini CLI. Added in revision 5.
+    Antigravity,
     OpenCode,
     Aider,
     CursorAgent,
@@ -34,7 +35,7 @@ impl AgentKind {
     pub const ALL: [Self; 8] = [
         Self::ClaudeCode,
         Self::Codex,
-        Self::Gemini,
+        Self::Antigravity,
         Self::OpenCode,
         Self::Aider,
         Self::CursorAgent,
@@ -48,7 +49,7 @@ impl AgentKind {
         match self {
             Self::ClaudeCode => "Claude Code",
             Self::Codex => "Codex",
-            Self::Gemini => "Gemini CLI",
+            Self::Antigravity => "Antigravity CLI",
             Self::OpenCode => "OpenCode",
             Self::Aider => "Aider",
             Self::CursorAgent => "Cursor Agent",

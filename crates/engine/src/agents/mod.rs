@@ -9,17 +9,17 @@
 //! An agent is recognised by its process: the executable name, or for
 //! agents running on an interpreter (`node`, `python`, …) by the script.
 //! Whose turn it is, the agent tells where it can: most report their state
-//! (OSC 7501: Claude Code, Codex, `OpenCode`), some show it in the window
-//! title (Gemini CLI). An agent that tells nothing is working while its
+//! (OSC 7501: Claude Code, Codex, Antigravity CLI, `OpenCode`). An agent
+//! that tells nothing is working while its
 //! screen keeps changing on its own; output right after the user's own
 //! input (the echo of typing, the redraw after a resize or a click) is a
 //! reaction and does not count. Once the screen rests, the agent either
 //! asks the user something (a permission, a choice), recognised by the
 //! prompt at the bottom of its screen, or is simply idle.
 
+mod antigravity;
 mod claude;
 mod codex;
-mod gemini;
 mod opencode;
 mod question;
 mod recognised;
@@ -76,7 +76,7 @@ pub(crate) trait Agent: Sync {
     /// Its state, as far as the agent tells it; `None` where it tells
     /// nothing, and its screen has to be read. Agents that report their
     /// state (OSC 7501) need nothing else.
-    fn state(&self, signs: &Signs<'_>) -> Option<AgentState> {
+    fn state(&self, signs: Signs) -> Option<AgentState> {
         signs.reported()
     }
 
@@ -107,7 +107,7 @@ pub(crate) fn of(kind: AgentKind) -> &'static dyn Agent {
     match kind {
         AgentKind::ClaudeCode => &claude::Claude,
         AgentKind::Codex => &codex::Codex,
-        AgentKind::Gemini => &gemini::Gemini,
+        AgentKind::Antigravity => &antigravity::Antigravity,
         AgentKind::OpenCode => &opencode::OpenCode,
         AgentKind::Aider => &recognised::AIDER,
         AgentKind::CursorAgent => &recognised::CURSOR_AGENT,
@@ -123,16 +123,14 @@ pub(crate) fn all() -> impl Iterator<Item = &'static dyn Agent> {
 
 /// What an agent's terminal shows of its state.
 #[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct Signs<'a> {
+pub(crate) struct Signs {
     /// The state it reported last (OSC 7501).
     pub reported: Option<ProgramStatus>,
-    /// Its window title (OSC 0 and 2).
-    pub title: &'a str,
 }
 
-impl Signs<'_> {
+impl Signs {
     /// The state the agent reported.
-    pub(crate) fn reported(&self) -> Option<AgentState> {
+    pub(crate) fn reported(self) -> Option<AgentState> {
         Some(match self.reported? {
             ProgramStatus::Working => AgentState::Working,
             ProgramStatus::Blocked => AgentState::NeedsInput,
@@ -335,13 +333,11 @@ mod tests {
         assert_eq!(detect("bash", &[]), None);
         let script = args(&["node", "/usr/lib/node_modules/@openai/codex/bin/codex.js"]);
         assert_eq!(detect("node", &script), Some(AgentKind::Codex));
+        assert_eq!(detect("agy", &args(&["agy", "-c"])), Some(AgentKind::Antigravity));
         assert_eq!(
-            detect("node", &args(&["node", "--inspect", "/x/gemini"])),
-            Some(AgentKind::Gemini)
+            detect("node", &args(&["node", "--inspect", "/x/opencode"])),
+            Some(AgentKind::OpenCode)
         );
-        let gemini =
-            args(&["node", "--max-old-space-size=8192", "/n/@google/gemini-cli/bundle/gemini.js"]);
-        assert_eq!(detect("node", &gemini), Some(AgentKind::Gemini));
         assert_eq!(detect("node", &args(&["node", "server.js"])), None);
         assert_eq!(
             detect("python3.12", &args(&["python3.12", "/bin/aider"])),
@@ -351,7 +347,7 @@ mod tests {
 
     #[test]
     fn reports_tell_the_state_until_withdrawn() {
-        let signs = |reported| Signs { reported, title: "" };
+        let signs = |reported| Signs { reported };
         assert_eq!(signs(Some(ProgramStatus::Working)).reported(), Some(AgentState::Working));
         assert_eq!(signs(Some(ProgramStatus::Blocked)).reported(), Some(AgentState::NeedsInput));
         assert_eq!(signs(Some(ProgramStatus::Done)).reported(), Some(AgentState::Idle));

@@ -237,9 +237,9 @@ as an image, and every agent can read a file. Only paired devices bring
 files; floon refuses them from other clients, which have the files
 themselves.
 
-Claude Code comes first, then Codex, Gemini CLI and OpenCode. An agent
-without a conversation reader still works in the app: its status, its
-questions, the live view and prompts.
+Claude Code and Antigravity CLI have a conversation reader; Codex and
+OpenCode follow. An agent without one still works in the app: its status,
+its questions, the live view and prompts.
 
 ### Screens
 
@@ -330,7 +330,7 @@ Steps 1 to 3 are done; the relay is not yet deployed at
    client in Rust.
 3. **App**: pairing, home, agents, conversations, questions, prompts.
 4. **Push notifications.**
-5. **Codex, Gemini CLI, OpenCode** conversations; keeping the laptop
+5. **Codex, OpenCode** conversations; keeping the laptop
    awake.
 6. **`floon serve`**, and the terminal interface as its client.
 7. **Sharing**: invites, roles, scopes, presence.

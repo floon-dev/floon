@@ -192,16 +192,24 @@
     },
     "AgentKind": {
       "description": "A coding agent the engine recognises by its process.",
-      "type": "string",
-      "enum": [
-        "claude_code",
-        "codex",
-        "gemini",
-        "open_code",
-        "aider",
-        "cursor_agent",
-        "amp",
-        "copilot"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "claude_code",
+            "codex",
+            "open_code",
+            "aider",
+            "cursor_agent",
+            "amp",
+            "copilot"
+          ]
+        },
+        {
+          "description": "Antigravity CLI (`agy`), in place of Gemini CLI. Added in revision 5.",
+          "type": "string",
+          "const": "antigravity"
+        }
       ]
     },
     "AgentSession": {
@@ -2220,7 +2228,7 @@
           ]
         },
         "session": {
-          "description": "The agent session that runs in the pane, where known: continued in\nit when floon starts again.",
+          "description": "The agent session that runs in the pane, where known: continued in\nit when floon starts again. Added in revision 5.",
           "anyOf": [
             {
               "$ref": "#/$defs/SessionRef"

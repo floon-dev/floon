@@ -18,7 +18,7 @@
 
 A terminal with a new way to organize your projects, made for working with
 several coding agents side by side. floon works with Claude Code, Codex,
-Gemini CLI and OpenCode.
+Antigravity CLI and OpenCode.
 
 - **See what every agent is doing.** Each tab shows whether its agent is
   working, needs you or is done. Desktop notifications tell you when one is
