@@ -42,7 +42,7 @@ use std::{
 };
 
 use model::{PaneId, ProjectId, View, Workspace};
-use protocol::{Activity, AgentSessions, Command, ErrorCode, Event, PaneInput};
+use protocol::{Activity, AgentSessions, Command, ErrorCode, Event, MOST_NAMED, PaneInput};
 use store::{Saved, StateError, StateStore};
 use term::{GhosttyEmulator, GridSize, SpawnSpec, TerminalEvent, TerminalSession};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
@@ -371,6 +371,11 @@ impl Engine {
             && !command.allowed_for(role)
         {
             let message = "Not allowed from another device".to_owned();
+            self.answer_error(route, ErrorCode::NotAllowed, message);
+            return false;
+        }
+        if command.names_too_many() {
+            let message = format!("At most {MOST_NAMED} folders or panes at once");
             self.answer_error(route, ErrorCode::NotAllowed, message);
             return false;
         }

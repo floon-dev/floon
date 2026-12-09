@@ -212,6 +212,8 @@ struct Asked {
 struct Running {
     id: u64,
     frames: mpsc::Sender<Bytes>,
+    /// Dropped with the session, which then ends at once.
+    _keep: oneshot::Sender<()>,
 }
 
 impl Service {
@@ -412,6 +414,7 @@ impl Service {
     ) {
         let Some(link) = &self.link else { return };
         let (frames_tx, frames) = mpsc::channel(QUEUE);
+        let (keep, dropped) = oneshot::channel();
         self.next_session += 1;
         let session = Session {
             device,
@@ -424,10 +427,12 @@ impl Service {
             departures: link.departures(),
             ended: self.ended_tx.clone(),
             approval,
+            dropped,
             attachments: self.options.folder.join("attachments"),
         };
         // A session of before ends as its frames stop.
-        self.sessions.insert(device, Running { id: self.next_session, frames: frames_tx });
+        self.sessions
+            .insert(device, Running { id: self.next_session, frames: frames_tx, _keep: keep });
         tokio::spawn(session.run());
     }
 

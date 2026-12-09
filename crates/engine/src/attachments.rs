@@ -28,6 +28,10 @@ const MAX_ATTACHMENT_BYTES: usize = LIMITS.bytes as usize;
 /// them again later in its session.
 const KEEP_FOR: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
+/// What all kept attachments may take on disk; to keep more, the oldest
+/// go first, so that no device fills the disk.
+const MAX_KEPT_BYTES: u64 = 1024 * 1024 * 1024;
+
 /// The longest name kept, in characters.
 const MAX_NAME: usize = 100;
 
@@ -60,7 +64,8 @@ pub(crate) fn attach(
             Ok((file_name(&attachment.name), data))
         })
         .collect::<Result<Vec<_>, String>>()?;
-    prune(folder);
+    let incoming = decoded.iter().map(|(_, data)| data.len() as u64).sum();
+    prune(folder, incoming, MAX_KEPT_BYTES);
     let paths =
         keep(folder, &decoded).map_err(|err| format!("The files could not be kept: {err}"))?;
     let mut prompt = String::new();
@@ -191,19 +196,36 @@ fn keep(folder: &Path, files: &[(String, Vec<u8>)]) -> std::io::Result<Vec<PathB
     Ok(paths)
 }
 
-/// Deletes the folders of prompts older than [`KEEP_FOR`].
-fn prune(folder: &Path) {
+/// Deletes the folders of prompts older than [`KEEP_FOR`], and then the
+/// oldest others until `incoming` more bytes fit within `most`.
+fn prune(folder: &Path, incoming: u64, most: u64) {
     let Ok(entries) = fs::read_dir(folder) else { return };
     let now = SystemTime::now();
+    let mut kept = Vec::new();
     for entry in entries.flatten() {
-        let old = entry
-            .metadata()
-            .and_then(|meta| meta.modified())
-            .is_ok_and(|modified| now.duration_since(modified).unwrap_or_default() > KEEP_FOR);
-        if old {
+        let modified = entry.metadata().and_then(|meta| meta.modified()).unwrap_or(now);
+        if now.duration_since(modified).unwrap_or_default() > KEEP_FOR {
             let _ = fs::remove_dir_all(entry.path());
+        } else {
+            kept.push((modified, size(&entry.path()), entry.path()));
         }
     }
+    kept.sort_by_key(|(modified, _, _)| *modified);
+    let mut total: u64 = kept.iter().map(|(_, bytes, _)| bytes).sum();
+    for (_, bytes, path) in kept {
+        if total + incoming <= most {
+            break;
+        }
+        if fs::remove_dir_all(&path).is_ok() {
+            total -= bytes;
+        }
+    }
+}
+
+/// The bytes of the files in a prompt's folder.
+fn size(folder: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(folder) else { return 0 };
+    entries.flatten().filter_map(|entry| entry.metadata().ok()).map(|meta| meta.len()).sum()
 }
 
 /// A name the file may have on any system: the last part of what the
@@ -350,6 +372,21 @@ mod tests {
         assert!(attach(dir.path(), &broken, "").is_err());
         // Nothing of a refused prompt is kept.
         assert_eq!(fs::read_dir(dir.path()).map_or(0, Iterator::count), 0);
+    }
+
+    #[test]
+    fn the_oldest_go_to_make_room() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = keep(dir.path(), &[("a.bin".into(), vec![0; 600])]).unwrap();
+        // Folders made in one go share a time: told apart by when they were made.
+        std::thread::sleep(Duration::from_millis(20));
+        let second = keep(dir.path(), &[("b.bin".into(), vec![0; 300])]).unwrap();
+        prune(dir.path(), 200, 1000);
+        assert!(!first[0].exists());
+        assert!(second[0].exists());
+        // What fits stays.
+        prune(dir.path(), 700, 1000);
+        assert!(second[0].exists());
     }
 
     #[cfg(unix)]

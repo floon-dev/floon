@@ -162,6 +162,11 @@ async fn clients_have_their_own_view_and_their_own_answers() {
     // A phone cannot stop floon.
     let request = phone.connection.send(Command::Shutdown);
     assert_eq!(error_for(&mut phone.events, request).await, ErrorCode::NotAllowed);
+
+    // Nor tie the engine up with a list longer than any screen shows.
+    let folders = vec![dir.path().to_owned(); protocol::MOST_NAMED + 1];
+    let request = phone.connection.send(Command::WatchFolders { folders });
+    assert_eq!(error_for(&mut phone.events, request).await, ErrorCode::NotAllowed);
     let first = workspace.projects[0].id;
     phone.connection.send(ViewCommand::SelectProject { project: first }.into());
     wait_for(&mut phone.events, &mut phone_workspace, &mut phone_view, |w, v| {

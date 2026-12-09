@@ -229,7 +229,8 @@ Photos and files come with a prompt (`attachments`, since revision 1),
 at most ten of 10 MB each: `welcome` tells a client that may bring them
 these limits, and the client offers no more. floon keeps them in `remote/attachments` of
 its data folder, each prompt's in a folder of its own that only the user
-can read, for a week. The prompt names their paths first, as a file
+can read, for a week, and 1 GB in all: to keep more, the oldest go
+first. The prompt names their paths first, as a file
 dropped into the terminal would be: Claude Code then attaches an image
 as an image, and every agent can read a file. Only paired devices bring
 files; floon refuses them from other clients, which have the files

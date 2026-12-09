@@ -39,6 +39,9 @@ pub(crate) struct Session {
     pub(crate) ended: mpsc::UnboundedSender<(Key, u64)>,
     /// For a device that pairs: whether the user allows it.
     pub(crate) approval: Option<oneshot::Receiver<bool>>,
+    /// Ends when floon drops the session, as the device is removed or
+    /// disconnected: at once, not after what it sent before.
+    pub(crate) dropped: oneshot::Receiver<()>,
     /// Where the files that come with its prompts are kept.
     pub(crate) attachments: PathBuf,
 }
@@ -66,6 +69,9 @@ impl Session {
                 .with_attachments(self.attachments.clone());
         loop {
             let woke = tokio::select! {
+                // Before anything else: what a dropped device sent does not run.
+                biased;
+                _ = &mut self.dropped => return Err("ended by floon".into()),
                 frame = self.frames.recv() => Woke::Frame(frame),
                 message = client.next() => Woke::Message(message),
             };
@@ -90,6 +96,7 @@ impl Session {
     async fn wait_for(&mut self, mut approval: oneshot::Receiver<bool>) -> Result<bool, String> {
         loop {
             tokio::select! {
+                _ = &mut self.dropped => return Err("ended by floon".into()),
                 decision = &mut approval => return Ok(decision.unwrap_or(false)),
                 frame = self.frames.recv() => if frame.is_none() {
                     return Err("the device left before the decision".into());

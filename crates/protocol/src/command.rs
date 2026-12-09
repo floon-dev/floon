@@ -264,7 +264,23 @@ pub enum ViewCommand {
     },
 }
 
+/// Folders, roots or panes a request names at most: more than any screen
+/// shows, few enough that no request ties up the engine.
+pub const MOST_NAMED: usize = 256;
+
 impl Command {
+    /// Whether it names more folders, roots or panes than
+    /// [`MOST_NAMED`]; floon refuses it then.
+    #[must_use]
+    pub fn names_too_many(&self) -> bool {
+        match self {
+            Self::WatchFolders { folders } => folders.len() > MOST_NAMED,
+            Self::FindFiles { roots, .. } => roots.len() > MOST_NAMED,
+            Self::WatchConversations { panes } => panes.len() > MOST_NAMED,
+            _ => false,
+        }
+    }
+
     /// Whether a client in another process may send it: not stopping
     /// floon, nor choosing which of the computer's folders it watches for
     /// screenshots, which only floon's own interface does.
