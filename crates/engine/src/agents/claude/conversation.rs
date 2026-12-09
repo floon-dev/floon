@@ -16,13 +16,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use protocol::{
-    AgentKind, Content, Conversation, DiffLine, Entry, FileChange, Hunk, LineKind, Note, ToolState,
-};
+use protocol::{AgentKind, Content, Conversation, Entry, FileChange, Note, ToolState};
 use serde_json::Value;
 
 use super::{command, config_dir, tag};
 use crate::{
+    agents::changes::{self, Patch},
     agents::transcript::{
         self, ENTRIES, Grown, Image, LinesFile, MOST_BYTES, MOST_ENTRIES, MOST_IMAGE, PAGE_BYTES,
         Page, Transcript,
@@ -509,19 +508,13 @@ fn image_in(line: &Value, tool: &str, index: usize) -> Option<Image> {
     Some(Image { media_type, data: data.to_owned() })
 }
 
-/// The most lines of a change shown, and the longest line.
-const CHANGE_LINES: usize = 400;
-const CHANGE_LINE_CHARS: usize = 400;
-
 /// What an edit or a write changed, from what Claude Code keeps of it: the
 /// patch it made, or for a file it created, the file.
 fn file_change(result: &Value) -> Option<FileChange> {
     result["filePath"].as_str()?;
     let created = result["type"] == "create";
-    let hunks: Vec<(u32, u32, Vec<String>)> = if created {
-        let content = result["content"].as_str()?;
-        let lines = content.strip_suffix('\n').unwrap_or(content).split('\n');
-        vec![(0, 1, lines.map(|line| format!("+{line}")).collect())]
+    let patches: Vec<Patch> = if created {
+        changes::created(result["content"].as_str()?)
     } else {
         result["structuredPatch"]
             .as_array()?
@@ -536,62 +529,7 @@ fn file_change(result: &Value) -> Option<FileChange> {
             })
             .collect()
     };
-    let count = |mark: char| {
-        let lines = hunks
-            .iter()
-            .flat_map(|(.., lines)| lines)
-            .filter(|line| line.starts_with(mark))
-            .count();
-        u32::try_from(lines).unwrap_or(u32::MAX)
-    };
-    let (added, removed) = (count('+'), count('-'));
-    if added == 0 && removed == 0 {
-        return None;
-    }
-    let mut room = CHANGE_LINES;
-    let mut cut = false;
-    let mut kept = Vec::new();
-    for (old_start, new_start, lines) in hunks {
-        if room == 0 {
-            cut = true;
-            break;
-        }
-        cut |= lines.len() > room;
-        let (mut old, mut new) = (old_start, new_start);
-        let mut diff: Vec<DiffLine> = lines
-            .into_iter()
-            .take(room)
-            .map(|line| {
-                let (mark, text) = line.split_at(line.chars().next().map_or(0, char::len_utf8));
-                let (kind, old_no, new_no) = match mark {
-                    "+" => (LineKind::Added, None, Some(new)),
-                    "-" => (LineKind::Removed, Some(old), None),
-                    _ => (LineKind::Context, Some(old), Some(new)),
-                };
-                old += u32::from(old_no.is_some());
-                new += u32::from(new_no.is_some());
-                DiffLine {
-                    kind,
-                    old: old_no,
-                    new: new_no,
-                    text: shortened(text, CHANGE_LINE_CHARS),
-                    changed: Vec::new(),
-                }
-            })
-            .collect();
-        room -= diff.len();
-        crate::git::words::mark(&mut diff);
-        kept.push(Hunk { old_start, new_start, context: String::new(), lines: diff });
-    }
-    Some(FileChange { created, added, removed, hunks: kept, cut })
-}
-
-/// `line`, at most `chars` characters long.
-fn shortened(line: &str, chars: usize) -> String {
-    match line.char_indices().nth(chars) {
-        Some((at, _)) => format!("{}…", &line[..at]),
-        None => line.to_owned(),
-    }
+    changes::file_change(created, patches)
 }
 
 /// Whether a tool's error says the user did not allow it.
@@ -627,9 +565,11 @@ fn parts(content: &Value) -> impl Iterator<Item = &Value> {
 
 #[cfg(test)]
 mod tests {
+    use protocol::LineKind;
     use serde_json::json;
 
     use super::*;
+    use crate::agents::changes::CHANGE_LINES;
 
     fn line(uuid: &str, parent: Option<&str>, rest: &Value) -> Value {
         let mut line =

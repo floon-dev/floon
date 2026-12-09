@@ -14,22 +14,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use protocol::{AgentKind, AgentSession, Content, Conversation, Entry, Note, ToolState};
+use protocol::{AgentKind, AgentSession, Content, Entry, Note, ToolState};
 use serde_json::Value;
 
 use super::{
     Agent, Transcript, option_value,
-    transcript::{
-        self, ENTRIES, Grown, LinesFile, MOST_BYTES, MOST_ENTRIES, PAGE_BYTES, Page, capped,
-        excerpt,
-    },
+    steps::{Steps, StepsTranscript},
+    transcript::{self, capped, excerpt},
 };
 use crate::history::{SessionFiles, clean, open_database, text, unix_millis};
-
-/// Bytes read from the end of a transcript first; more, up to the most,
-/// while that holds too few entries.
-const WINDOW: u64 = 4 << 20;
-const MOST: u64 = 64 << 20;
 
 pub(super) struct Antigravity;
 
@@ -64,7 +57,7 @@ impl Agent for Antigravity {
     fn transcript(&self, id: &str) -> Option<Box<dyn Transcript>> {
         let path = home()?.join("brain").join(id).join(".system_generated/logs/transcript.jsonl");
         path.is_file()
-            .then(|| Box::new(AntigravityTranscript::new(id, path)) as Box<dyn Transcript>)
+            .then(|| Box::new(StepsTranscript::<Record>::new(id, path)) as Box<dyn Transcript>)
     }
 }
 
@@ -147,22 +140,6 @@ fn database_time(text: &str) -> Option<u64> {
     unix_millis(&format!("{}Z", utc.replacen(' ', "T", 1)))
 }
 
-/// Follows a conversation of Antigravity CLI.
-#[derive(Debug)]
-struct AntigravityTranscript {
-    session: String,
-    path: PathBuf,
-    /// `None` until read, and after the file was written anew.
-    file: Option<LinesFile>,
-    /// The steps read, by their index.
-    steps: BTreeMap<u64, Step>,
-    /// The step the conversation shown starts with, once read: it grows
-    /// from there.
-    first: Option<u64>,
-    /// The conversation last read.
-    last: Option<Conversation>,
-}
-
 /// A step of a conversation, as far as it is shown.
 #[derive(Debug, Clone, PartialEq)]
 enum Step {
@@ -189,124 +166,23 @@ struct Call {
     summary: String,
 }
 
-impl AntigravityTranscript {
-    fn new(session: &str, path: PathBuf) -> Self {
-        Self {
-            session: session.to_owned(),
-            path,
-            file: None,
-            steps: BTreeMap::new(),
-            first: None,
-            last: None,
-        }
+/// Its transcript: a step a line, numbered by `step_index`.
+struct Record;
+
+impl Steps for Record {
+    type Step = Step;
+
+    const AGENT: AgentKind = AgentKind::Antigravity;
+
+    fn step(line: &Value) -> Option<(u64, Step)> {
+        Some((line["step_index"].as_u64()?, step(line)))
     }
 
-    /// Reads the file from the end, as far back as it takes to fill the
-    /// conversation, or as far as is reasonable.
-    fn open(&mut self) -> Option<()> {
-        let mut window = WINDOW;
-        loop {
-            let (file, lines) = LinesFile::open(&self.path, window)
-                .inspect_err(|err| tracing::debug!(%err, path = %self.path.display(), "unread"))
-                .ok()?;
-            self.steps.clear();
-            self.first = None;
-            self.add(&lines);
-            let short = entries(&self.steps, ..).len() < ENTRIES && !file.reaches_start();
-            self.file = Some(file);
-            if !short || window >= MOST {
-                return Some(());
-            }
-            window *= 4;
-        }
-    }
-
-    fn add(&mut self, lines: &[Value]) {
-        for line in lines {
-            if let Some(index) = line["step_index"].as_u64() {
-                self.steps.insert(index, step(line));
-            }
-        }
-    }
-
-    /// The conversation from the step it was shown from first, else its
-    /// last [`ENTRIES`] entries. Grown beyond [`MOST_ENTRIES`] or
-    /// [`MOST_BYTES`], it starts again from its last entries.
-    fn walk(&mut self) -> (Vec<Entry>, bool) {
-        let grown = self.first.map(|first| entries(&self.steps, first..));
-        let shown = match grown {
-            Some(shown) if shown.len() <= MOST_ENTRIES && size(&shown) < MOST_BYTES => shown,
-            _ => {
-                let first = last_steps(&self.steps, ENTRIES, MOST_BYTES);
-                self.first = first;
-                first.map_or_else(Vec::new, |first| entries(&self.steps, first..))
-            }
-        };
-        let earlier = self.first.is_some_and(|first| self.steps.range(..first).next().is_some())
-            || self.file.as_ref().is_some_and(|file| !file.reaches_start());
-        (shown.into_iter().map(|(_, entry)| entry).collect(), earlier)
-    }
-}
-
-impl Transcript for AntigravityTranscript {
-    fn read(&mut self) -> Option<Conversation> {
-        match self.file.as_mut().map(LinesFile::grown) {
-            None | Some(Ok(Grown::Rewritten)) => self.open()?,
-            Some(Ok(Grown::Lines(lines))) if lines.is_empty() => return None,
-            Some(Ok(Grown::Lines(lines))) => self.add(&lines),
-            Some(Err(err)) => {
-                tracing::debug!(%err, path = %self.path.display(), "unread");
-                return None;
-            }
-        }
-        let (entries, earlier) = self.walk();
-        let conversation = Conversation {
-            agent: AgentKind::Antigravity,
-            session: self.session.clone(),
-            entries,
-            earlier,
-        };
-        if self.last.as_ref() == Some(&conversation) {
-            return None;
-        }
-        self.last = Some(conversation.clone());
-        Some(conversation)
-    }
-
-    /// The steps before the one of `before`, reading further back in the
-    /// file while they are too few, more each time, up to [`MOST`].
-    fn earlier(&mut self, before: &str) -> Option<Page> {
-        let index: u64 = before.split('.').next()?.parse().ok()?;
-        let mut window = WINDOW;
-        let mut read = 0;
-        loop {
-            // The entries of its own step that come before it.
-            let own: Vec<(u64, Entry)> = entries(&self.steps, index..=index)
-                .into_iter()
-                .take_while(|(_, entry)| entry.id != before)
-                .collect();
-            let room = ENTRIES.saturating_sub(own.len());
-            let first = last_steps_before(&self.steps, index, room, PAGE_BYTES);
-            let file = self.file.as_mut()?;
-            let enough = first.is_some_and(|first| self.steps.range(..first).next().is_some());
-            if enough || file.reaches_start() || read >= MOST {
-                let start = first.unwrap_or(index);
-                let earlier = self.steps.range(..start).next().is_some() || !file.reaches_start();
-                let mut page: Vec<Entry> = entries(&self.steps, start..index)
-                    .into_iter()
-                    .map(|(_, entry)| entry)
-                    .collect();
-                page.extend(own.into_iter().map(|(_, entry)| entry));
-                return Some(Page { entries: page, earlier });
-            }
-            let lines = file
-                .before(window)
-                .inspect_err(|err| tracing::debug!(%err, path = %self.path.display(), "unread"))
-                .ok()?;
-            self.add(&lines);
-            read += window;
-            window *= 4;
-        }
+    fn entries(
+        steps: &BTreeMap<u64, Step>,
+        range: impl std::ops::RangeBounds<u64>,
+    ) -> Vec<(u64, Entry)> {
+        entries(steps, range)
     }
 }
 
@@ -447,48 +323,15 @@ fn entries(
     entries
 }
 
-/// About how many bytes `entries` are, sent.
-fn size(entries: &[(u64, Entry)]) -> usize {
-    entries.iter().map(|(_, entry)| serde_json::to_vec(entry).map_or(0, |json| json.len())).sum()
-}
-
-/// The first of the last steps that hold `count` entries, or about `bytes`
-/// of them; `None` without any.
-fn last_steps(steps: &BTreeMap<u64, Step>, count: usize, bytes: usize) -> Option<u64> {
-    last_steps_before(steps, u64::MAX, count, bytes)
-}
-
-/// [`last_steps`] of those before the step `before`.
-fn last_steps_before(
-    steps: &BTreeMap<u64, Step>,
-    before: u64,
-    count: usize,
-    bytes: usize,
-) -> Option<u64> {
-    let (mut found, mut held, mut size_held) = (None, 0, 0);
-    for &index in steps.range(..before).map(|(index, _)| index).rev() {
-        if held >= count || size_held >= bytes {
-            break;
-        }
-        let shown = entries(steps, index..=index);
-        // Its outcomes show with their call's step.
-        if !shown.is_empty() || found.is_none() {
-            found = Some(index);
-        }
-        held += shown.len();
-        size_held += size(&shown);
-    }
-    found
-}
-
 #[cfg(test)]
 mod tests {
     use std::io::Write;
 
+    use protocol::Conversation;
     use rusqlite::Connection;
 
     use super::*;
-    use crate::agents::tests::args;
+    use crate::agents::{tests::args, transcript::ENTRIES};
 
     #[test]
     fn command_lines_name_the_conversation() {
@@ -602,7 +445,7 @@ mod tests {
             answer(10, "", &run("date"), "DONE"),
         ];
         std::fs::write(&path, steps.concat()).unwrap();
-        let mut transcript = AntigravityTranscript::new("c", path.clone());
+        let mut transcript = StepsTranscript::<Record>::new("c", path.clone());
         let conversation = transcript.read().unwrap();
         assert_eq!(
             kinds(&conversation),
@@ -635,7 +478,7 @@ mod tests {
         let steps: Vec<String> =
             (0..500).map(|index| prompt(index, &format!("n{index}"))).collect();
         std::fs::write(&path, steps.concat()).unwrap();
-        let mut transcript = AntigravityTranscript::new("c", path);
+        let mut transcript = StepsTranscript::<Record>::new("c", path);
         let conversation = transcript.read().unwrap();
         assert_eq!(conversation.entries.len(), ENTRIES);
         assert_eq!(conversation.entries[0].id, "300");

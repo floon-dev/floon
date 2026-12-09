@@ -18,11 +18,13 @@
 //! prompt at the bottom of its screen, or is simply idle.
 
 mod antigravity;
+mod changes;
 mod claude;
 mod codex;
 mod opencode;
 mod question;
 mod search_path;
+mod steps;
 mod transcript;
 
 use std::{
