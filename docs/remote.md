@@ -202,7 +202,7 @@ pushes a floon may send.
 ## The interface on the phone
 
 The app shows agents as conversations, not terminals. It is built from
-three sources, each where it is best:
+two sources, each where it is best:
 
 1. **The conversation**, read from the agent's own record of its
    session. floon knows which session each agent works on already
@@ -217,10 +217,6 @@ three sources, each where it is best:
    conversation, exactly. Later, agents' hooks tell them exactly, where
    an agent has them. The app answers with the option; floon types the
    keys the agent needs.
-3. **The live view**, a read-only picture of the agent's terminal, for
-   what the other two do not show (a menu, a prompt not recognised).
-   It does not change the terminal's size: the phone scales or scrolls
-   it.
 
 Writing a prompt is one command; floon pastes it and submits it as
 that agent needs. Interrupting an agent (Esc) is one too.
@@ -241,8 +237,8 @@ Each of the four agents has a conversation reader: floon reads Claude
 Code's and Codex's session files, Antigravity CLI's transcript and
 OpenCode's database, the images their tools returned among them. A
 session floon cannot read, as one an agent keeps in a format it does not
-know yet, still works in the app: its status, its questions, the live
-view and prompts.
+know yet, still works in the app: its status, its questions and
+prompts.
 
 ### Screens
 
@@ -251,8 +247,7 @@ view and prompts.
 - **Project**: its agents, with their status and their last words; a
   new agent, or a saved session to continue.
 - **Agent**: the conversation; the question card above the input while
-  it asks; the input, which turns into *Stop* while the agent works;
-  the live view one swipe away.
+  it asks; the input, which turns into *Stop* while the agent works.
 - **Pairing**: the scanner (or a pasted link), then the code to
   compare.
 - **Settings**: the floons, removing one, this phone's name and key;
