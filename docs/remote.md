@@ -237,9 +237,12 @@ as an image, and every agent can read a file. Only paired devices bring
 files; floon refuses them from other clients, which have the files
 themselves.
 
-Claude Code and Antigravity have a conversation reader; Codex and
-OpenCode follow. An agent without one still works in the app: its status,
-its questions, the live view and prompts.
+Each of the four agents has a conversation reader: floon reads Claude
+Code's and Codex's session files, Antigravity CLI's transcript and
+OpenCode's database, the images their tools returned among them. A
+session floon cannot read, as one an agent keeps in a format it does not
+know yet, still works in the app: its status, its questions, the live
+view and prompts.
 
 ### Screens
 
