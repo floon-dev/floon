@@ -66,6 +66,9 @@ pub enum Event {
         entries: Vec<Entry>,
         earlier: bool,
     },
+    /// The answer to [`Command::ReadImage`](crate::Command): the image, in
+    /// base64, and its type, e.g. `image/png`. Added in revision 4.
+    Image { request: RequestId, media_type: String, data: String },
     /// The answer to [`Command::ReadAttachment`](crate::Command): the
     /// file, in base64.
     Attachment { request: RequestId, file: String, data: String },

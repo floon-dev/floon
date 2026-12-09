@@ -75,6 +75,11 @@ floon  → {"event":{"type":"error","request":7,"code":"not_a_folder","message":
   a client reads a page at a time (`read_earlier`, before the first
   entry it has): floon reads the session's file further back only as far
   as that page needs, and answers with `earlier`.
+- A tool call says how many `images` it returned: a screenshot the agent
+  took, a picture it opened. The conversation does not carry them: a
+  client reads one as it shows it (`read_image`, by the call's id and the
+  image's index), and floon answers with `image`, its data in base64, read
+  back from the end of the session's file.
 - A `folder` listing and a `git_status` go to the clients whose file
   browser shows that folder (`watch_folders`), at once when another
   client watched it before.

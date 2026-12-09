@@ -134,6 +134,16 @@ pub enum Command {
         session: String,
         before: String,
     },
+    /// Reads image `index` of what the tool call `tool` returned, as the
+    /// agent saw it (a screenshot it took, a picture it opened); answered
+    /// with [`Event::Image`](crate::Event). Only for a pane the sender
+    /// watches, while its agent works on `session`. Added in revision 4.
+    ReadImage {
+        pane: PaneId,
+        session: String,
+        tool: String,
+        index: u32,
+    },
     /// Creates, renames or trashes a file or folder.
     File(FileOp),
     /// Finds files and folders in `roots` (and below) whose path matches
@@ -324,6 +334,7 @@ impl Command {
             | Self::WatchConversations { .. }
             | Self::WatchSessions { .. }
             | Self::ReadEarlier { .. }
+            | Self::ReadImage { .. }
             | Self::File(_)
             | Self::FindFiles { .. }
             | Self::ReadAttachment { .. }

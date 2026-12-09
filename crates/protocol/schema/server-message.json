@@ -898,6 +898,12 @@
                 }
               ]
             },
+            "images": {
+              "description": "How many images it returned: a screenshot the agent took, a\npicture it opened. Each is read when shown\n([`Command::ReadImage`](crate::Command)). Added in revision 4.",
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
             "name": {
               "description": "The agent's name of the tool, e.g. `Bash` or `Edit`.",
               "type": "string"
@@ -1284,6 +1290,31 @@
             "session",
             "entries",
             "earlier"
+          ]
+        },
+        {
+          "description": "The answer to [`Command::ReadImage`](crate::Command): the image, in\nbase64, and its type, e.g. `image/png`. Added in revision 4.",
+          "type": "object",
+          "properties": {
+            "data": {
+              "type": "string"
+            },
+            "media_type": {
+              "type": "string"
+            },
+            "request": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "type": {
+              "type": "string",
+              "const": "image"
+            }
+          },
+          "required": [
+            "type",
+            "request",
+            "media_type",
+            "data"
           ]
         },
         {

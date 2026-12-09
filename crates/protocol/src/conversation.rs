@@ -88,6 +88,11 @@ pub enum Content {
         /// in revision 1.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         change: Option<Box<FileChange>>,
+        /// How many images it returned: a screenshot the agent took, a
+        /// picture it opened. Each is read when shown
+        /// ([`Command::ReadImage`](crate::Command)). Added in revision 4.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        images: u32,
     },
     /// Something that happened in the conversation.
     Note {
@@ -221,6 +226,7 @@ mod tests {
             state,
             output: None,
             change: None,
+            images: 0,
         };
         Entry { id: id.into(), at: Some(1), content }
     }

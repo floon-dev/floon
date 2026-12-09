@@ -6,7 +6,8 @@
 //! client watching it is told the same changes, and one that starts to
 //! watch it the whole conversation known so far. A client that wants
 //! more of it than it was told asks for its earlier entries, a page at a
-//! time: the same reader reads them, after following the conversation.
+//! time, and for the images its tools returned, one at a time: the same
+//! reader reads them, after following the conversation.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -19,7 +20,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::{
     ClientId, Engine,
-    agents::{self, Page, Transcript},
+    agents::{self, Image, Page, Transcript},
     background::{Done, Worker},
     clients::Route,
 };
@@ -27,19 +28,33 @@ use crate::{
 /// What a pane's conversation is now, by pane.
 pub(crate) type Read = Vec<(PaneId, Option<Arc<Conversation>>)>;
 
-/// What one job of the reader found: the conversations followed, and the
-/// earlier entries asked for, or why they could not be read.
+/// What one job of the reader found: the conversations followed, and
+/// what clients asked for, or why it could not be read.
 pub(crate) struct Reading {
     read: Read,
-    answers: Vec<(Asked, Result<Page, &'static str>)>,
+    answers: Vec<(Asked, Result<Found, &'static str>)>,
 }
 
-/// A client's request for earlier entries.
+/// A client's request for more of a conversation than it was told.
 pub(crate) struct Asked {
     route: Route,
     pane: PaneId,
     session: String,
-    before: String,
+    wants: Wants,
+}
+
+/// What of a conversation a client asks for.
+pub(crate) enum Wants {
+    /// The entries before the entry of this id.
+    Earlier(String),
+    /// An image a tool call returned: the call's id, and which image.
+    Image(String, usize),
+}
+
+/// What was read for a client.
+pub(crate) enum Found {
+    Earlier(Page),
+    Image(Image),
 }
 
 /// Reads the conversations watched, and remembers what was told of each.
@@ -126,6 +141,35 @@ impl Readers {
         crate::attachments::name_files(&mut found.entries);
         Ok(found)
     }
+
+    /// Image `index` of what the tool call `tool` returned in the
+    /// conversation of `pane`, which must be followed and on `session`.
+    fn image(
+        &mut self,
+        pane: PaneId,
+        session: &str,
+        tool: &str,
+        index: usize,
+    ) -> Result<Image, &'static str> {
+        let reader = self.panes.get_mut(&pane).ok_or("That conversation is not shown")?;
+        if reader.session.as_ref().is_none_or(|(_, id)| id != session) {
+            return Err("The agent works on another session now");
+        }
+        let transcript = reader.transcript.as_mut().ok_or("That conversation cannot be read")?;
+        transcript.image(tool, index).ok_or("That image is no longer at hand")
+    }
+
+    /// What `asked` asks for.
+    fn answer(&mut self, asked: &Asked) -> Result<Found, &'static str> {
+        match &asked.wants {
+            Wants::Earlier(before) => {
+                self.earlier(asked.pane, &asked.session, before).map(Found::Earlier)
+            }
+            Wants::Image(tool, index) => {
+                self.image(asked.pane, &asked.session, tool, *index).map(Found::Image)
+            }
+        }
+    }
 }
 
 impl Reader {
@@ -166,21 +210,16 @@ impl Engine {
         self.read_conversations();
     }
 
-    /// Reads the entries of `pane`'s conversation before `before` for the
-    /// client of `route`, which must watch it.
-    pub(crate) fn read_earlier(
-        &mut self,
-        route: Route,
-        pane: PaneId,
-        session: String,
-        before: String,
-    ) {
+    /// Reads what `wants` names of `pane`'s conversation for the client
+    /// of `route`, which must watch it: its entries before one, or an
+    /// image a tool returned.
+    pub(crate) fn read_more(&mut self, route: Route, pane: PaneId, session: String, wants: Wants) {
         if !self.clients.watching_conversation(pane).contains(&route.client) {
             let message = "That conversation is not shown".to_owned();
             self.answer_error(route, ErrorCode::NotFound, message);
             return;
         }
-        self.conversations.asked.push(Asked { route, pane, session, before });
+        self.conversations.asked.push(Asked { route, pane, session, wants });
         self.read_conversations();
     }
 
@@ -203,8 +242,8 @@ impl Engine {
             let answers = asked
                 .into_iter()
                 .map(|asked| {
-                    let page = readers.earlier(asked.pane, &asked.session, &asked.before);
-                    (asked, page)
+                    let found = readers.answer(&asked);
+                    (asked, found)
                 })
                 .collect();
             Reading { read, answers }
@@ -224,11 +263,14 @@ impl Engine {
             return;
         };
         for (Asked { route, pane, session, .. }, answer) in answers {
+            let request = route.request;
             match answer {
-                Ok(Page { entries, earlier }) => {
-                    let request = route.request;
+                Ok(Found::Earlier(Page { entries, earlier })) => {
                     let event = Event::Earlier { request, pane, session, entries, earlier };
                     self.clients.to(route.client, event);
+                }
+                Ok(Found::Image(Image { media_type, data })) => {
+                    self.clients.to(route.client, Event::Image { request, media_type, data });
                 }
                 Err(message) => self.answer_error(route, ErrorCode::NotFound, message.to_owned()),
             }
@@ -316,6 +358,11 @@ mod tests {
             let entries = conversation(&["before"]).entries.clone();
             (before == "a").then_some(Page { entries, earlier: false })
         }
+
+        fn image(&mut self, tool: &str, index: usize) -> Option<Image> {
+            let image = Image { media_type: "image/png".into(), data: "aW1n".into() };
+            (tool == "call" && index == 0).then_some(image)
+        }
     }
 
     #[test]
@@ -331,6 +378,20 @@ mod tests {
         assert_eq!(found.entries[0].id, "before");
         assert!(readers.earlier(pane, "other", "a").is_err(), "another session");
         assert!(readers.earlier(pane, "s", "gone").is_err(), "an entry not there");
+    }
+
+    #[test]
+    fn images_are_read_of_the_session_followed() {
+        let mut readers = Readers {
+            panes: HashMap::new(),
+            open: |_, _| Some(Box::new(Unchanging { told: false })),
+        };
+        let pane = PaneId::new();
+        assert!(readers.image(pane, "s", "call", 0).is_err(), "not followed");
+        readers.read(vec![(pane, Some((AgentKind::ClaudeCode, "s".to_owned())), true)]);
+        assert_eq!(readers.image(pane, "s", "call", 0).unwrap().data, "aW1n");
+        assert!(readers.image(pane, "other", "call", 0).is_err(), "another session");
+        assert!(readers.image(pane, "s", "call", 1).is_err(), "an image not there");
     }
 
     #[test]

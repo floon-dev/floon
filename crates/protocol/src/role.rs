@@ -60,6 +60,7 @@ impl Command {
                 | Self::WatchConversations { .. }
                 | Self::WatchSessions { .. }
                 | Self::ReadEarlier { .. }
+                | Self::ReadImage { .. }
                 | Self::FindFiles { .. }
                 | Self::ReadAttachment { .. }
         )

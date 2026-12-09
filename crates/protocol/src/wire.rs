@@ -27,7 +27,7 @@ pub const PROTOCOL_VERSION: u32 = 2;
 /// Reset to 0 when the version is raised. A client learns it from
 /// [`ServerMessage::Welcome`]: what it sends must be known at that
 /// revision, as an older floon cannot read what came later.
-pub const PROTOCOL_REVISION: u32 = 3;
+pub const PROTOCOL_REVISION: u32 = 4;
 
 /// The oldest version floon still speaks with: clients get time to update
 /// once the protocol changes. Version 1 never had a client.

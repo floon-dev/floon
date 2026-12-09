@@ -513,6 +513,37 @@
           ]
         },
         {
+          "description": "Reads image `index` of what the tool call `tool` returned, as the\nagent saw it (a screenshot it took, a picture it opened); answered\nwith [`Event::Image`](crate::Event). Only for a pane the sender\nwatches, while its agent works on `session`. Added in revision 4.",
+          "type": "object",
+          "properties": {
+            "index": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "pane": {
+              "$ref": "#/$defs/PaneId"
+            },
+            "session": {
+              "type": "string"
+            },
+            "tool": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "read_image"
+            }
+          },
+          "required": [
+            "type",
+            "pane",
+            "session",
+            "tool",
+            "index"
+          ]
+        },
+        {
           "description": "Creates, renames or trashes a file or folder.",
           "type": "object",
           "properties": {

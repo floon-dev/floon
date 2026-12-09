@@ -597,6 +597,7 @@ impl App {
             Event::Overview { .. }
             | Event::Conversation { .. }
             | Event::Earlier { .. }
+            | Event::Image { .. }
             | Event::Attachment { .. }
             | Event::ShutdownComplete => {
                 return false;

@@ -57,7 +57,7 @@ use crate::{
     attention::Tracker,
     background::{Done, Worker},
     clients::{Clients, Incoming, Route},
-    conversations::{Conversations, Readers, Reading},
+    conversations::{Conversations, Readers, Reading, Wants},
     folders::{FolderChannels, Folders},
     git_requests::{Finished, GitWork},
     history::History,
@@ -436,7 +436,11 @@ impl Engine {
             Command::WatchConversations { panes } => self.watch_conversations(route.client, panes),
             Command::WatchSessions { watch } => self.watch_sessions(route.client, watch),
             Command::ReadEarlier { pane, session, before } => {
-                self.read_earlier(route, pane, session, before);
+                self.read_more(route, pane, session, Wants::Earlier(before));
+            }
+            Command::ReadImage { pane, session, tool, index } => {
+                let index = usize::try_from(index).unwrap_or(usize::MAX);
+                self.read_more(route, pane, session, Wants::Image(tool, index));
             }
             Command::File(op) => self.file_op(route, op),
             Command::FindFiles { roots, query } => {

@@ -29,6 +29,17 @@ pub(crate) const PAGE_BYTES: usize = 1024 * 1024;
 /// Characters an entry's text keeps: a reply is cut after them.
 const TEXT_LENGTH: usize = 32 * 1024;
 
+/// The largest image floon sends, in base64: with its message, it fits in
+/// what a device takes at once.
+pub(crate) const MOST_IMAGE: usize = 12 * 1024 * 1024;
+
+/// How far back in a file an image is looked for: one further back is no
+/// longer at hand.
+const IMAGES_WITHIN: u64 = 256 * 1024 * 1024;
+
+/// Bytes read at once while looking back through a file.
+const LOOK_BACK: u64 = 4 * 1024 * 1024;
+
 /// Lines and characters a tool's output keeps.
 const OUTPUT_LINES: usize = 12;
 const OUTPUT_LENGTH: usize = 1200;
@@ -47,6 +58,83 @@ pub(crate) trait Transcript: Send {
         let _ = before;
         None
     }
+
+    /// Image `index` of what the tool call `tool` returned; `None` when
+    /// the conversation does not hold it (any more). Reads the file
+    /// system: called from a background worker.
+    fn image(&mut self, tool: &str, index: usize) -> Option<Image> {
+        let _ = (tool, index);
+        None
+    }
+}
+
+/// An image a tool returned, as the agent saw it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Image {
+    /// E.g. `image/png`.
+    pub(crate) media_type: String,
+    /// In base64.
+    pub(crate) data: String,
+}
+
+/// Looks back from the end of the file at `path`, within
+/// [`IMAGES_WITHIN`], through the lines that contain `needle`, the last
+/// first, for one that `take` takes something of.
+pub(crate) fn find_back<T>(
+    path: &Path,
+    needle: &[u8],
+    take: impl FnMut(&Value) -> Option<T>,
+) -> io::Result<Option<T>> {
+    find_back_by(path, needle, LOOK_BACK, take)
+}
+
+/// [`find_back`], reading `chunk` bytes at once.
+fn find_back_by<T>(
+    path: &Path,
+    needle: &[u8],
+    chunk: u64,
+    mut take: impl FnMut(&Value) -> Option<T>,
+) -> io::Result<Option<T>> {
+    let mut file = File::open(path)?;
+    let len = file.metadata()?.len();
+    let mut end = len;
+    // What follows the bytes read, up to the end of its line.
+    let mut rest: Vec<u8> = Vec::new();
+    while end > 0 && len - end < IMAGES_WITHIN {
+        let start = end.saturating_sub(chunk);
+        file.seek(SeekFrom::Start(start))?;
+        let mut bytes = Vec::with_capacity(usize::try_from(end - start).unwrap_or(0) + rest.len());
+        file.by_ref().take(end - start).read_to_end(&mut bytes)?;
+        bytes.append(&mut rest);
+        // Whole lines are those after a line break, and the first at the start.
+        let first = if start == 0 {
+            0
+        } else {
+            let Some(at) = bytes.iter().position(|&b| b == b'\n') else {
+                // Within one line still.
+                rest = bytes;
+                end = start;
+                continue;
+            };
+            at + 1
+        };
+        for line in bytes[first..].split(|&b| b == b'\n').rev() {
+            if contains(line, needle)
+                && let Ok(value) = serde_json::from_slice::<Value>(line)
+                && let Some(found) = take(&value)
+            {
+                return Ok(Some(found));
+            }
+        }
+        bytes.truncate(first);
+        rest = bytes;
+        end = start;
+    }
+    Ok(None)
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    needle.is_empty() || haystack.windows(needle.len()).any(|window| window == needle)
 }
 
 /// Entries of a conversation that came before those a client has.
@@ -240,6 +328,32 @@ mod tests {
         assert_eq!(lines.before(100).unwrap(), [serde_json::json!({"n": 1})]);
         assert!(lines.reaches_start());
         assert_eq!(lines.before(100).unwrap(), Vec::<Value>::new());
+    }
+
+    #[test]
+    fn lines_are_found_from_the_end_however_long() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.jsonl");
+        let long = "x".repeat(100);
+        let lines = [
+            format!(r#"{{"id":"a","n":1,"pad":"{long}"}}"#),
+            format!(r#"{{"id":"b","n":2,"pad":"{long}"}}"#),
+            format!(r#"{{"id":"a","n":3,"pad":"{long}"}}"#),
+            r#"{"id":"c","n":4}"#.to_owned(),
+        ];
+        std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+        let n = |id: &'static str| {
+            move |line: &Value| (line["id"] == id).then(|| line["n"].as_u64().unwrap())
+        };
+        // Read 7 bytes at once: every line spans several reads.
+        for chunk in [7, 64, 4096] {
+            assert_eq!(find_back_by(&path, b"\"a\"", chunk, n("a")).unwrap(), Some(3));
+            assert_eq!(find_back_by(&path, b"\"b\"", chunk, n("b")).unwrap(), Some(2));
+            assert_eq!(find_back_by(&path, b"\"d\"", chunk, n("d")).unwrap(), None);
+        }
+        // Lines that hold the needle but are not taken are passed over.
+        let first = |line: &Value| (line["n"] == 1).then_some(1);
+        assert_eq!(find_back_by(&path, b"\"a\"", 7, first).unwrap(), Some(1));
     }
 
     #[test]

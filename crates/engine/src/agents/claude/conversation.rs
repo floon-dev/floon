@@ -24,7 +24,8 @@ use serde_json::Value;
 use super::{command, config_dir, tag};
 use crate::{
     agents::transcript::{
-        self, ENTRIES, Grown, LinesFile, MOST_BYTES, MOST_ENTRIES, PAGE_BYTES, Page, Transcript,
+        self, ENTRIES, Grown, Image, LinesFile, MOST_BYTES, MOST_ENTRIES, MOST_IMAGE, PAGE_BYTES,
+        Page, Transcript,
     },
     history::{clean, text, unix_millis},
 };
@@ -143,6 +144,16 @@ impl Transcript for ClaudeTranscript {
             window *= 4;
         }
     }
+
+    /// Looks for the line with the tool's result from the end of the file:
+    /// the images asked for are mostly recent.
+    fn image(&mut self, tool: &str, index: usize) -> Option<Image> {
+        let needle = format!("\"tool_use_id\":{}", serde_json::to_string(tool).ok()?);
+        transcript::find_back(&self.path, needle.as_bytes(), |line| image_in(line, tool, index))
+            .inspect_err(|err| tracing::debug!(%err, path = %self.path.display(), "unread"))
+            .ok()
+            .flatten()
+    }
 }
 
 /// The lines read, linked to their parents.
@@ -175,6 +186,8 @@ struct Outcome {
     state: ToolState,
     output: Option<String>,
     change: Option<Box<FileChange>>,
+    /// How many images it returned.
+    images: u32,
     /// About how many bytes it adds to its tool call's entry, sent.
     size: usize,
 }
@@ -321,12 +334,13 @@ fn merge<'a>(
     for node in nodes {
         for entry in &node.entries {
             let mut entry = entry.clone();
-            if let Content::Tool { state, output, change, .. } = &mut entry.content
+            if let Content::Tool { state, output, change, images, .. } = &mut entry.content
                 && let Some(outcome) = results.get(&entry.id)
             {
                 *state = outcome.state;
                 output.clone_from(&outcome.output);
                 change.clone_from(&outcome.change);
+                *images = outcome.images;
             }
             let same_answer = node.message.is_some() && node.message.as_deref() == last_message;
             if same_answer
@@ -373,6 +387,7 @@ fn entries(line: &Value, uuid: &str, at: Option<u64>) -> Vec<Entry> {
                             state: ToolState::Running,
                             output: None,
                             change: None,
+                            images: 0,
                         };
                         Some(entry(text(part, "id")?, tool))
                     }
@@ -461,13 +476,37 @@ fn record_results(line: &Value, results: &mut HashMap<String, Outcome>) {
             .then(|| file_change(&line["toolUseResult"]))
             .flatten()
             .map(Box::new);
+        let images = u32::try_from(images_of(part).count()).unwrap_or(u32::MAX);
         let output = transcript::excerpt(&output);
         let size = output.as_ref().map_or(0, String::len)
             + change
                 .as_ref()
                 .map_or(0, |change| serde_json::to_vec(change).map_or(0, |json| json.len()));
-        results.insert(id, Outcome { state, output, change, size });
+        results.insert(id, Outcome { state, output, change, images, size });
     }
+}
+
+/// The images a tool's result holds, as Claude Code keeps them: each with
+/// its data in base64 and its type.
+fn images_of(result: &Value) -> impl Iterator<Item = &Value> {
+    parts(&result["content"]).filter(|part| {
+        part["type"] == "image"
+            && part["source"]["type"] == "base64"
+            && part["source"]["data"].is_string()
+    })
+}
+
+/// Image `index` of what the tool call `tool` returned, if `line` holds it.
+fn image_in(line: &Value, tool: &str, index: usize) -> Option<Image> {
+    let result = parts(&line["message"]["content"])
+        .find(|part| part["type"] == "tool_result" && part["tool_use_id"] == tool)?;
+    let source = &images_of(result).nth(index)?["source"];
+    let data = source["data"].as_str()?;
+    if data.len() > MOST_IMAGE {
+        return None;
+    }
+    let media_type = source["media_type"].as_str().unwrap_or("image/png").to_owned();
+    Some(Image { media_type, data: data.to_owned() })
 }
 
 /// The most lines of a change shown, and the longest line.
@@ -894,6 +933,33 @@ mod tests {
         let all: Vec<String> = (0..lines).map(|n| n.to_string()).collect();
         assert_eq!(ids, all);
         assert_eq!(transcript.earlier("none"), None);
+    }
+
+    #[test]
+    fn images_tools_returned_are_counted_and_read_when_asked() {
+        let read = json!({"type": "tool_use", "id": "call", "name": "Read", "input": {"file_path": "/tmp/shot.png"}});
+        let image = |data: &str| json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}});
+        let part = json!({"type": "tool_result", "tool_use_id": "call", "content": [image("Zmlyc3Q="), image("c2Vjb25k")]});
+        let lines = [
+            prompt("1", None, "Take a screenshot"),
+            answer("2", "1", "m1", &read),
+            line("3", Some("2"), &json!({"type": "user", "message": {"content": [part]}})),
+        ];
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.jsonl");
+        let file: String = lines.iter().map(|line| line.to_string() + "\n").collect();
+        std::fs::write(&path, file).unwrap();
+
+        let mut transcript = ClaudeTranscript::new("s", path);
+        let conversation = transcript.read().unwrap();
+        let Content::Tool { images, .. } = &conversation.entries[1].content else {
+            panic!("not the tool call")
+        };
+        assert_eq!(*images, 2);
+        let second = transcript.image("call", 1).unwrap();
+        assert_eq!((second.media_type.as_str(), second.data.as_str()), ("image/png", "c2Vjb25k"));
+        assert_eq!(transcript.image("call", 2), None);
+        assert_eq!(transcript.image("other", 0), None);
     }
 
     #[test]
