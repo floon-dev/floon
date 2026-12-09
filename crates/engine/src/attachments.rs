@@ -16,7 +16,15 @@ use protocol::{Attachment, Content, Entry, PromptFile, wire::AttachmentLimits};
 
 /// What a prompt brings at most, as floon tells the clients that bring
 /// files when they connect.
-pub const LIMITS: AttachmentLimits = AttachmentLimits { files: 10, bytes: 10 * 1024 * 1024 };
+pub const LIMITS: AttachmentLimits =
+    AttachmentLimits { files: 10, bytes: 10 * 1024 * 1024, total: Some(TOTAL) };
+
+/// All files together take at most 11 MB: in Base64 a third more, they
+/// fit in one message of 16 MB (`remote`'s `MAX_PLAIN`) with the prompt.
+const TOTAL: u32 = 11 * 1024 * 1024;
+
+/// What all files of one prompt take together, decoded.
+const MAX_TOTAL_BYTES: usize = TOTAL as usize;
 
 /// The most files one prompt brings.
 const MAX_ATTACHMENTS: usize = LIMITS.files as usize;
@@ -64,7 +72,14 @@ pub(crate) fn attach(
             Ok((file_name(&attachment.name), data))
         })
         .collect::<Result<Vec<_>, String>>()?;
-    let incoming = decoded.iter().map(|(_, data)| data.len() as u64).sum();
+    let together: usize = decoded.iter().map(|(_, data)| data.len()).sum();
+    if together > MAX_TOTAL_BYTES {
+        return Err(format!(
+            "The files together are larger than {} MB",
+            MAX_TOTAL_BYTES / 1024 / 1024
+        ));
+    }
+    let incoming = together as u64;
     prune(folder, incoming, MAX_KEPT_BYTES);
     let paths =
         keep(folder, &decoded).map_err(|err| format!("The files could not be kept: {err}"))?;
@@ -368,6 +383,9 @@ mod tests {
         assert!(attach(dir.path(), &many, "").is_err());
         let large = vec![attachment("big.bin", &vec![0; MAX_ATTACHMENT_BYTES + 1])];
         assert!(attach(dir.path(), &large, "").is_err());
+        let half = vec![0; MAX_TOTAL_BYTES / 2 + 1];
+        let together = vec![attachment("a.bin", &half), attachment("b.bin", &half)];
+        assert!(attach(dir.path(), &together, "").is_err());
         let broken = vec![Attachment { name: "x".into(), data: "not base64!".into() }];
         assert!(attach(dir.path(), &broken, "").is_err());
         // Nothing of a refused prompt is kept.

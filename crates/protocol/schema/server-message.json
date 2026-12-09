@@ -314,6 +314,15 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 0
+        },
+        "total": {
+          "description": "The most all of one prompt's files take together, in bytes,\ndecoded: what still fits in one message once encoded. Since\nfloon 0.2 (no revision: a client that knows it keeps to it).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
         }
       },
       "required": [

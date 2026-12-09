@@ -109,6 +109,11 @@ pub struct AttachmentLimits {
     pub files: u32,
     /// The largest file, in bytes, decoded.
     pub bytes: u32,
+    /// The most all of one prompt's files take together, in bytes,
+    /// decoded: what still fits in one message once encoded. Since
+    /// floon 0.2 (no revision: a client that knows it keeps to it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<u32>,
 }
 
 /// Why floon refused a client.
@@ -182,7 +187,7 @@ mod tests {
 
     #[test]
     fn clients_of_known_versions_are_welcome() {
-        let limits = AttachmentLimits { files: 10, bytes: 1024 };
+        let limits = AttachmentLimits { files: 10, bytes: 1024, total: Some(4096) };
         let answer = greet(&hello(PROTOCOL_VERSION), "0.2.0", Some(limits));
         let welcome = ServerMessage::Welcome {
             protocol: PROTOCOL_VERSION,

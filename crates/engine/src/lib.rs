@@ -16,6 +16,9 @@
 mod agent_input;
 mod agents;
 mod attachments;
+
+/// The files a paired device's prompt brings at most.
+pub use attachments::LIMITS as ATTACHMENT_LIMITS;
 mod attention;
 mod background;
 mod clients;

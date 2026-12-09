@@ -226,7 +226,8 @@ Writing a prompt is one command; floon pastes it and submits it as
 that agent needs. Interrupting an agent (Esc) is one too.
 
 Photos and files come with a prompt (`attachments`, since revision 1),
-at most ten of 10 MB each: `welcome` tells a client that may bring them
+at most ten of 10 MB each and 11 MB together, which still fit in one
+message once encoded: `welcome` tells a client that may bring them
 these limits, and the client offers no more. floon keeps them in `remote/attachments` of
 its data folder, each prompt's in a folder of its own that only the user
 can read, for a week, and 1 GB in all: to keep more, the oldest go

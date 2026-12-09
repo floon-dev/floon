@@ -207,6 +207,13 @@ impl Channel {
 pub(crate) mod tests {
     use super::*;
 
+    #[test]
+    fn a_prompts_files_fit_in_one_message() {
+        let total = engine::ATTACHMENT_LIMITS.total.expect("a total") as usize;
+        // In Base64 a third more, with a megabyte for the prompt and JSON.
+        assert!(total.div_ceil(3) * 4 + 1024 * 1024 <= MAX_PLAIN);
+    }
+
     /// A device's side, as the app does it.
     pub(crate) struct Device {
         state: HandshakeState,
