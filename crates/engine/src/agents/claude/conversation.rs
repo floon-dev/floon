@@ -381,7 +381,7 @@ fn entries(line: &Value, uuid: &str, at: Option<u64>) -> Vec<Entry> {
                     }
                     "tool_use" => {
                         let tool = Content::Tool {
-                            name: text(part, "name")?,
+                            name: shown_name(part["name"].as_str()?),
                             summary: summary(part["name"].as_str()?, &part["input"]),
                             state: ToolState::Running,
                             output: None,
@@ -537,6 +537,12 @@ fn is_refusal(output: &str) -> bool {
     output.contains("doesn't want to proceed") || output.contains("user rejected")
 }
 
+/// A tool's name as shown: Claude Code's own, but `Shell` for its shell,
+/// as the other agents' shells show.
+fn shown_name(name: &str) -> String {
+    if name == "Bash" { "Shell" } else { name }.to_owned()
+}
+
 /// What a tool call works on, in a line.
 fn summary(name: &str, input: &Value) -> String {
     let field = |key: &str| input[key].as_str().map(str::to_owned);
@@ -642,7 +648,7 @@ mod tests {
             [
                 "prompt list the files",
                 "reply Sure.",
-                "Bash ls -la Done",
+                "Shell ls -la Done",
                 "reply Two files.\n\nBoth small."
             ]
         );
