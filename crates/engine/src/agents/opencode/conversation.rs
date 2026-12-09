@@ -9,7 +9,12 @@
 //! Parts change in place while the agent works, as a tool call runs and
 //! is done: a message is read again, with its parts, when one changes.
 
-use std::{collections::BTreeMap, io, ops::RangeBounds, path::PathBuf};
+use std::{
+    collections::{BTreeMap, HashMap},
+    io,
+    ops::RangeBounds,
+    path::PathBuf,
+};
 
 use protocol::{AgentKind, Content, Entry, FileChange, Note, ToolState};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -27,9 +32,18 @@ use crate::{
 /// The conversation of a session of `OpenCode`.
 pub(super) struct Session;
 
-/// What a message shows: each entry with the part it comes from (none for
-/// the message itself) and when that began, in milliseconds.
-type Shown = Vec<(Option<u64>, Option<u64>, Content)>;
+/// What a message shows: its entries.
+type Shown = Vec<Shows>;
+
+/// An entry a message shows.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Shows {
+    /// The part it comes from; none for the message itself.
+    part: Option<u64>,
+    /// When it began, in milliseconds.
+    at: Option<u64>,
+    content: Content,
+}
 
 impl Steps for Session {
     type Step = Shown;
@@ -46,9 +60,10 @@ impl Steps for Session {
         steps
             .range(range)
             .flat_map(|(&seq, shown)| {
-                shown.iter().map(move |(part, at, content)| {
-                    let id = part.map_or_else(|| seq.to_string(), |part| format!("{seq}.{part}"));
-                    (seq, Entry { id, at: *at, content: content.clone() })
+                shown.iter().map(move |shows| {
+                    let id =
+                        shows.part.map_or_else(|| seq.to_string(), |part| format!("{seq}.{part}"));
+                    (seq, Entry { id, at: shows.at, content: shows.content.clone() })
                 })
             })
             .collect()
@@ -75,7 +90,7 @@ impl Steps for Session {
 /// What a message record shows; `None` for a kind that shows nothing.
 fn message(record: &Value) -> Option<Shown> {
     let data = &record["data"];
-    let alone = |content| Some(vec![(None, record["created"].as_u64(), content)]);
+    let alone = |content| Some(vec![Shows { part: None, at: record["created"].as_u64(), content }]);
     match record["type"].as_str()? {
         "user" => {
             let images = images_of(&data["files"]).count();
@@ -104,7 +119,7 @@ fn message(record: &Value) -> Option<Shown> {
 
 /// What a part of the agent's message shows: a reply, or a tool call;
 /// its reasoning does not show.
-fn part(part: &Value) -> Option<(Option<u64>, Option<u64>, Content)> {
+fn part(part: &Value) -> Option<Shows> {
     let data = &part["data"];
     let content = match data["type"].as_str()? {
         "text" => {
@@ -117,7 +132,7 @@ fn part(part: &Value) -> Option<(Option<u64>, Option<u64>, Content)> {
         "tool" => tool(data),
         _ => return None,
     };
-    Some((part["ordinal"].as_u64(), part["created"].as_u64(), content))
+    Some(Shows { part: part["ordinal"].as_u64(), at: part["created"].as_u64(), content })
 }
 
 /// The names `OpenCode`'s tools show with; others, their own as words.
@@ -408,7 +423,8 @@ fn messages(
         "SELECT id, seq, type, time_created, time_updated, data FROM session_message
          WHERE session_id = ?1 AND seq >= ?2 AND seq < ?3 ORDER BY seq",
     )?;
-    let mut ids = Vec::new();
+    // Where each message is among the records, by its id.
+    let mut at = HashMap::new();
     let mut records: Vec<Value> = statement
         .query_map(params![session, from, to], |row| {
             Ok((
@@ -423,7 +439,7 @@ fn messages(
         .filter_map(Result::ok)
         .map(|(id, seq, kind, created, changed, data)| {
             updated = updated.max(changed);
-            ids.push(id);
+            at.insert(id, at.len());
             json!({"seq": seq, "type": kind, "created": created, "data": parse(data), "parts": []})
         })
         .collect();
@@ -443,8 +459,8 @@ fn messages(
     })?;
     for (message, ordinal, created, changed, data) in parts.filter_map(Result::ok) {
         updated = updated.max(changed);
-        let Some(at) = ids.iter().position(|id| *id == message) else { continue };
-        if let Some(parts) = records[at]["parts"].as_array_mut() {
+        let Some(&index) = at.get(&message) else { continue };
+        if let Some(parts) = records[index]["parts"].as_array_mut() {
             parts.push(json!({"ordinal": ordinal, "created": created, "data": parse(data)}));
         }
     }
