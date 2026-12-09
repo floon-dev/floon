@@ -155,8 +155,12 @@ impl Phone {
 
     /// Says hello in the protocol; floon's welcome.
     async fn hello(&mut self) -> ServerMessage {
-        let hello =
-            Hello { protocol: PROTOCOL_VERSION, client: "test".into(), version: "1".into() };
+        let hello = Hello {
+            protocol: PROTOCOL_VERSION,
+            client: "test".into(),
+            version: "1".into(),
+            sessions_on_request: false,
+        };
         self.say(&ClientMessage::Hello(hello)).await;
         serde_json::from_value(self.hear().await).unwrap()
     }

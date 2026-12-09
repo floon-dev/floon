@@ -116,6 +116,14 @@ pub enum Command {
     WatchConversations {
         panes: Vec<PaneId>,
     },
+    /// Whether the sender is sent the saved agent sessions, in
+    /// [`Event::Sessions`](crate::Event): now, and whenever they change
+    /// while it watches. Only for a client that said in its
+    /// [`Hello`](crate::Hello) it asks for them: the others are sent them
+    /// always. Added in revision 2.
+    WatchSessions {
+        watch: bool,
+    },
     /// Creates, renames or trashes a file or folder.
     File(FileOp),
     /// Finds files and folders in `roots` (and below) whose path matches
@@ -288,6 +296,7 @@ impl Command {
             Self::CreateProject { .. }
             | Self::WatchFolders { .. }
             | Self::WatchConversations { .. }
+            | Self::WatchSessions { .. }
             | Self::File(_)
             | Self::FindFiles { .. }
             | Self::ReadAttachment { .. }

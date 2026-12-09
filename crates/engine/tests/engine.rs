@@ -2,7 +2,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use engine::{ClientKind, Connection};
+use engine::{ClientKind, Connection, SessionsSent};
 use model::{Axis, View, Workspace};
 use protocol::{
     Command, ErrorCode, Event, PaneInput, RequestId, Role, ViewCommand,
@@ -198,6 +198,47 @@ async fn a_client_gets_what_others_watched_before() {
     started.client.connection.send(Command::Shutdown);
 }
 
+/// The events a client is sent as it connects, up to its overview, which
+/// comes last.
+async fn until_overview(events: &mut UnboundedReceiver<Event>) -> Vec<Event> {
+    timeout(Duration::from_secs(10), async {
+        let mut seen = Vec::new();
+        loop {
+            let event = events.recv().await.expect("engine running");
+            let last = matches!(event, Event::Overview { .. });
+            seen.push(event);
+            if last {
+                return seen;
+            }
+        }
+    })
+    .await
+    .expect("an overview")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn saved_sessions_reach_a_phone_that_asks_for_them_only_while_it_watches() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut started = engine::start(Saved::default(), None, dir.path());
+    let sessions = |event| match event {
+        Event::Sessions { sessions } => Some(sessions),
+        _ => None,
+    };
+    // floon's own interface, and an app that does not ask, are sent them.
+    next(&mut started.client.events, sessions).await;
+    let mut always = started.handle.connect(ClientKind::Remote(Role::Owner));
+    let seen = until_overview(&mut always.events).await;
+    assert!(seen.iter().any(|event| matches!(event, Event::Sessions { .. })));
+
+    let mut phone =
+        started.handle.connect_with(ClientKind::Remote(Role::Owner), SessionsSent::WhileWatched);
+    let seen = until_overview(&mut phone.events).await;
+    assert!(!seen.iter().any(|event| matches!(event, Event::Sessions { .. })), "{seen:?}");
+    phone.connection.send(Command::WatchSessions { watch: true });
+    next(&mut phone.events, sessions).await;
+    started.client.connection.send(Command::Shutdown);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn overviews_follow_each_clients_view() {
     let dir = tempfile::tempdir().unwrap();
@@ -270,7 +311,12 @@ async fn clients_in_other_processes_speak_the_wire_protocol() {
     )
     .with_attachments(dir.path().join("attachments"));
     phone.receive(ClientMessage::Request { id: RequestId(1), command: Command::Shutdown });
-    let hello = Hello { protocol: PROTOCOL_VERSION, client: "test".into(), version: "1".into() };
+    let hello = Hello {
+        protocol: PROTOCOL_VERSION,
+        client: "test".into(),
+        version: "1".into(),
+        sessions_on_request: false,
+    };
     phone.receive(ClientMessage::Hello(hello.clone()));
     let welcome = next_message(&mut phone, |m| match m {
         ServerMessage::Welcome { floon, attachments, .. } => Some((floon, attachments)),
@@ -319,8 +365,12 @@ async fn clients_of_another_protocol_are_refused() {
     let started = engine::start(Saved::default(), None, dir.path());
     let mut phone =
         engine::WireClient::new(started.handle.clone(), started.screens.clone(), Role::Owner, "1");
-    let hello =
-        Hello { protocol: PROTOCOL_VERSION + 1, client: "test".into(), version: "1".into() };
+    let hello = Hello {
+        protocol: PROTOCOL_VERSION + 1,
+        client: "test".into(),
+        version: "1".into(),
+        sessions_on_request: false,
+    };
     phone.receive(ClientMessage::Hello(hello));
     assert!(matches!(phone.next().await, Some(ServerMessage::Refused { .. })));
     assert!(phone.ended());

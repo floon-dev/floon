@@ -16,6 +16,12 @@ use serde_json::Value;
 /// it is watched.
 pub(crate) const ENTRIES: usize = 200;
 
+/// How far a conversation grows while watched: beyond as many entries, or
+/// about as many bytes of them, it starts again from its last [`ENTRIES`],
+/// so that what a client is sent of it stays quick to send and to show.
+pub(crate) const MOST_ENTRIES: usize = 1000;
+pub(crate) const MOST_BYTES: usize = 2 * 1024 * 1024;
+
 /// Characters an entry's text keeps: a reply is cut after them.
 const TEXT_LENGTH: usize = 32 * 1024;
 

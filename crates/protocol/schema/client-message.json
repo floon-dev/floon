@@ -471,6 +471,23 @@
           ]
         },
         {
+          "description": "Whether the sender is sent the saved agent sessions, in\n[`Event::Sessions`](crate::Event): now, and whenever they change\nwhile it watches. Only for a client that said in its\n[`Hello`](crate::Hello) it asks for them: the others are sent them\nalways. Added in revision 2.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "watch_sessions"
+            },
+            "watch": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type",
+            "watch"
+          ]
+        },
+        {
           "description": "Creates, renames or trashes a file or folder.",
           "type": "object",
           "properties": {
@@ -1269,6 +1286,10 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 0
+        },
+        "sessions_on_request": {
+          "description": "The client asks for the saved agent sessions while it shows them\n([`Command::WatchSessions`](crate::Command)), rather than being sent\nthem always: a phone, which needs them only to start an agent.\nAdded in revision 2; a floon before it sends them always.",
+          "type": "boolean"
         },
         "version": {
           "description": "The client's own version, for floon's log.",

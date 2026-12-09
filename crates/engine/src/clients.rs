@@ -14,7 +14,8 @@ use std::{
 
 use model::{PaneId, View, Workspace};
 use protocol::{
-    Attention, Command, ErrorCode, Event, Folder, GitStatus, Overview, RequestId, Role, Snapshot,
+    AgentSessions, Attention, Command, ErrorCode, Event, Folder, GitStatus, Overview, RequestId,
+    Role, Snapshot,
 };
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
@@ -55,7 +56,20 @@ pub(crate) enum Incoming {
 pub(crate) struct Connect {
     client: ClientId,
     kind: ClientKind,
+    sessions: SessionsSent,
     events: UnboundedSender<Event>,
+}
+
+/// When a client is sent the saved agent sessions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionsSent {
+    /// First and after every change: floon's own interface, and apps
+    /// that do not ask for them.
+    Always,
+    /// While it watches them ([`Command::WatchSessions`]): a phone, which
+    /// needs them only to start an agent, and is spared a long list
+    /// sent again whenever an agent works.
+    WhileWatched,
 }
 
 /// Connects clients to a running engine.
@@ -74,7 +88,13 @@ impl EngineHandle {
     /// what runs and what git does, then every change.
     #[must_use]
     pub fn connect(&self, kind: ClientKind) -> Client {
-        let (client, connect) = self.client(kind);
+        self.connect_with(kind, SessionsSent::Always)
+    }
+
+    /// Connects a client that is sent the saved sessions as `sessions` says.
+    #[must_use]
+    pub fn connect_with(&self, kind: ClientKind, sessions: SessionsSent) -> Client {
+        let (client, connect) = self.client(kind, sessions);
         if self.incoming.send(Incoming::Connect(connect)).is_err() {
             tracing::debug!("client not connected: engine stopped");
         }
@@ -82,12 +102,12 @@ impl EngineHandle {
     }
 
     /// A new client, and what connects it to the engine.
-    pub(crate) fn client(&self, kind: ClientKind) -> (Client, Connect) {
+    pub(crate) fn client(&self, kind: ClientKind, sessions: SessionsSent) -> (Client, Connect) {
         let client = ClientId(self.next_client.fetch_add(1, Ordering::Relaxed));
         let (events_tx, events) = tokio::sync::mpsc::unbounded_channel();
         let connection =
             Connection { client, incoming: self.incoming.clone(), next_request: AtomicU64::new(1) };
-        (Client { connection, events }, Connect { client, kind, events: events_tx })
+        (Client { connection, events }, Connect { client, kind, sessions, events: events_tx })
     }
 
     /// Has the engine save and stop, as on quit, without being a client:
@@ -194,6 +214,16 @@ pub(crate) struct Viewer {
     folders: Vec<PathBuf>,
     /// The panes whose agents' conversations it shows.
     conversations: Vec<PaneId>,
+    sessions: SessionsSent,
+    /// Whether it watches the saved sessions, where it is sent them only then.
+    watches_sessions: bool,
+}
+
+impl Viewer {
+    /// Whether it is sent the saved sessions now.
+    fn wants_sessions(&self) -> bool {
+        self.sessions == SessionsSent::Always || self.watches_sessions
+    }
 }
 
 /// The connected clients, each with its own view, and where their events
@@ -206,10 +236,17 @@ pub(crate) struct Clients {
 
 impl Clients {
     fn add(&mut self, connect: Connect, view: Arc<View>) {
-        let Connect { client, kind, events } = connect;
+        let Connect { client, kind, sessions, events } = connect;
         self.outbox.add(client, events);
-        let viewer =
-            Viewer { kind, view, overview: None, folders: Vec::new(), conversations: Vec::new() };
+        let viewer = Viewer {
+            kind,
+            view,
+            overview: None,
+            folders: Vec::new(),
+            conversations: Vec::new(),
+            sessions,
+            watches_sessions: false,
+        };
         self.viewers.insert(client, viewer);
     }
 
@@ -260,6 +297,24 @@ impl Clients {
         Some(new)
     }
 
+    /// Takes whether `client` watches the saved sessions; returns whether
+    /// it is sent them now and was not before.
+    fn watch_sessions(&mut self, client: ClientId, watch: bool) -> bool {
+        let Some(viewer) = self.viewers.get_mut(&client) else { return false };
+        let before = viewer.wants_sessions();
+        viewer.watches_sessions = watch;
+        viewer.wants_sessions() && !before
+    }
+
+    /// Sends the saved sessions to the clients that want them.
+    pub(crate) fn publish_sessions(&self, sessions: &Arc<AgentSessions>) {
+        for (&id, viewer) in &self.viewers {
+            if viewer.wants_sessions() {
+                self.outbox.to(id, Event::Sessions { sessions: Arc::clone(sessions) });
+            }
+        }
+    }
+
     /// The panes whose conversations any client shows.
     pub(crate) fn conversations_watched(&self) -> HashSet<PaneId> {
         self.viewers.values().flat_map(|viewer| viewer.conversations.iter().copied()).collect()
@@ -302,9 +357,19 @@ impl Engine {
         let workspace = Arc::clone(&self.workspace);
         self.clients.to(client, Event::Model { workspace, view });
         self.clients.to(client, Event::Activity { activity: Arc::clone(&self.activity) });
-        self.clients.to(client, Event::Sessions { sessions: Arc::clone(&self.agent_sessions) });
+        if self.clients.get(client).is_some_and(Viewer::wants_sessions) {
+            self.clients.to(client, Event::Sessions { sessions: Arc::clone(&self.agent_sessions) });
+        }
         self.clients.to(client, Event::GitBusy { busy: self.git_work.busy() });
         self.publish_overviews();
+    }
+
+    /// Takes whether `client` watches the saved sessions, and sends them
+    /// to it at once if it starts to.
+    pub(crate) fn watch_sessions(&mut self, client: ClientId, watch: bool) {
+        if self.clients.watch_sessions(client, watch) {
+            self.clients.to(client, Event::Sessions { sessions: Arc::clone(&self.agent_sessions) });
+        }
     }
 
     pub(crate) fn disconnect(&mut self, client: ClientId) {

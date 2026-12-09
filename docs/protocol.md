@@ -64,6 +64,14 @@ floon  → {"event":{"type":"error","request":7,"code":"not_a_folder","message":
 - Then floon sends the client's `model` first, what runs (`activity`,
   `sessions`), what git does (`git_busy`) and the `overview`, then every
   change, and the `screen` of each pane the client watches.
+- A client that says `sessions_on_request` in its `hello` is sent the
+  saved `sessions` only while it watches them (`watch_sessions`), as the
+  list is long and sent again whenever an agent works: a phone needs it
+  only to start an agent. floon's own interface, and clients that do not
+  say so, are sent it always.
+- A watched `conversation` starts with its last 200 entries and grows
+  from there; past 1000 entries, or about 2 MB, it starts again from its
+  last 200, so that it stays quick to send and to show.
 - A `folder` listing and a `git_status` go to the clients whose file
   browser shows that folder (`watch_folders`), at once when another
   client watched it before.

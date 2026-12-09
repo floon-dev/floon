@@ -47,7 +47,7 @@ use store::{Saved, StateError, StateStore};
 use term::{GhosttyEmulator, GridSize, SpawnSpec, TerminalEvent, TerminalSession};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
-pub use crate::clients::{Client, ClientId, ClientKind, Connection, EngineHandle};
+pub use crate::clients::{Client, ClientId, ClientKind, Connection, EngineHandle, SessionsSent};
 use crate::{
     attention::Tracker,
     background::{Done, Worker},
@@ -163,7 +163,7 @@ pub fn start(saved: Saved, store: Option<StateStore>, cwd: &Path) -> Started {
     let handle = EngineHandle::new(incoming_tx);
     // floon's own interface connects first, so that its view is the one
     // the terminals start for.
-    let (client, connect) = handle.client(ClientKind::Local);
+    let (client, connect) = handle.client(ClientKind::Local, SessionsSent::Always);
     engine.connect(connect);
     engine.reconcile();
     engine.show_terminals();
@@ -419,6 +419,7 @@ impl Engine {
             }
             Command::WatchFolders { folders } => self.show_folders(route.client, folders),
             Command::WatchConversations { panes } => self.watch_conversations(route.client, panes),
+            Command::WatchSessions { watch } => self.watch_sessions(route.client, watch),
             Command::File(op) => self.file_op(route, op),
             Command::FindFiles { roots, query } => {
                 self.search.find(route, roots, query, self.clients.outbox());
@@ -740,7 +741,7 @@ impl Engine {
     fn on_scan(&mut self, sessions: AgentSessions) {
         if sessions != *self.agent_sessions {
             self.agent_sessions = Arc::new(sessions);
-            self.emit(&Event::Sessions { sessions: Arc::clone(&self.agent_sessions) });
+            self.clients.publish_sessions(&self.agent_sessions);
             // Labels follow the sessions' titles.
             self.publish_overviews();
         }

@@ -23,7 +23,7 @@ use serde_json::Value;
 
 use super::{command, config_dir, tag};
 use crate::{
-    agents::transcript::{self, ENTRIES, Grown, LinesFile, Transcript},
+    agents::transcript::{self, ENTRIES, Grown, LinesFile, MOST_BYTES, MOST_ENTRIES, Transcript},
     history::{clean, text, unix_millis},
 };
 
@@ -134,6 +134,8 @@ struct Node {
     /// The API message the line is a part of, for an answer's lines.
     message: Option<String>,
     entries: Vec<Entry>,
+    /// About how many bytes its entries are, sent.
+    size: usize,
 }
 
 /// How a tool call went.
@@ -142,6 +144,8 @@ struct Outcome {
     state: ToolState,
     output: Option<String>,
     change: Option<Box<FileChange>>,
+    /// About how many bytes it adds to its tool call's entry, sent.
+    size: usize,
 }
 
 /// The conversation, walked back from the end.
@@ -165,7 +169,8 @@ impl Chain {
         if line["isSidechain"] != true {
             self.leaf = Some(uuid.clone());
         }
-        self.nodes.insert(uuid, Node { parent, message, entries });
+        let size = serde_json::to_vec(&entries).map_or(0, |json| json.len());
+        self.nodes.insert(uuid, Node { parent, message, entries, size });
     }
 
     /// The conversation from where it was shown first, else its last
@@ -181,11 +186,12 @@ impl Chain {
     }
 
     /// The conversation from the leaf back to the line `first`, or to
-    /// [`ENTRIES`] entries without one, and the id of the line it starts
-    /// with; `None` if the chain does not pass `first`.
+    /// [`ENTRIES`] entries or [`MOST_BYTES`] without one, and the id of the
+    /// line it starts with; `None` if the chain does not pass `first`, or
+    /// only beyond [`MOST_ENTRIES`] entries or [`MOST_BYTES`].
     fn walk_from(&self, first: Option<&str>) -> Option<(Walk, Option<String>)> {
         let mut path: Vec<(&str, &Node)> = Vec::new();
-        let mut count = 0;
+        let (mut count, mut size) = (0, 0);
         let mut walk = Walk::default();
         let mut passed = false;
         let mut at = self.leaf.as_deref();
@@ -197,7 +203,12 @@ impl Chain {
             };
             path.push((id, node));
             count += node.entries.len();
-            if first.map_or(count >= ENTRIES, |first| first == id) {
+            size += self.size_of(node);
+            let full = size >= MOST_BYTES;
+            if first.is_some() && (full || count > MOST_ENTRIES) {
+                return None;
+            }
+            if first.map_or(count >= ENTRIES || full, |first| first == id) {
                 passed = true;
                 walk.earlier = node.parent.is_some();
                 break;
@@ -210,6 +221,15 @@ impl Chain {
         let first = path.last().map(|(id, _)| (*id).to_owned());
         walk.entries = merge(path.iter().rev().map(|(_, node)| *node), &self.results);
         Some((walk, first))
+    }
+}
+
+impl Chain {
+    /// About how many bytes `node`'s entries are, sent with how their tool
+    /// calls went.
+    fn size_of(&self, node: &Node) -> usize {
+        let outcomes = node.entries.iter().filter_map(|entry| self.results.get(&entry.id));
+        node.size + outcomes.map(|outcome| outcome.size).sum::<usize>()
     }
 }
 
@@ -364,7 +384,12 @@ fn record_results(line: &Value, results: &mut HashMap<String, Outcome>) {
             .then(|| file_change(&line["toolUseResult"]))
             .flatten()
             .map(Box::new);
-        results.insert(id, Outcome { state, output: transcript::excerpt(&output), change });
+        let output = transcript::excerpt(&output);
+        let size = output.as_ref().map_or(0, String::len)
+            + change
+                .as_ref()
+                .map_or(0, |change| serde_json::to_vec(change).map_or(0, |json| json.len()));
+        results.insert(id, Outcome { state, output, change, size });
     }
 }
 
@@ -726,6 +751,39 @@ mod tests {
         assert_eq!(kinds(&walk.entries).last().map(String::as_str), Some("prompt again"));
         assert_eq!(walk.entries.len(), 5);
         assert!(!walk.earlier);
+    }
+
+    #[test]
+    fn a_watched_conversation_grown_too_long_starts_again_from_its_last_entries() {
+        let mut lines = vec![prompt("0", None, "p0")];
+        for n in 1..ENTRIES {
+            lines.push(prompt(&n.to_string(), Some(&(n - 1).to_string()), &format!("p{n}")));
+        }
+        let mut chain = chain(&lines);
+        assert_eq!(chain.walk().entries.len(), ENTRIES);
+        for n in ENTRIES..MOST_ENTRIES {
+            chain.add(&prompt(&n.to_string(), Some(&(n - 1).to_string()), &format!("p{n}")));
+        }
+        assert_eq!(chain.walk().entries.len(), MOST_ENTRIES, "grows while it is watched");
+        let last = MOST_ENTRIES - 1;
+        chain.add(&prompt(&MOST_ENTRIES.to_string(), Some(&last.to_string()), "one more"));
+        let walk = chain.walk();
+        assert_eq!(walk.entries.len(), ENTRIES, "starts again from its last entries");
+        assert!(walk.earlier);
+    }
+
+    #[test]
+    fn a_conversation_keeps_no_more_than_its_bytes() {
+        let long = "x".repeat(30 * 1024);
+        let mut lines = vec![prompt("0", None, &long)];
+        for n in 1..ENTRIES {
+            lines.push(prompt(&n.to_string(), Some(&(n - 1).to_string()), &long));
+        }
+        let walk = chain(&lines).walk();
+        let size: usize =
+            walk.entries.iter().map(|entry| serde_json::to_vec(entry).unwrap().len()).sum();
+        assert!(walk.entries.len() < ENTRIES && walk.earlier);
+        assert!(size < MOST_BYTES + 64 * 1024, "{size} bytes");
     }
 
     #[test]

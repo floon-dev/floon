@@ -275,6 +275,7 @@ All additions to protocol 2; each raises `PROTOCOL_REVISION`.
 | `watch_conversations` command, `conversation` event | The conversations a client shows: all first, then what changed |
 | `prompt` command | Writes a prompt to an agent and submits it, with the files that come with it |
 | `attachments` in `welcome` | How many files, and how large, a prompt may bring on this connection |
+| `sessions_on_request` in `hello`, `watch_sessions` command | A phone is sent the saved sessions only while it shows them |
 | `answer` command | Picks an option of the question an agent asks |
 | `interrupt` command | Stops an agent's turn |
 | A question with each pane's activity | What an agent asks, with its options |

@@ -27,7 +27,7 @@ pub const PROTOCOL_VERSION: u32 = 2;
 /// Reset to 0 when the version is raised. A client learns it from
 /// [`ServerMessage::Welcome`]: what it sends must be known at that
 /// revision, as an older floon cannot read what came later.
-pub const PROTOCOL_REVISION: u32 = 1;
+pub const PROTOCOL_REVISION: u32 = 2;
 
 /// The oldest version floon still speaks with: clients get time to update
 /// once the protocol changes. Version 1 never had a client.
@@ -58,6 +58,12 @@ pub struct Hello {
     pub client: String,
     /// The client's own version, for floon's log.
     pub version: String,
+    /// The client asks for the saved agent sessions while it shows them
+    /// ([`Command::WatchSessions`](crate::Command)), rather than being sent
+    /// them always: a phone, which needs them only to start an agent.
+    /// Added in revision 2; a floon before it sends them always.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sessions_on_request: bool,
 }
 
 /// A message from floon to a client.
@@ -166,7 +172,12 @@ mod tests {
     use super::*;
 
     fn hello(protocol: u32) -> Hello {
-        Hello { protocol, client: "floon-mobile".into(), version: "1.0.0".into() }
+        Hello {
+            protocol,
+            client: "floon-mobile".into(),
+            version: "1.0.0".into(),
+            sessions_on_request: false,
+        }
     }
 
     #[test]
