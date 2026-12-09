@@ -52,7 +52,7 @@ use crate::{
     attention::Tracker,
     background::{Done, Worker},
     clients::{Clients, Incoming, Route},
-    conversations::{Conversations, Read, Readers},
+    conversations::{Conversations, Readers, Reading},
     folders::{FolderChannels, Folders},
     git_requests::{Finished, GitWork},
     history::History,
@@ -195,7 +195,7 @@ struct Channels {
     indexed: UnboundedReceiver<Arc<search::Index>>,
     git_finished: UnboundedReceiver<Finished>,
     screenshot_changes: UnboundedReceiver<PathBuf>,
-    conversations_read: UnboundedReceiver<Done<Readers, Read>>,
+    conversations_read: UnboundedReceiver<Done<Readers, Reading>>,
 }
 
 struct Engine {
@@ -420,6 +420,9 @@ impl Engine {
             Command::WatchFolders { folders } => self.show_folders(route.client, folders),
             Command::WatchConversations { panes } => self.watch_conversations(route.client, panes),
             Command::WatchSessions { watch } => self.watch_sessions(route.client, watch),
+            Command::ReadEarlier { pane, session, before } => {
+                self.read_earlier(route, pane, session, before);
+            }
             Command::File(op) => self.file_op(route, op),
             Command::FindFiles { roots, query } => {
                 self.search.find(route, roots, query, self.clients.outbox());

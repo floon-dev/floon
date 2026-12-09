@@ -23,7 +23,9 @@ use serde_json::Value;
 
 use super::{command, config_dir, tag};
 use crate::{
-    agents::transcript::{self, ENTRIES, Grown, LinesFile, MOST_BYTES, MOST_ENTRIES, Transcript},
+    agents::transcript::{
+        self, ENTRIES, Grown, LinesFile, MOST_BYTES, MOST_ENTRIES, PAGE_BYTES, Page, Transcript,
+    },
     history::{clean, text, unix_millis},
 };
 
@@ -112,6 +114,35 @@ impl Transcript for ClaudeTranscript {
         self.last = Some(conversation.clone());
         Some(conversation)
     }
+
+    /// Walks back from `before`; where the chain leads to lines not read
+    /// yet, reads further back in the file, more each time, up to
+    /// [`MOST`] for one page.
+    fn earlier(&mut self, before: &str) -> Option<Page> {
+        let mut window = WINDOW;
+        let mut read = 0;
+        loop {
+            let (page, short) = self.chain.page(before)?;
+            let Some(file) = self.file.as_mut().filter(|_| short) else { return Some(page) };
+            if file.reaches_start() {
+                // It leads to a line the file does not hold.
+                return Some(Page { earlier: false, ..page });
+            }
+            if read >= MOST {
+                // More next time, from where this read stopped.
+                return Some(Page { earlier: true, ..page });
+            }
+            let lines = file
+                .before(window)
+                .inspect_err(|err| tracing::debug!(%err, path = %self.path.display(), "unread"))
+                .ok()?;
+            for line in &lines {
+                self.chain.insert(line, false);
+            }
+            read += window;
+            window *= 4;
+        }
+    }
 }
 
 /// The lines read, linked to their parents.
@@ -159,14 +190,21 @@ struct Walk {
 }
 
 impl Chain {
+    /// Adds a line that follows those read.
     fn add(&mut self, line: &Value) {
+        self.insert(line, true);
+    }
+
+    /// Adds a line, one that follows those read when `last`: the
+    /// conversation may end with it then.
+    fn insert(&mut self, line: &Value, last: bool) {
         let Some(uuid) = text(line, "uuid") else { return };
         record_results(line, &mut self.results);
         let parent = text(line, "parentUuid").or_else(|| text(line, "logicalParentUuid"));
         let at = text(line, "timestamp").as_deref().and_then(unix_millis);
         let entries = entries(line, &uuid, at);
         let message = text(&line["message"], "id");
-        if line["isSidechain"] != true {
+        if last && line["isSidechain"] != true {
             self.leaf = Some(uuid.clone());
         }
         let size = serde_json::to_vec(&entries).map_or(0, |json| json.len());
@@ -225,6 +263,45 @@ impl Chain {
 }
 
 impl Chain {
+    /// The entries before the entry `before`, up to [`ENTRIES`] or about
+    /// [`PAGE_BYTES`] of them, and whether the chain leads on to lines not
+    /// read; `None` when the conversation does not pass `before`.
+    fn page(&self, before: &str) -> Option<(Page, bool)> {
+        let mut at = self.leaf.as_deref();
+        // The line of `before`, and those of its entries that came before it.
+        let (mut at, head) = loop {
+            let node = self.nodes.get(at?)?;
+            if let Some(index) = node.entries.iter().position(|entry| entry.id == before) {
+                let head = Node {
+                    parent: None,
+                    message: node.message.clone(),
+                    entries: node.entries[..index].to_vec(),
+                    size: 0,
+                };
+                break (node.parent.as_deref(), head);
+            }
+            at = node.parent.as_deref();
+        };
+        let mut path: Vec<&Node> = vec![&head];
+        let (mut count, mut size) = (head.entries.len(), 0);
+        let mut short = false;
+        while let Some(id) = at {
+            if count >= ENTRIES || size >= PAGE_BYTES {
+                break;
+            }
+            let Some(node) = self.nodes.get(id) else {
+                short = true;
+                break;
+            };
+            path.push(node);
+            count += node.entries.len();
+            size += self.size_of(node);
+            at = node.parent.as_deref();
+        }
+        let entries = merge(path.into_iter().rev(), &self.results);
+        Some((Page { entries, earlier: at.is_some() }, short))
+    }
+
     /// About how many bytes `node`'s entries are, sent with how their tool
     /// calls went.
     fn size_of(&self, node: &Node) -> usize {
@@ -784,6 +861,56 @@ mod tests {
             walk.entries.iter().map(|entry| serde_json::to_vec(entry).unwrap().len()).sum();
         assert!(walk.entries.len() < ENTRIES && walk.earlier);
         assert!(size < MOST_BYTES + 64 * 1024, "{size} bytes");
+    }
+
+    #[test]
+    fn earlier_entries_are_read_page_by_page_back_to_the_start() {
+        // More than the first read holds of the file.
+        let lines: usize = 1200;
+        let long = "x".repeat(5 * 1024);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.jsonl");
+        let mut file = String::new();
+        for n in 0..lines {
+            let parent = n.checked_sub(1).map(|p| p.to_string());
+            file.push_str(&prompt(&n.to_string(), parent.as_deref(), &long).to_string());
+            file.push('\n');
+        }
+        assert!(file.len() as u64 > WINDOW);
+        std::fs::write(&path, file).unwrap();
+
+        let mut transcript = ClaudeTranscript::new("s", path);
+        let conversation = transcript.read().unwrap();
+        assert!(conversation.earlier && conversation.entries.len() == ENTRIES);
+        let mut ids: Vec<String> = conversation.entries.iter().map(|e| e.id.clone()).collect();
+        loop {
+            let page = transcript.earlier(&ids[0]).unwrap();
+            assert!(!page.entries.is_empty() && page.entries.len() <= ENTRIES);
+            ids.splice(0..0, page.entries.into_iter().map(|e| e.id));
+            if !page.earlier {
+                break;
+            }
+        }
+        let all: Vec<String> = (0..lines).map(|n| n.to_string()).collect();
+        assert_eq!(ids, all);
+        assert_eq!(transcript.earlier("none"), None);
+    }
+
+    #[test]
+    fn a_page_holds_what_came_before_within_one_line() {
+        let call = json!({"type": "tool_use", "id": "call", "name": "Bash", "input": {}});
+        let lines = [
+            prompt("p", None, "hi"),
+            line(
+                "a",
+                Some("p"),
+                &json!({"type": "assistant", "message": {"id": "m", "content": [
+                {"type": "text", "text": "Looking."}, call]}}),
+            ),
+        ];
+        let (page, short) = chain(&lines).page("call").unwrap();
+        assert!(!short && !page.earlier);
+        assert_eq!(kinds(&page.entries), ["prompt hi", "reply Looking."]);
     }
 
     #[test]

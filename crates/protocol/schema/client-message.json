@@ -488,6 +488,31 @@
           ]
         },
         {
+          "description": "Reads the entries of the conversation in `pane` that came before\nthe entry `before`, as many as floon sends at once; answered with\n[`Event::Earlier`](crate::Event). Only for a pane the sender\nwatches ([`Command::WatchConversations`]), while its agent works\non `session`. Added in revision 3.",
+          "type": "object",
+          "properties": {
+            "before": {
+              "type": "string"
+            },
+            "pane": {
+              "$ref": "#/$defs/PaneId"
+            },
+            "session": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "read_earlier"
+            }
+          },
+          "required": [
+            "type",
+            "pane",
+            "session",
+            "before"
+          ]
+        },
+        {
           "description": "Creates, renames or trashes a file or folder.",
           "type": "object",
           "properties": {

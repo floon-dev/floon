@@ -6,8 +6,8 @@ use model::{PaneId, View, Workspace};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Activity, AgentSessions, ConversationUpdate, Folder, Found, GitAction, GitReply, GitStatus,
-    Overview, RequestId, Screenshot,
+    Activity, AgentSessions, ConversationUpdate, Entry, Folder, Found, GitAction, GitReply,
+    GitStatus, Overview, RequestId, Screenshot,
 };
 
 /// A notification from the engine.
@@ -56,6 +56,16 @@ pub enum Event {
     /// runs there, its session is not known yet, or floon cannot read its
     /// agent's conversations.
     Conversation { pane: PaneId, update: Option<ConversationUpdate> },
+    /// The answer to [`Command::ReadEarlier`](crate::Command): the entries
+    /// before the one asked for, in order, and whether more came before
+    /// them. Added in revision 3.
+    Earlier {
+        request: RequestId,
+        pane: PaneId,
+        session: String,
+        entries: Vec<Entry>,
+        earlier: bool,
+    },
     /// The answer to [`Command::ReadAttachment`](crate::Command): the
     /// file, in base64.
     Attachment { request: RequestId, file: String, data: String },

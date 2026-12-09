@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use protocol::Conversation;
+use protocol::{Conversation, Entry};
 use serde_json::Value;
 
 /// How many entries a conversation starts with; it grows from there while
@@ -21,6 +21,10 @@ pub(crate) const ENTRIES: usize = 200;
 /// so that what a client is sent of it stays quick to send and to show.
 pub(crate) const MOST_ENTRIES: usize = 1000;
 pub(crate) const MOST_BYTES: usize = 2 * 1024 * 1024;
+
+/// About as many bytes of entries as floon sends of a conversation's
+/// earlier entries at once, at most [`ENTRIES`] of them.
+pub(crate) const PAGE_BYTES: usize = 1024 * 1024;
 
 /// Characters an entry's text keeps: a reply is cut after them.
 const TEXT_LENGTH: usize = 32 * 1024;
@@ -35,6 +39,23 @@ pub(crate) trait Transcript: Send {
     /// read; `None` while it did not, or cannot be read. Reads the file
     /// system: called from a background worker.
     fn read(&mut self) -> Option<Conversation>;
+
+    /// The entries that came before the entry `before`, as many as are
+    /// sent at once; `None` when the conversation does not hold `before`.
+    /// Reads the file system: called from a background worker.
+    fn earlier(&mut self, before: &str) -> Option<Page> {
+        let _ = before;
+        None
+    }
+}
+
+/// Entries of a conversation that came before those a client has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Page {
+    /// In the order they happened.
+    pub(crate) entries: Vec<Entry>,
+    /// More came before them.
+    pub(crate) earlier: bool,
 }
 
 /// A JSON Lines file, read from its end and then on as it grows.
@@ -77,6 +98,32 @@ impl LinesFile {
         lines.end = lines.start;
         let values = lines.take(&bytes[skip..]);
         Ok((lines, values))
+    }
+
+    /// The lines of up to `window` bytes before those read so far, the
+    /// first of them whole; reading starts from there since.
+    pub(crate) fn before(&mut self, window: u64) -> io::Result<Vec<Value>> {
+        if self.start == 0 {
+            return Ok(Vec::new());
+        }
+        let mut file = File::open(&self.path)?;
+        // From the byte before the window, as `open` reads.
+        let from = self.start.saturating_sub(window).saturating_sub(1);
+        file.seek(SeekFrom::Start(from))?;
+        let mut bytes = Vec::new();
+        file.by_ref().take(self.start - from).read_to_end(&mut bytes)?;
+        // From the file's start, the first line is whole.
+        let skip = if from == 0 {
+            0
+        } else {
+            bytes.iter().position(|&b| b == b'\n').map_or(bytes.len(), |at| at + 1)
+        };
+        self.start = from + skip as u64;
+        Ok(bytes[skip..]
+            .split(|&b| b == b'\n')
+            .filter(|line| !line.is_empty())
+            .filter_map(|line| serde_json::from_slice(line).ok())
+            .collect())
     }
 
     /// Whether the lines read reach back to the start of the file.
@@ -177,6 +224,22 @@ mod tests {
         let (lines, values) = LinesFile::open(&path, 1 << 20).unwrap();
         assert!(lines.reaches_start());
         assert_eq!(values.len(), 1);
+    }
+
+    #[test]
+    fn a_file_is_read_further_back_as_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.jsonl");
+        std::fs::write(&path, "{\"n\":1}\n{\"n\":2}\n{\"n\":3}\n{\"n\":4}\n").unwrap();
+        let (mut lines, values) = LinesFile::open(&path, 8).unwrap();
+        assert_eq!(values, [serde_json::json!({"n": 4})]);
+        // Lines of 8 bytes: a window of 9 holds the third whole, one of 12
+        // the second only in part.
+        assert_eq!(lines.before(8).unwrap(), [serde_json::json!({"n": 3})]);
+        assert_eq!(lines.before(12).unwrap(), [serde_json::json!({"n": 2})]);
+        assert_eq!(lines.before(100).unwrap(), [serde_json::json!({"n": 1})]);
+        assert!(lines.reaches_start());
+        assert_eq!(lines.before(100).unwrap(), Vec::<Value>::new());
     }
 
     #[test]

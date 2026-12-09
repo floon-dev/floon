@@ -59,6 +59,7 @@ impl Command {
                 | Self::WatchFolders { .. }
                 | Self::WatchConversations { .. }
                 | Self::WatchSessions { .. }
+                | Self::ReadEarlier { .. }
                 | Self::FindFiles { .. }
                 | Self::ReadAttachment { .. }
         )

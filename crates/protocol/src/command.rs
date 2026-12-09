@@ -124,6 +124,16 @@ pub enum Command {
     WatchSessions {
         watch: bool,
     },
+    /// Reads the entries of the conversation in `pane` that came before
+    /// the entry `before`, as many as floon sends at once; answered with
+    /// [`Event::Earlier`](crate::Event). Only for a pane the sender
+    /// watches ([`Command::WatchConversations`]), while its agent works
+    /// on `session`. Added in revision 3.
+    ReadEarlier {
+        pane: PaneId,
+        session: String,
+        before: String,
+    },
     /// Creates, renames or trashes a file or folder.
     File(FileOp),
     /// Finds files and folders in `roots` (and below) whose path matches
@@ -297,6 +307,7 @@ impl Command {
             | Self::WatchFolders { .. }
             | Self::WatchConversations { .. }
             | Self::WatchSessions { .. }
+            | Self::ReadEarlier { .. }
             | Self::File(_)
             | Self::FindFiles { .. }
             | Self::ReadAttachment { .. }

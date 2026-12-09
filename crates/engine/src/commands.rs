@@ -49,6 +49,7 @@ pub(crate) fn apply(
         | Command::WatchFolders { .. }
         | Command::WatchConversations { .. }
         | Command::WatchSessions { .. }
+        | Command::ReadEarlier { .. }
         | Command::File(_)
         | Command::FindFiles { .. }
         | Command::ReadAttachment { .. }

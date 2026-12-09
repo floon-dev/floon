@@ -71,7 +71,10 @@ floon  → {"event":{"type":"error","request":7,"code":"not_a_folder","message":
   say so, are sent it always.
 - A watched `conversation` starts with its last 200 entries and grows
   from there; past 1000 entries, or about 2 MB, it starts again from its
-  last 200, so that it stays quick to send and to show.
+  last 200, so that it stays quick to send and to show. What came before
+  a client reads a page at a time (`read_earlier`, before the first
+  entry it has): floon reads the session's file further back only as far
+  as that page needs, and answers with `earlier`.
 - A `folder` listing and a `git_status` go to the clients whose file
   browser shows that folder (`watch_folders`), at once when another
   client watched it before.

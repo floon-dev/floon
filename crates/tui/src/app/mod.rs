@@ -596,6 +596,7 @@ impl App {
             // show agents as a chat.
             Event::Overview { .. }
             | Event::Conversation { .. }
+            | Event::Earlier { .. }
             | Event::Attachment { .. }
             | Event::ShutdownComplete => {
                 return false;

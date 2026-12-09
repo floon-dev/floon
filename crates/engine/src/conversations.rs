@@ -4,7 +4,9 @@
 //!
 //! One reader follows each pane watched, whoever watches it; every
 //! client watching it is told the same changes, and one that starts to
-//! watch it the whole conversation known so far.
+//! watch it the whole conversation known so far. A client that wants
+//! more of it than it was told asks for its earlier entries, a page at a
+//! time: the same reader reads them, after following the conversation.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -12,29 +14,49 @@ use std::{
 };
 
 use model::PaneId;
-use protocol::{Activity, AgentKind, Conversation, ConversationUpdate, Event};
+use protocol::{Activity, AgentKind, Conversation, ConversationUpdate, ErrorCode, Event};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::{
     ClientId, Engine,
-    agents::{self, Transcript},
+    agents::{self, Page, Transcript},
     background::{Done, Worker},
+    clients::Route,
 };
 
 /// What a pane's conversation is now, by pane.
 pub(crate) type Read = Vec<(PaneId, Option<Arc<Conversation>>)>;
 
+/// What one job of the reader found: the conversations followed, and the
+/// earlier entries asked for, or why they could not be read.
+pub(crate) struct Reading {
+    read: Read,
+    answers: Vec<(Asked, Result<Page, &'static str>)>,
+}
+
+/// A client's request for earlier entries.
+pub(crate) struct Asked {
+    route: Route,
+    pane: PaneId,
+    session: String,
+    before: String,
+}
+
 /// Reads the conversations watched, and remembers what was told of each.
 pub(crate) struct Conversations {
-    reader: Worker<Readers, Read>,
+    reader: Worker<Readers, Reading>,
     /// What each pane watched was told last; `None` for no conversation.
     told: HashMap<PaneId, Option<Arc<Conversation>>>,
+    /// Requests for earlier entries the reader has yet to take.
+    asked: Vec<Asked>,
+    /// Those it reads now.
+    reading: Vec<Route>,
 }
 
 impl Conversations {
-    pub(crate) fn new() -> (Self, UnboundedReceiver<Done<Readers, Read>>) {
+    pub(crate) fn new() -> (Self, UnboundedReceiver<Done<Readers, Reading>>) {
         let (reader, read) = Worker::new("read conversations", Readers::default());
-        (Self { reader, told: HashMap::new() }, read)
+        (Self { reader, told: HashMap::new(), asked: Vec::new(), reading: Vec::new() }, read)
     }
 }
 
@@ -84,11 +106,25 @@ impl Readers {
                 *reader = fresh;
             }
             if let Some(mut conversation) = reader.transcript.as_mut().and_then(|t| t.read()) {
-                crate::attachments::name_files(&mut conversation);
+                crate::attachments::name_files(&mut conversation.entries);
                 read.push((pane, Some(Arc::new(conversation))));
             }
         }
         read
+    }
+
+    /// The entries before `before` in the conversation of `pane`, which
+    /// must be followed and on `session` still.
+    fn earlier(&mut self, pane: PaneId, session: &str, before: &str) -> Result<Page, &'static str> {
+        let reader = self.panes.get_mut(&pane).ok_or("That conversation is not shown")?;
+        if reader.session.as_ref().is_none_or(|(_, id)| id != session) {
+            return Err("The agent works on another session now");
+        }
+        let transcript = reader.transcript.as_mut().ok_or("That conversation cannot be read")?;
+        let mut found =
+            transcript.earlier(before).ok_or("That entry is no longer in the conversation")?;
+        crate::attachments::name_files(&mut found.entries);
+        Ok(found)
     }
 }
 
@@ -130,22 +166,77 @@ impl Engine {
         self.read_conversations();
     }
 
-    /// Reads the conversations watched in the background, unless a read
-    /// runs.
+    /// Reads the entries of `pane`'s conversation before `before` for the
+    /// client of `route`, which must watch it.
+    pub(crate) fn read_earlier(
+        &mut self,
+        route: Route,
+        pane: PaneId,
+        session: String,
+        before: String,
+    ) {
+        if !self.clients.watching_conversation(pane).contains(&route.client) {
+            let message = "That conversation is not shown".to_owned();
+            self.answer_error(route, ErrorCode::NotFound, message);
+            return;
+        }
+        self.conversations.asked.push(Asked { route, pane, session, before });
+        self.read_conversations();
+    }
+
+    /// Reads the conversations watched in the background, and the earlier
+    /// entries asked for, unless a read runs.
     pub(crate) fn read_conversations(&mut self) {
+        if self.conversations.reader.busy() {
+            return;
+        }
         let watched = self.clients.conversations_watched();
         self.conversations.told.retain(|pane, _| watched.contains(pane));
-        if watched.is_empty() && self.conversations.told.is_empty() {
+        let asked = std::mem::take(&mut self.conversations.asked);
+        if watched.is_empty() && self.conversations.told.is_empty() && asked.is_empty() {
             return;
         }
         let panes = to_read(&self.activity, &watched, &self.conversations.told);
-        self.conversations.reader.start(move |readers| readers.read(panes));
+        self.conversations.reading = asked.iter().map(|asked| asked.route).collect();
+        self.conversations.reader.start(move |readers| {
+            let read = readers.read(panes);
+            let answers = asked
+                .into_iter()
+                .map(|asked| {
+                    let page = readers.earlier(asked.pane, &asked.session, &asked.before);
+                    (asked, page)
+                })
+                .collect();
+            Reading { read, answers }
+        });
     }
 
     /// Takes a finished read: tells the clients watching each pane what
-    /// changed.
-    pub(crate) fn on_conversations_read(&mut self, done: Done<Readers, Read>) {
-        let Some(read) = self.conversations.reader.finish(done) else { return };
+    /// changed, and those that asked for earlier entries what they are.
+    pub(crate) fn on_conversations_read(&mut self, done: Done<Readers, Reading>) {
+        let reading = std::mem::take(&mut self.conversations.reading);
+        let Some(Reading { read, answers }) = self.conversations.reader.finish(done) else {
+            // It panicked: those who asked are told, rather than wait.
+            for route in reading {
+                let message = "The conversation could not be read".to_owned();
+                self.answer_error(route, ErrorCode::NotFound, message);
+            }
+            return;
+        };
+        for (Asked { route, pane, session, .. }, answer) in answers {
+            match answer {
+                Ok(Page { entries, earlier }) => {
+                    let request = route.request;
+                    let event = Event::Earlier { request, pane, session, entries, earlier };
+                    self.clients.to(route.client, event);
+                }
+                Err(message) => self.answer_error(route, ErrorCode::NotFound, message.to_owned()),
+            }
+        }
+        // Asked for while it read.
+        if !self.conversations.asked.is_empty() {
+            self.read_conversations();
+        }
         let watched = self.clients.conversations_watched();
         for (pane, now) in read.into_iter().filter(|(pane, _)| watched.contains(pane)) {
             let before = self.conversations.told.insert(pane, now.clone());
@@ -220,6 +311,26 @@ mod tests {
             let first = !std::mem::replace(&mut self.told, true);
             first.then(|| Conversation::clone(&conversation(&["a"])))
         }
+
+        fn earlier(&mut self, before: &str) -> Option<Page> {
+            let entries = conversation(&["before"]).entries.clone();
+            (before == "a").then_some(Page { entries, earlier: false })
+        }
+    }
+
+    #[test]
+    fn earlier_entries_are_read_of_the_session_followed() {
+        let mut readers = Readers {
+            panes: HashMap::new(),
+            open: |_, _| Some(Box::new(Unchanging { told: false })),
+        };
+        let pane = PaneId::new();
+        assert!(readers.earlier(pane, "s", "a").is_err(), "not followed");
+        readers.read(vec![(pane, Some((AgentKind::ClaudeCode, "s".to_owned())), true)]);
+        let found = readers.earlier(pane, "s", "a").unwrap();
+        assert_eq!(found.entries[0].id, "before");
+        assert!(readers.earlier(pane, "other", "a").is_err(), "another session");
+        assert!(readers.earlier(pane, "s", "gone").is_err(), "an entry not there");
     }
 
     #[test]

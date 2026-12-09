@@ -12,7 +12,7 @@ use std::{
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use protocol::{Attachment, Content, Conversation, PromptFile, wire::AttachmentLimits};
+use protocol::{Attachment, Content, Entry, PromptFile, wire::AttachmentLimits};
 
 /// What a prompt brings at most, as floon tells the clients that bring
 /// files when they connect.
@@ -72,10 +72,11 @@ pub(crate) fn attach(
     Ok(prompt)
 }
 
-/// Takes the paths of kept files out of the prompts of `conversation`,
-/// naming the files instead: the agent read them, the user sees them.
-pub(crate) fn name_files(conversation: &mut Conversation) {
-    for entry in &mut conversation.entries {
+/// Takes the paths of kept files out of the prompts of a conversation's
+/// `entries`, naming the files instead: the agent read them, the user
+/// sees them.
+pub(crate) fn name_files(entries: &mut [Entry]) {
+    for entry in entries {
         if let Content::Prompt { text, files, .. } = &mut entry.content {
             let (named, rest) = split_prompt(text);
             if !named.is_empty() {

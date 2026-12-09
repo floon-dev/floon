@@ -38,7 +38,7 @@ use term::{KeyCode, KeyInput, Modifiers, ProgramStatus};
 
 pub(crate) use self::{
     question::{asks_user, question},
-    transcript::Transcript,
+    transcript::{Page, Transcript},
 };
 use crate::history::SessionFiles;
 

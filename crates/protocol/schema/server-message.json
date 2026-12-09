@@ -1242,6 +1242,42 @@
           ]
         },
         {
+          "description": "The answer to [`Command::ReadEarlier`](crate::Command): the entries\nbefore the one asked for, in order, and whether more came before\nthem. Added in revision 3.",
+          "type": "object",
+          "properties": {
+            "earlier": {
+              "type": "boolean"
+            },
+            "entries": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Entry"
+              }
+            },
+            "pane": {
+              "$ref": "#/$defs/PaneId"
+            },
+            "request": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "session": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "earlier"
+            }
+          },
+          "required": [
+            "type",
+            "request",
+            "pane",
+            "session",
+            "entries",
+            "earlier"
+          ]
+        },
+        {
           "description": "The answer to [`Command::ReadAttachment`](crate::Command): the\nfile, in base64.",
           "type": "object",
           "properties": {
