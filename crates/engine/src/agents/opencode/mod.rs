@@ -1,12 +1,13 @@
 //! `OpenCode`: reports its state (OSC 7501), also a question it asks
-//! (`state=blocked:kind=question`), as seen with `OpenCode` 2.4. It reports
+//! (`state=blocked:kind=question`), as seen with `OpenCode` 2.4; floon
+//! takes `OpenCode` 2 and later, whose files it reads. It reports
 //! each of its sessions too, with an `id`; the report without one is the
 //! program's own.
 //!
 //! It keeps its sessions in a database, `opencode/opencode.db` in the data
 //! folder (`$XDG_DATA_HOME`, else `~/.local/share`, on macOS too), with
-//! their folder and title: in the table `session_v2` since `OpenCode` 2,
-//! `session` before. `opencode --session <id>` continues one. Their
+//! their folder and title, in the table `session_v2`. `opencode --session
+//! <id>` continues one. Their
 //! conversations are there too ([`conversation`]).
 
 mod conversation;
@@ -67,30 +68,17 @@ fn database() -> Option<PathBuf> {
     Some(data.join("opencode/opencode.db"))
 }
 
-/// Its tables of sessions, the newest first.
-const TABLES: [&str; 2] = ["session_v2", "session"];
-
 /// The sessions in `folders`: not archived ones, nor those it started for
 /// a task of another (subagents).
 fn query(database: &Path, folders: &[PathBuf]) -> rusqlite::Result<Vec<AgentSession>> {
     let Some(connection) = open_database(database) else { return Ok(Vec::new()) };
-    let exists = |table: &str| {
-        connection
-            .query_row(
-                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
-                [table],
-                |_| Ok(()),
-            )
-            .is_ok()
-    };
-    let Some(table) = TABLES.into_iter().find(|table| exists(table)) else { return Ok(Vec::new()) };
-    let mut statement = connection.prepare(&format!(
+    let mut statement = connection.prepare(
         "SELECT id, directory, title, time_updated
-         FROM {table}
+         FROM session_v2
          WHERE parent_id IS NULL
            AND time_archived IS NULL
-           AND directory IN (SELECT value FROM json_each(?1))"
-    ))?;
+           AND directory IN (SELECT value FROM json_each(?1))",
+    )?;
     let rows = statement.query_map([folder_list(folders)], |row| {
         let (id, cwd): (String, String) = (row.get(0)?, row.get(1)?);
         // None before its first prompt.
@@ -131,39 +119,19 @@ mod tests {
         let path = dir.path().join("opencode.db");
         let db = Connection::open(&path).unwrap();
         db.execute_batch(
-            "CREATE TABLE session (id TEXT, parent_id TEXT, directory TEXT, title TEXT,
-                time_updated INTEGER, time_archived INTEGER);
-             INSERT INTO session VALUES
-                ('ses_a', NULL, '/src', 'Red or blue', 20000, NULL),
-                ('ses_b', 'ses_a', '/src', 'Subtask', 30000, NULL),
-                ('ses_c', NULL, '/src', 'Old', 40000, 41000),
-                ('ses_d', NULL, '/other', 'Elsewhere', 50000, NULL);",
-        )
-        .unwrap();
-        let found = |path| {
-            let sessions = query(path, &[PathBuf::from("/src")]).unwrap();
-            sessions.iter().map(|s| (s.id.clone(), s.title.clone(), s.updated)).collect::<Vec<_>>()
-        };
-        assert_eq!(found(&path), [("ses_a".to_owned(), "Red or blue".to_owned(), 20)]);
-
-        // Since OpenCode 2, sessions are in a new table; the old one stays.
-        db.execute_batch(
             "CREATE TABLE session_v2 (id TEXT, parent_id TEXT, directory TEXT, title TEXT,
                 time_updated INTEGER, time_archived INTEGER);
              INSERT INTO session_v2 VALUES
                 ('ses_a', NULL, '/src', 'Red or blue', 20000, NULL),
-                ('ses_e', NULL, '/src', 'Newer', 60000, NULL),
-                ('ses_f', NULL, '/src', NULL, 70000, NULL);",
+                ('ses_b', 'ses_a', '/src', 'Subtask', 30000, NULL),
+                ('ses_c', NULL, '/src', 'Old', 40000, 41000),
+                ('ses_d', NULL, '/other', 'Elsewhere', 50000, NULL),
+                ('ses_e', NULL, '/src', NULL, 60000, NULL);",
         )
         .unwrap();
-        let mut sessions = found(&path);
-        sessions.sort();
-        assert_eq!(
-            sessions,
-            [
-                ("ses_a".to_owned(), "Red or blue".to_owned(), 20),
-                ("ses_e".to_owned(), "Newer".to_owned(), 60)
-            ]
-        );
+        let sessions = query(&path, &[PathBuf::from("/src")]).unwrap();
+        let found: Vec<_> =
+            sessions.iter().map(|s| (s.id.as_str(), s.title.as_str(), s.updated)).collect();
+        assert_eq!(found, [("ses_a", "Red or blue", 20)]);
     }
 }
