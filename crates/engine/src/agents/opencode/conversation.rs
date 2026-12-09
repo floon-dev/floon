@@ -120,7 +120,7 @@ fn part(part: &Value) -> Option<(Option<u64>, Option<u64>, Content)> {
     Some((part["ordinal"].as_u64(), part["created"].as_u64(), content))
 }
 
-/// The names `OpenCode`'s tools show with; others, their own capitalised.
+/// The names `OpenCode`'s tools show with; others, their own as words.
 const NAMES: [(&str, &str); 6] = [
     ("bash", "Shell"),
     ("apply_patch", "Patch"),
@@ -168,7 +168,7 @@ fn tool(data: &Value) -> Content {
         name: NAMES
             .iter()
             .find(|(own, _)| *own == name)
-            .map_or_else(|| title(name), |(_, shown)| (*shown).to_owned()),
+            .map_or_else(|| transcript::tool_name(name), |(_, shown)| (*shown).to_owned()),
         summary,
         state: shown,
         output,
@@ -219,12 +219,6 @@ fn images_of(files: &Value) -> impl Iterator<Item = &Value> {
         file["type"] != "text"
             && file["mime"].as_str().is_some_and(|mime| mime.starts_with("image/"))
     })
-}
-
-/// `name` with a capital: `read` is shown `Read`.
-fn title(name: &str) -> String {
-    let mut chars = name.chars();
-    chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
 /// The messages of a session in `OpenCode`'s database, read from the last

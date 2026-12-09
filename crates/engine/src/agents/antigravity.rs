@@ -257,7 +257,7 @@ fn typed(content: &str) -> Option<String> {
 
 /// A tool call, its arguments each a JSON text.
 fn call(value: &Value) -> Call {
-    let name = value["name"].as_str().unwrap_or("tool").to_owned();
+    let name = transcript::tool_name(value["name"].as_str().unwrap_or("tool"));
     let args = &value["args"];
     let arg = |key: &str| {
         let raw = args[key].as_str()?;
@@ -495,14 +495,14 @@ mod tests {
             kinds(&conversation),
             [
                 "0: prompt Create hello.txt",
-                "1.1: write_file /src/hello.txt Done Created file.",
+                "1.1: Write File /src/hello.txt Done Created file.",
                 "3: reply Created `hello.txt`.",
                 "4: prompt Run uptime",
-                "5.1: run_command uptime Denied Encountered error",
+                "5.1: Run Command uptime Denied Encountered error",
                 "7: prompt A poem",
                 "8.end: Interrupted",
                 "9: prompt Run date",
-                "10.1: run_command date Running -",
+                "10.1: Run Command date Running -",
             ]
         );
         assert_eq!(conversation.entries[0].at, Some(1000));
@@ -512,7 +512,7 @@ mod tests {
         let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
         file.write_all(outcome(11, "DONE", "Command output:\nMi 9. Dez", None).as_bytes()).unwrap();
         let grown = transcript.read().unwrap();
-        assert_eq!(kinds(&grown)[8], "10.1: run_command date Done Command output:\nMi 9. Dez");
+        assert_eq!(kinds(&grown)[8], "10.1: Run Command date Done Command output:\nMi 9. Dez");
     }
 
     #[test]

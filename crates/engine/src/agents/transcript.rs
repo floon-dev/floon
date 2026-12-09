@@ -303,6 +303,22 @@ fn cut(text: &str, length: usize) -> String {
     }
 }
 
+/// A tool's name as shown, from the one an agent gives it: its words
+/// capitalised, `read_file` shown `Read File`.
+pub(crate) fn tool_name(name: &str) -> String {
+    name.split('_')
+        .filter(|word| !word.is_empty())
+        .map(|word| {
+            let mut chars = word.chars();
+            chars
+                .next()
+                .map(|first| first.to_uppercase().chain(chars).collect())
+                .unwrap_or_default()
+        })
+        .collect::<Vec<String>>()
+        .join(" ")
+}
+
 /// The first string among the values of `input`, a tool's arguments: what
 /// a tool works on, where nothing better is known.
 pub(crate) fn first_text(input: &Value) -> Option<String> {
@@ -395,6 +411,14 @@ mod tests {
         assert_eq!((image.media_type.as_str(), image.data.as_str()), ("image/png", "QUFB"));
         assert_eq!(file_image(&logs.join("../b.png"), "image/png", &logs), None);
         assert_eq!(file_image(&logs.join("c.png"), "image/png", &logs), None);
+    }
+
+    #[test]
+    fn tool_names_show_as_words() {
+        assert_eq!(tool_name("read_file"), "Read File");
+        assert_eq!(tool_name("run_command"), "Run Command");
+        assert_eq!(tool_name("read"), "Read");
+        assert_eq!(tool_name("_x__y"), "X Y");
     }
 
     #[test]
