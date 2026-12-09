@@ -382,3 +382,28 @@ async fn clients_of_another_protocol_are_refused() {
     assert_eq!(phone.next().await, None);
     started.client.connection.send(Command::Shutdown);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_a_pane_continues_is_shown_there_not_started_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::default();
+    let project = workspace.add_project(None, dir.path().to_owned());
+    let tab = workspace.add_tab(project, None).unwrap();
+    let pane = workspace.find_tab(tab).unwrap().1.first_pane();
+    // An id floon would not type into a shell: nothing starts as floon does.
+    let id = "kept, not plain".to_owned();
+    let session = model::SessionRef { agent: model::AgentKind::ClaudeCode, id: id.clone() };
+    workspace.set_pane_session(pane, Some(session)).unwrap();
+    let saved = Saved { workspace, view: View::default() };
+    let mut started = engine::start(saved, None, dir.path());
+    let (mut workspace, mut view) = first_model(&mut started.client.events).await;
+    let tabs = workspace.project(project).unwrap().tabs.len();
+
+    let launch = protocol::Launch::Resume { agent: model::AgentKind::ClaudeCode, id };
+    started.client.connection.send(Command::CreateTab { project, launch: Some(launch), cwd: None });
+    wait_for(&mut started.client.events, &mut workspace, &mut view, |w, v| {
+        v.focused_pane(w) == Some(pane)
+    })
+    .await;
+    assert_eq!(workspace.project(project).unwrap().tabs.len(), tabs);
+}

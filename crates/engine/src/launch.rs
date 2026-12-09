@@ -47,8 +47,14 @@ impl Engine {
         cwd: Option<PathBuf>,
     ) {
         let (mut workspace, mut view) = self.model(route.client);
+        // Running there, or about to continue there as floon starts.
         if let Launch::Resume { agent, id } = launch
-            && let Some(pane) = self.activity.pane_with_session(*agent, id)
+            && let Some(pane) = self.activity.pane_with_session(*agent, id).or_else(|| {
+                workspace.panes().find_map(|pane| {
+                    let session = pane.session.as_ref()?;
+                    (session.agent == *agent && session.id == *id).then_some(pane.id)
+                })
+            })
             && view.reveal_pane(&workspace, pane).is_ok()
         {
             return self.replace(route, workspace, view);
