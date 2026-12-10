@@ -169,8 +169,8 @@ impl Default for UpdateConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct RemoteConfig {
-    /// The relay floon and its devices reach each other through, e.g.
-    /// `"wss://relay.example.com"` for one of your own. It passes on only
+    /// The relay floon and its devices reach each other through, floon's
+    /// own unless changed for development and tests. It passes on only
     /// what is encrypted end to end. Devices paired through another relay
     /// pair again.
     pub relay: String,

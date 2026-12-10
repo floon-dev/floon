@@ -42,15 +42,11 @@ browser: floon on the computer has those.
 | App | `floon-mobile` (new repository) | The app for Android and iOS |
 
 The relay lives in this repository because it shares the envelope with
-`remote` and is tested together with it; it is released as its own
-program and container image and runs on a server of its own. floon uses
-`relay.floon.dev` unless configured otherwise, so anyone can run their
-own relay:
-
-```toml
-[remote]
-relay = "wss://relay.example.com"
-```
+`remote` and is tested together with it. It is floon's own service at
+`relay.floon.dev`: each release carries it as the `floon-relay` program
+for Linux, and it is deployed to floon's server. The relay's address in
+floon's settings is there for development and tests, not for running a
+relay of one's own.
 
 The relay is not floon: it runs no agents. floon itself runs where the
 code is, on the laptop or on a server (see *floon on a server*).
