@@ -19,7 +19,7 @@ use std::{
 use protocol::{AgentKind, Content, Conversation, Entry, FileChange, Note, ToolState};
 use serde_json::Value;
 
-use super::{command, config_dir, tag};
+use super::{command, config_dir, tag, unpasted};
 use crate::{
     agents::changes::{self, Patch},
     agents::transcript::{
@@ -420,6 +420,7 @@ fn user(line: &Value) -> Option<Content> {
         _ => parts(content).filter_map(|part| part["text"].as_str()).collect::<Vec<_>>().join("\n"),
     };
     let images = parts(content).filter(|part| part["type"] == "image").count();
+    let text = unpasted(&text);
     let text = text.trim();
     if text.starts_with("[Request interrupted by user") {
         return Some(Content::Note { note: Note::Interrupted, text: None });
@@ -687,6 +688,20 @@ mod tests {
         assert_eq!(
             kinds(&walk.entries),
             ["prompt before", "reply long work", "Compacted", "prompt after"]
+        );
+    }
+
+    #[test]
+    fn a_pasted_prompt_is_a_prompt() {
+        let pasted = "<pasted_content id=\"0b7b\">\nLine 1\nLine 2\n</pasted_content id=\"0b7b\">";
+        let lines = [
+            prompt("p1", None, &format!("\n\n{pasted}\n")),
+            prompt("p2", Some("p1"), &format!("Look at this:\n{pasted}\nand say why")),
+        ];
+        let walk = chain(&lines).walk();
+        assert_eq!(
+            kinds(&walk.entries),
+            ["prompt Line 1\nLine 2", "prompt Look at this:\nLine 1\nLine 2\nand say why"]
         );
     }
 

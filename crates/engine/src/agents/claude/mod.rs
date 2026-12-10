@@ -159,6 +159,7 @@ fn typed_prompt(line: &Value) -> Option<String> {
             .to_owned(),
         _ => return None,
     };
+    let text = unpasted(&text);
     is_prompt(&text).then_some(text)
 }
 
@@ -184,6 +185,29 @@ fn tag<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     Some(&text[start..end])
 }
 
+/// A message with what was pasted in it as it was pasted: Claude Code keeps
+/// a paste between `<pasted_content id="…">` and `</pasted_content id="…">`.
+fn unpasted(text: &str) -> String {
+    const OPEN: &str = "<pasted_content id=\"";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find(OPEN) {
+        let after = &rest[start + OPEN.len()..];
+        let Some(quote) = after.find("\">") else { break };
+        let id = &after[..quote];
+        let body = &after[quote + 2..];
+        let close = format!("</pasted_content id=\"{id}\">");
+        let Some(end) = body.find(&close) else { break };
+        out.push_str(&rest[..start]);
+        let pasted = &body[..end];
+        let pasted = pasted.strip_prefix('\n').unwrap_or(pasted);
+        out.push_str(pasted.strip_suffix('\n').unwrap_or(pasted));
+        rest = &body[end + close.len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Text the user typed rather than what the program sends along, which
 /// comes in tags like `<command-name>` or as a caveat.
 fn is_prompt(text: &str) -> bool {
@@ -195,6 +219,17 @@ fn is_prompt(text: &str) -> bool {
 mod tests {
     use super::*;
     use crate::agents::tests::args;
+
+    #[test]
+    fn a_pasted_prompt_names_the_session() {
+        let line = serde_json::json!({
+            "type": "user",
+            "message": {"content": "<pasted_content id=\"1\">\nFix the bug\n</pasted_content id=\"1\">"},
+        });
+        assert_eq!(typed_prompt(&line).as_deref(), Some("Fix the bug"));
+        let half = "<pasted_content id=\"1\">\nno end";
+        assert_eq!(unpasted(half), half);
+    }
 
     #[test]
     fn command_lines_name_the_session() {
