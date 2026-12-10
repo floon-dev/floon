@@ -1,5 +1,6 @@
 # Builds release executables for all supported platforms and packages each as
-# `<app>-<target>.tar.gz` with a `.sha256` file. Used by releases, and can be
+# `<app>-<target>.tar.gz` with a `.sha256` file; for Linux also the relay, as
+# `<relay>-<target>.tar.gz`, for floon's own server. Used by releases, and can be
 # started by hand (Actions › Build › Run workflow) to try the builds.
 name: Build
 
@@ -17,8 +18,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: x86_64-unknown-linux-musl, targets: x86_64-unknown-linux-musl, os: ubuntu-latest, cargo: zigbuild }
-          - { name: aarch64-unknown-linux-musl, targets: aarch64-unknown-linux-musl, os: ubuntu-latest, cargo: zigbuild }
+          - { name: x86_64-unknown-linux-musl, targets: x86_64-unknown-linux-musl, os: ubuntu-latest, cargo: zigbuild, relay: true }
+          - { name: aarch64-unknown-linux-musl, targets: aarch64-unknown-linux-musl, os: ubuntu-latest, cargo: zigbuild, relay: true }
           # Both Macs on one runner: macOS runners are scarce, and one that
           # never starts fails its whole job.
           - { name: apple-darwin, targets: aarch64-apple-darwin x86_64-apple-darwin, os: macos-15, cargo: build }
@@ -40,18 +41,29 @@ jobs:
         run: |
           for target in ${{ matrix.targets }}; do
             cargo ${{ matrix.cargo }} --release --locked --target "$target"
+            if [ "${{ matrix.relay }}" = true ]; then
+              cargo ${{ matrix.cargo }} --release --locked --target "$target" -p relay
+            fi
           done
       - name: Package
         shell: bash
         run: |
-          # The executable name is defined once, in crates/cli/Cargo.toml.
-          app=$(cargo metadata --no-deps --format-version 1 \
-            | jq -r '.packages[] | select(.name == "cli") | .targets[] | select(.kind[] == "bin") | .name')
+          # The executable names are defined once, in the crates' Cargo.toml.
+          bin() {
+            cargo metadata --no-deps --format-version 1 \
+              | jq -r --arg crate "$1" '.packages[] | select(.name == $crate) | .targets[] | select(.kind[] == "bin") | .name'
+          }
+          apps=$(bin cli)
+          if [ "${{ matrix.relay }}" = true ]; then
+            apps="$apps $(bin relay)"
+          fi
           mkdir dist
           for target in ${{ matrix.targets }}; do
-            archive="$app-$target.tar.gz"
-            tar -C "target/$target/release" -czf "dist/$archive" "$app"
-            (cd dist && shasum -a 256 "$archive" > "$archive.sha256")
+            for app in $apps; do
+              archive="$app-$target.tar.gz"
+              tar -C "target/$target/release" -czf "dist/$archive" "$app"
+              (cd dist && shasum -a 256 "$archive" > "$archive.sha256")
+            done
           done
       - uses: actions/upload-artifact@v7
         with:
