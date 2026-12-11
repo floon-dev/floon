@@ -53,10 +53,6 @@ const PING_EVERY: Duration = Duration::from_secs(25);
 /// too slow.
 const QUEUE: usize = 512;
 
-/// Bytes a connection may send each second, on average, and at once.
-const BYTES_PER_SECOND: f64 = 2.0 * 1024.0 * 1024.0;
-const BYTES_AT_ONCE: f64 = 16.0 * 1024.0 * 1024.0;
-
 /// How the relay runs.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -334,7 +330,7 @@ async fn connected(relay: &Arc<Relay>, socket: WebSocketStream<TcpStream>, host:
         let _ = sink.close().await;
     });
 
-    let mut budget = Budget::new();
+    let mut budget = wire::Budget::new();
     loop {
         let message = tokio::select! {
             message = tokio::time::timeout(SILENT_FOR, stream.next()) => message,
@@ -407,34 +403,6 @@ fn pass_on(relay: &Relay, from: Key, frame: &[u8], sender: &Outbox) {
 
 fn text(message: &FromRelay) -> Message {
     Message::text(serde_json::to_string(message).expect("relay messages serialize"))
-}
-
-/// What a connection may still send: refills over time, up to a limit.
-struct Budget {
-    bytes: f64,
-    at: Instant,
-}
-
-impl Budget {
-    fn new() -> Self {
-        Self { bytes: BYTES_AT_ONCE, at: Instant::now() }
-    }
-
-    /// Takes `bytes` from the budget; false when it does not hold them.
-    #[expect(clippy::cast_precision_loss, reason = "sizes are far below 2^52")]
-    fn spend(&mut self, bytes: usize) -> bool {
-        let now = Instant::now();
-        let refill = now.duration_since(self.at).as_secs_f64() * BYTES_PER_SECOND;
-        self.bytes = (self.bytes + refill).min(BYTES_AT_ONCE);
-        self.at = now;
-        // Every message costs something, so that tiny ones cannot flood.
-        let cost = bytes.max(64) as f64;
-        if cost > self.bytes {
-            return false;
-        }
-        self.bytes -= cost;
-        true
-    }
 }
 
 #[cfg(test)]

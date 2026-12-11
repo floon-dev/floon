@@ -21,6 +21,11 @@ const SILENT_FOR: Duration = Duration::from_secs(75);
 /// The longest wait before connecting again.
 const LONGEST_WAIT: Duration = Duration::from_secs(30);
 
+/// Of what the relay lets a connection send, what floon sends at most: a
+/// web app's large page waits a little, rather than have the relay end
+/// the connection of every device.
+const SHARE_OF_BUDGET: f64 = 0.9;
+
 /// What reaches floon from the relay.
 #[derive(Debug)]
 pub(crate) enum Arrival {
@@ -145,6 +150,7 @@ async fn connect(
     let _ = arrivals.send(Arrival::Ready).await;
 
     let mut ping = tokio::time::interval(PING_EVERY);
+    let mut budget = wire::Budget::share(SHARE_OF_BUDGET);
     loop {
         tokio::select! {
             message = tokio::time::timeout(SILENT_FOR, stream.next()) => {
@@ -177,6 +183,10 @@ async fn connect(
                     Some(Departure::Frame(to, body)) => Message::Binary(wire::frame(&to, &body).into()),
                     None => return Ok(true),
                 };
+                let wait = budget.wait(message.len());
+                if !wait.is_zero() {
+                    tokio::time::sleep(wait).await;
+                }
                 sink.send(message).await.map_err(Lost::after)?;
             }
             _ = ping.tick() => sink.send(Message::Ping(Bytes::new())).await.map_err(Lost::after)?,

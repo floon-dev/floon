@@ -34,6 +34,72 @@ pub const MAX_FRAME: usize = KEY_LEN + MAX_BODY;
 
 const KEY_LEN: usize = 32;
 
+/// Bytes a connection may send each second, on average, and at once: the
+/// relay ends one that sends more.
+pub const BYTES_PER_SECOND: f64 = 2.0 * 1024.0 * 1024.0;
+pub const BYTES_AT_ONCE: f64 = 16.0 * 1024.0 * 1024.0;
+
+/// What a connection may still send: refills over time, up to a limit.
+/// The relay ends a connection that overspends; a sender keeps to a
+/// share of it, and waits.
+#[derive(Debug)]
+pub struct Budget {
+    bytes: f64,
+    at: std::time::Instant,
+    /// Of the relay's budget.
+    share: f64,
+}
+
+impl Budget {
+    /// The relay's budget.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::share(1.0)
+    }
+
+    /// `share` of the relay's budget, which a sender keeps to.
+    #[must_use]
+    pub fn share(share: f64) -> Self {
+        Self { bytes: BYTES_AT_ONCE * share, at: std::time::Instant::now(), share }
+    }
+
+    /// Takes `bytes` from the budget; false when it does not hold them.
+    pub fn spend(&mut self, bytes: usize) -> bool {
+        let cost = self.refill(bytes);
+        if cost > self.bytes {
+            return false;
+        }
+        self.bytes -= cost;
+        true
+    }
+
+    /// Takes `bytes` from the budget, and says how long to wait before
+    /// sending them, so that it is not overspent.
+    pub fn wait(&mut self, bytes: usize) -> std::time::Duration {
+        let cost = self.refill(bytes);
+        self.bytes -= cost;
+        let owed = -self.bytes.min(0.0);
+        std::time::Duration::from_secs_f64(owed / (BYTES_PER_SECOND * self.share))
+    }
+
+    /// Refills the budget for the time passed; what `bytes` cost.
+    #[expect(clippy::cast_precision_loss, reason = "sizes are far below 2^52")]
+    fn refill(&mut self, bytes: usize) -> f64 {
+        let now = std::time::Instant::now();
+        let refill = now.duration_since(self.at).as_secs_f64() * BYTES_PER_SECOND * self.share;
+        self.bytes = (self.bytes + refill).min(BYTES_AT_ONCE * self.share);
+        self.at = now;
+        // Every message costs something, so that tiny ones cannot flood.
+        bytes.max(64) as f64
+    }
+}
+
+impl Default for Budget {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// What a [`Proof`] is about, so that it means nothing elsewhere. Since
 /// v2 it names the relay's host too, so that a relay cannot pass on to
 /// another a proof made for it.
@@ -264,6 +330,19 @@ pub fn random() -> [u8; KEY_LEN] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sender_waits_rather_than_overspend() {
+        let mut relay = Budget::new();
+        assert!(relay.spend(MAX_FRAME));
+        // What it held at once, less the frame spent.
+        assert!(!relay.spend(16 * 1024 * 1024));
+        // Half of it: half as much at once, then half as fast.
+        let mut sender = Budget::share(0.5);
+        assert_eq!(sender.wait(8 * 1024 * 1024), std::time::Duration::ZERO);
+        let wait = sender.wait(1024 * 1024);
+        assert!(wait > std::time::Duration::from_millis(900), "{wait:?}");
+    }
 
     #[test]
     fn proofs_hold_only_for_the_key_that_made_them() {
