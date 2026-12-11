@@ -7,11 +7,12 @@
 //! - a request names its origin, which must be allowed; its `Host` is set
 //!   to that origin, so that it cannot reach another site of the same
 //!   server;
-//! - a `CONNECT` to an allowed TLS origin carries the bytes as they are;
-//!   to a plain one, floon reads the HTTP inside and checks each request
-//!   as above;
-//! - WebSocket connections and other upgrades carry their bytes once the server
-//!   agreed.
+//! - a `CONNECT` to an allowed TLS origin carries the bytes as they are,
+//!   once the browser asked the server for the origin's host (SNI); to a
+//!   plain one, floon reads the HTTP inside and checks each request as
+//!   above;
+//! - WebSocket connections carry their bytes once the server agreed; other
+//!   upgrades are not asked for.
 //!
 //! A request to the proxy that does not carry the browser's [`Key`] is
 //! answered with `407`; one within a `CONNECT` came after the `CONNECT`
@@ -37,21 +38,37 @@ use hyper::{
 use hyper_util::rt::TokioIo;
 use model::Origin;
 use tokio::{
-    io::{AsyncRead, AsyncWrite},
+    io::{AsyncRead, AsyncWrite, AsyncWriteExt},
     task::JoinSet,
 };
 
 use crate::{
     access::{Access, Gate, Refusal},
     key::Key,
-    pages,
+    pages, sni,
     target::{self, Unreachable},
 };
 
 type Body = BoxBody<Bytes, hyper::Error>;
 
-/// Headers meant for the proxy, not passed on.
-const PROXY_HEADERS: [&str; 3] = ["proxy-connection", "proxy-authorization", "proxy-authenticate"];
+/// Headers meant for the proxy or for one connection (RFC 9110, section
+/// 7.6.1), not passed on; those `Connection` names neither. A WebSocket's
+/// `Connection` and `Upgrade` go on.
+const HOP_HEADERS: [&str; 9] = [
+    "proxy-connection",
+    "proxy-authorization",
+    "proxy-authenticate",
+    "connection",
+    "keep-alive",
+    "te",
+    "trailer",
+    "upgrade",
+    "transfer-encoding",
+];
+
+/// How long a browser has to say which site it asks for, in a TLS
+/// connection.
+const HELLO_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Serves one connection of a device's browser until it ends, or until the
 /// project's web app changes: turned off, its origins changed, the project
@@ -185,7 +202,7 @@ fn connect(request: Request<Incoming>, context: &Arc<Context>) -> Response<Body>
         };
         if origin.secure() {
             // TLS: the browser and the server speak with each other.
-            pipe(upgraded, &origin).await;
+            pipe(TokioIo::new(upgraded), &origin).await;
         } else {
             http(upgraded, tunnel, Mode::Tunnel(origin)).await;
         }
@@ -193,14 +210,29 @@ fn connect(request: Request<Incoming>, context: &Arc<Context>) -> Response<Body>
     Response::new(empty())
 }
 
-/// Carries the bytes between the browser and the server at `origin`.
-async fn pipe(upgraded: Upgraded, origin: &Origin) {
+/// Carries the bytes between the browser and the server at `origin`, once
+/// the browser asked for the origin's host: not another site the same
+/// server has. A host that is an address is asked for by none.
+async fn pipe(mut browser: TokioIo<Upgraded>, origin: &Origin) {
+    let Ok(Some(hello)) = tokio::time::timeout(HELLO_WITHIN, sni::read(&mut browser)).await else {
+        return tracing::debug!(%origin, "preview tunnel without a TLS hello");
+    };
+    let is_address = origin.host().trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok();
+    let asked = match &hello.name {
+        Some(name) => name == origin.host(),
+        None => is_address,
+    };
+    if !asked {
+        return tracing::debug!(%origin, name = ?hello.name, "preview tunnel to another site refused");
+    }
     let server = match target::addresses(origin).await {
         Ok(addresses) => target::connect(&addresses).await,
         Err(unreachable) => Err(unreachable),
     };
     let Ok(mut server) = server else { return };
-    let mut browser = TokioIo::new(upgraded);
+    if server.write_all(&hello.read).await.is_err() {
+        return;
+    }
     let _ = tokio::io::copy_bidirectional(&mut browser, &mut server).await;
 }
 
@@ -235,16 +267,24 @@ async fn forward(
         }
     });
 
-    let browser_upgrade =
-        request.headers().contains_key(header::UPGRADE).then(|| hyper::upgrade::on(&mut request));
+    // A WebSocket, the one upgrade a page asks for.
+    let websocket = request
+        .headers()
+        .get(header::UPGRADE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.trim().eq_ignore_ascii_case("websocket"));
+    let browser_upgrade = websocket.then(|| hyper::upgrade::on(&mut request));
     let (mut parts, body) = request.into_parts();
     parts.uri = parts
         .uri
         .path_and_query()
         .and_then(|path| Uri::builder().path_and_query(path.clone()).build().ok())
         .unwrap_or_else(|| Uri::from_static("/"));
-    for name in PROXY_HEADERS {
-        parts.headers.remove(name);
+    let upgrade = websocket.then(|| parts.headers.get(header::UPGRADE).cloned()).flatten();
+    strip_hop_headers(&mut parts.headers);
+    if let Some(upgrade) = upgrade {
+        parts.headers.insert(header::UPGRADE, upgrade);
+        parts.headers.insert(header::CONNECTION, HeaderValue::from_static("upgrade"));
     }
     // The browser's key, handed to the web app when it asked for
     // credentials, goes no further.
@@ -252,9 +292,10 @@ async fn forward(
         parts.headers.remove(header::AUTHORIZATION);
     }
     // The origin checked, not another site of the same server.
-    if let Ok(host) = HeaderValue::from_str(&origin.host_and_port()) {
-        parts.headers.insert(header::HOST, host);
-    }
+    let Ok(host) = HeaderValue::from_str(&origin.host_and_port()) else {
+        return full(pages::bad_request());
+    };
+    parts.headers.insert(header::HOST, host);
     let mut response = match sender.send_request(Request::from_parts(parts, body)).await {
         Ok(response) => response,
         Err(err) => {
@@ -262,9 +303,8 @@ async fn forward(
             return full(pages::unreachable(&origin, &Unreachable::NotRunning));
         }
     };
-    if response.status() == StatusCode::SWITCHING_PROTOCOLS
-        && let Some(browser_upgrade) = browser_upgrade
-    {
+    let switched = response.status() == StatusCode::SWITCHING_PROTOCOLS;
+    if switched && let Some(browser_upgrade) = browser_upgrade {
         let server_upgrade = hyper::upgrade::on(&mut response);
         context.tasks.spawn(async move {
             if let (Ok(browser), Ok(server)) = tokio::join!(browser_upgrade, server_upgrade) {
@@ -278,7 +318,31 @@ async fn forward(
     if response.status() == StatusCode::UNAUTHORIZED {
         response.headers_mut().remove(header::WWW_AUTHENTICATE);
     }
+    // A server that asks for proxy credentials asks the browser for the
+    // key: it is not floon that asks.
+    if response.status() == StatusCode::PROXY_AUTHENTICATION_REQUIRED {
+        return full(pages::unreachable(&origin, &Unreachable::NotRunning));
+    }
+    if !switched {
+        strip_hop_headers(response.headers_mut());
+    }
     response.map(BodyExt::boxed)
+}
+
+/// Removes the headers meant for one connection, and those its
+/// `Connection` names.
+fn strip_hop_headers(headers: &mut hyper::HeaderMap) {
+    let named: Vec<String> = headers
+        .get_all(header::CONNECTION)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .map(|name| name.trim().to_ascii_lowercase())
+        .filter(|name| !name.is_empty())
+        .collect();
+    for name in named.iter().map(String::as_str).chain(HOP_HEADERS) {
+        headers.remove(name);
+    }
 }
 
 fn full(response: Response<Bytes>) -> Response<Body> {
@@ -296,7 +360,10 @@ struct Tasks(Mutex<JoinSet<()>>);
 
 impl Tasks {
     fn spawn(&self, task: impl Future<Output = ()> + Send + 'static) {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).spawn(task);
+        let mut tasks = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        // Those that ended go, rather than stay until the connection does.
+        while tasks.try_join_next().is_some() {}
+        tasks.spawn(task);
     }
 
     /// Returns once every task ended, those started meanwhile too.

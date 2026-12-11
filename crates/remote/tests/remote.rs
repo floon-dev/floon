@@ -434,8 +434,12 @@ async fn a_phone_opens_a_projects_web_app_through_floon() {
         match op {
             2 => answer.extend_from_slice(payload),
             3 => assert_eq!(payload, u32::try_from(request.len()).unwrap().to_be_bytes()),
-            4 => break,
             other => panic!("tunnel op {other}"),
+        }
+        // The browser's connection stays open for its next request: the
+        // web app's own `Connection: close` is not the browser's.
+        if answer.ends_with(b"hello") {
+            break;
         }
     }
     let answer = String::from_utf8(answer).unwrap();

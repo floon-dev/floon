@@ -124,7 +124,7 @@
       ]
     },
     {
-      "description": "A page of the project's web app, opened on this device, reached\nfor a server on this computer that the project does not allow: a\nVite dev server or a WebSocket server not named in its settings.\nTold once per origin and connection. Added in revision 6.",
+      "description": "A page of the project's web app, opened on this device, reached\nfor a server on this computer that the project does not allow: a\nVite dev server or a WebSocket server not named in its settings.\nTold once per origin and connection, again if it was allowed and\nis taken back; not for servers that control the computer or hold\nits data, such as Docker or a database, which are allowed in floon\nonly. Added in revision 6.",
       "type": "object",
       "properties": {
         "preview_refused": {

@@ -16,10 +16,11 @@
 //! | 5 reset | both | the stream ends at once, both ways |
 //!
 //! Each side may send [`WINDOW`] bytes of a stream at first, and as much
-//! more as the other grants with credit, once it handed on what it got: a
-//! large download neither floods the relay nor holds up the agents'
-//! messages. A device numbers its streams; floon refuses more than
-//! [`MAX_STREAMS`] at once.
+//! more as the other grants with credit, once it handed on what it got. On
+//! floon's side, all of a device's streams together wait to go to the relay
+//! with at most [`QUEUED`] bytes: the protocol's messages, to this device
+//! and to others, never wait behind more of a web app than that. A device
+//! numbers its streams; floon refuses more than [`MAX_STREAMS`] at once.
 
 use std::{
     collections::HashMap,
@@ -35,7 +36,7 @@ use preview::Gate;
 use protocol::Role;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    sync::{Semaphore, mpsc, watch},
+    sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch},
     task::{AbortHandle, JoinSet},
 };
 use tokio_tungstenite::tungstenite::Bytes;
@@ -55,6 +56,25 @@ pub const WINDOW: usize = 256 * 1024;
 
 /// The most streams a device has open at once.
 pub const MAX_STREAMS: usize = 64;
+
+/// What floon queues at most of all of a device's streams, until the
+/// relay connection sends it: a few data messages, so that the protocol's
+/// messages wait little behind a web app, and the relay connection always
+/// has the next at hand.
+pub const QUEUED: usize = 4 * MAX_DATA;
+
+/// What a message of the tunnel without data counts for against
+/// [`QUEUED`]: little, but enough that credit for a large upload cannot
+/// fill the relay connection's queue either.
+const SMALL: u32 = 2 * 1024;
+
+/// A message of the tunnel on its way to the device, holding its share of
+/// [`QUEUED`] until the relay connection sent it.
+#[derive(Debug)]
+pub(crate) struct Outgoing {
+    pub(crate) message: Vec<u8>,
+    pub(crate) held: Option<OwnedSemaphorePermit>,
+}
 
 /// What a tunnel's message does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,7 +130,9 @@ pub(crate) struct Tunnel {
     streams: HashMap<u32, Stream>,
     tasks: JoinSet<()>,
     /// What the streams send, for the session to seal.
-    out: mpsc::UnboundedSender<Vec<u8>>,
+    out: mpsc::UnboundedSender<Outgoing>,
+    /// What the streams may still queue together ([`QUEUED`]).
+    queued: Arc<Semaphore>,
     workspace: watch::Receiver<Arc<Workspace>>,
     role: Role,
     refused: mpsc::UnboundedSender<(ProjectId, Origin)>,
@@ -140,9 +162,18 @@ impl Tunnel {
         workspace: watch::Receiver<Arc<Workspace>>,
         role: Role,
         refused: mpsc::UnboundedSender<(ProjectId, Origin)>,
-        out: mpsc::UnboundedSender<Vec<u8>>,
+        out: mpsc::UnboundedSender<Outgoing>,
     ) -> Self {
-        Self { streams: HashMap::new(), tasks: JoinSet::new(), out, workspace, role, refused }
+        let queued = Arc::new(Semaphore::new(QUEUED));
+        Self {
+            streams: HashMap::new(),
+            tasks: JoinSet::new(),
+            out,
+            queued,
+            workspace,
+            role,
+            refused,
+        }
     }
 
     /// Takes a message of the device's, which starts with [`MARK`].
@@ -211,7 +242,7 @@ impl Tunnel {
             inbound: inbound_rx,
             credit: Arc::clone(&credit),
             unread: Arc::clone(&unread),
-            out: self.out.clone(),
+            out: Out { sender: self.out.clone(), queued: Arc::clone(&self.queued) },
         };
         let task = self.tasks.spawn(carry.run());
         self.streams.insert(id, Stream { inbound, credit, unread, task });
@@ -225,8 +256,27 @@ impl Tunnel {
         self.send(Op::Reset, id, &[]);
     }
 
+    /// Sends a message without data at once: a reset, which ends what
+    /// waits rather than adds to it.
     fn send(&self, op: Op, id: u32, payload: &[u8]) {
-        let _ = self.out.send(Message::write(op, id, payload));
+        let held = Arc::clone(&self.queued).try_acquire_many_owned(SMALL).ok();
+        let _ = self.out.send(Outgoing { message: Message::write(op, id, payload), held });
+    }
+}
+
+/// Where a stream's messages go, each once its share of [`QUEUED`] is
+/// free.
+struct Out {
+    sender: mpsc::UnboundedSender<Outgoing>,
+    queued: Arc<Semaphore>,
+}
+
+impl Out {
+    async fn send(&self, op: Op, id: u32, payload: &[u8]) {
+        let share = u32::try_from(payload.len()).unwrap_or(u32::MAX).max(SMALL);
+        let Ok(held) = Arc::clone(&self.queued).acquire_many_owned(share).await else { return };
+        let message = Message::write(op, id, payload);
+        let _ = self.sender.send(Outgoing { message, held: Some(held) });
     }
 }
 
@@ -238,7 +288,7 @@ struct Carry {
     inbound: mpsc::UnboundedReceiver<Inbound>,
     credit: Arc<Semaphore>,
     unread: Arc<AtomicUsize>,
-    out: mpsc::UnboundedSender<Vec<u8>>,
+    out: Out,
 }
 
 impl Carry {
@@ -246,9 +296,6 @@ impl Carry {
         let Self { id, gate, key, mut inbound, credit, unread, out } = self;
         let (browser, proxy) = tokio::io::duplex(WINDOW);
         let (mut from_proxy, mut to_proxy) = tokio::io::split(browser);
-        let send = |op: Op, payload: &[u8]| {
-            let _ = out.send(Message::write(op, id, payload));
-        };
 
         // What the device sends goes to the proxy; as it does, the device
         // may send more.
@@ -258,7 +305,8 @@ impl Carry {
                     break;
                 }
                 unread.fetch_sub(bytes.len(), Ordering::Relaxed);
-                send(Op::Credit, &u32::try_from(bytes.len()).unwrap_or(0).to_be_bytes());
+                out.send(Op::Credit, id, &u32::try_from(bytes.len()).unwrap_or(0).to_be_bytes())
+                    .await;
             }
             let _ = to_proxy.shutdown().await;
         };
@@ -276,9 +324,9 @@ impl Carry {
                     break;
                 };
                 permits.forget();
-                send(Op::Data, &buffer[..read]);
+                out.send(Op::Data, id, &buffer[..read]).await;
             }
-            send(Op::End, &[]);
+            out.send(Op::End, id, &[]).await;
         };
         let served = async { tokio::join!(preview::serve(proxy, gate, key), proxy_to_device) };
 
@@ -307,5 +355,23 @@ mod tests {
         assert!(Message::read(&[0, 9, 0, 0, 0, 1]).is_none());
         assert!(Message::read(&[0, 1, 0]).is_none());
         assert!(Message::read(b"{\"hello\":{}}").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_devices_streams_queue_little_together() {
+        let (sender, mut sent) = mpsc::unbounded_channel();
+        let out = Out { sender, queued: Arc::new(Semaphore::new(QUEUED)) };
+        let data = vec![0; MAX_DATA];
+        for _ in 0..QUEUED / MAX_DATA {
+            out.send(Op::Data, 1, &data).await;
+        }
+        // Full: the next waits until the relay connection sent one.
+        let next = out.send(Op::Data, 2, &data);
+        let mut next = std::pin::pin!(next);
+        let waited = tokio::time::timeout(std::time::Duration::from_millis(50), &mut next).await;
+        assert!(waited.is_err());
+        drop(sent.recv().await);
+        next.await;
+        assert_eq!(Message::read(&sent.recv().await.unwrap().message).unwrap().stream, 1);
     }
 }

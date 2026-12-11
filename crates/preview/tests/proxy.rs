@@ -46,6 +46,23 @@ async fn web_app() -> u16 {
                         headers.insert(header::CONNECTION, "upgrade".parse().unwrap());
                         return Ok::<_, Infallible>(response);
                     }
+                    if request.uri().path() == "/hop" {
+                        // Headers for one connection, its own and one it names.
+                        let mut response = Response::new(Full::new(Bytes::from("hop")));
+                        let headers = response.headers_mut();
+                        headers.insert(header::CONNECTION, "x-private".parse().unwrap());
+                        headers.insert("x-private", "1".parse().unwrap());
+                        headers.insert("keep-alive", "timeout=5".parse().unwrap());
+                        headers.insert("x-public", "1".parse().unwrap());
+                        return Ok(response);
+                    }
+                    if request.uri().path() == "/proxy" {
+                        let mut response = Response::new(Full::new(Bytes::new()));
+                        *response.status_mut() = StatusCode::PROXY_AUTHENTICATION_REQUIRED;
+                        let challenge = "Basic realm=\"other\"".parse().unwrap();
+                        response.headers_mut().insert(header::PROXY_AUTHENTICATE, challenge);
+                        return Ok(response);
+                    }
                     if request.uri().path() == "/private" {
                         let mut response = Response::new(Full::new(Bytes::from(format!(
                             "authorization={}",
@@ -82,10 +99,15 @@ struct Browser {
 /// A browser's connection to the proxy, for a project whose web app runs
 /// at `port`.
 fn browser(port: u16, enabled: bool) -> Browser {
+    browser_at(&format!("localhost:{port}"), enabled)
+}
+
+/// A browser's connection to the proxy, for a project whose web app is at
+/// `address`.
+fn browser_at(address: &str, enabled: bool) -> Browser {
     let mut workspace = Workspace::default();
     let project = workspace.add_project(Some("shop".into()), "/tmp".into());
-    let preview =
-        Preview { address: format!("localhost:{port}").parse().unwrap(), also: vec![], enabled };
+    let preview = Preview { address: address.parse().unwrap(), also: vec![], enabled };
     workspace.set_project_preview(project, Some(preview)).unwrap();
     let (workspace, seen) = watch::channel(Arc::new(workspace));
     let (report, refused) = mpsc::unbounded_channel();
@@ -268,4 +290,88 @@ async fn the_web_app_neither_gets_the_key_nor_asks_the_browser_for_it() {
     let answer = browser.read_until("authorization=false").await;
     assert!(answer.starts_with("HTTP/1.1 401"), "{answer}");
     assert!(!answer.to_lowercase().contains("www-authenticate"), "{answer}");
+}
+
+#[tokio::test]
+async fn headers_for_one_connection_go_no_further() {
+    let port = web_app().await;
+    let mut browser = browser(port, true);
+    browser
+        .ask(&format!("GET http://localhost:{port}/hop HTTP/1.1\r\nHost: localhost\r\n\r\n"))
+        .await;
+    let answer = browser.read_until("hop").await.to_lowercase();
+    assert!(answer.starts_with("http/1.1 200") && answer.contains("x-public: 1"), "{answer}");
+    assert!(!answer.contains("x-private") && !answer.contains("keep-alive"), "{answer}");
+}
+
+#[tokio::test]
+async fn a_web_app_that_asks_for_proxy_credentials_does_not_get_the_key() {
+    let port = web_app().await;
+    let mut browser = browser(port, true);
+    browser
+        .ask(&format!("GET http://localhost:{port}/proxy HTTP/1.1\r\nHost: localhost\r\n\r\n"))
+        .await;
+    let answer = browser.read_until("</html>").await;
+    assert!(answer.starts_with("HTTP/1.1 502"), "{answer}");
+    assert!(!answer.to_lowercase().contains("proxy-authenticate"), "{answer}");
+}
+
+/// A TLS server: echoes what it is sent.
+async fn tls_server() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            tokio::spawn(async move {
+                let (mut read, mut write) = stream.split();
+                let _ = tokio::io::copy(&mut read, &mut write).await;
+            });
+        }
+    });
+    port
+}
+
+/// A TLS `ClientHello`'s record that asks for `name`.
+fn client_hello(name: &str) -> Vec<u8> {
+    let name = name.as_bytes();
+    let length = |n: usize| u16::try_from(n).unwrap().to_be_bytes();
+    let mut extension = vec![0, 0];
+    extension.extend_from_slice(&length(2 + 3 + name.len()));
+    extension.extend_from_slice(&length(3 + name.len()));
+    extension.push(0);
+    extension.extend_from_slice(&length(name.len()));
+    extension.extend_from_slice(name);
+    let mut body = vec![3, 3];
+    body.extend_from_slice(&[7; 32]);
+    body.extend_from_slice(&[0, 0, 2, 0x13, 0x01, 1, 0]);
+    body.extend_from_slice(&length(extension.len()));
+    body.extend_from_slice(&extension);
+    let mut record = vec![22, 3, 1];
+    record.extend_from_slice(&length(4 + body.len()));
+    record.extend_from_slice(&[1, 0]);
+    record.extend_from_slice(&length(body.len()));
+    record.extend_from_slice(&body);
+    record
+}
+
+#[tokio::test]
+async fn a_tls_tunnel_reaches_only_the_site_asked_for() {
+    let port = tls_server().await;
+    for (name, reached) in [("localhost", true), ("other.localhost", false)] {
+        let mut browser = browser_at(&format!("https://localhost:{port}"), true);
+        browser
+            .ask(&format!("CONNECT localhost:{port} HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n"))
+            .await;
+        let answer = browser.read_until("\r\n\r\n").await;
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+        let hello = client_hello(name);
+        browser.stream.write_all(&hello).await.unwrap();
+        let mut echoed = vec![0; hello.len()];
+        let got =
+            tokio::time::timeout(Duration::from_secs(5), browser.stream.read_exact(&mut echoed))
+                .await
+                .expect("an answer in time");
+        assert_eq!(got.is_ok() && echoed == hello, reached, "{name}");
+    }
 }

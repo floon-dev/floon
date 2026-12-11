@@ -7,7 +7,10 @@ use std::time::Duration;
 
 use futures::{SinkExt, StreamExt};
 use relay::wire::{self, FromRelay, Key, MAX_FRAME, RelayError, ToRelay};
-use tokio::{sync::mpsc, task::JoinHandle};
+use tokio::{
+    sync::{OwnedSemaphorePermit, mpsc},
+    task::JoinHandle,
+};
 use tokio_tungstenite::tungstenite::{Bytes, Message, protocol::WebSocketConfig};
 
 use crate::identity::Identity;
@@ -46,6 +49,9 @@ pub(crate) enum Arrival {
 pub(crate) enum Departure {
     Relay(ToRelay),
     Frame(Key, Vec<u8>),
+    /// A frame that holds a share of what a device's web app may queue
+    /// ([`crate::tunnel::QUEUED`]), given back once it is sent.
+    Held(Key, Vec<u8>, OwnedSemaphorePermit),
 }
 
 /// A running connection to the relay; ends when dropped.
@@ -178,9 +184,10 @@ async fn connect(
                 }
             }
             departure = departures.recv() => {
-                let message = match departure {
-                    Some(Departure::Relay(message)) => text(&message),
-                    Some(Departure::Frame(to, body)) => Message::Binary(wire::frame(&to, &body).into()),
+                let (message, held) = match departure {
+                    Some(Departure::Relay(message)) => (text(&message), None),
+                    Some(Departure::Frame(to, body)) => (Message::Binary(wire::frame(&to, &body).into()), None),
+                    Some(Departure::Held(to, body, held)) => (Message::Binary(wire::frame(&to, &body).into()), Some(held)),
                     None => return Ok(true),
                 };
                 let wait = budget.wait(message.len());
@@ -188,6 +195,7 @@ async fn connect(
                     tokio::time::sleep(wait).await;
                 }
                 sink.send(message).await.map_err(Lost::after)?;
+                drop(held);
             }
             _ = ping.tick() => sink.send(Message::Ping(Bytes::new())).await.map_err(Lost::after)?,
         }

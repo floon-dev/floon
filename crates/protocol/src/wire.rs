@@ -103,7 +103,10 @@ pub enum ServerMessage {
     /// A page of the project's web app, opened on this device, reached
     /// for a server on this computer that the project does not allow: a
     /// Vite dev server or a WebSocket server not named in its settings.
-    /// Told once per origin and connection. Added in revision 6.
+    /// Told once per origin and connection, again if it was allowed and
+    /// is taken back; not for servers that control the computer or hold
+    /// its data, such as Docker or a database, which are allowed in floon
+    /// only. Added in revision 6.
     PreviewRefused {
         project: ProjectId,
         #[schemars(with = "String")]

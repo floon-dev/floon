@@ -213,15 +213,20 @@ WebView ──► proxy on the phone's loopback ══ tunnel in the Noise sessi
    the device's session (`crates/remote/src/tunnel.rs`), next to the
    protocol's messages: a message of the tunnel starts with a zero byte,
    which no JSON message does. Each side may send 256 KiB of a stream and
-   more as the other grants it, once it handed on what it got: a large
-   download neither floods the relay nor holds up the agents' messages.
+   more as the other grants it, once it handed on what it got. On floon's
+   side, all of a device's streams together queue at most 128 KiB for the
+   relay connection: a large download neither floods the relay nor holds
+   up the agents' messages, to this device or to others.
 3. floon serves each stream as an HTTP proxy (`crates/preview`): every
    request names its origin, which the project must allow; floon sets its
    `Host` to that origin, so that a page cannot reach another site of the
    same server, and passes it on. `CONNECT` (WebSocket connections, and on
    iOS everything) is answered for an allowed origin only: to a plain one,
    floon reads the HTTP inside and checks each request; to a TLS one it
-   carries the bytes. Upgrades carry their bytes once the server agreed.
+   carries the bytes once the browser asked the server for the origin's
+   host (SNI), not another site. WebSocket connections carry their bytes
+   once the server agreed; other upgrades are not passed on, nor the
+   headers meant for one connection.
 4. The proxy on the phone listens on its loopback, where any app on the
    phone could reach it while a web app shows. So each time the app
    opens a web app it makes a new key, sends it with each stream it opens,
@@ -237,7 +242,11 @@ WebView ──► proxy on the phone's loopback ══ tunnel in the Noise sessi
 What floon refuses, it answers with a page that says why and what to do
 in floon: the web app is off, the server is not allowed, nothing answers
 there. A server a page reached for but may not, floon tells the app
-(`preview_refused`), which offers to allow it with a tap.
+(`preview_refused`), which offers to allow it with a tap: only the web
+app's address is set in floon beforehand. Servers that control the
+computer or hold its data (SSH, Docker, databases, debuggers:
+`NOT_OFFERED` in `crates/preview/src/access.rs`) are not offered; they
+can still be allowed in floon, in the project's settings.
 
 **Who may.** The owner (`preview::opens_previews`). A colleague's invite
 will say, for each project it shares, whether its web app comes with it;

@@ -12,8 +12,9 @@ mod access;
 mod key;
 mod pages;
 mod proxy;
+mod sni;
 mod target;
 
-pub use access::{Access, Closed, Gate, Refusal, opens_previews};
+pub use access::{Access, Closed, Gate, Refusal, offered, opens_previews};
 pub use key::Key;
 pub use proxy::serve;

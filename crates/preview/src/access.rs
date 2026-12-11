@@ -96,6 +96,42 @@ fn refused(project: &str, preview: &Preview, origin: Origin) -> Refusal {
     Refusal::Origin { project: project.to_owned(), origin, allowed }
 }
 
+/// Ports of servers that control the computer or hold data: a database,
+/// Docker, a debugger, SSH. A page that reaches for one is refused as any
+/// other, but the device is not told, so that it does not offer allowing
+/// it with a tap; it can still be allowed in floon, in the project's
+/// settings.
+const NOT_OFFERED: [u16; 21] = [
+    22,    // SSH
+    23,    // Telnet
+    25,    // SMTP
+    111,   // RPC
+    445,   // SMB
+    1433,  // SQL Server
+    2375,  // Docker
+    2376,  // Docker over TLS
+    2379,  // etcd
+    3306,  // MySQL and MariaDB
+    5432,  // PostgreSQL
+    5900,  // VNC
+    5984,  // CouchDB
+    6379,  // Redis
+    6443,  // Kubernetes
+    9200,  // Elasticsearch
+    9222,  // Chrome's debugger
+    9229,  // Node's debugger
+    10250, // kubelet
+    11211, // Memcached
+    27017, // MongoDB
+];
+
+/// Whether a device may offer to allow `origin` with a tap, when a page
+/// reached for it: not a server in [`NOT_OFFERED`].
+#[must_use]
+pub fn offered(origin: &Origin) -> bool {
+    !NOT_OFFERED.contains(&origin.port())
+}
+
 /// Whether a person with `role` opens projects' web apps. A colleague's
 /// invite will say so for each project it shares.
 #[must_use]
@@ -182,6 +218,15 @@ mod tests {
         let (none, _) = workspace(None);
         assert!(matches!(Access::of(&none, id, Role::Owner), Access::Closed(_)));
         assert_eq!(closed(&Workspace::default(), Role::Owner), Some(Closed::NoProject));
+    }
+
+    #[test]
+    fn servers_that_control_the_computer_are_not_offered() {
+        assert!(offered(&"localhost:5173".parse().unwrap()));
+        assert!(offered(&"shop.localhost".parse().unwrap()));
+        assert!(!offered(&"localhost:2375".parse().unwrap()));
+        assert!(!offered(&"127.0.0.1:9222".parse().unwrap()));
+        assert!(!offered(&"localhost:5432".parse().unwrap()));
     }
 
     #[test]
