@@ -228,6 +228,27 @@
           ]
         },
         {
+          "description": "Lets the pages of a project's web app reach `origin` too, as when\none reached for it ([`crate::wire::ServerMessage::PreviewRefused`]).\nRefused for a project without a web app, and for a server that\ncontrols the computer or holds its data, such as Docker or a\ndatabase, which only floon allows. Added in revision 6.",
+          "type": "object",
+          "properties": {
+            "origin": {
+              "type": "string"
+            },
+            "project": {
+              "$ref": "#/$defs/ProjectId"
+            },
+            "type": {
+              "type": "string",
+              "const": "allow_preview_origin"
+            }
+          },
+          "required": [
+            "type",
+            "project",
+            "origin"
+          ]
+        },
+        {
           "description": "Moves a project to another folder, e.g. after its folder was\nrenamed: new tabs start there, the tools and saved sessions follow;\nopen terminals stay where they are. Refused unless `root` is a\nfolder.",
           "type": "object",
           "properties": {

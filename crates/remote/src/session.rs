@@ -4,37 +4,28 @@
 //! through its tunnel. A device that pairs first waits for the user to
 //! allow it.
 
-use std::{collections::HashSet, path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
 
 use engine::{EngineHandle, ScreenSource, WireClient};
-use model::{Origin, ProjectId, Workspace};
 use protocol::{
     Event, Role,
     wire::{ClientMessage, ServerMessage},
 };
 use relay::wire::Key;
-use tokio::sync::{OwnedSemaphorePermit, mpsc, oneshot, watch};
+use tokio::sync::{OwnedSemaphorePermit, mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Bytes;
 
 use crate::{
     hello::{Pairing, PairingMessage},
     noise::Channel,
     relay_link::Departure,
-    tunnel::{self, Outgoing, Tunnel},
+    tunnel::{self, Outgoing},
+    web_apps::{Next, WebApps},
 };
 
 /// Frames queued for a session at most; a device that sends faster than
 /// floon reads loses its session.
 pub(crate) const QUEUE: usize = 256;
-
-/// The tunnel's messages a device sends before floon told it its
-/// workspace, kept at most: its browser's first connections, made as the
-/// app connects again.
-const EARLY: usize = 1024;
-
-/// Origins refused that a session tells its device of, at most: a page
-/// that reaches for ever more does not grow floon.
-const TOLD: usize = 256;
 
 /// What a session works with.
 pub(crate) struct Session {
@@ -80,16 +71,7 @@ impl Session {
         let mut client =
             WireClient::new(self.engine.clone(), self.screens.clone(), self.role, meta::VERSION)
                 .with_attachments(self.attachments.clone());
-        // The workspace as this device is told it, which its browser's
-        // connections are checked against.
-        let (workspace, seen) = watch::channel(Arc::new(Workspace::default()));
-        let (refused_tx, mut refused) = mpsc::unbounded_channel();
-        let (tunnel_tx, mut tunnel_out) = mpsc::unbounded_channel();
-        let mut tunnel = Tunnel::new(seen, self.role, refused_tx, tunnel_tx);
-        let mut told: HashSet<(ProjectId, Origin)> = HashSet::new();
-        // Until the device is told its workspace, its browser's connections
-        // wait, rather than find no project.
-        let mut early: Option<Vec<Vec<u8>>> = Some(Vec::new());
+        let mut web_apps = WebApps::new(self.role);
         loop {
             let woke = tokio::select! {
                 // Before anything else: what a dropped device sent does not run.
@@ -97,8 +79,7 @@ impl Session {
                 _ = &mut self.dropped => return Err("ended by floon".into()),
                 frame = self.frames.recv() => Woke::Frame(frame),
                 message = client.next() => Woke::Message(message),
-                Some(message) = tunnel_out.recv() => Woke::Tunnel(message),
-                Some(refused) = refused.recv() => Woke::Refused(refused),
+                next = web_apps.next() => Woke::WebApps(next),
             };
             match woke {
                 Woke::Frame(None) | Woke::Message(None) => return Ok(()),
@@ -108,13 +89,7 @@ impl Session {
                         continue;
                     };
                     if message.first() == Some(&tunnel::MARK) {
-                        match &mut early {
-                            Some(early) if early.len() < EARLY => early.push(message),
-                            Some(_) => {
-                                tracing::debug!("tunnel message before the workspace dropped");
-                            }
-                            None => tunnel.receive(&message),
-                        }
+                        web_apps.receive(message);
                         continue;
                     }
                     match serde_json::from_slice::<ClientMessage>(&message) {
@@ -123,34 +98,15 @@ impl Session {
                     }
                 }
                 Woke::Message(Some(message)) => {
-                    if let ServerMessage::Event(Event::Model { workspace: shown, .. }) = &message {
-                        workspace.send_replace(Arc::clone(shown));
-                        // An origin allowed is told again if it is taken back.
-                        told.retain(|(project, origin)| {
-                            !shown
-                                .project(*project)
-                                .and_then(|found| found.preview.as_ref())
-                                .is_some_and(|preview| {
-                                    preview.origins().any(|allowed| allowed == origin)
-                                })
-                        });
-                        for message in early.take().unwrap_or_default() {
-                            tunnel.receive(&message);
-                        }
+                    if let ServerMessage::Event(Event::Model { workspace, .. }) = &message {
+                        web_apps.shown(workspace);
                     }
                     self.send(&message).await?;
                 }
-                Woke::Tunnel(Outgoing { message, held }) => self.seal(&message, held).await?,
-                Woke::Refused((project, origin)) => {
-                    // Once per origin, not with every request a page makes;
-                    // and never a server that should not be one tap away.
-                    if preview::offered(&origin)
-                        && told.len() < TOLD
-                        && told.insert((project, origin.clone()))
-                    {
-                        self.send(&ServerMessage::PreviewRefused { project, origin }).await?;
-                    }
+                Woke::WebApps(Next::Tunnel(Outgoing { message, held })) => {
+                    self.seal(&message, held).await?;
                 }
+                Woke::WebApps(Next::Refused(message)) => self.send(&message).await?,
             }
         }
     }
@@ -200,6 +156,5 @@ impl Session {
 enum Woke {
     Frame(Option<Bytes>),
     Message(Option<ServerMessage>),
-    Tunnel(Outgoing),
-    Refused((ProjectId, Origin)),
+    WebApps(Next),
 }

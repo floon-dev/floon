@@ -242,11 +242,13 @@ WebView ──► proxy on the phone's loopback ══ tunnel in the Noise sessi
 What floon refuses, it answers with a page that says why and what to do
 in floon: the web app is off, the server is not allowed, nothing answers
 there. A server a page reached for but may not, floon tells the app
-(`preview_refused`), which offers to allow it with a tap: only the web
-app's address is set in floon beforehand. Servers that control the
-computer or hold its data (SSH, Docker, databases, debuggers:
-`NOT_OFFERED` in `crates/preview/src/access.rs`) are not offered; they
-can still be allowed in floon, in the project's settings.
+(`preview_refused`), which offers to allow it with a tap
+(`allow_preview_origin`, which adds that one server): only the web app's
+address is set in floon beforehand. Servers that control the computer or
+hold its data (SSH, Docker, databases, debuggers:
+`Origin::controls_the_computer` in `crates/model/src/preview.rs`) are
+neither offered nor allowed from a device; they can still be allowed in
+floon, in the project's settings.
 
 **Who may.** The owner (`preview::opens_previews`). A colleague's invite
 will say, for each project it shares, whether its web app comes with it;
@@ -374,7 +376,7 @@ All additions to protocol 2; each raises `PROTOCOL_REVISION`.
 | A question with each pane's activity | What an agent asks, with its options |
 | Remote clients with a grant | Who they are (device, person), their role and scope; checked for every command, and what they are told filtered by scope |
 | Who wrote a prompt, who answered | Recorded by floon, shown in the conversation |
-| `preview` of a project, `set_project_preview`, the tunnel, `preview_refused` | A project's web app, opened in the app's browser through floon (revision 6) |
+| `preview` of a project, `set_project_preview`, `allow_preview_origin`, the tunnel, `preview_refused` | A project's web app, opened in the app's browser through floon (revision 6) |
 | `presence` (later) | Who looks at an agent, who types |
 
 ## floon on a server

@@ -127,7 +127,9 @@ impl From<&model::Error> for ErrorCode {
             model::Error::ProjectNotFound(_)
             | model::Error::TabNotFound(_)
             | model::Error::PaneNotFound(_)
-            | model::Error::SplitNotFound => Self::NotFound,
+            | model::Error::SplitNotFound
+            | model::Error::NoPreview(_) => Self::NotFound,
+            model::Error::AllowedInFloonOnly(_) => Self::NotAllowed,
         }
     }
 }

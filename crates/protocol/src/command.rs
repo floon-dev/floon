@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use model::{
-    Axis, Branch, PaneId, PanelKind, Preview, ProjectColor, ProjectId, TabId, Target, Tool,
+    Axis, Branch, Origin, PaneId, PanelKind, Preview, ProjectColor, ProjectId, TabId, Target, Tool,
 };
 use screen::{GridSize, KeyInput, MouseInput, Scroll};
 use serde::{Deserialize, Serialize};
@@ -57,6 +57,16 @@ pub enum Command {
     SetProjectPreview {
         project: ProjectId,
         preview: Option<Preview>,
+    },
+    /// Lets the pages of a project's web app reach `origin` too, as when
+    /// one reached for it ([`crate::wire::ServerMessage::PreviewRefused`]).
+    /// Refused for a project without a web app, and for a server that
+    /// controls the computer or holds its data, such as Docker or a
+    /// database, which only floon allows. Added in revision 6.
+    AllowPreviewOrigin {
+        project: ProjectId,
+        #[schemars(with = "String")]
+        origin: Origin,
     },
     /// Moves a project to another folder, e.g. after its folder was
     /// renamed: new tabs start there, the tools and saved sessions follow;
@@ -325,6 +335,7 @@ impl Command {
             | Self::SetProjectColor { project, .. }
             | Self::SetProjectHideable { project, .. }
             | Self::SetProjectPreview { project, .. }
+            | Self::AllowPreviewOrigin { project, .. }
             | Self::SetProjectRoot { project, .. }
             | Self::MoveProject { project, .. }
             | Self::CreateTab { project, .. } => Some(Target::Project(*project)),

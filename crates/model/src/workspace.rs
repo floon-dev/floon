@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Axis, Branch, Layout, PaneId, Preview, ProjectId, SessionRef, Split, TabId};
+use crate::{Axis, Branch, Layout, Origin, PaneId, Preview, ProjectId, SessionRef, Split, TabId};
 
 /// Errors of model operations.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -17,6 +17,12 @@ pub enum Error {
     PaneNotFound(PaneId),
     #[error("there is no split at the given position")]
     SplitNotFound,
+    #[error("project {0} has no web app")]
+    NoPreview(ProjectId),
+    #[error(
+        "{0} controls the computer or holds its data: allow it in floon, in the project's settings"
+    )]
+    AllowedInFloonOnly(Origin),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -282,6 +288,18 @@ impl Workspace {
         Ok(())
     }
 
+    /// Lets the pages of the project's web app reach `origin` too, as
+    /// asked from a device: not a server that controls the computer,
+    /// which only [`Self::set_project_preview`] allows.
+    pub fn allow_preview_origin(&mut self, id: ProjectId, origin: Origin) -> Result<()> {
+        if origin.controls_the_computer() {
+            return Err(Error::AllowedInFloonOnly(origin));
+        }
+        let preview = self.project_mut(id)?.preview.as_mut().ok_or(Error::NoPreview(id))?;
+        preview.allow(origin);
+        Ok(())
+    }
+
     /// Moves the project to the folder `root`, e.g. after the folder was
     /// renamed. New tabs start there; open terminals stay where they are.
     pub fn set_project_root(&mut self, id: ProjectId, root: PathBuf) -> Result<()> {
@@ -488,6 +506,28 @@ mod tests {
         let mut ws = Workspace::default();
         let project = ws.add_project(None, PathBuf::from("/tmp/demo"));
         (ws, project)
+    }
+
+    #[test]
+    fn a_device_allows_a_web_apps_server_but_not_one_that_controls_the_computer() {
+        let mut workspace = Workspace::default();
+        let project = workspace.add_project(None, "/shop".into());
+        let vite: Origin = "localhost:5173".parse().unwrap();
+        assert_eq!(
+            workspace.allow_preview_origin(project, vite.clone()),
+            Err(Error::NoPreview(project))
+        );
+        let preview =
+            Preview { address: "shop.localhost".parse().unwrap(), also: vec![], enabled: true };
+        workspace.set_project_preview(project, Some(preview)).unwrap();
+        workspace.allow_preview_origin(project, vite.clone()).unwrap();
+        workspace.allow_preview_origin(project, vite.clone()).unwrap();
+        let docker: Origin = "localhost:2375".parse().unwrap();
+        assert_eq!(
+            workspace.allow_preview_origin(project, docker.clone()),
+            Err(Error::AllowedInFloonOnly(docker))
+        );
+        assert_eq!(workspace.project(project).unwrap().preview.as_ref().unwrap().also, [vite]);
     }
 
     #[test]

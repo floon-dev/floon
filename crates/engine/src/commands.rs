@@ -29,6 +29,9 @@ pub(crate) fn apply(
         Command::SetProjectPreview { project, preview } => {
             workspace.set_project_preview(project, preview)?;
         }
+        Command::AllowPreviewOrigin { project, origin } => {
+            workspace.allow_preview_origin(project, origin)?;
+        }
         Command::SetProjectRoot { project, root } => workspace.set_project_root(project, root)?,
         Command::CreateTab { project, cwd, .. } => {
             let tab = workspace.add_tab(project, cwd)?;

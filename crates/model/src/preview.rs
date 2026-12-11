@@ -29,6 +29,21 @@ impl Preview {
         std::iter::once(&self.address.origin).chain(&self.also)
     }
 
+    /// Whether its pages may reach `origin`.
+    #[must_use]
+    pub fn allows(&self, origin: &Origin) -> bool {
+        self.origins().any(|allowed| allowed == origin)
+    }
+
+    /// Lets its pages reach `origin` too; `false` if they already did.
+    pub fn allow(&mut self, origin: Origin) -> bool {
+        if self.allows(&origin) {
+            return false;
+        }
+        self.also.push(origin);
+        true
+    }
+
     /// The allowed origin at `host` and `port`, whichever its scheme.
     #[must_use]
     pub fn at(&self, host: &str, port: u16) -> Option<&Origin> {
@@ -84,10 +99,44 @@ impl Origin {
         if self.port == self.default_port() { bracketed(&self.host) } else { self.authority() }
     }
 
+    /// Whether a server that controls the computer or holds its data
+    /// answers here, such as Docker, a debugger or a database: allowed
+    /// only in floon, never from a device with a tap.
+    #[must_use]
+    pub fn controls_the_computer(&self) -> bool {
+        CONTROL_THE_COMPUTER.contains(&self.port)
+    }
+
     fn default_port(&self) -> u16 {
         if self.secure { 443 } else { 80 }
     }
 }
+
+/// Ports of servers that control the computer or hold data: a database,
+/// Docker, a debugger, SSH.
+const CONTROL_THE_COMPUTER: [u16; 21] = [
+    22,    // SSH
+    23,    // Telnet
+    25,    // SMTP
+    111,   // RPC
+    445,   // SMB
+    1433,  // SQL Server
+    2375,  // Docker
+    2376,  // Docker over TLS
+    2379,  // etcd
+    3306,  // MySQL and MariaDB
+    5432,  // PostgreSQL
+    5900,  // VNC
+    5984,  // CouchDB
+    6379,  // Redis
+    6443,  // Kubernetes
+    9200,  // Elasticsearch
+    9222,  // Chrome's debugger
+    9229,  // Node's debugger
+    10250, // kubelet
+    11211, // Memcached
+    27017, // MongoDB
+];
 
 impl fmt::Display for Origin {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -294,6 +343,26 @@ mod tests {
         assert!(preview.at("shop.localhost", 443).is_none());
         assert!(preview.at("localhost", 5173).is_some());
         assert!(preview.at("localhost", 80).is_none());
+    }
+
+    #[test]
+    fn origins_are_allowed_once() {
+        let mut preview =
+            Preview { address: "shop.localhost".parse().unwrap(), also: vec![], enabled: true };
+        assert!(preview.allows(&origin("http://shop.localhost")));
+        assert!(!preview.allows(&origin("localhost:5173")));
+        assert!(preview.allow(origin("localhost:5173")));
+        assert!(!preview.allow(origin("http://localhost:5173")));
+        assert_eq!(preview.also, [origin("localhost:5173")]);
+    }
+
+    #[test]
+    fn servers_that_control_the_computer_are_known() {
+        assert!(!origin("localhost:5173").controls_the_computer());
+        assert!(!origin("shop.localhost").controls_the_computer());
+        assert!(origin("localhost:2375").controls_the_computer());
+        assert!(origin("127.0.0.1:9222").controls_the_computer());
+        assert!(origin("localhost:5432").controls_the_computer());
     }
 
     #[test]

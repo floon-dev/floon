@@ -27,13 +27,8 @@ use std::{
 use bytes::Bytes;
 use http_body_util::{BodyExt, Empty, Full, combinators::BoxBody};
 use hyper::{
-    Method, Request, Response, StatusCode, Uri,
-    body::Incoming,
-    client::conn::http1 as client,
-    header::{self, HeaderValue},
-    server::conn::http1 as server,
-    service::service_fn,
-    upgrade::Upgraded,
+    Method, Request, Response, StatusCode, Uri, body::Incoming, client::conn::http1 as client,
+    header, server::conn::http1 as server, service::service_fn, upgrade::Upgraded,
 };
 use hyper_util::rt::TokioIo;
 use model::Origin;
@@ -44,27 +39,13 @@ use tokio::{
 
 use crate::{
     access::{Access, Gate, Refusal},
+    headers,
     key::Key,
     pages, sni,
     target::{self, Unreachable},
 };
 
 type Body = BoxBody<Bytes, hyper::Error>;
-
-/// Headers meant for the proxy or for one connection (RFC 9110, section
-/// 7.6.1), not passed on; those `Connection` names neither. A WebSocket's
-/// `Connection` and `Upgrade` go on.
-const HOP_HEADERS: [&str; 9] = [
-    "proxy-connection",
-    "proxy-authorization",
-    "proxy-authenticate",
-    "connection",
-    "keep-alive",
-    "te",
-    "trailer",
-    "upgrade",
-    "transfer-encoding",
-];
 
 /// How long a browser has to say which site it asks for, in a TLS
 /// connection.
@@ -267,35 +248,17 @@ async fn forward(
         }
     });
 
-    // A WebSocket, the one upgrade a page asks for.
-    let websocket = request
-        .headers()
-        .get(header::UPGRADE)
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| value.trim().eq_ignore_ascii_case("websocket"));
-    let browser_upgrade = websocket.then(|| hyper::upgrade::on(&mut request));
+    let browser_upgrade =
+        headers::is_websocket(request.headers()).then(|| hyper::upgrade::on(&mut request));
     let (mut parts, body) = request.into_parts();
     parts.uri = parts
         .uri
         .path_and_query()
         .and_then(|path| Uri::builder().path_and_query(path.clone()).build().ok())
         .unwrap_or_else(|| Uri::from_static("/"));
-    let upgrade = websocket.then(|| parts.headers.get(header::UPGRADE).cloned()).flatten();
-    strip_hop_headers(&mut parts.headers);
-    if let Some(upgrade) = upgrade {
-        parts.headers.insert(header::UPGRADE, upgrade);
-        parts.headers.insert(header::CONNECTION, HeaderValue::from_static("upgrade"));
-    }
-    // The browser's key, handed to the web app when it asked for
-    // credentials, goes no further.
-    if parts.headers.get(header::AUTHORIZATION).is_some_and(|value| context.key.is_in(value)) {
-        parts.headers.remove(header::AUTHORIZATION);
-    }
-    // The origin checked, not another site of the same server.
-    let Ok(host) = HeaderValue::from_str(&origin.host_and_port()) else {
+    if headers::to_server(&mut parts.headers, &origin, &context.key).is_none() {
         return full(pages::bad_request());
-    };
-    parts.headers.insert(header::HOST, host);
+    }
     let mut response = match sender.send_request(Request::from_parts(parts, body)).await {
         Ok(response) => response,
         Err(err) => {
@@ -313,36 +276,14 @@ async fn forward(
             }
         });
     }
-    // The app's browser would answer the web app's request for credentials
-    // with the key, again and again: it sees the page that comes with it.
-    if response.status() == StatusCode::UNAUTHORIZED {
-        response.headers_mut().remove(header::WWW_AUTHENTICATE);
-    }
     // A server that asks for proxy credentials asks the browser for the
     // key: it is not floon that asks.
     if response.status() == StatusCode::PROXY_AUTHENTICATION_REQUIRED {
         return full(pages::unreachable(&origin, &Unreachable::NotRunning));
     }
-    if !switched {
-        strip_hop_headers(response.headers_mut());
-    }
+    let status = response.status();
+    headers::to_browser(response.headers_mut(), status);
     response.map(BodyExt::boxed)
-}
-
-/// Removes the headers meant for one connection, and those its
-/// `Connection` names.
-fn strip_hop_headers(headers: &mut hyper::HeaderMap) {
-    let named: Vec<String> = headers
-        .get_all(header::CONNECTION)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(','))
-        .map(|name| name.trim().to_ascii_lowercase())
-        .filter(|name| !name.is_empty())
-        .collect();
-    for name in named.iter().map(String::as_str).chain(HOP_HEADERS) {
-        headers.remove(name);
-    }
 }
 
 fn full(response: Response<Bytes>) -> Response<Body> {

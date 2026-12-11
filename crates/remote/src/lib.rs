@@ -16,6 +16,7 @@ mod relay_link;
 mod service;
 mod session;
 mod tunnel;
+mod web_apps;
 
 pub use relay::wire::Key;
 pub use service::{
