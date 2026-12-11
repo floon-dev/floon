@@ -26,6 +26,9 @@ pub(crate) fn apply(
         Command::SetProjectHideable { project, hideable } => {
             workspace.set_project_hideable(project, hideable)?;
         }
+        Command::SetProjectPreview { project, preview } => {
+            workspace.set_project_preview(project, preview)?;
+        }
         Command::SetProjectRoot { project, root } => workspace.set_project_root(project, root)?,
         Command::CreateTab { project, cwd, .. } => {
             let tab = workspace.add_tab(project, cwd)?;

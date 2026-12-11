@@ -12,11 +12,13 @@
 mod agent;
 mod ids;
 mod layout;
+mod preview;
 mod view;
 mod workspace;
 
 pub use agent::{AgentKind, SessionRef};
 pub use ids::{PaneId, ProjectId, TabId};
 pub use layout::{Axis, Branch, Layout, Split, SplitPath};
+pub use preview::{Address, AddressError, Origin, Preview};
 pub use view::{Panel, PanelKind, Side, Tool, View};
 pub use workspace::{Error, Pane, Project, ProjectColor, Result, Tab, Target, Workspace};

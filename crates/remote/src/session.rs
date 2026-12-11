@@ -1,22 +1,26 @@
 //! A device's session, after its handshake: a task of its own, which opens
 //! what the device sends, has the engine do it, and seals what the engine
-//! says back. A device that pairs first waits for the user to allow it.
+//! says back; the connections of the device's browser to web apps go
+//! through its tunnel. A device that pairs first waits for the user to
+//! allow it.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
 use engine::{EngineHandle, ScreenSource, WireClient};
+use model::{Origin, ProjectId, Workspace};
 use protocol::{
-    Role,
+    Event, Role,
     wire::{ClientMessage, ServerMessage},
 };
 use relay::wire::Key;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio_tungstenite::tungstenite::Bytes;
 
 use crate::{
     hello::{Pairing, PairingMessage},
     noise::Channel,
     relay_link::Departure,
+    tunnel::{self, Tunnel},
 };
 
 /// Frames queued for a session at most; a device that sends faster than
@@ -67,6 +71,13 @@ impl Session {
         let mut client =
             WireClient::new(self.engine.clone(), self.screens.clone(), self.role, meta::VERSION)
                 .with_attachments(self.attachments.clone());
+        // The workspace as this device is told it, which its browser's
+        // connections are checked against.
+        let (workspace, seen) = watch::channel(Arc::new(Workspace::default()));
+        let (refused_tx, mut refused) = mpsc::unbounded_channel();
+        let (tunnel_tx, mut tunnel_out) = mpsc::unbounded_channel();
+        let mut tunnel = Tunnel::new(seen, self.role, refused_tx, tunnel_tx);
+        let mut told: HashSet<(ProjectId, Origin)> = HashSet::new();
         loop {
             let woke = tokio::select! {
                 // Before anything else: what a dropped device sent does not run.
@@ -74,6 +85,8 @@ impl Session {
                 _ = &mut self.dropped => return Err("ended by floon".into()),
                 frame = self.frames.recv() => Woke::Frame(frame),
                 message = client.next() => Woke::Message(message),
+                Some(message) = tunnel_out.recv() => Woke::Tunnel(message),
+                Some(refused) = refused.recv() => Woke::Refused(refused),
             };
             match woke {
                 Woke::Frame(None) | Woke::Message(None) => return Ok(()),
@@ -82,12 +95,28 @@ impl Session {
                     else {
                         continue;
                     };
+                    if message.first() == Some(&tunnel::MARK) {
+                        tunnel.receive(&message);
+                        continue;
+                    }
                     match serde_json::from_slice::<ClientMessage>(&message) {
                         Ok(message) => client.receive(message),
                         Err(err) => tracing::debug!(%err, "message not understood"),
                     }
                 }
-                Woke::Message(Some(message)) => self.send(&message).await?,
+                Woke::Message(Some(message)) => {
+                    if let ServerMessage::Event(Event::Model { workspace: shown, .. }) = &message {
+                        workspace.send_replace(Arc::clone(shown));
+                    }
+                    self.send(&message).await?;
+                }
+                Woke::Tunnel(message) => self.seal(&message).await?,
+                Woke::Refused((project, origin)) => {
+                    // Once per origin, not with every request a page makes.
+                    if told.insert((project, origin.clone())) {
+                        self.send(&ServerMessage::PreviewRefused { project, origin }).await?;
+                    }
+                }
             }
         }
     }
@@ -107,7 +136,12 @@ impl Session {
 
     async fn send(&mut self, message: &impl serde::Serialize) -> Result<(), String> {
         let json = serde_json::to_vec(message).map_err(|err| err.to_string())?;
-        for frame in self.channel.seal(&json).map_err(|err| err.to_string())? {
+        self.seal(&json).await
+    }
+
+    /// Seals a message, JSON or the tunnel's, and sends it to the device.
+    async fn seal(&mut self, message: &[u8]) -> Result<(), String> {
+        for frame in self.channel.seal(message).map_err(|err| err.to_string())? {
             self.departures
                 .send(Departure::Frame(self.device, frame))
                 .await
@@ -121,4 +155,6 @@ impl Session {
 enum Woke {
     Frame(Option<Bytes>),
     Message(Option<ServerMessage>),
+    Tunnel(Vec<u8>),
+    Refused((ProjectId, Origin)),
 }

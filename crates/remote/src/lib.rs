@@ -2,7 +2,8 @@
 //! floon's key, pairing with a QR code, the paired devices, and a session
 //! for each connected device, encrypted end to end through the relay. In
 //! each session the device speaks the protocol of [`protocol::wire`], as a
-//! client of the engine with the role of the device's person.
+//! client of the engine with the role of the device's person, and its
+//! browser reaches the projects' web apps through it ([`preview`]).
 //!
 //! See `docs/remote.md` for the whole design.
 
@@ -14,6 +15,7 @@ mod noise;
 mod relay_link;
 mod service;
 mod session;
+mod tunnel;
 
 pub use relay::wire::Key;
 pub use service::{

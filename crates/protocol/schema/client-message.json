@@ -201,6 +201,33 @@
           ]
         },
         {
+          "description": "Sets a project's web app, for devices to open, or turns it off;\n`None` forgets it. Connections open to it end at once. Added in\nrevision 6.",
+          "type": "object",
+          "properties": {
+            "preview": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Preview"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "project": {
+              "$ref": "#/$defs/ProjectId"
+            },
+            "type": {
+              "type": "string",
+              "const": "set_project_preview"
+            }
+          },
+          "required": [
+            "type",
+            "project"
+          ]
+        },
+        {
           "description": "Moves a project to another folder, e.g. after its folder was\nrenamed: new tabs start there, the tools and saved sessions follow;\nopen terminals stay where they are. Refused unless `root` is a\nfolder.",
           "type": "object",
           "properties": {
@@ -1678,6 +1705,31 @@
           "type": "string",
           "const": "tools"
         }
+      ]
+    },
+    "Preview": {
+      "description": "The web app of a project, for devices to open.",
+      "type": "object",
+      "properties": {
+        "address": {
+          "description": "Where the browser opens it, e.g. `http://shop.localhost` or\n`http://localhost:3000/admin`.",
+          "type": "string"
+        },
+        "also": {
+          "description": "Further servers its pages load from, e.g. `http://localhost:5173`\nfor Vite, `http://localhost:8080` for a WebSocket server.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "enabled": {
+          "description": "Whether devices may open it; turned off, the addresses are kept.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "address",
+        "enabled"
       ]
     },
     "ProjectColor": {

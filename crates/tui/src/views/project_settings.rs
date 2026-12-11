@@ -1,8 +1,9 @@
-//! A project's settings, in one dialog: its name, folder and color, and
-//! whether the shortcut that hides projects hides it.
+//! A project's settings, in one dialog: its name, folder and color,
+//! whether the shortcut that hides projects hides it, and its web app,
+//! which phones open.
 
 use crossterm::event::{KeyCode, KeyEvent};
-use model::{Project, ProjectColor, ProjectId};
+use model::{AddressError, Origin, Preview, Project, ProjectColor, ProjectId};
 use ratatui::{
     buffer::Buffer,
     layout::{Position, Rect},
@@ -23,8 +24,9 @@ const SWATCHES: usize = 8;
 const SWATCH_SLOT: u16 = 4;
 
 /// Rows the settings take: name, folder and its note, the two rows of
-/// colors, the switch and its note, with blank rows between.
-pub const ROWS: u16 = 11;
+/// colors, the switch and its note, the web app's switch, address, further
+/// servers and their note, with blank rows between.
+pub const ROWS: u16 = 16;
 
 /// Columns the settings need.
 pub const WIDTH: u16 = 56;
@@ -37,6 +39,11 @@ pub struct ProjectSettings {
     pub folder: TextInput,
     pub color: ProjectColor,
     pub hideable: bool,
+    /// Whether phones open the web app; off, its addresses are kept.
+    pub web: bool,
+    pub address: TextInput,
+    /// Further servers, separated by spaces or commas.
+    pub also: TextInput,
     pub focus: SettingsField,
     /// The shortcut that hides projects, as shown; empty if there is none.
     hide_key: String,
@@ -46,12 +53,21 @@ impl ProjectSettings {
     /// The settings of `project`, its folder shown as `folder`.
     #[must_use]
     pub fn new(project: &Project, folder: &str, hide_key: &str) -> Self {
+        let preview = project.preview.as_ref();
+        let also = preview.map(|preview| {
+            preview.also.iter().map(ToString::to_string).collect::<Vec<_>>().join(" ")
+        });
         Self {
             project: project.id,
             name: TextInput::new(&project.name),
             folder: TextInput::new(folder),
             color: project.color,
             hideable: project.hideable,
+            web: preview.is_some_and(|preview| preview.enabled),
+            address: TextInput::new(
+                &preview.map(|preview| preview.address.to_string()).unwrap_or_default(),
+            ),
+            also: TextInput::new(&also.unwrap_or_default()),
             focus: SettingsField::Name,
             hide_key: hide_key.to_owned(),
         }
@@ -66,9 +82,8 @@ impl ProjectSettings {
             (KeyCode::Left, SettingsField::Color) => self.shift_color(-1),
             (KeyCode::Right, SettingsField::Color) => self.shift_color(1),
             (KeyCode::Char(' '), SettingsField::Hide) => self.hideable = !self.hideable,
-            (_, SettingsField::Name) => return self.name.handle_key(key),
-            (_, SettingsField::Folder) => return self.folder.handle_key(key),
-            _ => return false,
+            (KeyCode::Char(' '), SettingsField::Web) => self.web = !self.web,
+            (_, field) => return self.input_mut(field).is_some_and(|input| input.handle_key(key)),
         }
         true
     }
@@ -78,8 +93,10 @@ impl ProjectSettings {
         match hit {
             Hit::SettingsField(field) => {
                 self.focus = field;
-                if field == SettingsField::Hide {
-                    self.hideable = !self.hideable;
+                match field {
+                    SettingsField::Hide => self.hideable = !self.hideable,
+                    SettingsField::Web => self.web = !self.web,
+                    _ => {}
                 }
             }
             Hit::SettingsColor(index) => {
@@ -94,11 +111,40 @@ impl ProjectSettings {
 
     /// Text pasted goes into the field being edited.
     pub fn paste(&mut self, text: &str) {
-        match self.focus {
-            SettingsField::Name => self.name.insert(text),
-            SettingsField::Folder => self.folder.insert(text),
-            SettingsField::Color | SettingsField::Hide => {}
+        if let Some(input) = self.input_mut(self.focus) {
+            input.insert(text);
         }
+    }
+
+    /// The text a field holds, if it holds text.
+    fn input_mut(&mut self, field: SettingsField) -> Option<&mut TextInput> {
+        match field {
+            SettingsField::Name => Some(&mut self.name),
+            SettingsField::Folder => Some(&mut self.folder),
+            SettingsField::Address => Some(&mut self.address),
+            SettingsField::Also => Some(&mut self.also),
+            SettingsField::Color | SettingsField::Hide | SettingsField::Web => None,
+        }
+    }
+
+    /// The web app as set, `None` for none; or what is wrong with it.
+    pub fn preview(&self) -> Result<Option<Preview>, String> {
+        let address = self.address.value().trim();
+        let also: Vec<&str> =
+            self.also.value().split([' ', ',']).filter(|text| !text.is_empty()).collect();
+        if address.is_empty() {
+            return if self.web || !also.is_empty() {
+                Err("Enter the address of the project's web app".to_owned())
+            } else {
+                Ok(None)
+            };
+        }
+        let address = address.parse().map_err(|err: AddressError| err.to_string())?;
+        let also = also
+            .into_iter()
+            .map(|text| text.parse::<Origin>().map_err(|err| err.to_string()))
+            .collect::<Result<_, _>>()?;
+        Ok(Some(Preview { address, also, enabled: self.web }))
     }
 
     fn shift_color(&mut self, by: isize) {
@@ -121,7 +167,11 @@ impl ProjectSettings {
         let field_width = area.width.saturating_sub(LABEL);
         let note = ctx.theme.muted;
         let mut cursor = None;
-        let mut text_field = |y: u16, field: SettingsField, input: &TextInput, buf: &mut Buffer| {
+        let mut text_field = |y: u16,
+                              field: SettingsField,
+                              input: &TextInput,
+                              buf: &mut Buffer,
+                              hits: &mut HitMap| {
             self.label(buf, area.x, y, field, ctx);
             let rect = Rect::new(field_x, y, field_width, 1);
             let style = Style::new().add_modifier(Modifier::UNDERLINED);
@@ -132,8 +182,8 @@ impl ProjectSettings {
             }
             hits.add(Rect::new(area.x, y, area.width, 1), Hit::SettingsField(field));
         };
-        text_field(area.y, SettingsField::Name, &self.name, buf);
-        text_field(area.y + 2, SettingsField::Folder, &self.folder, buf);
+        text_field(area.y, SettingsField::Name, &self.name, buf, hits);
+        text_field(area.y + 2, SettingsField::Folder, &self.folder, buf, hits);
         let moved = "New terminals start there; open ones stay.";
         put(buf, field_x, area.y + 3, moved, note, right);
 
@@ -157,24 +207,48 @@ impl ProjectSettings {
         }
 
         let hide = area.y + 9;
-        self.label(buf, area.x, hide, SettingsField::Hide, ctx);
-        let check = if self.hideable { "[✓]" } else { "[ ]" };
-        let check_style =
-            if self.hideable { Style::new().fg(ctx.theme.accent) } else { ctx.theme.button };
-        let drawn = put(buf, field_x, hide, check, check_style, right);
         let what = if self.hide_key.is_empty() {
             "Hide with the shortcut".to_owned()
         } else {
             format!("Hide with {}", self.hide_key)
         };
-        let text = put(buf, drawn.right() + 1, hide, &what, Style::new(), right);
-        hits.add(
-            Rect::new(area.x, hide, text.right().saturating_sub(area.x), 1),
-            Hit::SettingsField(SettingsField::Hide),
-        );
+        self.switch(buf, area, hide, SettingsField::Hide, self.hideable, &what, ctx, hits);
         let quiet = "Hidden, it keeps running, without notifying.";
         put(buf, field_x, hide + 1, quiet, note, right);
+
+        let web = area.y + 12;
+        let open = "Open it on phones";
+        self.switch(buf, area, web, SettingsField::Web, self.web, open, ctx, hits);
+        text_field(web + 1, SettingsField::Address, &self.address, buf, hits);
+        text_field(web + 2, SettingsField::Also, &self.also, buf, hits);
+        let servers = "Servers its pages also use, such as Vite's";
+        put(buf, field_x, web + 3, servers, note, right);
         cursor
+    }
+
+    /// A switch, with what it does.
+    #[expect(clippy::too_many_arguments, reason = "one row of the dialog, drawn in place")]
+    fn switch(
+        &self,
+        buf: &mut Buffer,
+        area: Rect,
+        y: u16,
+        field: SettingsField,
+        on: bool,
+        what: &str,
+        ctx: &ViewContext<'_>,
+        hits: &mut HitMap,
+    ) {
+        let right = area.right();
+        self.label(buf, area.x, y, field, ctx);
+        let check = if on { "[✓]" } else { "[ ]" };
+        let check_style = if on { Style::new().fg(ctx.theme.accent) } else { ctx.theme.button };
+        let drawn = put(buf, area.x + LABEL, y, check, check_style, right);
+        let text = put(buf, drawn.right() + 1, y, what, Style::new(), right);
+        hits.add(
+            Rect::new(area.x, y, text.right().saturating_sub(area.x), 1),
+            Hit::SettingsField(field),
+        );
     }
 
     /// A field's label, lit while the field has the focus.
@@ -218,9 +292,34 @@ mod tests {
         press(&mut settings, KeyCode::Down);
         press(&mut settings, KeyCode::Char(' '));
         assert!(settings.hideable);
+        press(&mut settings, KeyCode::Down);
+        press(&mut settings, KeyCode::Char(' '));
+        assert!(settings.web);
+        press(&mut settings, KeyCode::Down);
+        settings.paste("shop.localhost");
+        press(&mut settings, KeyCode::Down);
+        settings.paste("localhost:5173, ws://localhost:8080");
+        let preview = settings.preview().unwrap().unwrap();
+        assert_eq!(preview.address.to_string(), "http://shop.localhost");
+        assert_eq!(preview.also.len(), 2);
         // Round to the first field again.
         press(&mut settings, KeyCode::Tab);
         assert_eq!(settings.focus, SettingsField::Name);
+    }
+
+    #[test]
+    fn a_web_app_is_kept_when_turned_off_and_needs_an_address_when_on() {
+        let mut settings = settings();
+        assert_eq!(settings.preview(), Ok(None));
+        settings.web = true;
+        assert!(settings.preview().is_err());
+        settings.address.insert("ftp://shop");
+        assert!(settings.preview().is_err());
+        settings.address = TextInput::new("localhost:3000");
+        settings.web = false;
+        let preview = settings.preview().unwrap().unwrap();
+        assert!(!preview.enabled);
+        assert_eq!(preview.address.to_string(), "http://localhost:3000");
     }
 
     #[test]

@@ -141,6 +141,11 @@ impl Phone {
 
     /// The next message from floon, its parts joined.
     async fn hear(&mut self) -> serde_json::Value {
+        serde_json::from_slice(&self.hear_bytes().await).unwrap()
+    }
+
+    /// The next message from floon as it came: JSON, or the tunnel's.
+    async fn hear_bytes(&mut self) -> Vec<u8> {
         let mut message = Vec::new();
         loop {
             let Got::Frame(body) = self.next().await else { continue };
@@ -149,9 +154,20 @@ impl Phone {
             let len = self.channel.as_mut().unwrap().read_message(&body[1..], &mut plain).unwrap();
             message.extend_from_slice(&plain[1..len]);
             if plain[0] == 0 {
-                return serde_json::from_slice(&message).unwrap();
+                return message;
             }
         }
+    }
+
+    /// Sends a message of the tunnel: what it does, on which stream.
+    async fn tunnel(&mut self, op: u8, stream: u32, payload: &[u8]) {
+        let mut plain = vec![0, 0, op];
+        plain.extend_from_slice(&stream.to_be_bytes());
+        plain.extend_from_slice(payload);
+        let mut frame = vec![4; plain.len() + 17];
+        let len = self.channel.as_mut().unwrap().write_message(&plain, &mut frame[1..]).unwrap();
+        frame.truncate(len + 1);
+        self.send_frame(&frame).await;
     }
 
     /// Says hello in the protocol; floon's welcome.
@@ -308,4 +324,134 @@ async fn a_phone_without_the_code_cannot_pair() {
     phone.send_frame(&[2, 0]).await;
     assert!(matches!(phone.next().await, Got::Relay(FromRelay::Offline { .. })));
     assert!(state.borrow().asking.is_none());
+}
+
+/// A phone paired with a floon that runs, its first model heard.
+struct Paired {
+    phone: Phone,
+    model: serde_json::Value,
+    _floon: (engine::Started, remote::RemoteHandle, tempfile::TempDir),
+}
+
+async fn paired() -> Paired {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let relay = format!("ws://{}", listener.local_addr().unwrap());
+    tokio::spawn(relay::serve(listener, relay::Config::default()));
+    let dir = tempfile::tempdir().unwrap();
+    let started = engine::start(Saved::default(), None, dir.path());
+    let options = remote::Options {
+        relay: relay.clone(),
+        folder: dir.path().join("remote"),
+        name: "test floon".into(),
+    };
+    let handle = remote::start(options, started.handle.clone(), started.screens.clone()).unwrap();
+    let mut state = handle.state();
+    handle.pair();
+    let link = state_until(&mut state, |s| {
+        (s.relay == remote::RelayState::Connected)
+            .then(|| s.invite.as_ref().map(|i| i.link.clone()))
+            .flatten()
+    })
+    .await;
+    let parts: Vec<&str> = link.split_once('#').unwrap().1.split('.').collect();
+    let floon = Key::from_text(parts[2]).unwrap();
+    let psk: [u8; 32] = URL_SAFE_NO_PAD.decode(parts[3]).unwrap().try_into().unwrap();
+    let mut phone = Phone::connect(&relay, wire::random(), floon).await;
+    phone.tell(&ToRelay::Pair { floon, token: wire::pairing_token(&psk) }).await;
+    phone.until_online().await;
+    phone.handshake(Some(&psk)).await;
+    state_until(&mut state, |s| s.asking.clone()).await;
+    handle.decide(true);
+    phone.hear().await;
+    phone.hello().await;
+    let model = phone.hear().await;
+    Paired { phone, model, _floon: (started, handle, dir) }
+}
+
+/// A web app that answers every request with `hello`.
+async fn web_app() -> u16 {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0; 1024];
+            let _ = stream.read(&mut request).await;
+            let answer = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello";
+            let _ = stream.write_all(answer.as_bytes()).await;
+        }
+    });
+    port
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_opens_a_projects_web_app_through_floon() {
+    let Paired { mut phone, model, _floon } = paired().await;
+    let project = model["event"]["workspace"]["projects"][0]["id"].as_str().unwrap().to_owned();
+    let port = web_app().await;
+
+    // The owner sets the project's web app, from the phone.
+    let preview = serde_json::json!({ "address": format!("localhost:{port}"), "enabled": true });
+    let set = serde_json::json!({ "request": { "id": 1, "command": {
+        "type": "set_project_preview", "project": project, "preview": preview,
+    } } });
+    phone.say(&serde_json::from_value(set).unwrap()).await;
+    loop {
+        let message = phone.hear().await;
+        if message["event"]["type"] == "model"
+            && message["event"]["workspace"]["projects"][0]["preview"]["enabled"] == true
+        {
+            break;
+        }
+    }
+
+    // A connection without the browser's key is not opened.
+    phone.tunnel(1, 6, project.as_bytes()).await;
+    loop {
+        let message = phone.hear_bytes().await;
+        if message.first() == Some(&0) {
+            assert_eq!((message[1], &message[2..6]), (5, &6u32.to_be_bytes()[..]));
+            break;
+        }
+    }
+
+    // The browser's connection, with its key, asks for the page, and gets it.
+    let opened = format!("{project} q7Hx2mVt9LpB4nRk8sWc3e");
+    let proven = "Proxy-Authorization: Basic Zmxvb246cTdIeDJtVnQ5THBCNG5SazhzV2MzZQ==\r\n";
+    phone.tunnel(1, 7, opened.as_bytes()).await;
+    let request =
+        format!("GET http://localhost:{port}/ HTTP/1.1\r\nHost: localhost:{port}\r\n{proven}\r\n");
+    phone.tunnel(2, 7, request.as_bytes()).await;
+    let mut answer = Vec::new();
+    loop {
+        let message = phone.hear_bytes().await;
+        if message.first() != Some(&0) {
+            continue;
+        }
+        let (op, stream, payload) = (message[1], &message[2..6], &message[6..]);
+        assert_eq!(stream, 7u32.to_be_bytes());
+        match op {
+            2 => answer.extend_from_slice(payload),
+            3 => assert_eq!(payload, u32::try_from(request.len()).unwrap().to_be_bytes()),
+            4 => break,
+            other => panic!("tunnel op {other}"),
+        }
+    }
+    let answer = String::from_utf8(answer).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 200") && answer.ends_with("hello"), "{answer}");
+
+    // A server the project does not allow is refused, and the phone told.
+    phone.tunnel(1, 8, opened.as_bytes()).await;
+    let request = format!("GET http://localhost:1/ HTTP/1.1\r\nHost: localhost:1\r\n{proven}\r\n");
+    phone.tunnel(2, 8, request.as_bytes()).await;
+    loop {
+        let message = phone.hear_bytes().await;
+        if message.first() == Some(&b'{') {
+            let message: serde_json::Value = serde_json::from_slice(&message).unwrap();
+            if message["preview_refused"]["origin"] == "http://localhost:1" {
+                break;
+            }
+        }
+    }
 }

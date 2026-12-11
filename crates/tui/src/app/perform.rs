@@ -310,6 +310,7 @@ impl App {
         } else {
             Some(engine::project_folder(Path::new(folder))?).filter(|root| *root != project.root)
         };
+        let preview = settings.preview()?;
         let mut commands = Vec::new();
         if name != project.name {
             commands.push(Command::Rename { target: Target::Project(id), name: name.to_owned() });
@@ -322,6 +323,9 @@ impl App {
         }
         if settings.hideable != project.hideable {
             commands.push(Command::SetProjectHideable { project: id, hideable: settings.hideable });
+        }
+        if preview != project.preview {
+            commands.push(Command::SetProjectPreview { project: id, preview });
         }
         for command in commands {
             self.engine.send(command);

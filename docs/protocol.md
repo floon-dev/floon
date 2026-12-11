@@ -85,6 +85,11 @@ floon  → {"event":{"type":"error","request":7,"code":"not_a_folder","message":
   client watched it before.
 - The client sends `request`s: a `Command`, the same the terminal
   interface sends, with an `id` of its choice.
+- Through a paired device's session, the connections of its browser to a
+  project's web app travel too, as a tunnel next to the JSON messages: a
+  message of the tunnel starts with a zero byte, which no JSON message
+  does (`crates/remote/src/tunnel.rs`, and *Web apps* in
+  [remote.md](remote.md)). A client uses it from revision 6.
 
 ## Requests and answers
 

@@ -25,6 +25,15 @@ macro_rules! id {
             }
         }
 
+        impl std::str::FromStr for $name {
+            type Err = ulid::DecodeError;
+
+            /// Reads the id as [`Display`](std::fmt::Display) writes it.
+            fn from_str(text: &str) -> Result<Self, Self::Err> {
+                text.parse().map(Self)
+            }
+        }
+
         impl std::fmt::Display for $name {
             fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                 self.0.fmt(f)

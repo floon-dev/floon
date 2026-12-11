@@ -2,7 +2,9 @@
 
 use std::path::PathBuf;
 
-use model::{Axis, Branch, PaneId, PanelKind, ProjectColor, ProjectId, TabId, Target, Tool};
+use model::{
+    Axis, Branch, PaneId, PanelKind, Preview, ProjectColor, ProjectId, TabId, Target, Tool,
+};
 use screen::{GridSize, KeyInput, MouseInput, Scroll};
 use serde::{Deserialize, Serialize};
 
@@ -48,6 +50,13 @@ pub enum Command {
     SetProjectHideable {
         project: ProjectId,
         hideable: bool,
+    },
+    /// Sets a project's web app, for devices to open, or turns it off;
+    /// `None` forgets it. Connections open to it end at once. Added in
+    /// revision 6.
+    SetProjectPreview {
+        project: ProjectId,
+        preview: Option<Preview>,
     },
     /// Moves a project to another folder, e.g. after its folder was
     /// renamed: new tabs start there, the tools and saved sessions follow;
@@ -315,6 +324,7 @@ impl Command {
             Self::RemoveProject { project }
             | Self::SetProjectColor { project, .. }
             | Self::SetProjectHideable { project, .. }
+            | Self::SetProjectPreview { project, .. }
             | Self::SetProjectRoot { project, .. }
             | Self::MoveProject { project, .. }
             | Self::CreateTab { project, .. } => Some(Target::Project(*project)),

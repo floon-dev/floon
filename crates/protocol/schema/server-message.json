@@ -122,6 +122,31 @@
       "required": [
         "screen"
       ]
+    },
+    {
+      "description": "A page of the project's web app, opened on this device, reached\nfor a server on this computer that the project does not allow: a\nVite dev server or a WebSocket server not named in its settings.\nTold once per origin and connection. Added in revision 6.",
+      "type": "object",
+      "properties": {
+        "preview_refused": {
+          "type": "object",
+          "properties": {
+            "origin": {
+              "type": "string"
+            },
+            "project": {
+              "$ref": "#/$defs/ProjectId"
+            }
+          },
+          "required": [
+            "project",
+            "origin"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "preview_refused"
+      ]
     }
   ],
   "$defs": {
@@ -2315,6 +2340,31 @@
         }
       ]
     },
+    "Preview": {
+      "description": "The web app of a project, for devices to open.",
+      "type": "object",
+      "properties": {
+        "address": {
+          "description": "Where the browser opens it, e.g. `http://shop.localhost` or\n`http://localhost:3000/admin`.",
+          "type": "string"
+        },
+        "also": {
+          "description": "Further servers its pages load from, e.g. `http://localhost:5173`\nfor Vite, `http://localhost:8080` for a WebSocket server.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "enabled": {
+          "description": "Whether devices may open it; turned off, the addresses are kept.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "address",
+        "enabled"
+      ]
+    },
     "Project": {
       "description": "A project: a named directory with its tabs.",
       "type": "object",
@@ -2331,6 +2381,17 @@
         },
         "name": {
           "type": "string"
+        },
+        "preview": {
+          "description": "Its web app, for devices to open. Added in revision 6.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Preview"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "root": {
           "type": "string"

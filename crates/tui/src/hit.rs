@@ -221,10 +221,17 @@ pub enum SettingsField {
     Folder,
     Color,
     Hide,
+    /// Whether phones open the project's web app.
+    Web,
+    /// Where its web app runs.
+    Address,
+    /// Further servers its pages load from.
+    Also,
 }
 
 impl SettingsField {
-    const ALL: [Self; 4] = [Self::Name, Self::Folder, Self::Color, Self::Hide];
+    const ALL: [Self; 7] =
+        [Self::Name, Self::Folder, Self::Color, Self::Hide, Self::Web, Self::Address, Self::Also];
 
     #[must_use]
     pub fn next(self) -> Self {
@@ -245,6 +252,9 @@ impl SettingsField {
             Self::Folder => "Folder",
             Self::Color => "Color",
             Self::Hide => "Hiding",
+            Self::Web => "Web app",
+            Self::Address => "Address",
+            Self::Also => "Also",
         }
     }
 }

@@ -16,6 +16,7 @@ publish = false
 engine = { path = "crates/engine" }
 meta = { path = "crates/meta" }
 model = { path = "crates/model" }
+preview = { path = "crates/preview" }
 protocol = { path = "crates/protocol" }
 relay = { path = "crates/relay" }
 remote = { path = "crates/remote" }
@@ -30,12 +31,17 @@ arboard = { version = "3.7", default-features = false }
 arc-swap = "1.9"
 base64 = "0.22"
 blake2 = "0.11"
+bytes = "1"
 clap = { version = "4.6", features = ["derive"] }
 crossterm = { version = "0.29", features = ["event-stream"] }
 directories = "6"
 flate2 = "1.1"
 futures = "0.3"
 getrandom = "0.4"
+# The web previews' proxy: HTTP/1.1 both ways, with upgrades for WebSockets.
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server", "client"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 ignore = "0.4"
 # Screenshot thumbnails: decoding only the formats screenshots come in.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }

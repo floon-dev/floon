@@ -12,7 +12,7 @@
 //! are built against the JSON schema of these messages (`schema/` in this
 //! crate), which floon publishes with every release.
 
-use model::PaneId;
+use model::{Origin, PaneId, ProjectId};
 use serde::{Deserialize, Serialize};
 
 use crate::{Command, Event, RequestId, ScreenUpdate};
@@ -27,7 +27,7 @@ pub const PROTOCOL_VERSION: u32 = 2;
 /// Reset to 0 when the version is raised. A client learns it from
 /// [`ServerMessage::Welcome`]: what it sends must be known at that
 /// revision, as an older floon cannot read what came later.
-pub const PROTOCOL_REVISION: u32 = 5;
+pub const PROTOCOL_REVISION: u32 = 6;
 
 /// The oldest version floon still speaks with: clients get time to update
 /// once the protocol changes. Version 1 never had a client.
@@ -100,6 +100,15 @@ pub enum ServerMessage {
     /// The screen of a pane the client watches: all of it first, then
     /// what changed.
     Screen { pane: PaneId, update: ScreenUpdate },
+    /// A page of the project's web app, opened on this device, reached
+    /// for a server on this computer that the project does not allow: a
+    /// Vite dev server or a WebSocket server not named in its settings.
+    /// Told once per origin and connection. Added in revision 6.
+    PreviewRefused {
+        project: ProjectId,
+        #[schemars(with = "String")]
+        origin: Origin,
+    },
 }
 
 /// The files a connection takes with a prompt.

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Axis, Branch, Layout, PaneId, ProjectId, SessionRef, Split, TabId};
+use crate::{Axis, Branch, Layout, PaneId, Preview, ProjectId, SessionRef, Split, TabId};
 
 /// Errors of model operations.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -172,6 +172,9 @@ pub struct Project {
     /// [`View::hides`](crate::View::hides).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hideable: bool,
+    /// Its web app, for devices to open. Added in revision 6.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<Preview>,
 }
 
 impl Project {
@@ -248,6 +251,7 @@ impl Workspace {
             root,
             tabs: vec![tab],
             hideable: false,
+            preview: None,
         };
         let id = project.id;
         self.projects.push(project);
@@ -269,6 +273,12 @@ impl Workspace {
     /// projects.
     pub fn set_project_hideable(&mut self, id: ProjectId, hideable: bool) -> Result<()> {
         self.project_mut(id)?.hideable = hideable;
+        Ok(())
+    }
+
+    /// Sets the project's web app, for devices to open; `None` forgets it.
+    pub fn set_project_preview(&mut self, id: ProjectId, preview: Option<Preview>) -> Result<()> {
+        self.project_mut(id)?.preview = preview;
         Ok(())
     }
 
