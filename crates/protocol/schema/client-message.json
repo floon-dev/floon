@@ -64,6 +64,39 @@
       "required": [
         "watch_screens"
       ]
+    },
+    {
+      "description": "How floon reaches the device while its app is not open: sent when\nthe app connects and whenever it goes to the background or comes\nback. While the app is away or not connected, an agent that needs\nthe user or finished a long turn becomes a push notification to\n`push`, encrypted to the device's key. Added in revision 7.",
+      "type": "object",
+      "properties": {
+        "notifications": {
+          "type": "object",
+          "properties": {
+            "away": {
+              "description": "The app is in the background: what it would show, it would\nshow as a notification.",
+              "type": "boolean"
+            },
+            "push": {
+              "description": "Where the device's push service reaches it; none to have no\nnotifications, e.g. as the user did not allow them.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PushAddress"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "away"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "notifications"
+      ]
     }
   ],
   "$defs": {
@@ -1779,6 +1812,23 @@
       "description": "Identifies a project.",
       "type": "string"
     },
+    "PushAddress": {
+      "description": "Where a device's push service reaches it.",
+      "type": "object",
+      "properties": {
+        "service": {
+          "$ref": "#/$defs/PushService"
+        },
+        "token": {
+          "description": "The device's token at that service.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "service",
+        "token"
+      ]
+    },
     "PushPlan": {
       "description": "What pushing would send, as checked.",
       "type": "object",
@@ -1820,6 +1870,16 @@
         "new_branch",
         "head",
         "commits"
+      ]
+    },
+    "PushService": {
+      "description": "A push service.",
+      "oneOf": [
+        {
+          "description": "Firebase Cloud Messaging, Android's.",
+          "type": "string",
+          "const": "fcm"
+        }
       ]
     },
     "RequestId": {

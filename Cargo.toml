@@ -32,6 +32,8 @@ arc-swap = "1.9"
 base64 = "0.22"
 blake2 = "0.11"
 bytes = "1"
+# Seals push notifications to a device's key.
+chacha20poly1305 = "0.11"
 clap = { version = "4.6", features = ["derive"] }
 crossterm = { version = "0.29", features = ["event-stream"] }
 directories = "6"
@@ -42,6 +44,7 @@ getrandom = "0.4"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "server", "client"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
+hkdf = "0.13"
 ignore = "0.4"
 # Screenshot thumbnails: decoding only the formats screenshots come in.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
@@ -52,6 +55,8 @@ nucleo-matcher = "0.3"
 notify-rust = { version = "4.19", default-features = false, features = ["z"] }
 portable-pty = "0.9"
 qrcode = { version = "0.15", default-features = false }
+# Signs the relay's requests to Google, to send push notifications.
+ring = "0.17"
 ratatui = "0.30"
 # Thumbnails drawn with kitty graphics, sixel or iTerm2 images where the
 # terminal shows them, else with half blocks.

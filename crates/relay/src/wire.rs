@@ -34,6 +34,19 @@ pub const MAX_FRAME: usize = KEY_LEN + MAX_BODY;
 
 const KEY_LEN: usize = 32;
 
+/// The longest a push notification's sealed text may be: what a push
+/// service carries, with room for the rest of its message.
+pub const MAX_SEALED: usize = 3_000;
+
+/// The longest a push token may be.
+pub const MAX_PUSH_TOKEN: usize = 4_096;
+
+/// Push notifications a floon may send at once, and how often one more
+/// becomes possible: enough for agents that finish one after another, not
+/// for a flood.
+pub const PUSHES_AT_ONCE: f64 = 30.0;
+pub const PUSH_EVERY: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// Bytes a connection may send each second, on average, and at once: the
 /// relay ends one that sends more.
 pub const BYTES_PER_SECOND: f64 = 2.0 * 1024.0 * 1024.0;
@@ -191,6 +204,11 @@ pub enum ToRelay {
     /// tells it at once whether each newly watched one is online or not,
     /// and later when that changes.
     Watch { keys: Vec<Key> },
+    /// From a floon: a push notification to `device`, one it allows,
+    /// through `service` at the device's `token`. `sealed` is what floon
+    /// encrypted to the device's key, as text: the relay passes it on as
+    /// it is, and sees nothing of it.
+    Push { device: Key, service: PushService, token: String, sealed: String },
     /// Asks the relay to answer [`FromRelay::Pong`]: whether the
     /// connection still carries, which a phone cannot tell otherwise
     /// after its network changed.
@@ -215,6 +233,14 @@ pub enum FromRelay {
     Error { code: RelayError, message: String },
 }
 
+/// A push service the relay sends through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PushService {
+    /// Firebase Cloud Messaging, Android's.
+    Fcm,
+}
+
 /// What went wrong at the relay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -232,6 +258,9 @@ pub enum RelayError {
     TooMuch,
     /// The same key connected again; this connection ends.
     Replaced,
+    /// A push notification was not sent: more than a floon may send, or
+    /// the relay sends none.
+    NotPushed,
 }
 
 /// The [`Proof`] that whoever holds `secret` answers `challenge` with,

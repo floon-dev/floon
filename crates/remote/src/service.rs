@@ -14,8 +14,8 @@ use std::{
 };
 
 use engine::{EngineHandle, ScreenSource};
-use protocol::Role;
-use relay::wire::{Key, RelayError, ToRelay};
+use protocol::{Role, wire::PushService as WirePushService};
+use relay::wire::{Key, PushService, RelayError, ToRelay};
 use tokio::{
     sync::{mpsc, oneshot, watch},
     time::Instant,
@@ -28,8 +28,9 @@ use crate::{
     identity::Identity,
     invite::Invite,
     noise::{Handshake, Kind},
+    push::{self, Notification, Watcher},
     relay_link::{Arrival, Departure, RelayLink},
-    session::{QUEUE, Session},
+    session::{Notifications, QUEUE, Session},
 };
 
 /// How the remote service runs.
@@ -158,6 +159,7 @@ pub fn start(
     let (state_tx, state) = watch::channel(Arc::new(RemoteState::default()));
     let (arrivals_tx, arrivals) = mpsc::channel(1024);
     let (ended_tx, ended) = mpsc::unbounded_channel();
+    let (notifications_tx, notifications) = mpsc::unbounded_channel();
     let mut service = Service {
         options,
         identity: None,
@@ -168,6 +170,8 @@ pub fn start(
         relay: RelayState::Off,
         arrivals_tx,
         ended_tx,
+        notifications_tx,
+        watcher: None,
         invite: None,
         asking: None,
         sessions: HashMap::new(),
@@ -177,7 +181,7 @@ pub fn start(
     };
     service.connect_if_needed();
     service.publish();
-    tokio::spawn(service.run(controls, arrivals, ended));
+    tokio::spawn(service.run(controls, arrivals, ended, notifications));
     Ok(RemoteHandle { control, state })
 }
 
@@ -192,6 +196,9 @@ struct Service {
     relay: RelayState,
     arrivals_tx: mpsc::Sender<Arrival>,
     ended_tx: mpsc::UnboundedSender<(Key, u64)>,
+    notifications_tx: mpsc::UnboundedSender<Notifications>,
+    /// What agents ask for attention, while a device takes notifications.
+    watcher: Option<Watcher>,
     invite: Option<Invite>,
     asking: Option<Asked>,
     sessions: HashMap<Key, Running>,
@@ -212,6 +219,9 @@ struct Asked {
 struct Running {
     id: u64,
     frames: mpsc::Sender<Bytes>,
+    /// The device's app is in the background: it is notified as if it
+    /// were not connected.
+    away: bool,
     /// Dropped with the session, which then ends at once.
     _keep: oneshot::Sender<()>,
 }
@@ -222,6 +232,7 @@ impl Service {
         mut controls: mpsc::UnboundedReceiver<Control>,
         mut arrivals: mpsc::Receiver<Arrival>,
         mut ended: mpsc::UnboundedReceiver<(Key, u64)>,
+        mut notifications: mpsc::UnboundedReceiver<Notifications>,
     ) {
         loop {
             let invite_until = self.invite.as_ref().map(Invite::until);
@@ -232,10 +243,66 @@ impl Service {
                 },
                 Some(arrival) = arrivals.recv() => self.arrival(arrival).await,
                 Some((device, id)) = ended.recv() => self.ended(device, id),
+                Some(said) = notifications.recv() => self.notifications(said),
+                notification = next(self.watcher.as_mut()) => match notification {
+                    Some(notification) => self.notify(&notification),
+                    None => self.watcher = None,
+                },
                 () = expires(invite_until) => self.invite = None,
             }
             self.connect_if_needed();
+            self.watch_if_needed();
             self.publish();
+        }
+    }
+
+    /// Keeps what a device said of its notifications.
+    fn notifications(&mut self, said: Notifications) {
+        let Some(running) =
+            self.sessions.get_mut(&said.device).filter(|running| running.id == said.session)
+        else {
+            return;
+        };
+        running.away = said.away;
+        if let Err(err) = self.devices.set_push(said.device, said.push) {
+            tracing::warn!(%err, "could not keep where the device is notified");
+        }
+    }
+
+    /// Watches agents while a device takes notifications, and only then.
+    fn watch_if_needed(&mut self) {
+        let needed =
+            self.devices.list().iter().any(|device| !device.paused && device.push.is_some());
+        if needed && self.watcher.is_none() {
+            self.watcher = Some(Watcher::start(&self.engine));
+        } else if !needed {
+            self.watcher = None;
+        }
+    }
+
+    /// Sends `notification` to each device that takes notifications and
+    /// whose app is not open: not connected, or away.
+    fn notify(&self, notification: &Notification) {
+        let Some(identity) = &self.identity else { return };
+        for device in self.devices.list() {
+            let Some(push) = device.push.as_ref().filter(|_| !device.paused) else { continue };
+            if self.sessions.get(&device.key).is_some_and(|running| !running.away) {
+                continue;
+            }
+            let once = relay::wire::new_secret();
+            let Some(sealed) = push::seal(identity.secret(), &device.key, &once, notification)
+            else {
+                continue;
+            };
+            let service = match push.service {
+                WirePushService::Fcm => PushService::Fcm,
+            };
+            self.tell_relay(ToRelay::Push {
+                device: device.key,
+                service,
+                token: push.token.clone(),
+                sealed,
+            });
         }
     }
 
@@ -287,6 +354,7 @@ impl Service {
                 paired: now(),
                 seen: Some(now()),
                 paused: false,
+                push: None,
             };
             if let Err(err) = self.devices.add(device) {
                 self.problem = Some(format!("Could not keep the device: {err}"));
@@ -429,10 +497,13 @@ impl Service {
             approval,
             dropped,
             attachments: self.options.folder.join("attachments"),
+            notifications: self.notifications_tx.clone(),
         };
         // A session of before ends as its frames stop.
-        self.sessions
-            .insert(device, Running { id: self.next_session, frames: frames_tx, _keep: keep });
+        self.sessions.insert(
+            device,
+            Running { id: self.next_session, frames: frames_tx, away: false, _keep: keep },
+        );
         tokio::spawn(session.run());
     }
 
@@ -524,6 +595,14 @@ impl Service {
             }
             changed
         });
+    }
+}
+
+/// The next notification of `watcher`, or never without one.
+async fn next(watcher: Option<&mut Watcher>) -> Option<Notification> {
+    match watcher {
+        Some(watcher) => watcher.next().await,
+        None => std::future::pending().await,
     }
 }
 

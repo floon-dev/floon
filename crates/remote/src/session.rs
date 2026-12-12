@@ -9,7 +9,7 @@ use std::{path::PathBuf, sync::Arc};
 use engine::{EngineHandle, ScreenSource, WireClient};
 use protocol::{
     Event, Role,
-    wire::{ClientMessage, ServerMessage},
+    wire::{ClientMessage, PushAddress, ServerMessage},
 };
 use relay::wire::Key;
 use tokio::sync::{OwnedSemaphorePermit, mpsc, oneshot};
@@ -48,6 +48,18 @@ pub(crate) struct Session {
     pub(crate) dropped: oneshot::Receiver<()>,
     /// Where the files that come with its prompts are kept.
     pub(crate) attachments: PathBuf,
+    /// Where what the device says of its notifications goes: to floon's
+    /// service, which keeps it.
+    pub(crate) notifications: mpsc::UnboundedSender<Notifications>,
+}
+
+/// What a device said of its notifications, in a session.
+#[derive(Debug)]
+pub(crate) struct Notifications {
+    pub(crate) device: Key,
+    pub(crate) session: u64,
+    pub(crate) push: Option<PushAddress>,
+    pub(crate) away: bool,
 }
 
 impl Session {
@@ -93,6 +105,11 @@ impl Session {
                         continue;
                     }
                     match serde_json::from_slice::<ClientMessage>(&message) {
+                        Ok(ClientMessage::Notifications { push, away }) => {
+                            let said =
+                                Notifications { device: self.device, session: self.id, push, away };
+                            let _ = self.notifications.send(said);
+                        }
                         Ok(message) => client.receive(message),
                         Err(err) => tracing::debug!(%err, "message not understood"),
                     }

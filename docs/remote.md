@@ -272,20 +272,32 @@ unbundled, loads within what may go at once.
 ## Push notifications
 
 The `attention` events of the engine (an agent needs you, or finished
-a long turn) become pushes to every device whose person may see the
-project and which is not in the foreground right now:
+a turn of at least ten seconds) become pushes to every device whose
+person may see the project and whose app is not open, as floon's own
+interface notifies only while its window is not in front. A device says
+where its push service reaches it and whether its app is in the
+background (`notifications` in [protocol.md](protocol.md)); floon keeps
+the address with the device. A device that is connected and not away
+gets no push: the app shows it already.
 
-1. floon encrypts the notification (project, agent, what it asks) to
-   the device's key (a sealed box) and hands it to the relay.
-2. The relay sends it through Apple's (APNs) or Google's (FCM) push
-   service with the device's push token; it holds the keys for those
-   services, which cannot ship in an open-source program.
-3. The app decrypts it on the phone before it is shown: a Notification
-   Service Extension on iOS, a data message on Android. Apple and
-   Google see an encrypted blob.
+1. floon words the notification as its interface does (`building-floon
+   needs you`, the project and what it asks), seals it to the device's
+   key and hands it to the relay with the device's push address
+   (`crates/remote/src/push.rs`). The seal is made from a key for it
+   alone and from floon's own key: the relay, which knows the device's
+   key, can neither read a notification nor make one.
+2. The relay sends it through Google's push service (FCM) as a data
+   message, to devices the floon allows, at most 30 at once and one more
+   every 20 seconds (`crates/relay/src/fcm.rs`). It holds the key of the
+   service account that may send for the app's Firebase project, which
+   cannot ship in an open-source program: `floon-relay --fcm-key`.
+3. A task of the app opens it on the phone and shows it, also when the
+   app does not run (`src/phone/notifications.ts` in the app). Google
+   sees an encrypted blob.
 
-Tapping a notification opens that agent. The relay limits how many
-pushes a floon may send.
+Tapping a notification opens that agent. On iOS, still to come, Apple's
+push service (APNs) carries it, and a Notification Service Extension
+opens it.
 
 ## The interface on the phone
 
@@ -407,7 +419,7 @@ a personal laptop.
 
 ## Order
 
-Steps 1 to 3 are done; the relay is not yet deployed at
+Steps 1 to 3 are done, and step 4 on Android; the relay runs at
 `relay.floon.dev`.
 
 1. **Engine**: conversations (Claude Code), questions, `prompt`,
@@ -416,7 +428,7 @@ Steps 1 to 3 are done; the relay is not yet deployed at
    relay, remote clients with grants; a test
    client in Rust.
 3. **App**: pairing, home, agents, conversations, questions, prompts.
-4. **Push notifications.**
+4. **Push notifications**: on Android; on iOS still to come.
 5. **Codex, OpenCode** conversations; keeping the laptop
    awake.
 6. **`floon serve`**, and the terminal interface as its client.

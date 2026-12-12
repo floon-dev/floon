@@ -3392,12 +3392,16 @@ dependencies = [
  "clap",
  "futures",
  "getrandom 0.4.3",
+ "ring",
  "serde",
  "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite",
  "tracing",
  "tracing-subscriber",
+ "ureq",
  "x25519-dalek",
 ]
 
@@ -3406,8 +3410,10 @@ name = "remote"
 version = "0.1.15"
 dependencies = [
  "base64 0.22.1",
+ "chacha20poly1305",
  "engine",
  "futures",
+ "hkdf",
  "meta",
  "model",
  "preview",
@@ -3416,6 +3422,7 @@ dependencies = [
  "rustix 1.1.6",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "snow",
  "store",
  "tempfile",

@@ -33,8 +33,12 @@ use tokio_tungstenite::{
 };
 
 use crate::{
+    fcm::Fcm,
     peers::{Notices, Peers},
-    wire::{self, FromRelay, Key, MAX_FRAME, PATH, RelayError, ToRelay},
+    wire::{
+        self, FromRelay, Key, MAX_FRAME, MAX_PUSH_TOKEN, MAX_SEALED, PATH, PUSH_EVERY,
+        PUSHES_AT_ONCE, PushService, RelayError, ToRelay,
+    },
 };
 
 /// How long the other side may take to open the WebSocket, and then to
@@ -70,6 +74,9 @@ pub struct Config {
     /// a proof made for it: a relay others use must name its hosts. Left
     /// empty, as for one at home, the host each client asks for counts.
     pub hosts: Vec<String>,
+    /// Sends push notifications through Firebase; without it, the relay
+    /// sends none.
+    pub fcm: Option<Arc<Fcm>>,
 }
 
 impl Default for Config {
@@ -79,6 +86,7 @@ impl Default for Config {
             max_per_address: 64,
             max_connections: 10_000,
             hosts: Vec::new(),
+            fcm: None,
         }
     }
 }
@@ -107,8 +115,44 @@ struct Relay {
     /// Connections open, those still opening included.
     open: AtomicUsize,
     addresses: Mutex<HashMap<IpAddr, usize>>,
+    /// The push notifications each floon may still send.
+    pushes: Mutex<HashMap<Key, Pushes>>,
     config: Config,
 }
+
+/// The push notifications a floon may still send: refills over time, up
+/// to a limit.
+#[derive(Debug, Clone, Copy)]
+struct Pushes {
+    left: f64,
+    at: Instant,
+}
+
+impl Pushes {
+    fn full(now: Instant) -> Self {
+        Self { left: PUSHES_AT_ONCE, at: now }
+    }
+
+    /// Refilled for the time since it was last used.
+    fn refilled(self, now: Instant) -> Self {
+        let refill = now.duration_since(self.at).as_secs_f64() / PUSH_EVERY.as_secs_f64();
+        Self { left: (self.left + refill).min(PUSHES_AT_ONCE), at: now }
+    }
+
+    /// Takes one; false when none is left.
+    fn take(&mut self, now: Instant) -> bool {
+        *self = self.refilled(now);
+        if self.left < 1.0 {
+            return false;
+        }
+        self.left -= 1.0;
+        true
+    }
+}
+
+/// Floons whose pushes are kept count of at most before those refilled
+/// whole are forgotten.
+const PUSHES_KEPT: usize = 1024;
 
 impl Relay {
     fn peers(&self) -> std::sync::MutexGuard<'_, Peers<Outbox>> {
@@ -380,10 +424,52 @@ fn take(relay: &Relay, key: Key, message: &str) -> Result<Option<FromRelay>, Rel
             ToRelay::Pair { floon, token } => peers.pair(key, floon, token, Instant::now())?,
             ToRelay::Watch { keys } => peers.watch(key, keys)?,
             ToRelay::Ping => return Ok(Some(FromRelay::Pong)),
+            ToRelay::Push { device, service, token, sealed } => {
+                if !peers.allows(key, device) {
+                    return Err(RelayError::Unreachable);
+                }
+                drop(peers);
+                push(relay, key, service, token, sealed)?;
+                return Ok(None);
+            }
         }
     };
     relay.tell(notices);
     Ok(None)
+}
+
+/// Sends a push notification from `floon` through `service`, if the
+/// relay can and the floon may.
+fn push(
+    relay: &Relay,
+    floon: Key,
+    service: PushService,
+    token: String,
+    sealed: String,
+) -> Result<(), RelayError> {
+    if token.len() > MAX_PUSH_TOKEN || sealed.len() > MAX_SEALED {
+        return Err(RelayError::BadMessage);
+    }
+    let fcm = match service {
+        PushService::Fcm => relay.config.fcm.clone(),
+    };
+    let Some(fcm) = fcm else { return Err(RelayError::NotPushed) };
+    {
+        let now = Instant::now();
+        let mut pushes = relay.pushes.lock().unwrap_or_else(PoisonError::into_inner);
+        if pushes.len() > PUSHES_KEPT {
+            pushes.retain(|_, left| left.refilled(now).left < PUSHES_AT_ONCE);
+        }
+        if !pushes.entry(floon).or_insert_with(|| Pushes::full(now)).take(now) {
+            return Err(RelayError::NotPushed);
+        }
+    }
+    tokio::task::spawn_blocking(move || {
+        if let Err(err) = fcm.send(&token, &sealed) {
+            tracing::warn!(?floon, %err, "push notification not sent");
+        }
+    });
+    Ok(())
 }
 
 /// Passes a frame from `from` on to the key it names, under the sender's

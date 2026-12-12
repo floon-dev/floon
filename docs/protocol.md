@@ -90,6 +90,13 @@ floon  → {"event":{"type":"error","request":7,"code":"not_a_folder","message":
   message of the tunnel starts with a zero byte, which no JSON message
   does (`crates/remote/src/tunnel.rs`, and *Web apps* in
   [remote.md](remote.md)). A client uses it from revision 6.
+- A paired device says how floon reaches it while its app is not open:
+  `notifications`, with its push service's address (`push`) and whether
+  the app is in the background (`away`), when it is welcomed and
+  whenever that changes. While the app is away or not connected, an
+  `attention` becomes a push notification, sealed to the device's key
+  (*Push notifications* in [remote.md](remote.md)). A client sends it
+  from revision 7.
 
 ## Requests and answers
 

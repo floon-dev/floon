@@ -265,6 +265,12 @@ impl<Out> Peers<Out> {
         }
     }
 
+    /// Whether `floon`, connected, allows `device`: whom it may send push
+    /// notifications to, connected or not.
+    pub fn allows(&self, floon: Key, device: Key) -> bool {
+        self.peers.get(&floon).is_some_and(|peer| peer.allows.contains(&device))
+    }
+
     /// Where messages to `key` go, if it is connected.
     pub fn out(&self, key: Key) -> Option<&Out> {
         self.peers.get(&key).map(|peer| &peer.out)

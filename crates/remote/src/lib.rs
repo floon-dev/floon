@@ -12,6 +12,7 @@ mod hello;
 mod identity;
 mod invite;
 mod noise;
+mod push;
 mod relay_link;
 mod service;
 mod session;

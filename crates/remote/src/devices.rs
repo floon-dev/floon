@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use protocol::Role;
+use protocol::{Role, wire::PushAddress};
 use relay::wire::Key;
 use serde::{Deserialize, Serialize};
 
@@ -39,6 +39,10 @@ pub struct Device {
     /// the user lets it in again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub paused: bool,
+    /// Where its push service reaches it, for notifications while its app
+    /// is not open; as the device last said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub push: Option<PushAddress>,
 }
 
 /// The paired devices, and where they are kept.
@@ -113,6 +117,18 @@ impl Devices {
         self.save()
     }
 
+    /// Keeps where the device with `key` is reached with notifications.
+    pub fn set_push(&mut self, key: Key, push: Option<PushAddress>) -> std::io::Result<()> {
+        let Some(device) = self.list.iter_mut().find(|device| device.key == key) else {
+            return Ok(());
+        };
+        if device.push == push {
+            return Ok(());
+        }
+        device.push = push;
+        self.save()
+    }
+
     /// Notes that the device with `key` was connected at `now`.
     pub fn seen(&mut self, key: Key, now: u64) -> std::io::Result<()> {
         let Some(device) = self.list.iter_mut().find(|device| device.key == key) else {
@@ -144,6 +160,7 @@ mod tests {
             paired: 1,
             seen: None,
             paused: false,
+            push: None,
         }
     }
 

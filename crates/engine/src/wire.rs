@@ -166,6 +166,8 @@ impl WireClient {
                     client.connection.send_as(id, command);
                 }
             }
+            // The device's, not the engine's: its connection keeps it.
+            ClientMessage::Notifications { .. } => {}
             ClientMessage::WatchScreens { panes } => {
                 let mut watched = HashMap::with_capacity(panes.len());
                 for pane in panes {

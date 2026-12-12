@@ -27,7 +27,7 @@ pub const PROTOCOL_VERSION: u32 = 2;
 /// Reset to 0 when the version is raised. A client learns it from
 /// [`ServerMessage::Welcome`]: what it sends must be known at that
 /// revision, as an older floon cannot read what came later.
-pub const PROTOCOL_REVISION: u32 = 6;
+pub const PROTOCOL_REVISION: u32 = 7;
 
 /// The oldest version floon still speaks with: clients get time to update
 /// once the protocol changes. Version 1 never had a client.
@@ -47,6 +47,36 @@ pub enum ClientMessage {
     /// whenever it changes, in [`ServerMessage::Screen`], a few times a
     /// second at most, and stops for those not named any more.
     WatchScreens { panes: Vec<PaneId> },
+    /// How floon reaches the device while its app is not open: sent when
+    /// the app connects and whenever it goes to the background or comes
+    /// back. While the app is away or not connected, an agent that needs
+    /// the user or finished a long turn becomes a push notification to
+    /// `push`, encrypted to the device's key. Added in revision 7.
+    Notifications {
+        /// Where the device's push service reaches it; none to have no
+        /// notifications, e.g. as the user did not allow them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        push: Option<PushAddress>,
+        /// The app is in the background: what it would show, it would
+        /// show as a notification.
+        away: bool,
+    },
+}
+
+/// Where a device's push service reaches it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PushAddress {
+    pub service: PushService,
+    /// The device's token at that service.
+    pub token: String,
+}
+
+/// A push service.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PushService {
+    /// Firebase Cloud Messaging, Android's.
+    Fcm,
 }
 
 /// Who connects.
