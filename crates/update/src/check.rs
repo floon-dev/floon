@@ -2,9 +2,9 @@
 //! telling the user interface how far it got.
 //!
 //! Several instances may start at once: they check and install one after
-//! the other, and the later ones find the release installed already. The
-//! release server is asked at most once an hour: it limits how often it
-//! answers each address.
+//! the other, and the later ones find the release installed already. On
+//! start, the release server is asked at most once an hour: it limits how
+//! often it answers each address. A check the user asks for asks it always.
 
 use std::{
     fs::File,
@@ -65,6 +65,12 @@ impl Record {
         fresh.then_some(Release { version, tag, built: true })
     }
 
+    /// The release found within the hour, unless the user `asked`: then the
+    /// release server is asked again, as it may have published since.
+    fn trusted(&self, now: u64, asked: bool) -> Option<Release> {
+        if asked { None } else { self.recent(now) }
+    }
+
     /// Whether this executable was replaced by `version` or a newer one.
     fn installed_here(&self, version: &Version) -> bool {
         self.installed.as_ref().is_some_and(|installed| installed >= version)
@@ -86,14 +92,17 @@ impl Checker {
 
     /// Looks for a newer release and, with `auto_install`, installs it,
     /// telling `report` each step. Blocks: run it on a thread of its own.
-    pub fn run(&self, auto_install: bool, report: &mut dyn FnMut(Progress)) {
+    /// `asked`: the user asked, and the release server is asked again,
+    /// rather than what it said within the hour trusted.
+    pub fn run(&self, auto_install: bool, asked: bool, report: &mut dyn FnMut(Progress)) {
         let current = current_version();
         report(Progress::Checking);
         // One instance at a time; the others wait, then find it checked,
         // or installed.
         let _lock = self.lock();
         let mut record = self.load();
-        let release = match record.recent(now()) {
+        let remembered = record.trusted(now(), asked);
+        let release = match remembered.clone() {
             Some(release) => release,
             None => match latest() {
                 Ok(release) => release,
@@ -109,7 +118,7 @@ impl Checker {
             record.installed = None;
             record.installed_as = None;
         }
-        if record.recent(now()).is_none() {
+        if remembered.is_none() {
             record.checked_at = now();
             // A release not built for here yet is looked for again next time.
             (record.latest, record.latest_tag) = if release.built {
@@ -225,6 +234,18 @@ mod tests {
         let found = record.recent(1_000 + 60).map(|release| release.version);
         assert_eq!(found, Some(Version::new(1, 2, 3)));
         assert!(record.recent(1_000 + CHECK_EVERY.as_secs()).is_none());
+    }
+
+    #[test]
+    fn a_check_the_user_asks_for_asks_the_release_server_again() {
+        let record = Record {
+            checked_at: 1_000,
+            latest: Some(Version::new(1, 2, 3)),
+            latest_tag: Some("v1.2.3".into()),
+            ..Record::default()
+        };
+        assert!(record.trusted(1_000 + 60, false).is_some());
+        assert!(record.trusted(1_000 + 60, true).is_none());
     }
 
     #[test]

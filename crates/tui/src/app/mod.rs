@@ -699,7 +699,7 @@ impl App {
         let checker = self.options.update_checker.clone();
         // Detached: an unfinished check is simply repeated on the next start.
         let thread = std::thread::Builder::new().name("update-check".into()).spawn(move || {
-            checker.run(install, &mut |progress| drop(sender.send(progress)));
+            checker.run(install, asked, &mut |progress| drop(sender.send(progress)));
         });
         match thread {
             Ok(_) => self.updates = Some(receiver),
