@@ -84,6 +84,11 @@ pub enum Event {
         /// Says what went wrong, for people.
         message: String,
     },
+    /// floon took the receiver's `request`, a prompt, an answer or a
+    /// stop: it went to the agent. What a client waits for before it
+    /// counts one as sent, also as its connection drops right after.
+    /// Added in revision 8.
+    Taken { request: RequestId },
     /// All terminals are stopped and the workspace and view are saved.
     ShutdownComplete,
 }

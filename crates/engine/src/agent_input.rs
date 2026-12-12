@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use model::PaneId;
-use protocol::{AgentKind, ErrorCode, PaneInput};
+use protocol::{AgentKind, ErrorCode, Event, PaneInput};
 use term::{KeyCode, KeyInput, Modifiers};
 
 use crate::{Engine, Route, agents};
@@ -21,6 +21,7 @@ impl Engine {
             return;
         }
         self.send_to_pane(pane, PaneInput::Paste(text));
+        self.taken(route);
         let Some(terminal) = self.terminals.get(pane) else { return };
         tokio::spawn(async move {
             tokio::time::sleep(SUBMIT_AFTER).await;
@@ -50,17 +51,24 @@ impl Engine {
         for &key in keys {
             self.send_to_pane(pane, PaneInput::Key(key));
         }
+        self.taken(route);
     }
 
     /// Stops the turn of the agent in `pane`.
     pub(crate) fn interrupt(&mut self, route: Route, pane: PaneId) {
         if let Some(agent) = self.agent_in(route, pane) {
             self.send_to_pane(pane, PaneInput::Key(agents::of(agent).interrupt()));
+            self.taken(route);
         }
     }
 
     /// The agent that runs in `pane`; else the client that asked is told
     /// there is none.
+    /// Tells the client that asked that its request went to the agent.
+    fn taken(&self, route: Route) {
+        self.clients.outbox().to(route.client, Event::Taken { request: route.request });
+    }
+
     fn agent_in(&self, route: Route, pane: PaneId) -> Option<AgentKind> {
         let agent = self.activity.pane(pane).and_then(|activity| activity.agent.as_ref());
         if agent.is_none() {

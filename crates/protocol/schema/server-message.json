@@ -1413,6 +1413,23 @@
           ]
         },
         {
+          "description": "floon took the receiver's `request`, a prompt, an answer or a\nstop: it went to the agent. What a client waits for before it\ncounts one as sent, also as its connection drops right after.\nAdded in revision 8.",
+          "type": "object",
+          "properties": {
+            "request": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "type": {
+              "type": "string",
+              "const": "taken"
+            }
+          },
+          "required": [
+            "type",
+            "request"
+          ]
+        },
+        {
           "description": "All terminals are stopped and the workspace and view are saved.",
           "type": "object",
           "properties": {

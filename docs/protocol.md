@@ -108,6 +108,7 @@ A client numbers its requests. Events that answer one carry its id in
 | `error` | a request that could not be done; `request` is absent for errors of no request |
 | `git` | a `git` request: a plan to confirm, a result, a refusal |
 | `files_found` | a `find_files` request; only the latest query of a client is answered |
+| `taken` | a `prompt`, `answer` or `interrupt` that went to the agent, from revision 8: a client counts it as sent then, also if its connection drops right after |
 
 `error` has a `code` to act on and a `message` to show:
 

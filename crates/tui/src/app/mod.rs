@@ -599,6 +599,7 @@ impl App {
             | Event::Earlier { .. }
             | Event::Image { .. }
             | Event::Attachment { .. }
+            | Event::Taken { .. }
             | Event::ShutdownComplete => {
                 return false;
             }
