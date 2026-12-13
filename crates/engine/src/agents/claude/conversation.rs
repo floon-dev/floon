@@ -394,6 +394,9 @@ fn entries(line: &Value, uuid: &str, at: Option<u64>) -> Vec<Entry> {
                 }
             })
             .collect(),
+        Some("attachment") => {
+            queued(line).map(|content| entry(uuid.to_owned(), content)).into_iter().collect()
+        }
         Some("system") if line["subtype"] == "compact_boundary" => {
             vec![entry(uuid.to_owned(), Content::Note { note: Note::Compacted, text: None })]
         }
@@ -435,6 +438,32 @@ fn user(line: &Value) -> Option<Content> {
             .or_else(|| tag(text, "bash-input").map(|input| format!("!{input}")))?
     } else {
         transcript::capped(text)
+    };
+    let images = u32::try_from(images).unwrap_or(u32::MAX);
+    (!text.is_empty() || images > 0).then_some(Content::Prompt { text, images, files: Vec::new() })
+}
+
+/// What the user sent while Claude Code worked, and it took in the middle
+/// of its turn: kept as an attachment, not as the user's line.
+fn queued(line: &Value) -> Option<Content> {
+    let queued = &line["attachment"];
+    if queued["type"] != "queued_command" {
+        return None;
+    }
+    if queued["origin"]["kind"].as_str().is_some_and(|kind| kind != "human") {
+        return None;
+    }
+    let prompt = &queued["prompt"];
+    let text = match prompt {
+        Value::String(text) => text.clone(),
+        _ => parts(prompt).filter_map(|part| part["text"].as_str()).collect::<Vec<_>>().join("\n"),
+    };
+    let images = parts(prompt).filter(|part| part["type"] == "image").count();
+    let text = transcript::capped(unpasted(&text).trim());
+    let text = match queued["commandMode"].as_str() {
+        None | Some("prompt") => text,
+        Some("bash") => format!("!{text}"),
+        Some(_) => return None,
     };
     let images = u32::try_from(images).unwrap_or(u32::MAX);
     (!text.is_empty() || images > 0).then_some(Content::Prompt { text, images, files: Vec::new() })
@@ -702,6 +731,37 @@ mod tests {
         assert_eq!(
             kinds(&walk.entries),
             ["prompt Line 1\nLine 2", "prompt Look at this:\nLine 1\nLine 2\nand say why"]
+        );
+    }
+
+    #[test]
+    fn what_the_user_sent_while_claude_code_worked_is_a_prompt() {
+        let queued = |uuid: &str, parent: &str, attachment: Value| {
+            line(uuid, Some(parent), &json!({"type": "attachment", "attachment": attachment}))
+        };
+        let lines = [
+            prompt("p1", None, "Run the tests"),
+            queued(
+                "q1",
+                "p1",
+                json!({"type": "queued_command", "prompt": "Also fix the docs", "commandMode": "prompt", "origin": {"kind": "human"}}),
+            ),
+            queued(
+                "q2",
+                "q1",
+                json!({"type": "queued_command", "prompt": "git status", "commandMode": "bash"}),
+            ),
+            queued(
+                "q3",
+                "q2",
+                json!({"type": "queued_command", "prompt": "Task done", "origin": {"kind": "task-notification"}}),
+            ),
+            queued("q4", "q3", json!({"type": "hook_success", "content": ""})),
+        ];
+        let walk = chain(&lines).walk();
+        assert_eq!(
+            kinds(&walk.entries),
+            ["prompt Run the tests", "prompt Also fix the docs", "prompt !git status"]
         );
     }
 
