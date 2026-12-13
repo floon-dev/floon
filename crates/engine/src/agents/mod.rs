@@ -129,14 +129,16 @@ pub(crate) fn of(kind: AgentKind) -> &'static dyn Agent {
 }
 
 /// What the agent of `kind` asks on `screen`: the question of `form` that
-/// shows, where it asks one; else the question read off the screen, such as
-/// a permission.
+/// shows, where one does; else the question read off the screen, such as
+/// a permission, which a form the agent no longer asks never hides.
 pub(crate) fn asked(kind: AgentKind, form: Option<&Form>, screen: &term::Screen) -> Option<Asked> {
-    let text = question::text(screen);
-    match form {
-        Some(form) => form::asked(form, of(kind).form_keys(), &text),
-        None => question::read(&text),
-    }
+    asked_in(kind, form, &question::text(screen))
+}
+
+/// What the agent of `kind` asks in its screen's `text`.
+fn asked_in(kind: AgentKind, form: Option<&Form>, text: &str) -> Option<Asked> {
+    form.and_then(|form| form::asked(form, of(kind).form_keys(), text))
+        .or_else(|| question::read(text))
 }
 
 /// The handlers of all agents.
@@ -314,6 +316,31 @@ mod tests {
 
     pub(super) fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_form_no_longer_asked_hides_no_permission() {
+        let form = Form {
+            id: "toolu_1".to_owned(),
+            questions: vec![form::FormQuestion {
+                text: "Which color do you prefer?".to_owned(),
+                header: None,
+                options: form::options(&serde_json::json!(["Red", "Blue"])).unwrap(),
+                several: false,
+                own: true,
+                answered: false,
+            }],
+        };
+        let permission = "\
+ Bash command
+   rm notes.md
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+";
+        let asked = asked_in(AgentKind::ClaudeCode, Some(&form), permission).unwrap();
+        assert_eq!(asked.question.text, "Do you want to proceed?");
+        assert!(!asked.of_form());
     }
 
     #[test]

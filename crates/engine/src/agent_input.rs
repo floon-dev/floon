@@ -2,7 +2,7 @@
 //! interruptions, turned into the keys each agent takes. Interfaces say
 //! what they mean; how an agent wants it typed is known here, once.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use model::PaneId;
 use protocol::{AgentKind, ErrorCode, Event, PaneInput};
@@ -20,6 +20,10 @@ const SUBMIT_AFTER: Duration = Duration::from_millis(80);
 /// How long between the keys of an answer: an agent's form draws its next
 /// question, or ticks an answer, before it takes the next key.
 const KEY_GAP: Duration = Duration::from_millis(120);
+
+/// How long an agent may still show a question after the last key of its
+/// answer, until it draws what follows.
+const ANSWER_SHOWS: Duration = Duration::from_secs(2);
 
 impl Engine {
     /// Writes `text` to the agent in `pane` and sends it off.
@@ -45,7 +49,9 @@ impl Engine {
         let Some(kind) = self.agent_in(route, pane) else { return };
         let Some(terminal) = self.terminals.get(pane) else { return };
         let asked = self.monitor.asked(pane, kind, &terminal.screen());
-        let Some(asked) = asked.filter(|asked| asked.question.id == question) else {
+        let now = Instant::now();
+        let asked = asked.filter(|asked| asked.question.id == question);
+        let Some(asked) = asked.filter(|_| !self.monitor.answered(pane, question, now)) else {
             let message = "The agent no longer asks this".to_owned();
             return self.answer_error(route, ErrorCode::QuestionGone, message);
         };
@@ -53,6 +59,8 @@ impl Engine {
             let message = "The question has no such answer".to_owned();
             return self.answer_error(route, ErrorCode::NotFound, message);
         };
+        let typed = KEY_GAP * u32::try_from(inputs.len()).unwrap_or(u32::MAX);
+        self.monitor.answering(pane, question, now + typed + ANSWER_SHOWS);
         self.taken(route);
         // Each once the agent took the one before: a form moves to its
         // next question in between, a row opens for the text.

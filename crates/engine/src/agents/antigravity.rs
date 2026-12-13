@@ -98,10 +98,11 @@ fn waiting_form(tail: &str) -> Option<Form> {
         Value::String(questions) => serde_json::from_str(questions).ok()?,
         questions => questions.clone(),
     };
-    let questions: Vec<FormQuestion> = questions
+    // All or none: the keys that answer one depend on those after it.
+    let questions = questions
         .as_array()?
         .iter()
-        .filter_map(|question| {
+        .map(|question| {
             Some(FormQuestion {
                 text: question["question"].as_str()?.to_owned(),
                 header: None,
@@ -112,7 +113,7 @@ fn waiting_form(tail: &str) -> Option<Form> {
                 answered: false,
             })
         })
-        .collect();
+        .collect::<Option<Vec<FormQuestion>>>()?;
     let id = last["step_index"].as_u64()?.to_string();
     (!questions.is_empty()).then_some(Form { id, questions })
 }

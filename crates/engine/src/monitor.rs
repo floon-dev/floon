@@ -123,6 +123,9 @@ pub(crate) struct Monitor {
     /// The session of each agent; kept, so that two agents in one folder
     /// don't swap sessions from one observation to the next.
     assigned: HashMap<PaneId, Assigned>,
+    /// The question last answered in each pane, and until when the agent
+    /// may still show it.
+    answered: HashMap<PaneId, (String, Instant)>,
 }
 
 impl Monitor {
@@ -149,10 +152,26 @@ impl Monitor {
         agents::asked(kind, self.observation.forms.get(&pane), screen)
     }
 
+    /// Notes that `question` of the agent in `pane` was answered, which it
+    /// may show until `until`: the keys of the answer are typed, and the
+    /// agent draws what follows.
+    pub(crate) fn answering(&mut self, pane: PaneId, question: &str, until: Instant) {
+        self.answered.insert(pane, (question.to_owned(), until));
+    }
+
+    /// Whether `question` of the agent in `pane` was answered, though it may
+    /// show still: answered again, its keys would answer what follows.
+    pub(crate) fn answered(&self, pane: PaneId, question: &str, now: Instant) -> bool {
+        self.answered
+            .get(&pane)
+            .is_some_and(|(answered, until)| answered == question && now < *until)
+    }
+
     /// Forgets a pane whose terminal ended.
     pub(crate) fn forget(&mut self, pane: PaneId) {
         self.turns.forget(pane);
         self.assigned.remove(&pane);
+        self.answered.remove(&pane);
         self.observation.programs.remove(&pane);
     }
 
@@ -174,20 +193,24 @@ impl Monitor {
             .map(|(pane, program)| {
                 let agent = program.agent.map(|kind| {
                     let form = self.observation.forms.get(pane);
-                    // An agent that asks while it works needs the user all the same.
-                    let state = if form.is_some() && agents::of(kind).asks_while_working() {
-                        AgentState::NeedsInput
-                    } else {
-                        self.agent_state(*pane, kind, terminals, now)
-                    };
-                    let asking = state == AgentState::NeedsInput;
-                    let screen = asking.then(|| terminals.screen(*pane)).flatten();
+                    let mut state = self.agent_state(*pane, kind, terminals, now);
+                    let asks_while_working =
+                        form.is_some() && agents::of(kind).asks_while_working();
+                    let asked = (state == AgentState::NeedsInput || asks_while_working)
+                        .then(|| terminals.screen(*pane))
+                        .flatten()
+                        .and_then(|screen| agents::asked(kind, form, &screen));
+                    // An agent that asks while it works needs the user all the
+                    // same, while its question shows.
+                    if asks_while_working && asked.as_ref().is_some_and(Asked::of_form) {
+                        state = AgentState::NeedsInput;
+                    }
                     AgentActivity {
                         kind,
                         state,
                         session: session_ids.remove(pane),
-                        question: screen
-                            .and_then(|screen| agents::asked(kind, form, &screen))
+                        question: asked
+                            .filter(|_| state == AgentState::NeedsInput)
                             .map(|asked| asked.question),
                     }
                 });
@@ -298,6 +321,19 @@ mod tests {
     use protocol::AgentSession;
 
     use super::*;
+
+    #[test]
+    fn a_question_answered_is_answered_no_more_while_it_may_show() {
+        let mut monitor = Monitor::default();
+        let pane = PaneId::new();
+        let now = Instant::now();
+        monitor.answering(pane, "q1", now + std::time::Duration::from_secs(2));
+        assert!(monitor.answered(pane, "q1", now));
+        assert!(!monitor.answered(pane, "q2", now));
+        assert!(!monitor.answered(pane, "q1", now + std::time::Duration::from_secs(3)));
+        monitor.forget(pane);
+        assert!(!monitor.answered(pane, "q1", now));
+    }
 
     fn session(id: &str, cwd: &str, updated: u64) -> AgentSession {
         AgentSession {

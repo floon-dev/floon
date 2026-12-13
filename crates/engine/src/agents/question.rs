@@ -85,6 +85,12 @@ pub(crate) enum Answers {
 }
 
 impl Asked {
+    /// It is a question of a form the agent keeps, rather than one read
+    /// off the screen.
+    pub(crate) fn of_form(&self) -> bool {
+        matches!(self.answers, Answers::Form(_))
+    }
+
     /// What gives the agent `reply`, typed and pasted as the user would;
     /// `None` where it is no answer to the question.
     pub(crate) fn inputs(&self, reply: Reply) -> Option<Vec<Input>> {

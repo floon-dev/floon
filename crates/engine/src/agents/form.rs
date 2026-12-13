@@ -61,10 +61,9 @@ pub(crate) struct FormOption {
 /// How an agent's forms are answered with keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FormKeys {
-    /// The key that opens a form waiting behind the prompt, and what the
-    /// screen shows while it is open (Codex); `None` where it shows by
-    /// itself.
-    pub open: Option<(KeyInput, &'static str)>,
+    /// How a form waiting behind the prompt opens (Codex); `None` where
+    /// it shows by itself.
+    pub open: Option<Opener>,
     /// Moves on from a question of several answers, once they are ticked.
     pub next: KeyInput,
     /// Moves on from a question of several answers once the last of them
@@ -75,6 +74,18 @@ pub(crate) struct FormKeys {
     /// does (Claude Code, `OpenCode`); else the last answer submits all,
     /// or Enter where it ticked several.
     pub review: bool,
+}
+
+/// How a form waiting behind the prompt opens, and what tells on the
+/// screen whether it is open, or waits there still: one the user skipped
+/// no longer waits, though the agent never hears of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Opener {
+    pub key: KeyInput,
+    /// What the screen shows while it is open.
+    pub open: &'static str,
+    /// What the screen shows while it waits behind the prompt.
+    pub waiting: &'static str,
 }
 
 impl FormKeys {
@@ -132,7 +143,7 @@ impl FormAnswer {
         let press = |key: KeyInput| Input::Key(key);
         let mut inputs: Vec<Input> = Vec::new();
         if self.closed {
-            inputs.extend(self.keys.open.map(|(key, _)| press(key)));
+            inputs.extend(self.keys.open.map(|opener| press(opener.key)));
         }
         if self.several {
             for option in 0..self.options {
@@ -168,11 +179,19 @@ impl FormAnswer {
 
 /// The question of `form` the screen's `text` shows, with the keys that
 /// answer it; `None` where it shows none of them, e.g. while it asks to
-/// submit them.
+/// submit them, or no longer waits for them.
 pub(crate) fn asked(form: &Form, keys: FormKeys, text: &str) -> Option<Asked> {
     let lines = bottom(text, QUESTION_LINES);
     let shown = flat(&lines.join(" "));
-    let closed = keys.open.is_some_and(|(_, open)| !shown.contains(&flat(open)));
+    let closed = match keys.open {
+        Some(opener) if !shown.contains(&flat(opener.open)) => {
+            if !shown.contains(&flat(opener.waiting)) {
+                return None;
+            }
+            true
+        }
+        _ => false,
+    };
     // A form behind the prompt opens on its first question not answered.
     let number = if closed {
         form.questions.iter().position(|question| !question.answered)?
@@ -186,9 +205,10 @@ pub(crate) fn asked(form: &Form, keys: FormKeys, text: &str) -> Option<Asked> {
     let ticked = (1..=question.options.len())
         .map(|number| shown_option(number).is_some_and(|o| ticks(o.label)))
         .collect();
-    // The row of the user's own answer follows the options; a form
-    // behind the prompt shows it once opened.
-    let own = question.own && (closed || shown_option(question.options.len() + 1).is_some());
+    // The row of the user's own answer follows the options, where its
+    // number is a key; a form behind the prompt shows it once opened.
+    let row = question.options.len();
+    let own = question.own && digit(row).is_some() && (closed || shown_option(row + 1).is_some());
     let count = form.questions.len();
     let answer = FormAnswer {
         keys,
@@ -303,10 +323,11 @@ const fn key(code: KeyCode) -> KeyInput {
 /// several may be chosen, under the key `several`, and whether the user
 /// may write an answer, `custom`.
 pub(crate) fn questions(questions: &Value, several: &str) -> Option<Vec<FormQuestion>> {
-    let questions: Vec<FormQuestion> = questions
+    // All or none: the keys that answer one depend on those after it.
+    let questions = questions
         .as_array()?
         .iter()
-        .filter_map(|question| {
+        .map(|question| {
             Some(FormQuestion {
                 text: question["question"].as_str()?.to_owned(),
                 header: question["header"]
@@ -320,7 +341,7 @@ pub(crate) fn questions(questions: &Value, several: &str) -> Option<Vec<FormQues
                 answered: false,
             })
         })
-        .collect();
+        .collect::<Option<Vec<_>>>()?;
     (!questions.is_empty()).then_some(questions)
 }
 
@@ -489,7 +510,7 @@ Review your answers
         let keys = agents::of(AgentKind::Codex).form_keys();
         let mut form = colors_and_fruits();
         form.questions.truncate(1);
-        let closed = "? Which color do you prefer?\n  • Red\n  • Green\n  • Blue\n› Ask Codex to do anything\n";
+        let closed = "? Which color do you prefer?\n  • Red\n  • Green\n  • Blue\n• Queued follow-up inputs\n  ? 1 question\n    shift+← to answer\n› Ask Codex to do anything\n";
         let asked = asked(&form, keys, closed).unwrap();
         let opened = [KeyInput::new(KeyCode::Left, Modifiers::SHIFT), key(KeyCode::Char('3'))];
         assert_eq!(asked.keys(&[2]), Some(opened.to_vec()));
@@ -588,13 +609,43 @@ Question 2/2: Which fruits do you like? (pick any)
         let mut form = colors_and_fruits();
         form.questions[1].several = false;
         form.questions[0].answered = true;
-        let closed =
-            "? Which fruits do you like? (pick any)\n  • Apple\n› Ask Codex to do anything\n";
+        let closed = "? Which fruits do you like? (pick any)\n  • Apple\n  ? 1 question\n    shift+← to answer\n› Ask Codex to do anything\n";
         let asked = asked(&form, keys, closed).unwrap();
         assert_eq!(asked.question.part, Some(QuestionPart { number: 2, count: 2 }));
         let open = KeyInput::new(KeyCode::Left, Modifiers::SHIFT);
         let mut written = vec![Input::Key(open)];
         written.extend(typed(&[KeyCode::Char('4')], "mango", &[KeyCode::Enter]));
         assert_eq!(inputs(&asked, &[], "mango"), Some(written));
+    }
+
+    #[test]
+    fn a_form_the_user_skipped_is_asked_no_more() {
+        // Codex shows it neither open nor waiting, though it never heard of
+        // the skip.
+        let keys = agents::of(AgentKind::Codex).form_keys();
+        let skipped =
+            "? Which color do you prefer?\n  • Red\n  • Green\n› Ask Codex to do anything\n";
+        assert_eq!(asked(&colors_and_fruits(), keys, skipped), None);
+    }
+
+    #[test]
+    fn a_question_one_of_the_others_cannot_be_read_with_is_read_with_none() {
+        let questions: Value = serde_json::from_str(
+            r#"[{"question":"Which color?","options":[{"label":"Red"}]},{"question":"Which fruit?"}]"#,
+        )
+        .unwrap();
+        assert_eq!(super::questions(&questions, "multiSelect"), None);
+    }
+
+    #[test]
+    fn no_answer_is_written_in_a_row_whose_number_is_no_key() {
+        let mut form = colors_and_fruits();
+        let options =
+            (1..=9).map(|n| FormOption { label: format!("Shade {n}"), description: None });
+        form.questions[0].options = options.collect();
+        let list: Vec<String> = (1..=10).map(|n| format!("  {n}. Shade {n}")).collect();
+        let screen = format!("Which color do you prefer?\n{}\n", list.join("\n"));
+        let asked = asked(&form, FormKeys::TABS, &screen).unwrap();
+        assert!(!asked.question.own_answer);
     }
 }

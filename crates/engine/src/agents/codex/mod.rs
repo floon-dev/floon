@@ -17,7 +17,7 @@ use term::{KeyCode, KeyInput, Modifiers};
 use self::conversation::{Rollout, reply_answers};
 use super::{
     Agent, Form, FormKeys, Transcript,
-    form::{self, FormQuestion},
+    form::{self, FormQuestion, Opener},
     steps::{Lines, StepsTranscript},
 };
 use crate::history::{SessionFiles, clean, folder_list, json_lines, open_database, read_tail};
@@ -78,7 +78,11 @@ impl Agent for Codex {
     fn form_keys(&self) -> FormKeys {
         const WRITTEN_NEXT: [KeyInput; 1] = [KeyInput::new(KeyCode::Enter, Modifiers::empty())];
         FormKeys {
-            open: Some((KeyInput::new(KeyCode::Left, Modifiers::SHIFT), "shift+→ main prompt")),
+            open: Some(Opener {
+                key: KeyInput::new(KeyCode::Left, Modifiers::SHIFT),
+                open: "shift+→ main prompt",
+                waiting: "shift+← to answer",
+            }),
             next: KeyInput::new(KeyCode::Tab, Modifiers::empty()),
             // Each question takes its answer by itself, a written one with
             // Enter.
