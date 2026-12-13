@@ -278,7 +278,10 @@ interface notifies only while its window is not in front. A device says
 where its push service reaches it and whether its app is in the
 background (`notifications` in [protocol.md](protocol.md)); floon keeps
 the address with the device. A device that is connected and not away
-gets no push: the app shows it already.
+gets no push: the app shows it already. Nor does any device while the
+user is at floon's window on the computer: it has the focus, and they
+used it in the last two minutes; the window keeps the focus when they
+walk away or the screen locks.
 
 1. floon words the notification as its interface does (`building-floon
    needs you`, the project and what it asks), seals it to the device's

@@ -758,6 +758,14 @@ impl App {
 
     /// Handles user input; returns whether the user asked to quit.
     fn on_input(&mut self, event: InputEvent) -> bool {
+        // While the user is here, phones are not told what agents ask.
+        if let Some(remote) = &self.options.remote {
+            match event {
+                InputEvent::FocusGained => remote.window_focused(true),
+                InputEvent::FocusLost => remote.window_focused(false),
+                _ => remote.window_used(),
+            }
+        }
         match event {
             InputEvent::Key(key) => self.on_key(key),
             InputEvent::Mouse(mouse) => self.on_mouse(mouse),

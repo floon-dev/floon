@@ -112,9 +112,44 @@ enum Control {
 pub struct RemoteHandle {
     control: mpsc::UnboundedSender<Control>,
     state: watch::Receiver<Arc<RemoteState>>,
+    presence: Arc<Presence>,
+}
+
+/// How long after the user last used floon's window, while it has the
+/// focus, they count as at the computer: they see there what an agent
+/// asks or did, and no phone is told. A window keeps the focus when the
+/// user walks away or the screen locks; they are away once this passed.
+const AT_THE_COMPUTER_FOR: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Whether the user is at floon's window on the computer.
+#[derive(Debug, Default)]
+struct Presence {
+    unfocused: std::sync::atomic::AtomicBool,
+    /// When they last used the window.
+    used: std::sync::Mutex<Option<std::time::Instant>>,
+}
+
+impl Presence {
+    fn at_the_computer(&self) -> bool {
+        let used = *self.used.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        !self.unfocused.load(std::sync::atomic::Ordering::Relaxed)
+            && used.is_some_and(|used| used.elapsed() < AT_THE_COMPUTER_FOR)
+    }
 }
 
 impl RemoteHandle {
+    /// Says whether floon's window on the computer has the focus.
+    pub fn window_focused(&self, focused: bool) {
+        self.presence.unfocused.store(!focused, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Says that the user used floon's window on the computer just now:
+    /// while they are there, phones are not told what agents ask or did.
+    pub fn window_used(&self) {
+        *self.presence.used.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+            Some(std::time::Instant::now());
+    }
+
     /// Opens an invite to pair a device, in place of an earlier one.
     pub fn pair(&self) {
         let _ = self.control.send(Control::Pair);
@@ -160,7 +195,9 @@ pub fn start(
     let (arrivals_tx, arrivals) = mpsc::channel(1024);
     let (ended_tx, ended) = mpsc::unbounded_channel();
     let (notifications_tx, notifications) = mpsc::unbounded_channel();
+    let presence = Arc::new(Presence::default());
     let mut service = Service {
+        presence: Arc::clone(&presence),
         options,
         identity: None,
         devices,
@@ -182,11 +219,14 @@ pub fn start(
     service.connect_if_needed();
     service.publish();
     tokio::spawn(service.run(controls, arrivals, ended, notifications));
-    Ok(RemoteHandle { control, state })
+    Ok(RemoteHandle { control, state, presence })
 }
 
 struct Service {
     options: Options,
+    /// Whether the user is at the computer, who then sees there what
+    /// agents ask.
+    presence: Arc<Presence>,
     /// floon's key, made the first time it pairs.
     identity: Option<Identity>,
     devices: Devices,
@@ -284,6 +324,9 @@ impl Service {
     /// whose app is not open: not connected, or away.
     fn notify(&self, notification: &Notification) {
         let Some(identity) = &self.identity else { return };
+        if self.presence.at_the_computer() {
+            return;
+        }
         for device in self.devices.list() {
             let Some(push) = device.push.as_ref().filter(|_| !device.paused) else { continue };
             if self.sessions.get(&device.key).is_some_and(|running| !running.away) {
@@ -616,4 +659,27 @@ async fn expires(until: Option<std::time::Instant>) {
 
 fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::Ordering;
+
+    use super::*;
+
+    #[test]
+    fn the_user_is_at_the_computer_while_they_use_its_focused_window() {
+        let presence = Presence::default();
+        // Not before they used it: floon may have started on its own.
+        assert!(!presence.at_the_computer());
+        *presence.used.lock().unwrap() = Some(std::time::Instant::now());
+        assert!(presence.at_the_computer());
+        presence.unfocused.store(true, Ordering::Relaxed);
+        assert!(!presence.at_the_computer());
+        presence.unfocused.store(false, Ordering::Relaxed);
+        // Gone for a while, though the window kept the focus.
+        let long_ago = std::time::Instant::now().checked_sub(AT_THE_COMPUTER_FOR * 2);
+        *presence.used.lock().unwrap() = long_ago;
+        assert!(!presence.at_the_computer());
+    }
 }
