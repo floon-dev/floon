@@ -132,6 +132,18 @@ only shows them:
   hidden. Sent to a client in another process when its overview
   changed; floon's own interface works it out from the same code.
   Hidden projects count nowhere.
+- **What an agent asks** (`activity`, an agent's `question`): its text
+  and answers, to show as a card with a button for each, answered with
+  `answer`. Where the agent asks with a tool of its own (Claude Code's
+  `AskUserQuestion`, OpenCode's `question`, Antigravity CLI's
+  `ask_question`, Codex's `request_user_input_async`), floon reads the
+  questions whole from the record of its session, with what each answer
+  means (`descriptions`), whether several may be chosen (`several`,
+  answered with `chosen`), whether the user may write an answer of their
+  own (`own_answer`, answered with `own_answer`) and, where it asks
+  several together, which this is (`part`); the screen tells only which
+  shows. Else, as for a
+  permission, floon reads it off the screen. From revision 9.
 - **`attention`**: an agent started to wait for the user (`needs_you`),
   or finished a turn of at least ten seconds (`done`). Sent once, to each
   client that shows the agent's project: what an app notifies.

@@ -15,9 +15,11 @@ mod conversation;
 use std::path::{Path, PathBuf};
 
 use protocol::{AgentKind, AgentSession};
+use rusqlite::OptionalExtension;
+use serde_json::Value;
 
 use self::conversation::{Messages, Session};
-use super::{Agent, Transcript, option_value, steps::StepsTranscript};
+use super::{Agent, Form, FormKeys, Transcript, form, option_value, steps::StepsTranscript};
 use crate::history::{SessionFiles, clean, folder_list, open_database};
 
 pub(super) struct OpenCode;
@@ -58,6 +60,48 @@ impl Agent for OpenCode {
         let database = database().filter(|database| database.is_file())?;
         Some(Box::new(StepsTranscript::<Session>::new(id, Messages::new(database, id))))
     }
+
+    fn form(&self, id: &str) -> Option<Form> {
+        waiting_form(&database()?, id)
+            .inspect_err(|err| tracing::debug!(%err, "cannot read the questions of OpenCode"))
+            .ok()?
+    }
+
+    fn form_keys(&self) -> FormKeys {
+        use term::{KeyCode, KeyInput, Modifiers};
+        // Tabs as Claude Code's, but Enter closes a written answer, and
+        // Tab moves on from there.
+        const WRITTEN_NEXT: [KeyInput; 2] = [
+            KeyInput::new(KeyCode::Enter, Modifiers::empty()),
+            KeyInput::new(KeyCode::Tab, Modifiers::empty()),
+        ];
+        FormKeys { written_next: &WRITTEN_NEXT, ..FormKeys::TABS }
+    }
+}
+
+/// The questions of the last `question` tool of session `id`, while it
+/// runs: until the user answers them.
+fn waiting_form(database: &Path, id: &str) -> rusqlite::Result<Option<Form>> {
+    let Some(connection) = open_database(database) else { return Ok(None) };
+    let data: Option<String> = connection
+        .query_row(
+            "SELECT data FROM session_part
+             WHERE session_id = ?1 AND type = 'tool' AND data LIKE '%\"name\":\"question\"%'
+             ORDER BY time_created DESC LIMIT 1",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(data.and_then(|data| form_of(&serde_json::from_str(&data).ok()?)))
+}
+
+/// The questions of a `question` tool's part, while it runs.
+fn form_of(part: &Value) -> Option<Form> {
+    if part["name"] != "question" || part["state"]["status"] != "running" {
+        return None;
+    }
+    let questions = form::questions(&part["state"]["input"]["questions"], "multiple")?;
+    Some(Form { id: part["id"].as_str()?.to_owned(), questions })
 }
 
 fn database() -> Option<PathBuf> {
@@ -104,6 +148,18 @@ mod tests {
 
     use super::*;
     use crate::agents::tests::args;
+
+    #[test]
+    fn a_running_question_tool_waits_for_its_answers() {
+        let running: Value = serde_json::from_str(r#"{"type":"tool","id":"6490","name":"question","state":{"status":"running","input":{"questions":[{"question":"Which color do you prefer?","header":"Color","options":[{"label":"Red","description":"A bold, warm color"}]},{"question":"Which fruits do you like?","header":"Fruits","multiple":true,"options":[{"label":"Apple","description":"Crisp and sweet"}]}]}}}"#).unwrap();
+        let form = form_of(&running).unwrap();
+        assert_eq!(form.id, "6490");
+        assert_eq!(form.questions[0].header.as_deref(), Some("Color"));
+        assert!(form.questions[1].several);
+        let mut done = running;
+        done["state"]["status"] = "completed".into();
+        assert_eq!(form_of(&done), None);
+    }
 
     #[test]
     fn command_lines_name_the_session() {

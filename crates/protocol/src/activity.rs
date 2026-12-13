@@ -48,6 +48,43 @@ pub struct Question {
     pub detail: Option<String>,
     /// The answers, in the agent's order.
     pub options: Vec<String>,
+    /// What it is about in a word or two, e.g. `Color`, where the agent
+    /// says. Added in revision 9.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header: Option<String>,
+    /// What each answer means, where the agent says it: one for each of
+    /// `options`, empty where it says nothing of one; none at all where it
+    /// says nothing of any. Added in revision 9.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub descriptions: Vec<String>,
+    /// Several answers may be chosen together, given with
+    /// [`Command::Answer`](crate::Command)'s `chosen`. Added in revision 9.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub several: bool,
+    /// The user may write an answer of their own, given with
+    /// [`Command::Answer`](crate::Command)'s `own_answer`. Added in
+    /// revision 9.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub own_answer: bool,
+    /// Where the agent asks several questions together: which this is,
+    /// and how many. They are asked one after the other, each once the
+    /// one before is answered. Added in revision 9.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<QuestionPart>,
+}
+
+/// Where a question is among several asked together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct QuestionPart {
+    /// Which it is, from 1.
+    pub number: usize,
+    /// How many are asked together.
+    pub count: usize,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde passes a reference
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// What the program in a pane is doing.

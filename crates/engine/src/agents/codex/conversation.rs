@@ -182,6 +182,44 @@ impl Tool {
 }
 
 /// The step a completed item records: `None` for one that shows nothing.
+/// The answers of a reply to the agent's questions, as the user gave
+/// them, one a line.
+fn question_reply(text: &str) -> Option<String> {
+    let answers: Vec<String> =
+        reply_answers(text)?.into_iter().filter_map(|answer| answer.text).collect();
+    (!answers.is_empty()).then(|| answers.join("\n"))
+}
+
+/// An answer to one of the agent's questions.
+pub(super) struct ReplyAnswer {
+    pub text: Option<String>,
+    /// The call that asked it, and its place among the questions of
+    /// that call.
+    pub question: Option<(String, usize)>,
+}
+
+/// The answers of a message of the user's that replies to the agent's
+/// questions: Codex writes it as JSON in a tag, each answer naming its
+/// question as JSON again, `["request_user_input_async", <call>, <place>]`.
+pub(super) fn reply_answers(text: &str) -> Option<Vec<ReplyAnswer>> {
+    let json = text
+        .trim()
+        .strip_prefix("<send_user_message_question_reply>")?
+        .strip_suffix("</send_user_message_question_reply>")?;
+    let answers: Value = serde_json::from_str(json.trim()).ok()?;
+    let answer = |answer: &Value| {
+        let question = answer["questionItemId"]
+            .as_str()
+            .and_then(|id| serde_json::from_str::<Value>(id).ok())
+            .and_then(|id| {
+                let place = usize::try_from(id[2].as_u64()?).ok()?;
+                Some((id[1].as_str()?.to_owned(), place))
+            });
+        ReplyAnswer { text: answer["answer"].as_str().map(str::to_owned), question }
+    };
+    Some(answers.as_array()?.iter().map(answer).collect())
+}
+
 fn item(item: &Value, payload: &Value) -> Option<Step> {
     let at = payload["started_at_ms"].as_u64();
     let tool = |tool: Tool| Some(Step::Tools { tools: vec![tool], at });
@@ -197,6 +235,7 @@ fn item(item: &Value, payload: &Value) -> Option<Step> {
                 .iter()
                 .filter(|part| part["type"].as_str().is_some_and(|kind| kind.contains("image")));
             let images = u32::try_from(images.count()).unwrap_or(u32::MAX);
+            let text = question_reply(&text).unwrap_or(text);
             let text = capped(text.trim());
             (!text.is_empty() || images > 0).then_some(Step::Prompt { text, images, at })
         }
@@ -351,6 +390,13 @@ mod tests {
 
     use super::*;
     use crate::agents::{steps::StepsTranscript, transcript::Transcript};
+
+    #[test]
+    fn a_reply_to_the_agents_questions_shows_the_answers() {
+        let reply = "<send_user_message_question_reply>\n[{\"answer\":\"green\",\"question\":\"Which color do you prefer?\",\"questionItemId\":\"[\\\"request_user_input_async\\\",\\\"call_1\\\",0]\"}]\n</send_user_message_question_reply>";
+        assert_eq!(question_reply(reply).as_deref(), Some("green"));
+        assert_eq!(question_reply("Read notes"), None);
+    }
 
     fn write(lines: &[Value]) -> (tempfile::TempDir, std::path::PathBuf) {
         let dir = tempfile::tempdir().unwrap();

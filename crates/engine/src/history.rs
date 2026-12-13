@@ -194,6 +194,20 @@ fn read_ends(path: &Path, len: u64) -> Option<(String, String)> {
     Some((String::from_utf8_lossy(&head).into_owned(), String::from_utf8_lossy(&tail).into_owned()))
 }
 
+/// The last `bytes` of a file, or all of it where it is shorter; a line
+/// cut at the start does not parse as JSON, and is skipped by
+/// [`json_lines`].
+pub(crate) fn read_tail(path: &Path, bytes: u64) -> Option<String> {
+    let mut file = File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    if len > bytes {
+        file.seek(SeekFrom::End(-i64::try_from(bytes).ok()?)).ok()?;
+    }
+    let mut tail = Vec::new();
+    file.read_to_end(&mut tail).ok()?;
+    Some(String::from_utf8_lossy(&tail).into_owned())
+}
+
 /// The JSON values of the complete lines of `text`; cut lines at the
 /// edges of a partial read do not parse and are skipped.
 pub(crate) fn json_lines(text: &str) -> impl Iterator<Item = Value> + '_ {

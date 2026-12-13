@@ -2519,8 +2519,22 @@
       "description": "What an agent asks the user, with the answers to choose from: what an\napp shows as a card with a button for each.",
       "type": "object",
       "properties": {
+        "descriptions": {
+          "description": "What each answer means, where the agent says it: one for each of\n`options`, empty where it says nothing of one; none at all where it\nsays nothing of any. Added in revision 9.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "detail": {
           "description": "What it is about, as the agent shows it above the question: a\ncommand, a file, an explanation.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "header": {
+          "description": "What it is about in a word or two, e.g. `Color`, where the agent\nsays. Added in revision 9.",
           "type": [
             "string",
             "null"
@@ -2537,6 +2551,25 @@
             "type": "string"
           }
         },
+        "own_answer": {
+          "description": "The user may write an answer of their own, given with\n[`Command::Answer`](crate::Command)'s `own_answer`. Added in\nrevision 9.",
+          "type": "boolean"
+        },
+        "part": {
+          "description": "Where the agent asks several questions together: which this is,\nand how many. They are asked one after the other, each once the\none before is answered. Added in revision 9.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QuestionPart"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "several": {
+          "description": "Several answers may be chosen together, given with\n[`Command::Answer`](crate::Command)'s `chosen`. Added in revision 9.",
+          "type": "boolean"
+        },
         "text": {
           "description": "The question, e.g. `Do you want to proceed?`.",
           "type": "string"
@@ -2546,6 +2579,28 @@
         "id",
         "text",
         "options"
+      ]
+    },
+    "QuestionPart": {
+      "description": "Where a question is among several asked together.",
+      "type": "object",
+      "properties": {
+        "count": {
+          "description": "How many are asked together.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "number": {
+          "description": "Which it is, from 1.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "number",
+        "count"
       ]
     },
     "Refusal": {

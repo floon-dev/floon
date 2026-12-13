@@ -26,7 +26,7 @@ pub mod shell;
 mod snapshot;
 pub mod wire;
 
-pub use activity::{Activity, AgentActivity, AgentState, PaneActivity, Question};
+pub use activity::{Activity, AgentActivity, AgentState, PaneActivity, Question, QuestionPart};
 pub use agent::{AgentKind, AgentSession, AgentSessions, Launch};
 pub use branches::{
     Branch, BranchPlace, Branches, DeletePlan, Direction, History, SwitchPlan, branch_name_problem,

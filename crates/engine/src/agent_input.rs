@@ -8,11 +8,18 @@ use model::PaneId;
 use protocol::{AgentKind, ErrorCode, Event, PaneInput};
 use term::{KeyCode, KeyInput, Modifiers};
 
-use crate::{Engine, Route, agents};
+use crate::{
+    Engine, Route, agents,
+    agents::{Input, Reply},
+};
 
 /// How long after a prompt is pasted it is sent off: an agent that takes
 /// the paste and the Enter in one read may count the Enter as pasted.
 const SUBMIT_AFTER: Duration = Duration::from_millis(80);
+
+/// How long between the keys of an answer: an agent's form draws its next
+/// question, or ticks an answer, before it takes the next key.
+const KEY_GAP: Duration = Duration::from_millis(120);
 
 impl Engine {
     /// Writes `text` to the agent in `pane` and sends it off.
@@ -32,26 +39,38 @@ impl Engine {
         });
     }
 
-    /// Answers `question` of the agent in `pane` with its option at
-    /// `option`, if it still asks it.
-    pub(crate) fn answer(&mut self, route: Route, pane: PaneId, question: &str, option: usize) {
-        if self.agent_in(route, pane).is_none() {
-            return;
-        }
-        let screen = self.terminals.get(pane).map(|terminal| terminal.screen());
-        let asked = screen.and_then(|screen| agents::question(&screen));
-        let keys = asked
-            .as_ref()
-            .filter(|asked| asked.question.id == question)
-            .and_then(|asked| asked.keys(option));
-        let Some(keys) = keys else {
+    /// Answers `question` of the agent in `pane` with `reply`, if it still
+    /// asks it.
+    pub(crate) fn answer(&mut self, route: Route, pane: PaneId, question: &str, reply: Reply) {
+        let Some(kind) = self.agent_in(route, pane) else { return };
+        let Some(terminal) = self.terminals.get(pane) else { return };
+        let asked = self.monitor.asked(pane, kind, &terminal.screen());
+        let Some(asked) = asked.filter(|asked| asked.question.id == question) else {
             let message = "The agent no longer asks this".to_owned();
             return self.answer_error(route, ErrorCode::QuestionGone, message);
         };
-        for &key in keys {
-            self.send_to_pane(pane, PaneInput::Key(key));
-        }
+        let Some(inputs) = asked.inputs(reply) else {
+            let message = "The question has no such answer".to_owned();
+            return self.answer_error(route, ErrorCode::NotFound, message);
+        };
         self.taken(route);
+        // Each once the agent took the one before: a form moves to its
+        // next question in between, a row opens for the text.
+        tokio::spawn(async move {
+            for (at, input) in inputs.into_iter().enumerate() {
+                if at > 0 {
+                    tokio::time::sleep(KEY_GAP).await;
+                }
+                let sent = match input {
+                    Input::Key(key) => terminal.send_key(key),
+                    Input::Paste(text) => terminal.paste(text),
+                };
+                if let Err(err) = sent {
+                    tracing::debug!(%pane, %err, "answer not given");
+                    return;
+                }
+            }
+        });
     }
 
     /// Stops the turn of the agent in `pane`.

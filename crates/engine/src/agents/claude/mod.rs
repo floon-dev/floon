@@ -6,13 +6,20 @@
 
 mod conversation;
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
 
 use protocol::{AgentKind, AgentSession};
 use serde_json::Value;
 
-use super::{Agent, Transcript, option_value};
-use crate::history::{SessionFiles, clean, json_lines, session_files, text, unix_time};
+use super::{
+    Agent, Form, Transcript,
+    form::{self},
+    option_value,
+};
+use crate::history::{SessionFiles, clean, json_lines, read_tail, session_files, text, unix_time};
 
 pub(super) struct Claude;
 
@@ -49,6 +56,39 @@ impl Agent for Claude {
         let path = conversation::find(id)?;
         Some(Box::new(conversation::ClaudeTranscript::new(id, path)))
     }
+
+    fn form(&self, id: &str) -> Option<Form> {
+        waiting_form(&read_tail(&conversation::find(id)?, FORM_TAIL)?)
+    }
+}
+
+/// The end of a session's file where a question it waits for is: the
+/// last lines written.
+const FORM_TAIL: u64 = 256 * 1024;
+
+/// The questions of the last `AskUserQuestion` in `tail`, the end of a
+/// session's file, where no result answers it yet.
+fn waiting_form(tail: &str) -> Option<Form> {
+    let mut asked = None;
+    let mut answered = HashSet::new();
+    for line in json_lines(tail) {
+        for part in line["message"]["content"].as_array().into_iter().flatten() {
+            match part["type"].as_str() {
+                Some("tool_use") if part["name"] == "AskUserQuestion" => asked = Some(part.clone()),
+                Some("tool_result") => {
+                    answered.extend(part["tool_use_id"].as_str().map(str::to_owned));
+                }
+                _ => {}
+            }
+        }
+    }
+    let asked = asked?;
+    let id = asked["id"].as_str()?;
+    if answered.contains(id) {
+        return None;
+    }
+    let questions = form::questions(&asked["input"]["questions"], "multiSelect")?;
+    Some(Form { id: id.to_owned(), questions })
 }
 
 /// Where Claude Code keeps its configuration and sessions.
@@ -219,6 +259,21 @@ fn is_prompt(text: &str) -> bool {
 mod tests {
     use super::*;
     use crate::agents::tests::args;
+
+    #[test]
+    fn the_question_waiting_for_an_answer_is_read_from_the_session() {
+        let ask = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_1","name":"AskUserQuestion","input":{"questions":[{"question":"Which fruits do you like?","header":"Fruits","multiSelect":true,"options":[{"label":"Apple","description":"Crisp and sweet."},{"label":"Pear","description":"Soft and juicy."}]}]}}]}}"#;
+        let form = waiting_form(&format!("cut off line\n{ask}\n")).unwrap();
+        assert_eq!(form.id, "toolu_1");
+        let question = &form.questions[0];
+        assert_eq!(question.text, "Which fruits do you like?");
+        assert_eq!(question.header.as_deref(), Some("Fruits"));
+        assert!(question.several);
+        assert_eq!(question.options[1].description.as_deref(), Some("Soft and juicy."));
+        // Once answered, it waits no more.
+        let answer = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"Apple"}]}}"#;
+        assert_eq!(waiting_form(&format!("{ask}\n{answer}\n")), None);
+    }
 
     #[test]
     fn a_pasted_prompt_names_the_session() {

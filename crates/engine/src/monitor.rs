@@ -17,25 +17,40 @@ use term::TerminalHandle;
 
 use crate::{
     ScreenSource,
-    agents::{self, Signs, Turns},
+    agents::{self, Asked, Form, Signs, Turns},
     git,
     processes::{Processes, Program},
     terminals::Terminals,
 };
 
-/// What to observe: the terminals, and the folders of panes and projects.
+/// What to observe: the terminals, the folders of panes and projects,
+/// and the sessions of the agents that may ask.
 pub(crate) struct Targets {
     pub terminals: Vec<(PaneId, TerminalHandle)>,
     pub panes: Vec<(PaneId, PathBuf)>,
     pub projects: Vec<(ProjectId, PathBuf)>,
+    /// Agents that wait for the user, or ask while they work, with their
+    /// session: the questions they wait for are read from it.
+    pub asking: Vec<(PaneId, AgentKind, String)>,
 }
 
 impl Targets {
-    pub(crate) fn of(workspace: &Workspace, terminals: &Terminals) -> Self {
+    pub(crate) fn of(workspace: &Workspace, terminals: &Terminals, activity: &Activity) -> Self {
+        let asking = activity
+            .panes
+            .iter()
+            .filter_map(|(pane, activity)| {
+                let agent = activity.agent.as_ref()?;
+                let asks = agent.state == AgentState::NeedsInput
+                    || agents::of(agent.kind).asks_while_working();
+                asks.then(|| Some((*pane, agent.kind, agent.session.clone()?))).flatten()
+            })
+            .collect();
         Self {
             terminals: terminals.handles(),
             panes: workspace.panes().map(|pane| (pane.id, pane.cwd.clone())).collect(),
             projects: workspace.projects.iter().map(|p| (p.id, p.root.clone())).collect(),
+            asking,
         }
     }
 }
@@ -50,6 +65,8 @@ pub(crate) struct Observation {
     pub project_branches: HashMap<ProjectId, String>,
     /// Projects whose folder does not exist.
     pub missing: HashSet<ProjectId>,
+    /// The questions agents wait for, as they keep them.
+    pub forms: HashMap<PaneId, Form>,
 }
 
 /// Observes the targets; blocking.
@@ -75,12 +92,18 @@ pub(crate) fn observe(processes: &mut Processes, targets: &Targets) -> Observati
         .filter(|(_, root)| !root.is_dir())
         .map(|(project, _)| *project)
         .collect();
+    let forms = targets
+        .asking
+        .iter()
+        .filter_map(|(pane, kind, session)| Some((*pane, agents::of(*kind).form(session)?)))
+        .collect();
     Observation {
         programs: sample.programs,
         cwds: sample.cwds,
         pane_branches,
         project_branches,
         missing,
+        forms,
     }
 }
 
@@ -115,6 +138,17 @@ impl Monitor {
         cwds
     }
 
+    /// What the agent of `kind` in `pane` asks now on `screen`, with the
+    /// keys that answer it.
+    pub(crate) fn asked(
+        &self,
+        pane: PaneId,
+        kind: AgentKind,
+        screen: &term::Screen,
+    ) -> Option<Asked> {
+        agents::asked(kind, self.observation.forms.get(&pane), screen)
+    }
+
     /// Forgets a pane whose terminal ended.
     pub(crate) fn forget(&mut self, pane: PaneId) {
         self.turns.forget(pane);
@@ -139,7 +173,13 @@ impl Monitor {
             .filter(|(pane, _)| workspace.find_pane(**pane).is_some())
             .map(|(pane, program)| {
                 let agent = program.agent.map(|kind| {
-                    let state = self.agent_state(*pane, kind, terminals, now);
+                    let form = self.observation.forms.get(pane);
+                    // An agent that asks while it works needs the user all the same.
+                    let state = if form.is_some() && agents::of(kind).asks_while_working() {
+                        AgentState::NeedsInput
+                    } else {
+                        self.agent_state(*pane, kind, terminals, now)
+                    };
                     let asking = state == AgentState::NeedsInput;
                     let screen = asking.then(|| terminals.screen(*pane)).flatten();
                     AgentActivity {
@@ -147,7 +187,7 @@ impl Monitor {
                         state,
                         session: session_ids.remove(pane),
                         question: screen
-                            .and_then(|screen| agents::question(&screen))
+                            .and_then(|screen| agents::asked(kind, form, &screen))
                             .map(|asked| asked.question),
                     }
                 });

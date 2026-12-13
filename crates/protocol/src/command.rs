@@ -212,6 +212,17 @@ pub enum Command {
         pane: PaneId,
         question: String,
         option: usize,
+        /// Where [`Question::several`](crate::Question) may be chosen:
+        /// all the options chosen, `option` among them. Added in
+        /// revision 9.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        chosen: Vec<usize>,
+        /// Where [`Question::own_answer`](crate::Question) may be given:
+        /// the answer the user wrote. Then `option` counts for nothing,
+        /// and `chosen` holds the options ticked beside it, where several
+        /// may be chosen. Added in revision 9.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        own_answer: Option<String>,
     },
     /// Reads a file that came with a prompt, a
     /// [`PromptFile::id`](crate::PromptFile); answered with

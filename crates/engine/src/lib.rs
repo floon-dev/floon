@@ -422,8 +422,12 @@ impl Engine {
                 let message = "Files are read only by paired devices".to_owned();
                 self.answer_error(route, ErrorCode::NotAllowed, message);
             }
-            Command::Answer { pane, question, option } => {
-                self.answer(route, pane, &question, option);
+            Command::Answer { pane, question, option, chosen, own_answer } => {
+                // A client before revision 9 chooses one.
+                let chosen =
+                    if chosen.is_empty() && own_answer.is_none() { vec![option] } else { chosen };
+                let reply = agents::Reply { chosen: &chosen, written: own_answer.as_deref() };
+                self.answer(route, pane, &question, reply);
             }
             Command::Interrupt { pane } => self.interrupt(route, pane),
             Command::CreateTab { project, launch: Some(launch), cwd } => {
@@ -704,7 +708,7 @@ impl Engine {
 
     /// Observes programs, folders and branches in the background.
     fn observe(&mut self) {
-        let targets = Targets::of(&self.workspace, &self.terminals);
+        let targets = Targets::of(&self.workspace, &self.terminals, &self.activity);
         self.observer.start(move |processes| monitor::observe(processes, &targets));
     }
 
@@ -808,7 +812,7 @@ impl Engine {
     fn shutdown(&mut self) {
         self.shutting_down = true;
         // Record the latest folders before the shells go away.
-        let targets = Targets::of(&self.workspace, &self.terminals);
+        let targets = Targets::of(&self.workspace, &self.terminals, &self.activity);
         if let Some(observation) =
             self.observer.run_here(|processes| monitor::observe(processes, &targets))
         {

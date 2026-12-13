@@ -11,13 +11,16 @@ mod conversation;
 use std::path::{Path, PathBuf};
 
 use protocol::{AgentKind, AgentSession};
+use serde_json::Value;
+use term::{KeyCode, KeyInput, Modifiers};
 
-use self::conversation::Rollout;
+use self::conversation::{Rollout, reply_answers};
 use super::{
-    Agent, Transcript,
+    Agent, Form, FormKeys, Transcript,
+    form::{self, FormQuestion},
     steps::{Lines, StepsTranscript},
 };
-use crate::history::{SessionFiles, clean, folder_list, open_database};
+use crate::history::{SessionFiles, clean, folder_list, json_lines, open_database, read_tail};
 
 pub(super) struct Codex;
 
@@ -65,6 +68,81 @@ impl Agent for Codex {
             Box::new(StepsTranscript::<Rollout>::new(id, Lines::new(path))) as Box<dyn Transcript>
         })
     }
+
+    fn form(&self, id: &str) -> Option<Form> {
+        let database = home().and_then(|home| database(&home))?;
+        let path = rollout(&database, id).ok()??;
+        waiting_form(&read_tail(&path, FORM_TAIL)?)
+    }
+
+    fn form_keys(&self) -> FormKeys {
+        const WRITTEN_NEXT: [KeyInput; 1] = [KeyInput::new(KeyCode::Enter, Modifiers::empty())];
+        FormKeys {
+            open: Some((KeyInput::new(KeyCode::Left, Modifiers::SHIFT), "shift+→ main prompt")),
+            next: KeyInput::new(KeyCode::Tab, Modifiers::empty()),
+            // Each question takes its answer by itself, a written one with
+            // Enter.
+            written_next: &WRITTEN_NEXT,
+            review: false,
+        }
+    }
+
+    fn asks_while_working(&self) -> bool {
+        true
+    }
+}
+
+/// The end of a rollout where a question it waits for is: the last lines
+/// written.
+const FORM_TAIL: u64 = 256 * 1024;
+
+/// The questions of the last `request_user_input_async` call in `tail`,
+/// the end of a rollout, while the user has not answered them all: each
+/// answer comes in a reply of its own, which names its question.
+fn waiting_form(tail: &str) -> Option<Form> {
+    let mut asked = None;
+    let mut answered = Vec::new();
+    for line in json_lines(tail) {
+        let payload = &line["payload"];
+        match (line["type"].as_str(), payload["type"].as_str()) {
+            (Some("response_item"), Some("function_call"))
+                if payload["name"] == "request_user_input_async" =>
+            {
+                asked = Some(payload.clone());
+            }
+            (Some("response_item"), Some("message")) if payload["role"] == "user" => {
+                let texts = payload["content"].as_array().into_iter().flatten();
+                let answers = texts
+                    .filter_map(|part| reply_answers(part["text"].as_str()?))
+                    .flatten()
+                    .filter_map(|answer| answer.question);
+                answered.extend(answers);
+            }
+            _ => {}
+        }
+    }
+    let asked = asked?;
+    let id = asked["call_id"].as_str()?;
+    let arguments: Value = serde_json::from_str(asked["arguments"].as_str()?).ok()?;
+    // All or none: an answer names its question by its place.
+    let questions = arguments["questions"]
+        .as_array()?
+        .iter()
+        .enumerate()
+        .map(|(place, question)| {
+            Some(FormQuestion {
+                text: question["title"].as_str()?.to_owned(),
+                header: None,
+                options: form::options(&question["options"])?,
+                several: false,
+                // Its `Other`.
+                own: true,
+                answered: answered.iter().any(|(call, at)| call == id && *at == place),
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let waiting = questions.iter().any(|question| !question.answered);
+    waiting.then(|| Form { id: id.to_owned(), questions })
 }
 
 /// The file of the session `id`, where its database names one.
@@ -140,6 +218,32 @@ mod tests {
 
     use super::*;
     use crate::agents::tests::args;
+
+    #[test]
+    fn the_question_waiting_for_a_reply_is_read_from_the_rollout() {
+        let ask = r#"{"type":"response_item","payload":{"type":"function_call","name":"request_user_input_async","arguments":"{\"questions\":[{\"title\":\"Which color do you prefer?\",\"options\":[\"Red\",\"Green\",\"Blue\"]}]}","call_id":"call_57"}}"#;
+        let form = waiting_form(&format!("{ask}\n")).unwrap();
+        assert_eq!(form.id, "call_57");
+        assert_eq!(form.questions[0].text, "Which color do you prefer?");
+        assert_eq!(form.questions[0].options[2].label, "Blue");
+        let reply = r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<send_user_message_question_reply>\n[{\"answer\":\"Blue\",\"questionItemId\":\"[\\\"request_user_input_async\\\",\\\"call_57\\\",0]\"}]\n</send_user_message_question_reply>"}]}}"#;
+        assert_eq!(waiting_form(&format!("{ask}\n{reply}\n")), None);
+    }
+
+    #[test]
+    fn each_question_is_answered_by_a_reply_of_its_own() {
+        let ask = r#"{"type":"response_item","payload":{"type":"function_call","name":"request_user_input_async","arguments":"{\"questions\":[{\"title\":\"Which color?\",\"options\":[\"Red\",\"Blue\"]},{\"title\":\"Which pet?\",\"options\":[\"Cat\",\"Dog\"]}]}","call_id":"call_9"}}"#;
+        let reply = |place: usize| {
+            format!(
+                r#"{{"type":"response_item","payload":{{"type":"message","role":"user","content":[{{"type":"input_text","text":"<send_user_message_question_reply>\n[{{\"answer\":\"teal\",\"questionItemId\":\"[\\\"request_user_input_async\\\",\\\"call_9\\\",{place}]\"}}]\n</send_user_message_question_reply>"}}]}}}}"#
+            )
+        };
+        let form = waiting_form(&format!("{ask}\n{}\n", reply(0))).unwrap();
+        let answered: Vec<bool> = form.questions.iter().map(|question| question.answered).collect();
+        assert_eq!(answered, [true, false]);
+        assert!(form.questions.iter().all(|question| question.own));
+        assert_eq!(waiting_form(&format!("{ask}\n{}\n{}\n", reply(0), reply(1))), None);
+    }
 
     #[test]
     fn command_lines_name_the_session() {

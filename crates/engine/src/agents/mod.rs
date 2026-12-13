@@ -21,6 +21,7 @@ mod antigravity;
 mod changes;
 mod claude;
 mod codex;
+mod form;
 mod opencode;
 mod question;
 mod search_path;
@@ -38,7 +39,8 @@ use protocol::{AgentKind, AgentSession, AgentState};
 use term::{KeyCode, KeyInput, Modifiers, ProgramStatus};
 
 pub(crate) use self::{
-    question::{asks_user, question},
+    form::{Form, FormKeys},
+    question::{Asked, Input, Reply, asks_user},
     transcript::{Image, Page, Transcript},
 };
 use crate::history::SessionFiles;
@@ -83,6 +85,25 @@ pub(crate) trait Agent: Sync {
         Vec::new()
     }
 
+    /// The questions it asks together in session `id` and waits for, as
+    /// it keeps them in the record of the session; `None` where it waits
+    /// for none, or floon cannot read them. Reads the file system: called
+    /// from a background worker.
+    fn form(&self, _id: &str) -> Option<Form> {
+        None
+    }
+
+    /// How its forms are answered with keys.
+    fn form_keys(&self) -> FormKeys {
+        FormKeys::TABS
+    }
+
+    /// It asks its forms while it goes on working, rather than waiting
+    /// for the answer (Codex): it needs the user all the same.
+    fn asks_while_working(&self) -> bool {
+        false
+    }
+
     /// The key that stops its turn.
     fn interrupt(&self) -> KeyInput {
         KeyInput::new(KeyCode::Escape, Modifiers::empty())
@@ -104,6 +125,17 @@ pub(crate) fn of(kind: AgentKind) -> &'static dyn Agent {
         AgentKind::Codex => &codex::Codex,
         AgentKind::Antigravity => &antigravity::Antigravity,
         AgentKind::OpenCode => &opencode::OpenCode,
+    }
+}
+
+/// What the agent of `kind` asks on `screen`: the question of `form` that
+/// shows, where it asks one; else the question read off the screen, such as
+/// a permission.
+pub(crate) fn asked(kind: AgentKind, form: Option<&Form>, screen: &term::Screen) -> Option<Asked> {
+    let text = question::text(screen);
+    match form {
+        Some(form) => form::asked(form, of(kind).form_keys(), &text),
+        None => question::read(&text),
     }
 }
 

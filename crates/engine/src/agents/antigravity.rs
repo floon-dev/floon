@@ -18,11 +18,15 @@ use protocol::{AgentKind, AgentSession, Content, Entry, Note, ToolState};
 use serde_json::Value;
 
 use super::{
-    Agent, Transcript, option_value,
+    Agent, Form, FormKeys, Transcript,
+    form::{self, FormQuestion},
+    option_value,
     steps::{Lines, Steps, StepsTranscript},
     transcript::{self, Image, capped, excerpt},
 };
-use crate::history::{SessionFiles, clean, open_database, text, unix_millis};
+use crate::history::{
+    SessionFiles, clean, json_lines, open_database, read_tail, text, unix_millis,
+};
 
 pub(super) struct Antigravity;
 
@@ -60,6 +64,57 @@ impl Agent for Antigravity {
             Box::new(StepsTranscript::<Record>::new(id, Lines::new(path))) as Box<dyn Transcript>
         })
     }
+
+    fn form(&self, id: &str) -> Option<Form> {
+        let path = home()?.join("brain").join(id).join(".system_generated/logs/transcript.jsonl");
+        waiting_form(&read_tail(&path, FORM_TAIL)?)
+    }
+
+    fn form_keys(&self) -> FormKeys {
+        use term::{KeyCode, KeyInput, Modifiers};
+        const WRITTEN_NEXT: [KeyInput; 1] = [KeyInput::new(KeyCode::Enter, Modifiers::empty())];
+        // Each question shows by itself; → moves on, and Enter submits all.
+        // Enter closes a written answer and moves on as well.
+        FormKeys {
+            open: None,
+            next: KeyInput::new(KeyCode::Right, Modifiers::empty()),
+            written_next: &WRITTEN_NEXT,
+            review: false,
+        }
+    }
+}
+
+/// The end of a transcript where a question it waits for is: the last
+/// steps written.
+const FORM_TAIL: u64 = 64 * 1024;
+
+/// The questions of an `ask_question` call in the last step of `tail`, the
+/// end of a transcript: the answers come in the step after it.
+fn waiting_form(tail: &str) -> Option<Form> {
+    let last = json_lines(tail).last()?;
+    let call = last["tool_calls"].as_array()?.iter().find(|call| call["name"] == "ask_question")?;
+    // The questions come as JSON in a string.
+    let questions: Value = match &call["args"]["questions"] {
+        Value::String(questions) => serde_json::from_str(questions).ok()?,
+        questions => questions.clone(),
+    };
+    let questions: Vec<FormQuestion> = questions
+        .as_array()?
+        .iter()
+        .filter_map(|question| {
+            Some(FormQuestion {
+                text: question["question"].as_str()?.to_owned(),
+                header: None,
+                options: form::options(&question["options"])?,
+                several: question["is_multi_select"].as_bool().unwrap_or(false),
+                // Its `Write-in...`.
+                own: true,
+                answered: false,
+            })
+        })
+        .collect();
+    let id = last["step_index"].as_u64()?.to_string();
+    (!questions.is_empty()).then_some(Form { id, questions })
 }
 
 /// Where Antigravity CLI keeps its files.
@@ -381,6 +436,18 @@ mod tests {
 
     use super::*;
     use crate::agents::{tests::args, transcript::ENTRIES};
+
+    #[test]
+    fn the_question_of_the_last_step_waits_for_its_answers() {
+        let ask = r#"{"step_index":5,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"ask_question","args":{"questions":"[{\"is_multi_select\":false,\"options\":[\"Cat\",\"Dog\",\"Fish\"],\"question\":\"Which pet do you prefer?\"},{\"is_multi_select\":true,\"options\":[\"Tea\",\"Coffee\"],\"question\":\"Which drinks do you like?\"}]"}}]}"#;
+        let form = waiting_form(&format!("{ask}\n")).unwrap();
+        assert_eq!(form.id, "5");
+        assert_eq!(form.questions.len(), 2);
+        assert_eq!(form.questions[0].options[1].label, "Dog");
+        assert!(form.questions[1].several);
+        let answered = r#"{"step_index":6,"source":"MODEL","type":"GENERIC","status":"DONE","content":"A1: Dog\nA2: Tea"}"#;
+        assert_eq!(waiting_form(&format!("{ask}\n{answered}\n")), None);
+    }
 
     #[test]
     fn command_lines_name_the_conversation() {

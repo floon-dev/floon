@@ -774,10 +774,26 @@
           "description": "Answers the question the agent in a pane asks, with the option at\n`option` of [`Question::options`](crate::Question). Refused when\nthe agent no longer asks `question`, a [`Question::id`](crate::Question).",
           "type": "object",
           "properties": {
+            "chosen": {
+              "description": "Where [`Question::several`](crate::Question) may be chosen:\nall the options chosen, `option` among them. Added in\nrevision 9.",
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              }
+            },
             "option": {
               "type": "integer",
               "format": "uint",
               "minimum": 0
+            },
+            "own_answer": {
+              "description": "Where [`Question::own_answer`](crate::Question) may be given:\nthe answer the user wrote. Then `option` counts for nothing,\nand `chosen` holds the options ticked beside it, where several\nmay be chosen. Added in revision 9.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "pane": {
               "$ref": "#/$defs/PaneId"

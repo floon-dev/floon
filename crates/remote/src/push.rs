@@ -236,6 +236,11 @@ mod tests {
             text: "Do you want to proceed?".into(),
             detail: None,
             options: vec!["Yes".into()],
+            header: None,
+            descriptions: Vec::new(),
+            several: false,
+            own_answer: false,
+            part: None,
         };
         let agent = protocol::AgentActivity {
             kind: protocol::AgentKind::ClaudeCode,
