@@ -24,9 +24,10 @@ const SWATCHES: usize = 8;
 const SWATCH_SLOT: u16 = 4;
 
 /// Rows the settings take: name, folder and its note, the two rows of
-/// colors, the switch and its note, the web app's switch, address, further
-/// servers and their note, with blank rows between.
-pub const ROWS: u16 = 16;
+/// colors, the switch and its note, the web app's switch and its note, its
+/// address and its note, further servers and their two notes, with blank
+/// rows between.
+pub const ROWS: u16 = 21;
 
 /// Columns the settings need.
 pub const WIDTH: u16 = 56;
@@ -170,11 +171,12 @@ impl ProjectSettings {
         let mut text_field = |y: u16,
                               field: SettingsField,
                               input: &TextInput,
+                              text: Style,
                               buf: &mut Buffer,
                               hits: &mut HitMap| {
             self.label(buf, area.x, y, field, ctx);
             let rect = Rect::new(field_x, y, field_width, 1);
-            let style = Style::new().add_modifier(Modifier::UNDERLINED);
+            let style = text.add_modifier(Modifier::UNDERLINED);
             buf.set_style(rect, style);
             let at = input.render(rect, buf, style);
             if self.focus == field {
@@ -182,8 +184,8 @@ impl ProjectSettings {
             }
             hits.add(Rect::new(area.x, y, area.width, 1), Hit::SettingsField(field));
         };
-        text_field(area.y, SettingsField::Name, &self.name, buf, hits);
-        text_field(area.y + 2, SettingsField::Folder, &self.folder, buf, hits);
+        text_field(area.y, SettingsField::Name, &self.name, Style::new(), buf, hits);
+        text_field(area.y + 2, SettingsField::Folder, &self.folder, Style::new(), buf, hits);
         let moved = "New terminals start there; open ones stay.";
         put(buf, field_x, area.y + 3, moved, note, right);
 
@@ -217,12 +219,20 @@ impl ProjectSettings {
         put(buf, field_x, hide + 1, quiet, note, right);
 
         let web = area.y + 12;
-        let open = "Open it on phones";
+        let open = "Open it in floon on phones";
         self.switch(buf, area, web, SettingsField::Web, self.web, open, ctx, hits);
-        text_field(web + 1, SettingsField::Address, &self.address, buf, hits);
-        text_field(web + 2, SettingsField::Also, &self.also, buf, hits);
-        let servers = "Servers its pages also use, such as Vite's";
-        put(buf, field_x, web + 3, servers, note, right);
+        let through = "Phones reach it through this computer.";
+        put(buf, field_x, web + 1, through, note, right);
+        // Turned off, its addresses are kept, shown dim.
+        let dim = if self.web { Style::new() } else { note };
+        text_field(web + 3, SettingsField::Address, &self.address, dim, buf, hits);
+        let runs = "Where it runs, e.g. http://localhost:3000";
+        put(buf, field_x, web + 4, runs, note, right);
+        text_field(web + 6, SettingsField::Also, &self.also, dim, buf, hits);
+        let uses = "Other servers its pages use, e.g. Vite's";
+        put(buf, field_x, web + 7, uses, note, right);
+        let several = "localhost:5173. Separate several by spaces.";
+        put(buf, field_x, web + 8, several, note, right);
         cursor
     }
 

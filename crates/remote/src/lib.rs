@@ -19,7 +19,7 @@ mod session;
 mod tunnel;
 mod web_apps;
 
-pub use relay::wire::Key;
+pub use relay::{INVITE_FOR, wire::Key};
 pub use service::{
     Asking, DeviceState, Options, RelayState, RemoteHandle, RemoteState, Shown, start,
 };

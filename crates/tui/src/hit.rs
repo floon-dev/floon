@@ -254,7 +254,7 @@ impl SettingsField {
             Self::Hide => "Hiding",
             Self::Web => "Web app",
             Self::Address => "Address",
-            Self::Also => "Also",
+            Self::Also => "Servers",
         }
     }
 }
@@ -344,10 +344,10 @@ impl Hit {
             Self::Shell(ShellButton::TabList) => "All tabs",
             Self::Shell(ShellButton::Shortcuts) => "Keyboard shortcuts",
             Self::Shell(ShellButton::Screenshots) => "Show or hide screenshots",
-            Self::Shell(ShellButton::Phone) => "Work with your agents from your phone",
-            Self::Phone(PhoneHit::Remove(_)) => "Remove: it can no longer reach floon",
-            Self::Phone(PhoneHit::Pause(_)) => "Disconnect it until you connect it again; it stays paired",
-            Self::Phone(PhoneHit::CopyLink) => "Copy the link the code holds, to paste on a phone or an emulator",
+            Self::Shell(ShellButton::Phone) => "Agents on your phone",
+            Self::Phone(PhoneHit::Remove(_)) => "Unpair this phone",
+            Self::Phone(PhoneHit::Pause(_)) => "Disconnect · stays paired",
+            Self::Phone(PhoneHit::CopyLink) => "Copy the link, to open on a phone",
             Self::ScrollScreenshots(true) => "Older screenshots",
             Self::ScrollScreenshots(false) => "Newer screenshots",
             Self::ClearScreenshots => "Remove all from the list; the files stay",

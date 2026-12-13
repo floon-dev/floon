@@ -131,7 +131,7 @@ impl App {
                     })
                 }
                 Hit::Shell(ShellButton::Phone) => {
-                    let text = "Work with your agents from your phone";
+                    let text = hit.hint().unwrap_or_default();
                     let key = &self.options.config.keys.phone;
                     Some(if key.is_empty() {
                         Cow::Borrowed(text)
