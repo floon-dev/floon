@@ -12,7 +12,9 @@ use ratatui::{
 use remote::{RelayState, RemoteState};
 
 use super::{
-    ViewContext, ago, centered, dialog_buttons, fill_rounded, floating_card, lift_text, put,
+    ViewContext, ago, centered, dialog_buttons, floating_card,
+    linked::{LinkedRow, TIME_LEFT_ROW, host, minutes, relay_status, render_row, render_time_left},
+    put,
     qr::{code, code_size, draw_code},
     text_width, truncate,
 };
@@ -227,21 +229,14 @@ fn render_steps(
             at = put(buf, at, row, text, *style, right).right();
         }
     }
-    let status = area.y + 6;
+    let status = area.y + TIME_LEFT_ROW;
     if state != RelayState::Connected {
         put(buf, x, status, &format!("Connecting to {}…", host(relay)), ctx.theme.muted, right);
         return;
     }
     let expires = format!("Expires in {} · single use", minutes(left));
-    put(buf, x, status, &expires, ctx.theme.muted, right);
-    // What is left of the code's time, as a bar that empties.
-    let width = area.width.min(STEPS);
-    let full = remote::INVITE_FOR.as_secs().max(1);
-    let filled = u16::try_from(u64::from(width) * left.as_secs().min(full) / full).unwrap_or(width);
-    let bar = "━".repeat(usize::from(filled));
-    let rest = "━".repeat(usize::from(width - filled));
-    let drawn = put(buf, x, status + 1, &bar, Style::new().fg(ctx.theme.accent), right);
-    put(buf, drawn.right(), status + 1, &rest, ctx.theme.muted.add_modifier(Modifier::DIM), right);
+    let bar = (x, status, area.width.min(STEPS));
+    render_time_left(&expires, left, remote::INVITE_FOR, bar, right, buf, ctx);
 }
 
 fn render_phones(
@@ -253,7 +248,7 @@ fn render_phones(
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
 ) -> Vec<DialogButton> {
-    let (right, bold) = (inner.right(), Style::new().add_modifier(Modifier::BOLD));
+    let right = inner.right();
     let mut y = inner.y;
     put(buf, inner.x, y, "Your agents, on your phone.", Style::new(), right);
     y += 2;
@@ -268,102 +263,30 @@ fn render_phones(
         put(buf, inner.x + 1, y, "No phones yet", ctx.theme.muted, right);
         y += 1;
     }
-    let outside = ctx.theme.surface_color();
     for (index, device) in remote.devices.iter().enumerate() {
-        let row = Rect::new(inner.x, y, inner.width, 1);
-        let lit = index == dialog.selected;
-        let select = Hit::Phone(PhoneHit::Select(index));
-        let buttons = [
-            (PhoneHit::Pause(index), if device.paused { "Connect" } else { "Disconnect" }),
-            (PhoneHit::Remove(index), "Remove"),
-        ];
-        let pointed =
-            ctx.hovered(select) || buttons.iter().any(|&(hit, _)| ctx.hovered(Hit::Phone(hit)));
-        if lit {
-            fill_rounded(buf, row, ctx.theme.highlight, outside);
-        } else if pointed {
-            fill_rounded(buf, row, ctx.theme.hover, outside);
-        }
-        hits.add(row, select);
-        let (dot, dot_style) = if device.connected {
-            ("●", Style::new().fg(ctx.theme.accent))
-        } else {
-            ("○", ctx.theme.muted)
-        };
-        let x = inner.x + 1;
-        put(buf, x, y, dot, dot_style, right);
-        // The buttons show on the row lit or pointed at, in place of its
-        // state.
-        let shown = lit || pointed;
-        let (state, state_style) = match (device.paused, device.connected, device.seen) {
+        let state = match (device.paused, device.connected, device.seen) {
             (true, _, _) => ("Disconnected".to_owned(), ctx.theme.muted),
             (false, true, _) => ("Online".to_owned(), Style::new().fg(ctx.theme.accent)),
             (false, false, Some(seen)) => (format!("Seen {}", ago(ctx.now, seen)), ctx.theme.muted),
             (false, false, None) => ("Never connected".to_owned(), ctx.theme.muted),
         };
-        let buttons_width: u16 = buttons.iter().map(|&(_, label)| text_width(label) + 2).sum();
-        let end = right.saturating_sub(1);
-        let tail = if shown { buttons_width } else { text_width(&state) };
-        let name_right = end.saturating_sub(tail + 2);
-        let name = truncate(&device.name, usize::from(name_right.saturating_sub(x + 2)));
-        put(buf, x + 2, y, &name, bold, name_right);
-        if !shown {
-            put(buf, end.saturating_sub(text_width(&state)), y, &state, state_style, right);
-        }
-        if lit {
-            lift_text(buf, row, ctx.theme.highlight);
-        }
-        if shown {
-            // Words at the row's end, the one pointed at filled.
-            let words = if lit { ctx.theme.highlight } else { ctx.theme.button };
-            let mut x = end;
-            for &(hit, label) in buttons.iter().rev() {
-                let label = format!(" {label} ");
-                x = x.saturating_sub(text_width(&label));
-                let hit = Hit::Phone(hit);
-                let style = match (hit, ctx.hovered(hit)) {
-                    (Hit::Phone(PhoneHit::Remove(_)), true) => {
-                        ctx.theme.filled_hover(ctx.theme.danger)
-                    }
-                    (_, true) => ctx.theme.filled_hover(ctx.theme.accent),
-                    (_, false) => words,
-                };
-                hits.add(put(buf, x, y, &label, style, right), hit);
-            }
-        }
+        let pause = if device.paused { "Connect" } else { "Disconnect" };
+        let buttons = [
+            (Hit::Phone(PhoneHit::Pause(index)), pause),
+            (Hit::Phone(PhoneHit::Remove(index)), "Remove"),
+        ];
+        let row = LinkedRow {
+            name: &device.name,
+            online: device.connected,
+            state: (&state.0, state.1),
+            lit: index == dialog.selected,
+            select: Hit::Phone(PhoneHit::Select(index)),
+            buttons: &buttons,
+        };
+        render_row(&row, Rect::new(inner.x, y, inner.width, 1), buf, ctx, hits);
         y += 1;
     }
-    let (status, style) = match (&remote.problem, remote.relay) {
-        (Some(problem), _) => (problem.clone(), Style::new().fg(ctx.theme.danger)),
-        (None, RelayState::Connected) => {
-            (format!("End-to-end encrypted · via {}", host(relay)), ctx.theme.muted)
-        }
-        (None, RelayState::Connecting) => {
-            (format!("Connecting to {}…", host(relay)), ctx.theme.muted)
-        }
-        (None, RelayState::Off) => {
-            ("Offline · nothing leaves this computer".into(), ctx.theme.muted)
-        }
-    };
+    let (status, style) = relay_status(remote.problem.as_deref(), remote.relay, relay, ctx);
     put(buf, inner.x, y + 1, &truncate(&status, usize::from(inner.width)), style, right);
     vec![(PhoneHit::Close, "Close", false), (PhoneHit::Pair, "Pair a phone", true)]
-}
-
-/// `4:32`.
-pub(super) fn minutes(left: Duration) -> String {
-    let seconds = left.as_secs();
-    format!("{}:{:02}", seconds / 60, seconds % 60)
-}
-
-/// The relay's host, for people: `relay.floon.dev`.
-pub(super) fn host(relay: &str) -> &str {
-    let host = relay.split_once("://").map_or(relay, |(_, rest)| rest);
-    host.split('/').next().unwrap_or(host)
-}
-
-#[test]
-fn hosts_are_shown_without_scheme_or_path() {
-    assert_eq!(host("wss://relay.floon.dev"), "relay.floon.dev");
-    assert_eq!(host("ws://127.0.0.1:8080/"), "127.0.0.1:8080");
-    assert_eq!(minutes(Duration::from_secs(272)), "4:32");
 }

@@ -6,19 +6,19 @@
 use std::{
     collections::HashSet,
     sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
-use model::{PaneId, PersonId, Workspace};
+use model::{PaneId, PersonId, Project, Share, Workspace};
 use protocol::{
-    Ask, AskId, AskKind, Command, ErrorCode, Event, Invite, InviteId, Presence, SharedGuest,
-    SharedSession, SharedWebApp, Snapshot, Unshare,
+    Ask, AskId, AskKind, Command, ErrorCode, Event, INVITE_FOR, Invite, InviteId, MOST_INVITES,
+    Presence, SharedGuest, SharedSession, SharedWebApp, Snapshot, Unshare,
 };
 
-use crate::{ClientId, Engine, clients::Route};
-
-/// How long an invite can be used: as long as the relay keeps one.
-pub(crate) const INVITE_FOR: Duration = Duration::from_secs(5 * 60);
+use crate::{
+    ClientId, Engine,
+    clients::{Outbox, Route},
+};
 
 /// The invites and what waits for the owner: kept while floon runs.
 #[derive(Debug, Default)]
@@ -28,9 +28,17 @@ pub(crate) struct Sharing {
     next: u64,
     /// Guests taken out of a pane or who left it, to tell them why it is
     /// gone; otherwise it ended.
-    out: Vec<(PersonId, PaneId, Unshare)>,
+    out: Vec<Out>,
     /// What the owner's clients were told last.
     told: Option<Told>,
+}
+
+/// A guest out of a pane, and why.
+#[derive(Debug)]
+struct Out {
+    person: PersonId,
+    pane: PaneId,
+    why: Unshare,
 }
 
 /// What the owner's clients are told of sharing.
@@ -81,7 +89,7 @@ impl Engine {
                 self.edit(route, |workspace| workspace.take_writing(pane, Some(person)));
             }
             (Command::Leave { pane }, Some(person)) => {
-                self.sharing.out.push((person, pane, Unshare::Left));
+                self.sharing.out.push(Out { person, pane, why: Unshare::Left });
                 self.edit(route, |workspace| workspace.remove_guest(pane, person));
             }
             (_, Some(_))
@@ -122,7 +130,7 @@ impl Engine {
                 self.edit(route, |workspace| workspace.take_writing(pane, None));
             }
             (Command::RemoveGuest { pane, person }, None) => {
-                self.sharing.out.push((person, pane, Unshare::Removed));
+                self.sharing.out.push(Out { person, pane, why: Unshare::Removed });
                 self.edit(route, |workspace| workspace.remove_guest(pane, person));
             }
             (Command::ShareWebApp { pane, shared }, None) => {
@@ -149,6 +157,9 @@ impl Engine {
         let until = now() + INVITE_FOR.as_secs();
         if let Some(open) = self.sharing.invites.iter_mut().find(|open| open.pane == pane) {
             open.until = until;
+        } else if self.sharing.invites.len() >= MOST_INVITES {
+            let message = format!("At most {MOST_INVITES} sessions can be joined at once");
+            self.answer_error(route, ErrorCode::NotAllowed, message);
         } else {
             let id = InviteId(self.sharing.next());
             self.sharing.invites.push(Invite { id, pane, until, link: None });
@@ -258,7 +269,7 @@ impl Engine {
             sessions: &self.agent_sessions,
         };
         let outbox = self.clients.outbox().clone();
-        let activity = Arc::clone(&self.activity);
+        let activity = &self.activity;
         let out = std::mem::take(&mut self.sharing.out);
         for (client, viewer) in self.clients.iter_mut() {
             let Some(person) = viewer.kind.guest() else { continue };
@@ -266,28 +277,53 @@ impl Engine {
             if viewer.shared.as_ref() == Some(&sessions) {
                 continue;
             }
-            let panes: HashSet<PaneId> = sessions.iter().map(|session| session.pane).collect();
+            let before = panes_of(viewer.shared.as_deref());
+            let panes = panes_of(Some(&sessions));
             // Why a session is gone comes first: a guest left with none is
             // disconnected once told.
-            let before = viewer.shared.iter().flat_map(|shared| shared.iter());
-            for pane in before.map(|session| session.pane).filter(|pane| !panes.contains(pane)) {
-                let why = out.iter().find(|out| out.0 == person && out.1 == pane);
-                let why = why.map_or(Unshare::Ended, |out| out.2);
-                outbox.to(client, Event::Unshared { pane, why });
-            }
+            tell_gone(&outbox, client, person, before.difference(&panes), &out);
             viewer.conversations.retain(|pane| panes.contains(pane));
-            let seen: HashSet<PaneId> =
-                viewer.shared.iter().flat_map(|shared| shared.iter().map(|s| s.pane)).collect();
-            let new = panes.iter().any(|pane| !seen.contains(pane));
+            let new = !panes.is_subset(&before);
             outbox.let_see(client, panes);
-            outbox.to(client, Event::Shared { sessions: Arc::clone(&sessions) });
-            // What the agents of the sessions new to them are doing: they
-            // were told nothing of them before.
-            if new {
-                outbox.to(client, Event::Activity { activity: Arc::clone(&activity) });
-            }
+            tell_shared(&outbox, client, &sessions, new.then_some(activity));
             viewer.shared = Some(sessions);
         }
+    }
+}
+
+/// The panes of `sessions`.
+fn panes_of(sessions: Option<&Vec<SharedSession>>) -> HashSet<PaneId> {
+    sessions.into_iter().flatten().map(|session| session.pane).collect()
+}
+
+/// Tells `client`, a device of `person`, that they are no longer in the
+/// panes `gone`, and why: as `out` says, or the session ended.
+fn tell_gone<'a>(
+    outbox: &Outbox,
+    client: ClientId,
+    person: PersonId,
+    gone: impl Iterator<Item = &'a PaneId>,
+    out: &[Out],
+) {
+    for &pane in gone {
+        let why = out.iter().find(|out| out.person == person && out.pane == pane);
+        let why = why.map_or(Unshare::Ended, |out| out.why);
+        outbox.to(client, Event::Unshared { pane, why });
+    }
+}
+
+/// Tells `client`, a guest's, the sessions shared with them; with what
+/// their agents are doing, `activity`, where one is new to them, who was
+/// told nothing of it before.
+fn tell_shared(
+    outbox: &Outbox,
+    client: ClientId,
+    sessions: &Arc<Vec<SharedSession>>,
+    activity: Option<&Arc<protocol::Activity>>,
+) {
+    outbox.to(client, Event::Shared { sessions: Arc::clone(sessions) });
+    if let Some(activity) = activity {
+        outbox.to(client, Event::Activity { activity: Arc::clone(activity) });
     }
 }
 
@@ -332,9 +368,9 @@ fn shared(
         .collect()
 }
 
-/// `project`'s web app, if `share` comes with it and it is on.
-fn shared_web_app(project: &model::Project, share: &model::Share) -> Option<SharedWebApp> {
-    let preview = project.preview.as_ref().filter(|preview| share.web_app && preview.enabled)?;
+/// `project`'s web app, if `share` comes with it ([`Project::web_app_shared`]).
+fn shared_web_app(project: &Project, share: &Share) -> Option<SharedWebApp> {
+    let preview = project.web_app_shared(share)?;
     Some(SharedWebApp {
         project: project.id,
         address: preview.address.to_string(),

@@ -10,6 +10,7 @@ use protocol::{Ask, AskId, AskKind, Command, Invite, Presence};
 
 use super::App;
 use crate::{
+    actions::Action,
     desktop,
     hit::{Hit, ShareHit},
     sharing::{Sharing, asker},
@@ -145,8 +146,16 @@ impl App {
                 return;
             }
             ShareHit::Allow | ShareHit::Deny => {
-                let Some(ask) = self.sharing.asks(pane).next().map(|ask| ask.id) else { return };
-                if hit == ShareHit::Allow { Command::Allow { ask } } else { Command::Deny { ask } }
+                let Some(ask) = self.sharing.asks(pane).next() else { return };
+                let id = ask.id;
+                if hit == ShareHit::Deny {
+                    Command::Deny { ask: id }
+                } else if let AskKind::Write { person } = ask.kind {
+                    self.let_write(person, Command::Allow { ask: id });
+                    return;
+                } else {
+                    Command::Allow { ask: id }
+                }
             }
             ShareHit::Select(index) => {
                 share.selected = index;
@@ -157,7 +166,9 @@ impl App {
                 if guest.writes {
                     Command::TakeWriting { pane }
                 } else {
-                    Command::GiveWriting { pane, person: guest.person }
+                    let person = guest.person;
+                    self.let_write(person, Command::GiveWriting { pane, person });
+                    return;
                 }
             }
             ShareHit::Remove(index) => {
@@ -166,9 +177,7 @@ impl App {
                 Command::RemoveGuest { pane, person: guest.person }
             }
             ShareHit::StopSharing => {
-                if let Some(invite) = self.sharing.invite(pane) {
-                    self.engine.send(Command::CancelInvite { invite: invite.id });
-                }
+                // Its invite ends with it.
                 self.share = None;
                 Command::StopSharing { pane }
             }
@@ -182,5 +191,23 @@ impl App {
             }
         };
         self.engine.send(command);
+    }
+
+    /// Lets `person` write with `command`. The first time, the user is
+    /// told what that means and confirms: writing runs commands on this
+    /// computer, as the user.
+    fn let_write(&mut self, person: PersonId, command: Command) {
+        if !self.told_of_writing.insert(person) {
+            self.engine.send(command);
+            return;
+        }
+        let name = self.workspace.person(person).map_or("They", |person| person.name.as_str());
+        let lines = vec![
+            format!("{name} can then type in this session and answer the agent."),
+            "That runs commands on this computer, as you.".to_owned(),
+            "You can take writing back at any time.".to_owned(),
+        ];
+        let action = Action::Command(command);
+        self.dialog = Some(Dialog::confirm("Let write?", lines, "Let write", action));
     }
 }

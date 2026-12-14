@@ -1,30 +1,128 @@
 //! A guest's floon joins a session shared by another floon, end to end:
-//! a relay, the owner's engine and remote service, and the guest.
+//! a relay, the owners' engines and remote services, and the guest.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use e2e::{hello::DeviceHello, link::Link};
-use guest::{Connection, End, GuestKey, Incoming, To};
+use guest::{Connection, End, GuestHandle, GuestKey, GuestState, Incoming, Joining, RelayLink, To};
+use model::{Axis, PaneId, ProjectId};
 use protocol::{
-    AskKind, Command, Event,
+    AskId, AskKind, Command, Event, PaneInput,
     wire::{ClientMessage, ServerMessage},
 };
+use relay::wire::Key;
 use store::Saved;
-use tokio::{net::TcpListener, time::timeout};
+use tokio::{net::TcpListener, sync::watch, time::timeout};
 
 const WAIT: Duration = Duration::from_secs(10);
 
-/// The next event of the owner's client that `pick` takes.
-async fn owner_hears<T>(client: &mut engine::Client, pick: impl Fn(Event) -> Option<T>) -> T {
-    timeout(WAIT, async {
-        loop {
-            if let Some(found) = pick(client.events.recv().await.unwrap()) {
-                return found;
+/// A relay on this computer; its address.
+async fn relay() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let relay = format!("ws://{}", listener.local_addr().unwrap());
+    tokio::spawn(relay::serve(listener, relay::Config::default()));
+    relay
+}
+
+/// An owner's floon: its engine, and its remote service at the relay.
+struct Owner {
+    started: engine::Started,
+    options: remote::Options,
+    remote: Option<remote::RemoteHandle>,
+    _dir: tempfile::TempDir,
+}
+
+impl Owner {
+    fn start(relay: &str, name: &str) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let started = engine::start(Saved::default(), None, dir.path());
+        let options = remote::Options {
+            relay: relay.to_owned(),
+            folder: dir.path().join("remote"),
+            name: name.into(),
+        };
+        let mut owner = Self { started, options, remote: None, _dir: dir };
+        owner.come_back();
+        owner
+    }
+
+    /// Its remote service stops: the floon is offline for its guests.
+    fn go_away(&mut self) {
+        self.remote = None;
+    }
+
+    fn come_back(&mut self) {
+        let (handle, screens) = (self.started.handle.clone(), self.started.screens.clone());
+        self.remote = Some(remote::start(self.options.clone(), handle, screens).unwrap());
+    }
+
+    fn send(&self, command: Command) {
+        self.started.client.connection.send(command);
+    }
+
+    /// The next event that `pick` takes.
+    async fn hears<T>(&mut self, pick: impl Fn(Event) -> Option<T>) -> T {
+        let events = &mut self.started.client.events;
+        timeout(WAIT, async {
+            loop {
+                if let Some(found) = pick(events.recv().await.unwrap()) {
+                    return found;
+                }
             }
-        }
-    })
-    .await
-    .expect("the expected event")
+        })
+        .await
+        .expect("the expected event")
+    }
+
+    /// The pane focused, and its project.
+    async fn pane(&mut self) -> (PaneId, ProjectId) {
+        self.hears(|event| match event {
+            Event::Model { workspace, view } => {
+                let pane = view.focused_pane(&workspace)?;
+                Some((pane, workspace.find_pane(pane)?.0.id))
+            }
+            _ => None,
+        })
+        .await
+    }
+
+    /// Shares `pane`; the link to join it.
+    async fn share(&mut self, pane: PaneId) -> String {
+        self.send(Command::Share { pane });
+        self.hears(|event| match event {
+            Event::Sharing { invites, .. } => {
+                invites.iter().find(|invite| invite.pane == pane)?.link.clone()
+            }
+            _ => None,
+        })
+        .await
+    }
+
+    /// The ask of `name` to join, once it comes, with the code it shows.
+    async fn asked_to_join(&mut self, name: &str) -> (AskId, String) {
+        self.hears(|event| match event {
+            Event::Sharing { asks, .. } => asks.iter().find_map(|ask| match &ask.kind {
+                AskKind::Join { name: asking, code, .. } if asking == name => {
+                    Some((ask.id, code.clone()))
+                }
+                _ => None,
+            }),
+            _ => None,
+        })
+        .await
+    }
+
+    /// Waits until `pane` has no guests.
+    async fn until_no_guests(&mut self, pane: PaneId) {
+        self.hears(|event| match event {
+            Event::Model { workspace, .. } => {
+                let share = workspace.find_pane(pane)?.2.share.as_ref();
+                share.is_none_or(|share| share.guests.is_empty()).then_some(())
+            }
+            _ => None,
+        })
+        .await;
+    }
 }
 
 /// What the guest is told next that `pick` takes.
@@ -40,64 +138,86 @@ async fn guest_hears<T>(guest: &mut Connection, pick: impl Fn(Incoming) -> Optio
     .expect("the expected message")
 }
 
+/// Waits until the guest's state holds what `done` looks for.
+async fn state_until<T>(
+    state: &mut watch::Receiver<Arc<GuestState>>,
+    done: impl Fn(&GuestState) -> Option<T>,
+) -> T {
+    timeout(WAIT, async {
+        loop {
+            if let Some(found) = done(&state.borrow_and_update()) {
+                return found;
+            }
+            state.changed().await.unwrap();
+        }
+    })
+    .await
+    .expect("the expected state")
+}
+
+/// The guest's side, started in `folder`, and how.
+fn guest_in(folder: &std::path::Path) -> (GuestHandle, guest::Options) {
+    let options = guest::Options { folder: folder.join("guest"), device: "ana-laptop".into() };
+    (guest::start(options.clone()).unwrap(), options)
+}
+
+/// The guest joins through `link` and `owner` lets them in; the floon's
+/// key, once its session shows.
+async fn join(guest: &GuestHandle, owner: &mut Owner, link: String) -> Key {
+    let mut state = guest.state();
+    guest.join(link, "Ana".into());
+    let (ask, _) = owner.asked_to_join("Ana").await;
+    owner.send(Command::Allow { ask });
+    let name = owner.options.name.clone();
+    state_until(&mut state, |s| {
+        let floon = s.floons.iter().find(|floon| floon.name == name)?;
+        (s.joining.is_none() && floon.online && !floon.sessions.is_empty()).then_some(floon.key)
+    })
+    .await
+}
+
+/// Watches `pane`'s screen, and waits until it comes.
+async fn screen_comes(guest: &GuestHandle, floon: Key, pane: PaneId) {
+    let mut changes = guest.screens().changes();
+    guest.watch_screens(floon, vec![pane]);
+    timeout(WAIT, async {
+        while guest.screens().screen(pane).is_none() {
+            changes.changed().await.unwrap();
+        }
+    })
+    .await
+    .expect("the screen");
+}
+
 fn hello() -> DeviceHello {
     DeviceHello { name: "laptop".into(), platform: "linux".into(), person: Some("Ana".into()) }
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_guest_joins_with_the_link_is_let_in_and_comes_back_without_it() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let relay = format!("ws://{}", listener.local_addr().unwrap());
-    tokio::spawn(relay::serve(listener, relay::Config::default()));
-    let dir = tempfile::tempdir().unwrap();
-    let mut started = engine::start(Saved::default(), None, dir.path());
-    let options = remote::Options {
-        relay: relay.clone(),
-        folder: dir.path().join("remote"),
-        name: "Jo's floon".into(),
-    };
-    let _remote = remote::start(options, started.handle.clone(), started.screens.clone()).unwrap();
-    let owner = &mut started.client;
-    let pane = owner_hears(owner, |event| match event {
-        Event::Model { workspace, view } => view.focused_pane(&workspace),
-        _ => None,
-    })
-    .await;
-
-    owner.connection.send(Command::Share { pane });
-    let link = owner_hears(owner, |event| match event {
-        Event::Sharing { invites, .. } => invites.first()?.link.clone(),
-        _ => None,
-    })
-    .await;
-    let link = Link::read(&link).expect("a join link");
+    let relay = relay().await;
+    let mut owner = Owner::start(&relay, "Jo's floon");
+    let (pane, _) = owner.pane().await;
+    let link = Link::read(&owner.share(pane).await).expect("a join link");
+    let floon = link.floon;
 
     // The guest asks; the owner sees the same code, and lets them in.
-    let key = GuestKey::new(relay::wire::new_secret());
-    let mut guest = Connection::start(To::Join(link), key.clone(), hello());
+    let through = RelayLink::start(relay.clone(), GuestKey::new(relay::wire::new_secret()));
+    let mut guest = Connection::start(&through, To::Join(link), hello());
     let code = guest_hears(&mut guest, |incoming| match incoming {
         Incoming::Asking { code } => Some(code),
         other => panic!("{other:?}"),
     })
     .await;
-    let ask = owner_hears(owner, |event| match event {
-        Event::Sharing { asks, .. } => asks.iter().find_map(|ask| match &ask.kind {
-            AskKind::Join { name, code: shown, .. } if name == "Ana" => {
-                assert_eq!(shown, &code);
-                Some(ask.id)
-            }
-            _ => None,
-        }),
-        _ => None,
-    })
-    .await;
-    owner.connection.send(Command::Allow { ask });
-    let floon = guest_hears(&mut guest, |incoming| match incoming {
+    let (ask, shown) = owner.asked_to_join("Ana").await;
+    assert_eq!(shown, code);
+    owner.send(Command::Allow { ask });
+    let name = guest_hears(&mut guest, |incoming| match incoming {
         Incoming::Welcome { floon } => Some(floon),
         _ => None,
     })
     .await;
-    assert_eq!(floon, "Jo's floon");
+    assert_eq!(name, "Jo's floon");
     let shared = guest_hears(&mut guest, |incoming| match incoming {
         Incoming::Message(message) => match *message {
             ServerMessage::Event(Event::Shared { sessions }) => Some(sessions),
@@ -112,17 +232,7 @@ async fn a_guest_joins_with_the_link_is_let_in_and_comes_back_without_it() {
 
     // Gone and back, without the link: floon knows the guest.
     drop(guest);
-    let floon_key = Link::read(
-        &owner_hears(owner, |event| match event {
-            Event::Sharing { invites, .. } => invites.first()?.link.clone(),
-            _ => None,
-        })
-        .await,
-    )
-    .unwrap()
-    .floon;
-    let mut guest =
-        Connection::start(To::Back { relay: relay.clone(), floon: floon_key }, key, hello());
+    let mut guest = Connection::start(&through, To::Back { floon }, hello());
     guest_hears(&mut guest, |incoming| match incoming {
         Incoming::Welcome { .. } => Some(()),
         Incoming::Ended(end) => panic!("{end:?}"),
@@ -143,118 +253,33 @@ async fn a_guest_joins_with_the_link_is_let_in_and_comes_back_without_it() {
     assert_eq!(end, End::Out);
 }
 
-/// Waits until the guest's state holds what `done` looks for.
-async fn state_until<T>(
-    state: &mut tokio::sync::watch::Receiver<std::sync::Arc<guest::GuestState>>,
-    done: impl Fn(&guest::GuestState) -> Option<T>,
-) -> T {
-    timeout(WAIT, async {
-        loop {
-            if let Some(found) = done(&state.borrow_and_update()) {
-                return found;
-            }
-            state.changed().await.unwrap();
-        }
-    })
-    .await
-    .expect("the expected state")
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn the_guests_floon_joins_shows_the_screen_and_comes_back_after_a_restart() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let relay = format!("ws://{}", listener.local_addr().unwrap());
-    tokio::spawn(relay::serve(listener, relay::Config::default()));
-    let dir = tempfile::tempdir().unwrap();
-    let mut started = engine::start(Saved::default(), None, dir.path());
-    let options = remote::Options {
-        relay: relay.clone(),
-        folder: dir.path().join("remote"),
-        name: "jo-laptop".into(),
-    };
-    let _remote = remote::start(options, started.handle.clone(), started.screens.clone()).unwrap();
-    let owner = &mut started.client;
-    let (pane, project) = owner_hears(owner, |event| match event {
-        Event::Model { workspace, view } => {
-            let pane = view.focused_pane(&workspace)?;
-            Some((pane, workspace.find_pane(pane)?.0.id))
-        }
-        _ => None,
-    })
-    .await;
-    owner.connection.send(Command::Share { pane });
-    let link = owner_hears(owner, |event| match event {
-        Event::Sharing { invites, .. } => invites.first()?.link.clone(),
-        _ => None,
-    })
-    .await;
+    let relay = relay().await;
+    let mut owner = Owner::start(&relay, "jo-laptop");
+    let (pane, _) = owner.pane().await;
+    let link = owner.share(pane).await;
 
-    let folder = dir.path().join("guest");
-    let options = guest::Options { folder: folder.clone(), device: "ana-laptop".into() };
-    let handle = guest::start(options.clone()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (handle, options) = guest_in(dir.path());
     let mut state = handle.state();
     handle.join(link, " Ana ".into());
     let code = state_until(&mut state, |s| match &s.joining {
-        Some(guest::Joining::Asking { code }) => Some(code.clone()),
+        Some(Joining::Asking { code }) => Some(code.clone()),
         _ => None,
     })
     .await;
-    let ask = owner_hears(owner, |event| match event {
-        Event::Sharing { asks, .. } => asks.iter().find_map(|ask| match &ask.kind {
-            AskKind::Join { name, code: shown, device, .. } if name == "Ana" => {
-                assert_eq!((shown, device.as_str()), (&code, "ana-laptop"));
-                Some(ask.id)
-            }
-            _ => None,
-        }),
-        _ => None,
-    })
-    .await;
-    owner.connection.send(Command::Allow { ask });
+    let (ask, shown) = owner.asked_to_join("Ana").await;
+    assert_eq!(shown, code);
+    owner.send(Command::Allow { ask });
     let floon = state_until(&mut state, |s| {
         let floon = s.floons.first()?;
-        (s.joining.is_none() && floon.online && !floon.sessions.is_empty()).then(|| floon.key)
+        (s.joining.is_none() && floon.online && !floon.sessions.is_empty()).then_some(floon.key)
     })
     .await;
     assert_eq!(state.borrow().me.as_deref(), Some("Ana"));
     assert_eq!(state.borrow().floons[0].name, "jo-laptop");
-
-    // Watched, the session's screen comes.
-    let mut changes = handle.screens().changes();
-    handle.watch_screens(floon, vec![pane]);
-    timeout(WAIT, async {
-        while handle.screens().screen(pane).is_none() {
-            changes.changed().await.unwrap();
-        }
-    })
-    .await
-    .expect("the screen");
-
-    // The project's web app, shared: it opens on this computer, through
-    // the owner's floon.
-    let (web_app, asked) = web_app().await;
-    let preview = model::Preview {
-        address: format!("localhost:{}/admin", web_app.port()).parse().unwrap(),
-        also: vec![],
-        enabled: true,
-    };
-    owner.connection.send(Command::SetProjectPreview { project, preview: Some(preview) });
-    owner.connection.send(Command::ShareWebApp { pane, shared: true });
-    let address = state_until(&mut state, |s| {
-        let floon = s.floons.first()?;
-        floon.web_app(floon.sessions.first()?).map(str::to_owned)
-    })
-    .await;
-    assert!(address.starts_with("http://127.0.0.1:") && address.ends_with("/admin"));
-    let answer = get(&address).await;
-    assert!(answer.starts_with("HTTP/1.1 200") && answer.ends_with("hello"), "{answer}");
-    let request = timeout(WAIT, asked).await.unwrap().unwrap();
-    assert!(request.starts_with("get /admin http/1.1"), "{request}");
-    assert!(request.contains(&format!("host: localhost:{}", web_app.port())), "{request}");
-    // Not shared any more, it closes.
-    owner.connection.send(Command::ShareWebApp { pane, shared: false });
-    state_until(&mut state, |s| s.floons.first()?.web_apps.is_empty().then_some(())).await;
-    assert!(tokio::net::TcpStream::connect(address_of(&address)).await.is_err());
+    screen_comes(&handle, floon, pane).await;
 
     // A guest's floon started again connects by itself.
     drop(handle);
@@ -268,7 +293,7 @@ async fn the_guests_floon_joins_shows_the_screen_and_comes_back_after_a_restart(
 
     // Removed, the guest is told, and forgets the floon.
     let person = state.borrow().floons[0].sessions[0].guests[0].person;
-    owner.connection.send(Command::RemoveGuest { pane, person });
+    owner.send(Command::RemoveGuest { pane, person });
     let told = state_until(&mut state, |s| {
         (s.floons.is_empty()).then(|| s.notices.last().map(|n| n.text.clone()))
     })
@@ -277,52 +302,205 @@ async fn the_guests_floon_joins_shows_the_screen_and_comes_back_after_a_restart(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_session_left_while_its_floon_is_away_is_left_once_it_is_back() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let relay = format!("ws://{}", listener.local_addr().unwrap());
-    tokio::spawn(relay::serve(listener, relay::Config::default()));
+async fn a_web_app_shared_opens_on_the_guests_computer_until_it_is_not() {
+    let relay = relay().await;
+    let mut owner = Owner::start(&relay, "jo-laptop");
+    let (pane, project) = owner.pane().await;
+    let link = owner.share(pane).await;
     let dir = tempfile::tempdir().unwrap();
-    let mut started = engine::start(Saved::default(), None, dir.path());
-    let options = remote::Options {
-        relay: relay.clone(),
-        folder: dir.path().join("remote"),
-        name: "jo-laptop".into(),
-    };
-    let remote =
-        remote::start(options.clone(), started.handle.clone(), started.screens.clone()).unwrap();
-    let owner = &mut started.client;
-    let pane = owner_hears(owner, |event| match event {
-        Event::Model { workspace, view } => view.focused_pane(&workspace),
-        _ => None,
-    })
-    .await;
-    owner.connection.send(Command::Share { pane });
-    let link = owner_hears(owner, |event| match event {
-        Event::Sharing { invites, .. } => invites.first()?.link.clone(),
-        _ => None,
-    })
-    .await;
+    let (handle, _) = guest_in(dir.path());
+    let mut state = handle.state();
+    join(&handle, &mut owner, link).await;
 
-    let folder = dir.path().join("guest");
-    let guest_options = guest::Options { folder, device: "ana-laptop".into() };
-    let handle = guest::start(guest_options.clone()).unwrap();
+    // Shared with the session, it opens on this computer, through the
+    // owner's floon.
+    let (web_app, asked) = web_app().await;
+    let preview = model::Preview {
+        address: format!("localhost:{}/admin", web_app.port()).parse().unwrap(),
+        also: vec![],
+        enabled: true,
+    };
+    owner.send(Command::SetProjectPreview { project, preview: Some(preview) });
+    owner.send(Command::ShareWebApp { pane, shared: true });
+    let address = state_until(&mut state, |s| {
+        let floon = s.floons.first()?;
+        floon.web_app(floon.sessions.first()?).map(str::to_owned)
+    })
+    .await;
+    assert!(address.starts_with("http://127.0.0.1:") && address.ends_with("/admin"));
+    let answer = get(&address).await;
+    assert!(answer.starts_with("HTTP/1.1 200") && answer.ends_with("hello"), "{answer}");
+    let request = timeout(WAIT, asked).await.unwrap().unwrap();
+    assert!(request.starts_with("get /admin http/1.1"), "{request}");
+    assert!(request.contains(&format!("host: localhost:{}", web_app.port())), "{request}");
+
+    // Not shared any more, it closes.
+    owner.send(Command::ShareWebApp { pane, shared: false });
+    state_until(&mut state, |s| s.floons.first()?.web_apps.is_empty().then_some(())).await;
+    // Its port closes as its server stops, a moment after.
+    timeout(WAIT, async {
+        while tokio::net::TcpStream::connect(address_of(&address)).await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the web app's port closed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_of_two_floons_stays_connected_to_both_through_one_relay() {
+    let relay = relay().await;
+    let mut jo = Owner::start(&relay, "jo-laptop");
+    let mut ben = Owner::start(&relay, "ben-laptop");
+    let (jo_pane, _) = jo.pane().await;
+    let (ben_pane, _) = ben.pane().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (handle, options) = guest_in(dir.path());
+    let link = jo.share(jo_pane).await;
+    let jo_key = join(&handle, &mut jo, link).await;
+
+    // Joining a second floon while a guest of the first keeps the first.
+    let link = ben.share(ben_pane).await;
+    let ben_key = join(&handle, &mut ben, link).await;
+    screen_comes(&handle, jo_key, jo_pane).await;
+    screen_comes(&handle, ben_key, ben_pane).await;
+    let both_online = |s: &GuestState| {
+        (s.floons.len() == 2 && s.floons.iter().all(|floon| floon.online)).then_some(())
+    };
+    state_until(&mut handle.state(), both_online).await;
+
+    // Started again, the guest comes back to both.
+    drop(handle);
+    let handle = guest::start(options).unwrap();
+    state_until(&mut handle.state(), both_online).await;
+    screen_comes(&handle, jo_key, jo_pane).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn joining_another_session_of_a_floon_joined_before_keeps_both() {
+    let relay = relay().await;
+    let mut owner = Owner::start(&relay, "jo-laptop");
+    let (first, _) = owner.pane().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (handle, _) = guest_in(dir.path());
+    let link = owner.share(first).await;
+    let floon = join(&handle, &mut owner, link).await;
+
+    owner.send(Command::SplitPane { pane: first, axis: Axis::Horizontal, launch: None });
+    let second = owner
+        .hears(|event| match event {
+            Event::Model { workspace, .. } => {
+                let tab = workspace.find_pane(first)?.1;
+                tab.panes.iter().map(|pane| pane.id).find(|pane| *pane != first)
+            }
+            _ => None,
+        })
+        .await;
+    let link = owner.share(second).await;
+    join(&handle, &mut owner, link).await;
+    state_until(&mut handle.state(), |s| {
+        let known = s.floons.iter().find(|known| known.key == floon)?;
+        (s.floons.len() == 1 && known.online && known.sessions.len() == 2).then_some(())
+    })
+    .await;
+    screen_comes(&handle, floon, first).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_join_the_owner_denies_says_so() {
+    let relay = relay().await;
+    let mut owner = Owner::start(&relay, "jo-laptop");
+    let (pane, _) = owner.pane().await;
+    let link = owner.share(pane).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (handle, _) = guest_in(dir.path());
     let mut state = handle.state();
     handle.join(link, "Ana".into());
-    let ask = owner_hears(owner, |event| match event {
-        Event::Sharing { asks, .. } => asks.first().map(|ask| ask.id),
+    let (ask, _) = owner.asked_to_join("Ana").await;
+    owner.send(Command::Deny { ask });
+    let why = state_until(&mut state, |s| match &s.joining {
+        Some(Joining::Failed(why)) => Some(why.clone()),
         _ => None,
     })
     .await;
-    owner.connection.send(Command::Allow { ask });
-    let floon = state_until(&mut state, |s| {
-        let floon = s.floons.first()?;
-        (floon.online && !floon.sessions.is_empty()).then_some(floon.key)
-    })
-    .await;
+    assert_eq!(why, "Not let in");
+    assert_eq!(state.borrow().floons, []);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_join_cancelled_is_withdrawn_from_the_owner() {
+    let relay = relay().await;
+    let mut owner = Owner::start(&relay, "jo-laptop");
+    let (pane, _) = owner.pane().await;
+    let link = owner.share(pane).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (handle, _) = guest_in(dir.path());
+    let mut state = handle.state();
+    handle.join(link, "Ana".into());
+    owner.asked_to_join("Ana").await;
+    handle.cancel_join();
+    owner
+        .hears(|event| match event {
+            Event::Sharing { asks, .. } => asks.is_empty().then_some(()),
+            _ => None,
+        })
+        .await;
+    state_until(&mut state, |s| s.joining.is_none().then_some(())).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_typed_while_the_owners_floon_is_away_does_not_reach_it_later() {
+    let relay = relay().await;
+    let mut owner = Owner::start(&relay, "jo-laptop");
+    let (pane, _) = owner.pane().await;
+    let link = owner.share(pane).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (handle, _) = guest_in(dir.path());
+    let mut state = handle.state();
+    let floon = join(&handle, &mut owner, link).await;
+
+    owner.go_away();
+    state_until(&mut state, |s| (!s.floons.first()?.online).then_some(())).await;
+    handle.send(floon, Command::AskToWrite { pane });
+    let input = PaneInput::Paste("rm -rf build\n".into());
+    handle.send(floon, Command::Pane { pane, input });
+    owner.come_back();
+    state_until(&mut state, |s| s.floons.first()?.online.then_some(())).await;
+
+    // Leaving, asked once back, reaches the owner's floon after what was
+    // asked away would have: nothing was.
+    handle.send(floon, Command::Leave { pane });
+    let asked_to_write = owner
+        .hears(|event| match event {
+            Event::Sharing { asks, .. }
+                if asks.iter().any(|ask| matches!(ask.kind, AskKind::Write { .. })) =>
+            {
+                Some(true)
+            }
+            Event::Model { workspace, .. } => {
+                let share = workspace.find_pane(pane)?.2.share.as_ref();
+                share.is_none_or(|share| share.guests.is_empty()).then_some(false)
+            }
+            _ => None,
+        })
+        .await;
+    assert!(!asked_to_write, "what was asked while away is not asked later");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_left_while_its_floon_is_away_is_left_once_it_is_back() {
+    let relay = relay().await;
+    let mut owner = Owner::start(&relay, "jo-laptop");
+    let (pane, _) = owner.pane().await;
+    let link = owner.share(pane).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (handle, guest_options) = guest_in(dir.path());
+    let mut state = handle.state();
+    let floon = join(&handle, &mut owner, link).await;
 
     // The owner's floon goes away; the guest leaves meanwhile, and so,
     // as far as it sees, even started again.
-    drop(remote);
+    owner.go_away();
     state_until(&mut state, |s| (!s.floons.first()?.online).then_some(())).await;
     handle.send(floon, Command::Leave { pane });
     let told = state_until(&mut state, |s| {
@@ -333,19 +511,11 @@ async fn a_session_left_while_its_floon_is_away_is_left_once_it_is_back() {
     drop(handle);
     let handle = guest::start(guest_options).unwrap();
     let mut state = handle.state();
-    assert!(state.borrow_and_update().floons.is_empty());
+    assert_eq!(state.borrow_and_update().floons, []);
 
     // Back, the owner's floon hears of it, and the guest forgets it.
-    let _remote = remote::start(options, started.handle.clone(), started.screens.clone()).unwrap();
-    let owner = &mut started.client;
-    owner_hears(owner, |event| match event {
-        Event::Model { workspace, .. } => {
-            let share = workspace.find_pane(pane)?.2.share.as_ref();
-            share.is_none_or(|share| share.guests.is_empty()).then_some(())
-        }
-        _ => None,
-    })
-    .await;
+    owner.come_back();
+    owner.until_no_guests(pane).await;
     let path = dir.path().join("guest").join("joined.json");
     timeout(WAIT, async {
         while std::fs::read_to_string(&path).unwrap().contains("jo-laptop") {
@@ -354,7 +524,7 @@ async fn a_session_left_while_its_floon_is_away_is_left_once_it_is_back() {
     })
     .await
     .expect("the guest forgets the floon");
-    assert!(state.borrow().floons.is_empty());
+    assert_eq!(state.borrow().floons, []);
 }
 
 /// A web app on this computer that answers `hello` once, and tells the

@@ -2,9 +2,12 @@
 //! a session shared with them in place of the active tab, typing into it
 //! while they write, and what the guest's side tells.
 
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
-use guest::{GuestState, Key, Visited};
+use guest::{GuestState, Key, OwnerFloon};
 use model::PaneId;
 use protocol::{Command, PaneInput, SharedSession};
 
@@ -17,6 +20,10 @@ use crate::{
     },
 };
 
+/// How long after a join is let in its session takes the screen when it
+/// comes; one shared later only shows in the list.
+const LANDING_WITHIN: Duration = Duration::from_secs(10);
+
 /// The user as a guest of others' sessions.
 #[derive(Debug, Default)]
 pub(super) struct Guesting {
@@ -27,11 +34,18 @@ pub(super) struct Guesting {
     pub visiting: Option<Visit>,
     /// Whether the join under way shows.
     pub joining: bool,
-    /// A join just let in: the panes known before it, to show the new one
-    /// once it comes.
-    landing: Option<Vec<PaneId>>,
+    /// A join just let in, to show its session once it comes.
+    landing: Option<Landing>,
     /// Whether the user was told to ask before typing into a session.
     told_to_ask: bool,
+}
+
+/// A join let in, whose session is still to come.
+#[derive(Debug)]
+struct Landing {
+    /// The sessions known before it.
+    known: Vec<PaneId>,
+    since: Instant,
 }
 
 /// The session shared with the user that shows.
@@ -107,27 +121,37 @@ impl App {
         // Let in: the session joined shows once it comes, a moment after.
         if self.guest.joining && before.joining.is_some() && self.guest.state.joining.is_none() {
             self.guest.joining = false;
-            self.guest.landing = Some(panes(&before));
+            self.guest.landing = Some(Landing { known: panes(&before), since: Instant::now() });
         }
-        if let Some(known) = &self.guest.landing {
-            let joined = self.guest.state.floons.iter().find_map(|floon| {
-                let session =
-                    floon.sessions.iter().find(|session| !known.contains(&session.pane))?;
-                Some(Visit { floon: floon.key, pane: session.pane })
-            });
-            if let Some(visit) = joined {
-                self.guest.landing = None;
-                self.visit(visit);
-            }
-        }
+        self.land();
         // A session that ended shows no more.
         if self.guest.visiting.is_some() && self.visited().is_none() {
             self.guest.visiting = None;
         }
     }
 
+    /// Shows the session of the join let in once it comes. A session
+    /// already shared before, joined again, does not come anew: after a
+    /// while, the join no longer waits for one.
+    fn land(&mut self) {
+        let Some(landing) = &self.guest.landing else { return };
+        if landing.since.elapsed() > LANDING_WITHIN {
+            self.guest.landing = None;
+            return;
+        }
+        let joined = self.guest.state.floons.iter().find_map(|floon| {
+            let session =
+                floon.sessions.iter().find(|session| !landing.known.contains(&session.pane))?;
+            Some(Visit { floon: floon.key, pane: session.pane })
+        });
+        if let Some(visit) = joined {
+            self.guest.landing = None;
+            self.visit(visit);
+        }
+    }
+
     /// The session that shows, with its floon.
-    pub(super) fn visited(&self) -> Option<(&Visited, &SharedSession)> {
+    pub(super) fn visited(&self) -> Option<(&OwnerFloon, &SharedSession)> {
         let visit = self.guest.visiting?;
         let floon = self.guest.state.floons.iter().find(|floon| floon.key == visit.floon)?;
         let session = floon.sessions.iter().find(|session| session.pane == visit.pane)?;
@@ -166,21 +190,22 @@ impl App {
     }
 
     pub(super) fn on_visit_button(&mut self, button: VisitButton) {
-        if button == VisitButton::WebApp {
-            self.open_visited_web_app();
-            return;
-        }
-        let (Some(visit), Some(guest)) = (self.guest.visiting, &self.options.guest) else { return };
+        let Some(visit) = self.guest.visiting else { return };
         let pane = visit.pane;
         let command = match button {
-            VisitButton::WebApp => return,
+            VisitButton::WebApp => {
+                self.open_visited_web_app();
+                return;
+            }
             VisitButton::AskToWrite => Command::AskToWrite { pane },
             VisitButton::GiveBack => Command::GiveBackWriting { pane },
-            VisitButton::Leave => Command::Leave { pane },
+            VisitButton::Leave => {
+                self.stop_visiting();
+                Command::Leave { pane }
+            }
         };
-        guest.send(visit.floon, command);
-        if button == VisitButton::Leave {
-            self.stop_visiting();
+        if let Some(guest) = &self.options.guest {
+            guest.send(visit.floon, command);
         }
     }
 
@@ -198,10 +223,15 @@ impl App {
     }
 
     /// Input for the session that shows: to its owner's floon while the
-    /// user writes; otherwise said once how to.
+    /// user writes there and it is online; otherwise said once how to.
     pub(super) fn send_to_visited(&mut self, input: PaneInput) {
         let Some((floon, session)) = self.visited() else { return };
-        let (floon, pane, writes) = (floon.key, session.pane, session.writes);
+        let (floon, pane, writes, online) = (floon.key, session.pane, session.writes, floon.online);
+        // Its header says it is offline; what is typed meanwhile is not
+        // for later.
+        if !online {
+            return;
+        }
         if !writes {
             if !self.guest.told_to_ask {
                 self.guest.told_to_ask = true;

@@ -7,10 +7,7 @@ use std::time::Instant;
 
 use e2e::link::Link;
 pub use e2e::link::Purpose;
-use relay::{
-    INVITE_FOR,
-    wire::{Key, Token, pairing_token},
-};
+use relay::wire::{Key, Token, pairing_token};
 use zeroize::Zeroizing;
 
 /// An open invite.
@@ -28,13 +25,14 @@ impl std::fmt::Debug for Invite {
 }
 
 impl Invite {
-    /// A new invite for `purpose` to the floon with `key`, through `relay`.
+    /// A new invite for `purpose` to the floon with `key`, through `relay`,
+    /// good until `until`.
     #[must_use]
-    pub fn new(purpose: Purpose, relay: &str, key: Key, now: Instant) -> Self {
+    pub fn new(purpose: Purpose, relay: &str, key: Key, until: Instant) -> Self {
         let secret = Zeroizing::new(relay::wire::random());
         let link = Link { purpose, relay: relay.to_owned(), floon: key, secret: secret.clone() };
         let link = link.write(meta::WEBSITE);
-        Self { token: pairing_token(&secret), secret, link, until: now + INVITE_FOR }
+        Self { token: pairing_token(&secret), secret, link, until }
     }
 
     /// The link for the QR code.
@@ -47,6 +45,12 @@ impl Invite {
     #[must_use]
     pub fn until(&self) -> Instant {
         self.until
+    }
+
+    /// Keeps it open until `until`, as the engine keeps an invite to join
+    /// open longer.
+    pub fn keep_until(&mut self, until: Instant) {
+        self.until = until;
     }
 
     #[must_use]

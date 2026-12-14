@@ -34,6 +34,11 @@ pub enum ClientKind {
     /// An app or a floon in another process, e.g. on a phone: the owner's,
     /// or a guest's.
     Remote(Grant),
+    /// A part of floon working for the owner's devices, such as their
+    /// notifications and invites: told what they are, and alone may tell
+    /// the engine what came through the relay
+    /// ([`Command::allowed_remotely`]).
+    Service,
 }
 
 impl ClientKind {
@@ -41,7 +46,7 @@ impl ClientKind {
     #[must_use]
     pub fn guest(self) -> Option<PersonId> {
         match self {
-            Self::Local => None,
+            Self::Local | Self::Service => None,
             Self::Remote(grant) => grant.guest(),
         }
     }

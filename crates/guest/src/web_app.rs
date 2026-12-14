@@ -12,6 +12,11 @@
 //! The further servers its pages load from by their whole address, e.g.
 //! `http://localhost:5173`, are served on the same port here, so that the
 //! address works as it is; one whose port is in use here is not.
+//!
+//! Only requests to the addresses served are passed on: a page of another
+//! site whose name leads to this computer (DNS rebinding) is refused.
+//! Once the web app is no longer shared, everything that serves it ends,
+//! open connections and WebSocket connections too.
 
 use std::{convert::Infallible, sync::Arc};
 
@@ -26,6 +31,7 @@ use hyper::{
     body::Incoming,
     client::conn::http1 as client,
     header::{self, HeaderMap, HeaderValue},
+    http::uri::Authority,
     server::conn::http1 as server,
     service::service_fn,
 };
@@ -36,11 +42,17 @@ use relay::wire::Key;
 use tokio::{
     io::DuplexStream,
     net::TcpListener,
-    sync::{Mutex, mpsc, oneshot},
-    task::AbortHandle,
+    sync::{Mutex, mpsc, oneshot, watch},
 };
 
 type Body = BoxBody<Bytes, hyper::Error>;
+
+/// The names of this computer a browser here reaches an address served at,
+/// besides the name the address has.
+const THIS_COMPUTER: [&str; 3] = ["127.0.0.1", "localhost", "[::1]"];
+
+/// The port of an address on http that names none.
+const HTTP_PORT: u16 = 80;
 
 /// A stream asked of the service, to the web app of `project` on `floon`;
 /// none while the floon is away.
@@ -51,22 +63,17 @@ pub(crate) struct OpenStream {
     pub reply: oneshot::Sender<DuplexStream>,
 }
 
-/// A web app served here, while it is shared.
+/// A web app served here, while it is shared: dropped, everything that
+/// serves it ends.
 pub(crate) struct Served {
     /// Where the browser opens it, e.g. `http://127.0.0.1:41234/admin`.
     pub address: String,
     /// The ports of the further servers its pages load from that are not
     /// served here: they are in use here.
     pub busy: Vec<u16>,
-    tasks: Vec<AbortHandle>,
-}
-
-impl Drop for Served {
-    fn drop(&mut self) {
-        for task in &self.tasks {
-            task.abort();
-        }
-    }
+    /// Dropped, the tasks that serve the web app see it is not served any
+    /// more.
+    _alive: watch::Sender<()>,
 }
 
 /// What every connection to one web app shares.
@@ -81,6 +88,22 @@ struct WebApp {
     /// address's first, e.g. `http://127.0.0.1:41234` for
     /// `http://shop.localhost`.
     names: Vec<Names>,
+    /// Changes once the web app is not served any more.
+    served: watch::Receiver<()>,
+}
+
+impl WebApp {
+    /// Runs `task` while the web app is served.
+    fn spawn(&self, task: impl Future<Output = ()> + Send + 'static) {
+        let mut served = self.served.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                () = task => {}
+                // Its sender is never used but dropped.
+                _ = served.changed() => {}
+            }
+        });
+    }
 }
 
 /// An origin served here, and the web app's it stands for.
@@ -100,6 +123,23 @@ struct Context {
 impl Context {
     fn names(&self) -> &Names {
         &self.web_app.names[self.at]
+    }
+
+    /// Whether `host`, a request's `Host`, names the address served: its
+    /// port, at its name or one of this computer's. A page of another site
+    /// whose name was made to lead here names its own.
+    fn serves(&self, host: Option<&HeaderValue>) -> bool {
+        let Some(host) = host.and_then(|host| host.to_str().ok()?.parse::<Authority>().ok()) else {
+            return false;
+        };
+        let Some(local) =
+            self.names().local.parse::<Uri>().ok().and_then(|uri| uri.into_parts().authority)
+        else {
+            return false;
+        };
+        let name = host.host().to_ascii_lowercase();
+        host.port_u16().unwrap_or(HTTP_PORT) == local.port_u16().unwrap_or(HTTP_PORT)
+            && (name == local.host().to_ascii_lowercase() || THIS_COMPUTER.contains(&name.as_str()))
     }
 }
 
@@ -140,21 +180,27 @@ pub(crate) fn serve(
             }
         }
     }
-    let shared =
-        Arc::new(WebApp { floon, project: web_app.project, key: new_key().into(), open, names });
-    let mut tasks = Vec::new();
+    let (alive, served) = watch::channel(());
+    let shared = Arc::new(WebApp {
+        floon,
+        project: web_app.project,
+        key: new_key().into(),
+        open,
+        names,
+        served,
+    });
     for (at, bound) in listeners.into_iter().enumerate() {
         for listener in bound {
             let context = Arc::new(Context { web_app: Arc::clone(&shared), at });
-            let task = tokio::spawn(async move {
+            shared.spawn(async move {
                 while let Ok((socket, _)) = listener.accept().await {
-                    tokio::spawn(connection(TokioIo::new(socket), Arc::clone(&context)));
+                    let serving = connection(TokioIo::new(socket), Arc::clone(&context));
+                    context.web_app.spawn(serving);
                 }
             });
-            tasks.push(task.abort_handle());
         }
     }
-    Ok(Served { address, busy, tasks })
+    Ok(Served { address, busy, _alive: alive })
 }
 
 /// The port of `origin` on this computer, where a browser here reaches it
@@ -217,6 +263,9 @@ async fn handle(
     context: &Context,
     upstream: &Mutex<Option<client::SendRequest<Incoming>>>,
 ) -> Response<Body> {
+    if !context.serves(request.headers().get(header::HOST)) {
+        return page(StatusCode::MISDIRECTED_REQUEST, "This address is not served here.");
+    }
     let path = request.uri().path_and_query().map_or("/", |path| path.as_str());
     let Ok(uri) = format!("{}{path}", context.names().remote).parse::<Uri>() else {
         return page(StatusCode::BAD_REQUEST, "This address is not understood.");
@@ -255,7 +304,7 @@ async fn handle(
     {
         *sender = None;
         let remote_side = hyper::upgrade::on(&mut response);
-        tokio::spawn(async move {
+        context.web_app.spawn(async move {
             let (Ok(browser), Ok(remote)) = tokio::join!(browser_side, remote_side) else {
                 return;
             };
@@ -286,7 +335,7 @@ async fn open(context: &Context) -> Option<client::SendRequest<Incoming>> {
         .handshake(TokioIo::new(stream))
         .await
         .ok()?;
-    tokio::spawn(async move {
+    web_app.spawn(async move {
         if let Err(err) = connection.with_upgrades().await {
             tracing::debug!(%err, "a web app's stream ended");
         }
@@ -375,6 +424,8 @@ fn page(status: StatusCode, text: &str) -> Response<Body> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     use super::*;
@@ -448,6 +499,49 @@ mod tests {
         }
         assert!(closed, "the further server's port is let go");
         drop(taken);
+    }
+
+    /// The browser's request at `served`'s address with `host`, and the
+    /// browser's end of it.
+    async fn ask(served: &Served, host: &str) -> tokio::net::TcpStream {
+        let address = served.address.trim_start_matches("http://").split('/').next().unwrap();
+        let mut browser = tokio::net::TcpStream::connect(address).await.unwrap();
+        let request = format!("GET / HTTP/1.1\r\nhost: {host}\r\n\r\n");
+        browser.write_all(request.as_bytes()).await.unwrap();
+        browser
+    }
+
+    #[tokio::test]
+    async fn requests_for_another_name_are_not_passed_on() {
+        let (open, mut opens) = mpsc::unbounded_channel();
+        let served = serve(Key([1; 32]), &shared("http://shop.localhost/", vec![]), open).unwrap();
+        let port = served.address.trim_end_matches('/').rsplit(':').next().unwrap().to_owned();
+        // A page of another site whose name leads here.
+        let mut browser = ask(&served, &format!("rebound.example:{port}")).await;
+        let mut back = vec![0; 4096];
+        let read = browser.read(&mut back).await.unwrap();
+        assert!(back[..read].starts_with(b"HTTP/1.1 421"), "{:?}", String::from_utf8_lossy(&back));
+        assert!(opens.try_recv().is_err(), "nothing reaches the owner's floon");
+        // The address's own name, and this computer's, are served.
+        for host in [format!("127.0.0.1:{port}"), format!("localhost:{port}")] {
+            let _browser = ask(&served, &host).await;
+            tokio::time::timeout(Duration::from_secs(5), opens.recv()).await.unwrap().unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn open_connections_end_once_the_web_app_is_not_shared() {
+        let (open, mut opens) = mpsc::unbounded_channel();
+        let served = serve(Key([1; 32]), &shared("http://shop.localhost/", vec![]), open).unwrap();
+        let host = served.address.trim_start_matches("http://").trim_end_matches('/').to_owned();
+        let mut browser = ask(&served, &host).await;
+        let asked = opens.recv().await.unwrap();
+        let (_floon, stream) = tokio::io::duplex(64 * 1024);
+        asked.reply.send(stream).ok().unwrap();
+        drop(served);
+        let mut back = vec![0; 4096];
+        let read = tokio::time::timeout(Duration::from_secs(5), browser.read(&mut back)).await;
+        assert!(matches!(read, Ok(Ok(0) | Err(_))), "the connection is closed: {read:?}");
     }
 
     #[test]

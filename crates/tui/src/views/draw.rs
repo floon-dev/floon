@@ -416,6 +416,9 @@ pub fn round_ends(buf: &mut Buffer, row: Rect, outside: Color) {
     }
 }
 
+/// Columns between a dialog's buttons.
+const DIALOG_BUTTONS_GAP: u16 = 2;
+
 /// A dialog's buttons, right-aligned in the last row of `inner`: what
 /// each does, its label, and whether Enter presses it.
 pub fn dialog_buttons(
@@ -426,7 +429,21 @@ pub fn dialog_buttons(
     hits: &mut HitMap,
 ) {
     let row = inner.bottom().saturating_sub(1);
-    let mut x = inner.right();
+    buttons_ending(buttons, (inner.right(), row), DIALOG_BUTTONS_GAP, buf, ctx, hits);
+}
+
+/// Buttons in a row, the last ending at `end`, `gap` columns apart: what
+/// each does, its label, and whether it is the one to press. Returns
+/// where the first starts.
+pub fn buttons_ending(
+    buttons: &[(Hit, &str, bool)],
+    (end, row): (u16, u16),
+    gap: u16,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) -> u16 {
+    let mut x = end;
     for &(hit, label, primary) in buttons.iter().rev() {
         let label = format!(" {label} ");
         x = x.saturating_sub(text_width(&label));
@@ -436,7 +453,8 @@ pub fn dialog_buttons(
             (false, true) => ctx.theme.hover,
             (false, false) => ctx.theme.button,
         };
-        hits.add(put(buf, x, row, &label, style, inner.right()), hit);
-        x = x.saturating_sub(2);
+        hits.add(put(buf, x, row, &label, style, end), hit);
+        x = x.saturating_sub(gap);
     }
+    x + gap
 }

@@ -236,8 +236,10 @@ pub enum Command {
     Interrupt {
         pane: PaneId,
     },
-    /// Opens an invite to join `pane`, for 10 minutes; see
-    /// [`Event::Sharing`](crate::Event). Added in revision 10.
+    /// Opens an invite to join `pane`, for [`INVITE_FOR`](crate::INVITE_FOR),
+    /// or keeps the open one that long again; see
+    /// [`Event::Sharing`](crate::Event). Refused while
+    /// [`MOST_INVITES`](crate::MOST_INVITES) are open. Added in revision 10.
     Share {
         pane: PaneId,
     },
@@ -245,15 +247,15 @@ pub enum Command {
     CancelInvite {
         invite: InviteId,
     },
-    /// The link of an invite, from the part of floon that made it. Added in
-    /// revision 10.
+    /// The link of an invite, from the part of floon that made it: refused
+    /// from other processes. Added in revision 10.
     InviteLink {
         invite: InviteId,
         link: String,
     },
     /// Someone opened an invite and asks to join, as the part of floon
-    /// that took their connection says; it waits for the owner. Added in
-    /// revision 10.
+    /// that took their connection says; it waits for the owner. Refused
+    /// from other processes. Added in revision 10.
     AskToJoin {
         invite: InviteId,
         name: String,
@@ -399,10 +401,40 @@ impl Command {
 
     /// Whether a client in another process may send it: not stopping
     /// floon, nor choosing which of the computer's folders it watches for
-    /// screenshots, which only floon's own interface does.
+    /// screenshots, which only floon's own interface does, nor what
+    /// floon's own services tell the engine of invites.
     #[must_use]
     pub fn allowed_remotely(&self) -> bool {
-        !matches!(self, Self::Shutdown | Self::WatchScreenshots { .. })
+        !matches!(
+            self,
+            Self::Shutdown
+                | Self::WatchScreenshots { .. }
+                | Self::InviteLink { .. }
+                | Self::AskToJoin { .. }
+        )
+    }
+
+    /// Whether it is about sharing a session: its invites, asks, guests
+    /// and writer.
+    #[must_use]
+    pub fn is_sharing(&self) -> bool {
+        matches!(
+            self,
+            Self::Share { .. }
+                | Self::CancelInvite { .. }
+                | Self::InviteLink { .. }
+                | Self::AskToJoin { .. }
+                | Self::Allow { .. }
+                | Self::Deny { .. }
+                | Self::GiveWriting { .. }
+                | Self::TakeWriting { .. }
+                | Self::RemoveGuest { .. }
+                | Self::StopSharing { .. }
+                | Self::ShareWebApp { .. }
+                | Self::AskToWrite { .. }
+                | Self::GiveBackWriting { .. }
+                | Self::Leave { .. }
+        )
     }
 
     /// The folder a command makes a project's root, to check and to

@@ -4,13 +4,13 @@
 //!
 //! Then type `write` to ask to write, `give` to give it back, `type
 //! <text>` to type into the session, `leave` to leave. With a key file,
-//! the guest keeps its key there and comes back with `back <relay> <floon
-//! key>` in place of the link.
+//! the guest keeps its key there and comes back later with
+//! `back <relay> <floon key> <name> <key file>` in place of the link.
 
 use std::path::PathBuf;
 
 use e2e::{hello::DeviceHello, link::Link};
-use guest::{Connection, GuestKey, Incoming, To};
+use guest::{Connection, GuestKey, Incoming, RelayLink, To};
 use protocol::{
     Command, Event, PaneInput, RequestId,
     wire::{ClientMessage, ServerMessage},
@@ -20,16 +20,15 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (to, name, key) = match args.as_slice() {
+    let (relay, to, name, key) = match args.as_slice() {
         [back, relay, floon, name, key] if back == "back" => {
             let floon = relay::wire::Key::from_text(floon).expect("a floon key");
-            (To::Back { relay: relay.clone(), floon }, name, Some(PathBuf::from(key)))
+            (relay.clone(), To::Back { floon }, name, Some(PathBuf::from(key)))
         }
-        [link, name, rest @ ..] => (
-            To::Join(Link::read(link).expect("a join link")),
-            name,
-            rest.first().map(PathBuf::from),
-        ),
+        [link, name, rest @ ..] => {
+            let link = Link::read(link).expect("a join link");
+            (link.relay.clone(), To::Join(link), name, rest.first().map(PathBuf::from))
+        }
         _ => panic!(
             "join <link> <name> [key file] | join back <relay> <floon key> <name> <key file>"
         ),
@@ -43,7 +42,7 @@ async fn main() {
         platform: "linux".into(),
         person: Some(name.clone()),
     };
-    let mut connection = Connection::start(to, key, hello);
+    let mut connection = Connection::start(&RelayLink::start(relay, key), to, hello);
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     let mut pane = None;
     let mut id = 0;

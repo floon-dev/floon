@@ -1,7 +1,7 @@
 //! The guest's side while floon runs: a connection to each floon joined,
-//! made again when it breaks; joining through links; and what the
-//! interface shows of it: the sessions shared with the guest and their
-//! screens.
+//! made again when it breaks, all through one link to each relay; joining
+//! through links; and what the interface shows of it: the sessions shared
+//! with the guest and their screens.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -16,13 +16,13 @@ use protocol::{
     Command, Event, RequestId, SharedSession, SharedWebApp, Unshare,
     wire::{ClientMessage, ServerMessage},
 };
-use relay::wire::Key;
+use relay::wire::{Key, RelayError};
 use screen::Screen;
 use tokio::sync::{mpsc, watch};
 
 use crate::{
-    GuestKey,
-    connection::{Connection, End, Incoming, Sender, To},
+    GuestKey, RelayLink,
+    connection::{Connection, End, Incoming, Running, Sender, To},
     joined::{Joined, JoinedFloon},
     tunnel::Tunnel,
     web_app::{self, OpenStream, Served},
@@ -35,6 +35,9 @@ const LONGEST_WAIT: Duration = Duration::from_secs(60);
 /// Characters of the name a guest goes by, at most.
 const NAME_CHARS: usize = 40;
 
+/// The notices kept: the interface reads the last few only.
+const NOTICES_KEPT: usize = 8;
+
 /// Where the guest keeps its key and the floons joined, and what its
 /// device is called.
 #[derive(Debug, Clone)]
@@ -45,21 +48,21 @@ pub struct Options {
 }
 
 /// What the interface shows.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GuestState {
     /// The name the guest last went by.
     pub me: Option<String>,
     /// The floons joined, in the order joined.
-    pub floons: Vec<Visited>,
+    pub floons: Vec<OwnerFloon>,
     /// A join under way.
     pub joining: Option<Joining>,
     /// What happened that the guest should hear of, latest last.
     pub notices: Vec<Notice>,
 }
 
-/// A floon joined.
-#[derive(Debug, Clone)]
-pub struct Visited {
+/// An owner's floon the guest joined.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnerFloon {
     pub key: Key,
     /// Its computer's name.
     pub name: String,
@@ -78,7 +81,7 @@ pub struct WebAppHere {
     pub address: String,
 }
 
-impl Visited {
+impl OwnerFloon {
     /// Where `session`'s web app opens here, if it is shared.
     #[must_use]
     pub fn web_app(&self, session: &SharedSession) -> Option<&str> {
@@ -110,7 +113,6 @@ pub struct Notice {
 
 /// Starts the guest's side.
 pub fn start(options: Options) -> std::io::Result<GuestHandle> {
-    let key = GuestKey::load_or_create(&options.folder.join("key"))?;
     let joined = Joined::load(&options.folder.join("joined.json"))?;
     let (control, controls) = mpsc::unbounded_channel();
     let (state_tx, state) = watch::channel(Arc::new(GuestState::default()));
@@ -119,8 +121,9 @@ pub fn start(options: Options) -> std::io::Result<GuestHandle> {
     let (open_tx, opens) = mpsc::unbounded_channel();
     let mut service = Service {
         options,
-        key,
+        key: None,
         joined,
+        links: HashMap::new(),
         floons: Vec::new(),
         live: HashMap::new(),
         joining: None,
@@ -135,14 +138,14 @@ pub fn start(options: Options) -> std::io::Result<GuestHandle> {
     let known: Vec<JoinedFloon> = service.joined.floons().to_vec();
     for floon in known {
         let Some(key) = floon.key() else { continue };
-        service.floons.push(Visited {
+        service.floons.push(OwnerFloon {
             key,
             name: floon.name.clone(),
             online: false,
             sessions: Arc::default(),
             web_apps: Vec::new(),
         });
-        service.connect(key, floon.relay.clone(), FIRST_WAIT);
+        service.connect(key, floon.relay.clone(), FIRST_WAIT, Vec::new());
     }
     service.publish();
     tokio::spawn(service.run(controls, incoming, opens));
@@ -225,17 +228,22 @@ impl Screens {
         self.changed.send_modify(|count| *count += 1);
     }
 
-    fn forget(&self, panes: impl Iterator<Item = PaneId>) {
+    fn forget(&self, panes: impl IntoIterator<Item = PaneId>) {
         let mut screens = self.screens.lock().expect("screens lock");
+        let mut forgot = false;
         for pane in panes {
-            screens.remove(&pane);
+            forgot |= screens.remove(&pane).is_some();
+        }
+        drop(screens);
+        if forgot {
+            self.changed.send_modify(|count| *count += 1);
         }
     }
 }
 
 /// Where what a connection tells comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum From {
+enum Source {
     /// The connection to a floon joined, its number.
     Floon(Key, u64),
     /// A join, its number.
@@ -244,7 +252,7 @@ enum From {
 
 /// What the service hears.
 enum Heard {
-    Told(From, Incoming),
+    Told(Source, Incoming),
     /// Time to connect to a floon again, if its connection is still this.
     Retry(Key, u64),
 }
@@ -253,6 +261,8 @@ enum Heard {
 struct Live {
     number: u64,
     sender: Sender,
+    /// Dropped, the connection ends.
+    _running: Running,
     /// The streams of the web apps through it.
     tunnel: Tunnel,
     relay: String,
@@ -268,15 +278,23 @@ struct Live {
 struct Join {
     number: u64,
     sender: Sender,
+    running: Running,
     relay: String,
     floon: Key,
+    /// Of a floon joined before: the panes its connection watched, which
+    /// the join took the place of. Connected again if the join fails.
+    replaced: Option<Vec<PaneId>>,
 }
 
 struct Service {
     options: Options,
-    key: GuestKey,
+    /// Made the first time the guest joins.
+    key: Option<GuestKey>,
     joined: Joined,
-    floons: Vec<Visited>,
+    /// The links to the relays, by address, each shared by every
+    /// connection through it.
+    links: HashMap<String, RelayLink>,
+    floons: Vec<OwnerFloon>,
     live: HashMap<Key, Live>,
     joining: Option<(Joining, Option<Join>)>,
     notices: Vec<Notice>,
@@ -306,6 +324,11 @@ impl Service {
                     None => return,
                 },
                 Some(heard) = incoming.recv() => match heard {
+                    // Screens and the web apps' streams show elsewhere.
+                    Heard::Told(from, Incoming::Tunnel(bytes)) => {
+                        self.tunnel(from, &bytes);
+                        continue;
+                    }
                     Heard::Told(from, told) => self.told(from, told),
                     Heard::Retry(key, number) => self.retry(key, number),
                 },
@@ -327,36 +350,86 @@ impl Service {
         DeviceHello { name: self.options.device.clone(), platform: "floon".into(), person: name }
     }
 
-    /// Starts a connection, telling the service what it hears.
-    fn start(&self, to: To, from: From, name: Option<String>) -> Sender {
-        let (sender, mut incoming) =
-            Connection::start(to, self.key.clone(), self.hello(name)).into_parts();
+    /// The guest's key, made now if it is not yet.
+    fn key(&mut self) -> Result<GuestKey, String> {
+        if self.key.is_none() {
+            let key = GuestKey::load_or_create(&self.options.folder.join("key"))
+                .map_err(|err| format!("Could not read or make this computer's key: {err}"))?;
+            self.key = Some(key);
+        }
+        Ok(self.key.clone().expect("the key, just made"))
+    }
+
+    /// The link to the relay at `url`, made now if there is none yet.
+    fn link(&mut self, url: &str) -> Result<RelayLink, String> {
+        if let Some(link) = self.links.get(url) {
+            return Ok(link.clone());
+        }
+        let link = RelayLink::start(url.to_owned(), self.key()?);
+        self.links.insert(url.to_owned(), link.clone());
+        Ok(link)
+    }
+
+    /// Leaves the relays no connection goes through any more.
+    fn drop_unused_links(&mut self) {
+        let joining = self.joining.as_ref().and_then(|(_, join)| join.as_ref());
+        let used: HashSet<&str> = self
+            .live
+            .values()
+            .map(|live| live.relay.as_str())
+            .chain(joining.map(|join| join.relay.as_str()))
+            .collect();
+        self.links.retain(|url, _| used.contains(url.as_str()));
+    }
+
+    /// Dials a floon through `link`, telling the service what it hears.
+    fn dial(
+        &self,
+        link: &RelayLink,
+        to: To,
+        source: Source,
+        name: Option<String>,
+    ) -> (Sender, Running) {
+        let (sender, mut incoming, running) =
+            Connection::start(link, to, self.hello(name)).into_parts();
         let tell = self.incoming_tx.clone();
         tokio::spawn(async move {
             while let Some(told) = incoming.recv().await {
-                if tell.send(Heard::Told(from, told)).is_err() {
+                if tell.send(Heard::Told(source, told)).is_err() {
                     return;
                 }
             }
         });
-        sender
+        (sender, running)
     }
 
-    /// Connects to a floon joined before.
-    fn connect(&mut self, key: Key, relay: String, wait: Duration) {
+    /// Connects to a floon joined before, watching `watched`'s screens
+    /// once in.
+    fn connect(&mut self, key: Key, relay: String, wait: Duration, watched: Vec<PaneId>) {
+        let link = match self.link(&relay) {
+            Ok(link) => link,
+            Err(err) => {
+                tracing::warn!(%err, "cannot connect to a floon joined");
+                return;
+            }
+        };
         let number = self.number();
-        let to = To::Back { relay: relay.clone(), floon: key };
-        let sender = self.start(to, From::Floon(key, number), self.joined.me().map(str::to_owned));
-        let watched = self.live.remove(&key).map(|live| live.watched).unwrap_or_default();
+        let me = self.joined.me().map(str::to_owned);
+        let (sender, running) =
+            self.dial(&link, To::Back { floon: key }, Source::Floon(key, number), me);
         let tunnel = Tunnel::new(sender.clone());
         let told_left = HashSet::new();
-        self.live.insert(key, Live { number, sender, tunnel, relay, watched, told_left, wait });
+        let live =
+            Live { number, sender, _running: running, tunnel, relay, watched, told_left, wait };
+        self.live.insert(key, live);
     }
 
-    /// A stream to a web app, while its floon is online.
+    /// A stream to a web app, while it is served and its floon is online.
     fn open_stream(&mut self, open: OpenStream) {
-        let online = self.floons.iter().any(|floon| floon.key == open.floon && floon.online);
-        if let Some(live) = self.live.get_mut(&open.floon).filter(|_| online) {
+        if !self.served.contains_key(&(open.floon, open.project)) || !self.is_online(open.floon) {
+            return;
+        }
+        if let Some(live) = self.live.get_mut(&open.floon) {
             let _ = open.reply.send(live.tunnel.open(open.project, &open.key));
         }
     }
@@ -413,29 +486,15 @@ impl Service {
 
     fn control(&mut self, control: Control) {
         match control {
-            Control::Join { link, name } => {
-                let name: String = name.trim().chars().take(NAME_CHARS).collect();
-                let Some(link) =
-                    Link::read(&link).filter(|link| link.purpose == e2e::link::Purpose::Join)
-                else {
-                    self.joining =
-                        Some((Joining::Failed("That is not a link to a session".into()), None));
-                    return;
-                };
-                if let Err(err) = self.joined.set_me(&name) {
-                    tracing::warn!(%err, "could not keep the name");
-                }
-                let number = self.number();
-                let (relay, floon) = (link.relay.clone(), link.floon);
-                let sender = self.start(To::Join(link), From::Join(number), Some(name));
-                let join = Join { number, sender, relay, floon };
-                self.joining = Some((Joining::Connecting, Some(join)));
-            }
-            Control::CancelJoin => self.joining = None,
+            Control::Join { link, name } => self.join(&link, &name),
+            Control::CancelJoin => self.cancel_join(),
             Control::Send { floon, command } => {
-                let online = self.floons.iter().any(|known| known.key == floon && known.online);
-                if let (false, Command::Leave { pane }) = (online, &command) {
-                    self.leave_later(floon, *pane);
+                // Asked while its floon is away, only leaving waits for it
+                // to come back: the rest was meant for now.
+                if !self.is_online(floon) {
+                    if let Command::Leave { pane } = command {
+                        self.leave_later(floon, pane);
+                    }
                     return;
                 }
                 let id = RequestId(self.number());
@@ -444,24 +503,95 @@ impl Service {
                 }
             }
             Control::WatchScreens { floon, panes } => {
-                if let Some(live) = self.live.get_mut(&floon) {
-                    live.watched.clone_from(&panes);
-                    live.sender.send(ClientMessage::WatchScreens { panes });
-                }
+                let Some(live) = self.live.get_mut(&floon) else { return };
+                let unwatched: Vec<PaneId> =
+                    live.watched.iter().filter(|pane| !panes.contains(pane)).copied().collect();
+                live.watched.clone_from(&panes);
+                live.sender.send(ClientMessage::WatchScreens { panes });
+                self.screens.forget(unwatched);
             }
         }
     }
 
-    fn told(&mut self, from: From, told: Incoming) {
+    /// Asks to join through `link`, going by `name`, in place of a join
+    /// under way.
+    fn join(&mut self, link: &str, name: &str) {
+        self.cancel_join();
+        let name: String = name.trim().chars().take(NAME_CHARS).collect();
+        let Some(link) = Link::read(link).filter(|link| link.purpose == e2e::link::Purpose::Join)
+        else {
+            self.joining = Some((Joining::Failed("That is not a link to a session".into()), None));
+            return;
+        };
+        let relay = match self.link(&link.relay) {
+            Ok(relay) => relay,
+            Err(err) => {
+                self.joining = Some((Joining::Failed(err), None));
+                return;
+            }
+        };
+        if let Err(err) = self.joined.set_me(&name) {
+            tracing::warn!(%err, "could not keep the name");
+        }
+        let number = self.number();
+        let floon = link.floon;
+        // A floon joined before is joined again on its own connection,
+        // which takes the place of the one before.
+        let replaced = self.live.remove(&floon).map(|live| live.watched);
+        if replaced.is_some() {
+            self.set_online(floon, false);
+        }
+        let (sender, running) = self.dial(&relay, To::Join(link), Source::Join(number), Some(name));
+        let join = Join { number, sender, running, relay: relay.url().to_owned(), floon, replaced };
+        self.joining = Some((Joining::Connecting, Some(join)));
+    }
+
+    /// Cancels the join under way: its connection stops, and while the
+    /// owner was still to decide, the relay is left and connected again,
+    /// so that the owner's floon hears the guest went away and withdraws
+    /// the ask.
+    fn cancel_join(&mut self) {
+        let Some((_, Some(join))) = self.joining.take() else { return };
+        let link = self.links.get(&join.relay).cloned();
+        self.join_ended(join);
+        if let Some(link) = link {
+            link.reconnect();
+        }
+    }
+
+    /// A join is over without letting the guest in: the floon it took the
+    /// place of is connected to again.
+    fn join_ended(&mut self, join: Join) {
+        let Join { floon, relay, replaced, running, .. } = join;
+        drop(running);
+        if let Some(watched) = replaced
+            && self.floons.iter().any(|known| known.key == floon)
+        {
+            self.connect(floon, relay, FIRST_WAIT, watched);
+        }
+        self.drop_unused_links();
+    }
+
+    fn told(&mut self, from: Source, told: Incoming) {
         // A join let in goes on as its floon's connection, with its number.
         let number = match from {
-            From::Floon(_, number) | From::Join(number) => number,
+            Source::Floon(_, number) | Source::Join(number) => number,
         };
         let live = self.live.iter().find(|(_, live)| live.number == number).map(|(key, _)| *key);
         match (live, from) {
             (Some(key), _) => self.told_floon(key, told),
-            (None, From::Join(number)) => self.told_join(number, told),
-            (None, From::Floon(..)) => {}
+            (None, Source::Join(number)) => self.told_join(number, told),
+            (None, Source::Floon(..)) => {}
+        }
+    }
+
+    /// The web apps' streams, from the connection that is its floon's.
+    fn tunnel(&mut self, from: Source, bytes: &[u8]) {
+        let number = match from {
+            Source::Floon(_, number) | Source::Join(number) => number,
+        };
+        if let Some(live) = self.live.values_mut().find(|live| live.number == number) {
+            live.tunnel.receive(bytes);
         }
     }
 
@@ -479,56 +609,59 @@ impl Service {
             }
             Incoming::Welcome { floon: name } => {
                 let Some((_, Some(join))) = self.joining.take() else { return };
-                let kept = JoinedFloon {
-                    relay: join.relay.clone(),
-                    key: join.floon.to_text(),
-                    name: name.clone(),
-                    leaving: Vec::new(),
-                };
-                if let Err(err) = self.joined.add(kept) {
-                    tracing::warn!(%err, "could not keep the floon joined");
-                }
-                if !self.floons.iter().any(|floon| floon.key == join.floon) {
-                    self.floons.push(Visited {
-                        key: join.floon,
-                        name,
-                        online: true,
-                        sessions: Arc::default(),
-                        web_apps: Vec::new(),
-                    });
-                }
-                // The join's connection goes on as the floon's.
-                let watched =
-                    self.live.remove(&join.floon).map(|live| live.watched).unwrap_or_default();
-                let live = Live {
-                    number: join.number,
-                    tunnel: Tunnel::new(join.sender.clone()),
-                    sender: join.sender,
-                    relay: join.relay,
-                    watched,
-                    told_left: HashSet::new(),
-                    wait: FIRST_WAIT,
-                };
-                self.live.insert(join.floon, live);
-                self.set_online(join.floon, true);
+                self.welcome(join, name);
             }
             // Messages come after the welcome, as the floon's.
             Incoming::Message(_) | Incoming::Tunnel(_) => {}
             Incoming::Ended(end) => {
-                let why = match end {
-                    End::Denied => "Not let in".to_owned(),
-                    End::Refused(_) => "The link expired. Ask for a new one.".to_owned(),
-                    End::Out => "Not in any session".to_owned(),
-                    End::Lost(why) => format!("Could not connect: {why}"),
-                };
-                self.joining = Some((Joining::Failed(why), None));
+                let Some((_, Some(join))) = self.joining.take() else { return };
+                self.joining = Some((Joining::Failed(not_joined(end)), None));
+                self.join_ended(join);
             }
         }
     }
 
+    /// A join let in: the floon is kept, and the join's connection goes on
+    /// as the floon's.
+    fn welcome(&mut self, join: Join, name: String) {
+        let kept = JoinedFloon {
+            relay: join.relay.clone(),
+            key: join.floon.to_text(),
+            name: name.clone(),
+            leaving: Vec::new(),
+        };
+        if let Err(err) = self.joined.add(kept) {
+            tracing::warn!(%err, "could not keep the floon joined");
+        }
+        if !self.floons.iter().any(|floon| floon.key == join.floon) {
+            self.floons.push(OwnerFloon {
+                key: join.floon,
+                name,
+                online: true,
+                sessions: Arc::default(),
+                web_apps: Vec::new(),
+            });
+        }
+        let live = Live {
+            number: join.number,
+            tunnel: Tunnel::new(join.sender.clone()),
+            sender: join.sender,
+            _running: join.running,
+            relay: join.relay,
+            watched: join.replaced.unwrap_or_default(),
+            told_left: HashSet::new(),
+            wait: FIRST_WAIT,
+        };
+        if !live.watched.is_empty() {
+            live.sender.send(ClientMessage::WatchScreens { panes: live.watched.clone() });
+        }
+        self.live.insert(join.floon, live);
+        self.set_online(join.floon, true);
+    }
+
     fn told_floon(&mut self, key: Key, told: Incoming) {
         match told {
-            Incoming::Asking { .. } => {}
+            Incoming::Asking { .. } | Incoming::Tunnel(_) => {}
             Incoming::Welcome { floon: name } => {
                 if let Some(live) = self.live.get_mut(&key) {
                     live.wait = FIRST_WAIT;
@@ -542,48 +675,7 @@ impl Service {
                 }
                 self.set_online(key, true);
             }
-            Incoming::Message(message) => match *message {
-                ServerMessage::Event(Event::Shared { sessions }) => {
-                    let sessions = self.left_away(key, sessions);
-                    if let Some(floon) = self.floons.iter_mut().find(|floon| floon.key == key) {
-                        let gone = floon
-                            .sessions
-                            .iter()
-                            .map(|session| session.pane)
-                            .filter(|pane| !sessions.iter().any(|s| s.pane == *pane));
-                        self.screens.forget(gone.collect::<Vec<_>>().into_iter());
-                        floon.sessions = sessions;
-                    }
-                    self.serve_web_apps(key);
-                }
-                ServerMessage::Event(Event::Unshared { pane, why }) => {
-                    // Left while away: the guest heard of it then.
-                    if self.joined.leaving(key).contains(&pane) {
-                        self.keep_leaving(key, pane, false);
-                        return;
-                    }
-                    let label = self
-                        .floons
-                        .iter()
-                        .flat_map(|floon| floon.sessions.iter())
-                        .find(|session| session.pane == pane)
-                        .map_or_else(|| "A session".to_owned(), |session| session.label.clone());
-                    let text = match why {
-                        Unshare::Removed => format!("Removed from {label}"),
-                        Unshare::Ended => format!("{label} ended"),
-                        Unshare::Left => format!("You left {label}"),
-                    };
-                    self.notice(text);
-                }
-                ServerMessage::Event(Event::Error { message, .. }) => self.notice(message),
-                ServerMessage::Screen { pane, update } => self.screens.update(pane, &update),
-                _ => {}
-            },
-            Incoming::Tunnel(bytes) => {
-                if let Some(live) = self.live.get_mut(&key) {
-                    live.tunnel.receive(&bytes);
-                }
-            }
+            Incoming::Message(message) => self.message(key, *message),
             Incoming::Ended(End::Out) => self.forget(key),
             Incoming::Ended(end) => {
                 tracing::debug!(?end, "a joined floon's connection ended");
@@ -600,6 +692,48 @@ impl Service {
         }
     }
 
+    /// A message of the protocol from `key`.
+    fn message(&mut self, key: Key, message: ServerMessage) {
+        match message {
+            ServerMessage::Event(Event::Shared { sessions }) => {
+                let sessions = self.left_away(key, sessions);
+                if let Some(floon) = self.floons.iter_mut().find(|floon| floon.key == key) {
+                    let gone: Vec<PaneId> = floon
+                        .sessions
+                        .iter()
+                        .map(|session| session.pane)
+                        .filter(|pane| !sessions.iter().any(|s| s.pane == *pane))
+                        .collect();
+                    self.screens.forget(gone);
+                    floon.sessions = sessions;
+                }
+                self.serve_web_apps(key);
+            }
+            ServerMessage::Event(Event::Unshared { pane, why }) => {
+                // Left while away: the guest heard of it then.
+                if self.joined.leaving(key).contains(&pane) {
+                    self.keep_leaving(key, pane, false);
+                    return;
+                }
+                let label = self
+                    .floons
+                    .iter()
+                    .flat_map(|floon| floon.sessions.iter())
+                    .find(|session| session.pane == pane)
+                    .map_or_else(|| "A session".to_owned(), |session| session.label.clone());
+                let text = match why {
+                    Unshare::Removed => format!("Removed from {label}"),
+                    Unshare::Ended => format!("{label} ended"),
+                    Unshare::Left => format!("You left {label}"),
+                };
+                self.notice(text);
+            }
+            ServerMessage::Event(Event::Error { message, .. }) => self.notice(message),
+            ServerMessage::Screen { pane, update } => self.screens.update(pane, &update),
+            _ => {}
+        }
+    }
+
     /// Leaves `key`'s `pane` while its floon is away: gone here at once,
     /// its floon told once it is back.
     fn leave_later(&mut self, key: Key, pane: PaneId) {
@@ -610,7 +744,7 @@ impl Service {
         let text = format!("You left {}", session.label);
         floon.sessions =
             Arc::new(floon.sessions.iter().filter(|s| s.pane != pane).cloned().collect());
-        self.screens.forget(std::iter::once(pane));
+        self.screens.forget([pane]);
         self.keep_leaving(key, pane, true);
         self.serve_web_apps(key);
         self.notice(text);
@@ -654,12 +788,18 @@ impl Service {
     fn retry(&mut self, key: Key, number: u64) {
         let Some(live) = self.live.get(&key).filter(|live| live.number == number) else { return };
         let (relay, wait) = (live.relay.clone(), live.wait);
-        self.connect(key, relay, wait);
+        let watched = live.watched.clone();
+        self.connect(key, relay, wait, watched);
     }
 
     /// The guest is in no session of the floon any more.
     fn forget(&mut self, key: Key) {
-        self.live.remove(&key);
+        if let Some(live) = self.live.remove(&key)
+            && let Some(link) = self.links.get(&live.relay)
+        {
+            link.unwatch(key);
+        }
+        self.drop_unused_links();
         self.served.retain(|(floon, _), _| *floon != key);
         if let Some(index) = self.floons.iter().position(|floon| floon.key == key) {
             let floon = self.floons.remove(index);
@@ -668,6 +808,10 @@ impl Service {
         if let Err(err) = self.joined.remove(key) {
             tracing::warn!(%err, "could not forget the floon");
         }
+    }
+
+    fn is_online(&self, key: Key) -> bool {
+        self.floons.iter().any(|floon| floon.key == key && floon.online)
     }
 
     fn set_online(&mut self, key: Key, online: bool) {
@@ -679,12 +823,12 @@ impl Service {
     fn notice(&mut self, text: String) {
         let number = self.number();
         self.notices.push(Notice { number, text });
-        // The interface reads the last few only.
-        if self.notices.len() > 8 {
+        if self.notices.len() > NOTICES_KEPT {
             self.notices.remove(0);
         }
     }
 
+    /// Tells the interface what it shows, if that changed.
     fn publish(&self) {
         let state = GuestState {
             me: self.joined.me().map(str::to_owned),
@@ -701,6 +845,35 @@ impl Service {
             joining: self.joining.as_ref().map(|(joining, _)| joining.clone()),
             notices: self.notices.clone(),
         };
-        self.state.send_replace(Arc::new(state));
+        self.state.send_if_modified(|shown| {
+            let changed = **shown != state;
+            if changed {
+                *shown = Arc::new(state);
+            }
+            changed
+        });
+    }
+}
+
+/// Why a join did not let the guest in, for the guest.
+fn not_joined(end: End) -> String {
+    match end {
+        End::Denied => "Not let in".to_owned(),
+        End::Refused(code) => refused(code).to_owned(),
+        End::Out => "Not in any session".to_owned(),
+        End::Lost(why) => format!("Could not connect: {why}"),
+    }
+}
+
+/// What the relay's refusal to pair means, for the guest.
+fn refused(code: RelayError) -> &'static str {
+    match code {
+        RelayError::InviteUnknown => "The link expired. Ask for a new one.",
+        RelayError::Unreachable => "The owner's floon cannot be reached.",
+        RelayError::TooMuch => "The relay is busy. Try again in a moment.",
+        RelayError::Replaced => "Another floon with this computer's key connected to the relay.",
+        RelayError::BadHello | RelayError::BadMessage | RelayError::NotPushed => {
+            "The relay did not let this computer in."
+        }
     }
 }

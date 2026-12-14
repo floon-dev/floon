@@ -34,7 +34,6 @@ pub(crate) struct Session {
     pub(crate) device: Key,
     /// Tells this session from a later one of the same device.
     pub(crate) id: u64,
-    pub(crate) start: Start,
     pub(crate) channel: Channel,
     pub(crate) engine: EngineHandle,
     pub(crate) screens: Arc<dyn ScreenSource>,
@@ -42,7 +41,7 @@ pub(crate) struct Session {
     pub(crate) frames: mpsc::Receiver<Bytes>,
     pub(crate) departures: mpsc::Sender<Departure>,
     /// Told when the session ends.
-    pub(crate) ended: mpsc::UnboundedSender<(Key, u64)>,
+    pub(crate) ended: mpsc::UnboundedSender<Ended>,
     /// Ends when floon drops the session, as the device is removed or
     /// disconnected: at once, not after what it sent before.
     pub(crate) dropped: oneshot::Receiver<()>,
@@ -65,6 +64,24 @@ pub(crate) enum Start {
     Asking(oneshot::Receiver<Option<Grant>>),
 }
 
+/// A session that ended, for floon's service.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Ended {
+    pub(crate) device: Key,
+    pub(crate) session: u64,
+    /// The device is a guest's, who was told they are in no session any
+    /// more: floon forgets it.
+    pub(crate) out: bool,
+}
+
+/// How a session ended of itself.
+enum Over {
+    /// The device, or the engine, closed it.
+    Closed,
+    /// Its guest is in no session any more, and was told so.
+    Out,
+}
+
 /// What a device said of its notifications, in a session.
 #[derive(Debug)]
 pub(crate) struct Notifications {
@@ -75,16 +92,17 @@ pub(crate) struct Notifications {
 }
 
 impl Session {
-    pub(crate) async fn run(mut self) {
-        let (device, id) = (self.device, self.id);
-        if let Err(reason) = self.serve().await {
+    pub(crate) async fn run(mut self, start: Start) {
+        let (device, session) = (self.device, self.id);
+        let over = self.serve(start).await.unwrap_or_else(|reason| {
             tracing::info!(?device, %reason, "session ended");
-        }
-        let _ = self.ended.send((device, id));
+            Over::Closed
+        });
+        let out = matches!(over, Over::Out);
+        let _ = self.ended.send(Ended { device, session, out });
     }
 
-    async fn serve(&mut self) -> Result<(), String> {
-        let start = std::mem::replace(&mut self.start, Start::Asking(oneshot::channel().1));
+    async fn serve(&mut self, start: Start) -> Result<Over, String> {
         let grant = match start {
             Start::Known(grant) => grant,
             Start::Asking(approval) => {
@@ -114,7 +132,7 @@ impl Session {
             };
             match woke {
                 Woke::Workspace => web_apps.shown(&self.workspace.borrow_and_update()),
-                Woke::Frame(None) | Woke::Message(None) => return Ok(()),
+                Woke::Frame(None) | Woke::Message(None) => return Ok(Over::Closed),
                 Woke::Frame(Some(frame)) => {
                     let Some(message) = self.channel.open(&frame).map_err(|err| err.to_string())?
                     else {
@@ -144,7 +162,8 @@ impl Session {
                         && let ServerMessage::Event(Event::Shared { sessions }) = &message
                         && sessions.is_empty()
                     {
-                        return Err("no session shared any more".into());
+                        tracing::info!(device = ?self.device, "no session shared any more");
+                        return Ok(Over::Out);
                     }
                 }
                 Woke::WebApps(Next::Tunnel(Outgoing { message, held })) => {

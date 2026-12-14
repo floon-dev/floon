@@ -21,6 +21,10 @@ use crate::{
     widgets::{TerminalView, scrollbar},
 };
 
+/// Columns a pane's title keeps in its header: a pill shows only if they
+/// are left beside it.
+const TITLE_KEPT: u16 = 12;
+
 /// Draws the tab card with all panes; returns where the cursor of the focused pane is.
 pub fn render(
     layout: &ScreenLayout,
@@ -141,7 +145,7 @@ fn header(
     // buttons, which opens its Share dialog.
     if let Some((text, color)) = sharing_pill(area.pane, ctx) {
         let width = pill_width(&text);
-        if title_end >= row.x + width + 12 {
+        if title_end >= row.x + width + TITLE_KEPT {
             title_end -= width;
             let shown = pill(buf, title_end, row.y, &text, ctx.theme.tint(color), row.right());
             hits.add(shown, Hit::PaneButton(area.pane, PaneButton::Share));
@@ -154,7 +158,7 @@ fn header(
     let mut pill_shown = false;
     if status == Status::NeedsInput {
         let width = pill_width(NEEDS_YOU);
-        if title_end >= row.x + width + 12 {
+        if title_end >= row.x + width + TITLE_KEPT {
             title_end -= width;
             pill(
                 buf,

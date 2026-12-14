@@ -13,11 +13,13 @@ use std::{
 
 use crate::wire::{FromRelay, Key, RelayError, Token};
 
-/// How long an invite to pair can be used.
+/// How long an invite to pair can be used, from when the floon registered
+/// it last: at least as long as floon keeps one open (`protocol`'s
+/// `INVITE_FOR`), which registers it again when it keeps it longer.
 pub const INVITE_FOR: Duration = Duration::from_secs(5 * 60);
 
 /// Invites a floon may have open at once.
-const MAX_INVITES: usize = 4;
+pub const MAX_INVITES: usize = 4;
 
 /// Keys a floon may allow, and a device watch.
 pub const MAX_LINKS: usize = 256;
@@ -154,11 +156,11 @@ impl<Out> Peers<Out> {
             .collect()
     }
 
-    /// Opens an invite of `floon`'s.
+    /// Opens an invite of `floon`'s, or keeps one open longer.
     pub fn invite(&mut self, floon: Key, token: Token, now: Instant) -> Result<(), RelayError> {
         let Some(peer) = self.peers.get_mut(&floon) else { return Ok(()) };
         peer.invites.retain(|_, made| now.duration_since(*made) < INVITE_FOR);
-        if peer.invites.len() >= MAX_INVITES {
+        if peer.invites.len() >= MAX_INVITES && !peer.invites.contains_key(&token) {
             return Err(RelayError::TooMuch);
         }
         peer.invites.insert(token, now);
@@ -391,6 +393,25 @@ mod tests {
         peers.leave(key(PHONE), u64::from(PHONE));
         peers.join(key(PHONE), 10, PHONE);
         assert_eq!(peers.route(key(PHONE), key(FLOON)), Err(RelayError::Unreachable));
+    }
+
+    #[test]
+    fn a_floon_keeps_a_few_invites_open_and_registers_them_again() {
+        let mut peers = joined(&[FLOON, PHONE]);
+        let now = Instant::now();
+        for n in 0..MAX_INVITES {
+            peers.invite(key(FLOON), Token([u8::try_from(n).unwrap(); 32]), now).unwrap();
+        }
+        assert_eq!(peers.invite(key(FLOON), Token([99; 32]), now), Err(RelayError::TooMuch));
+        // Registered again, one stays open longer.
+        let later = now + INVITE_FOR / 2;
+        peers.invite(key(FLOON), Token([0; 32]), later).unwrap();
+        let late = now + INVITE_FOR;
+        peers.pair(key(PHONE), key(FLOON), Token([0; 32]), late).unwrap();
+        assert_eq!(
+            peers.pair(key(PHONE), key(FLOON), Token([1; 32]), late),
+            Err(RelayError::InviteUnknown)
+        );
     }
 
     #[test]

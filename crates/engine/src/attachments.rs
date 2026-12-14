@@ -20,7 +20,7 @@ pub const LIMITS: AttachmentLimits =
     AttachmentLimits { files: 10, bytes: 10 * 1024 * 1024, total: Some(TOTAL) };
 
 /// All files together take at most 11 MB: in Base64 a third more, they
-/// fit in one message of 16 MB (`remote`'s `MAX_PLAIN`) with the prompt.
+/// fit in one message of 16 MB (`e2e`'s `MAX_PLAIN`) with the prompt.
 const TOTAL: u32 = 11 * 1024 * 1024;
 
 /// What all files of one prompt take together, decoded.

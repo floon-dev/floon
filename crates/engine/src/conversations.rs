@@ -264,6 +264,12 @@ impl Engine {
         };
         for (Asked { route, pane, session, .. }, answer) in answers {
             let request = route.request;
+            // Only to a client that still watches it: a guest taken out of
+            // the session no longer does.
+            let answer = answer.and_then(|found| {
+                let watching = self.clients.watching_conversation(pane).contains(&route.client);
+                if watching { Ok(found) } else { Err("That conversation is not shown") }
+            });
             match answer {
                 Ok(Found::Earlier(Page { entries, earlier })) => {
                     let event = Event::Earlier { request, pane, session, entries, earlier };

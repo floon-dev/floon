@@ -3,22 +3,25 @@
 //! floon through the relay, as a phone does, with a key of its own, and
 //! asks to join; once the owner lets it in, it speaks the protocol of
 //! [`protocol::wire`] with the grant of a guest, and comes back later
-//! without the link.
+//! without the link. All its connections through one relay share one
+//! [`RelayLink`].
 //!
 //! See `docs/sharing.md`.
 
 mod connection;
 mod joined;
 mod key;
+mod relay_link;
 mod service;
 mod tunnel;
 mod web_app;
 
-pub use connection::{Connection, End, Incoming, Sender, To};
+pub use connection::{Connection, End, Incoming, Running, Sender, To};
 pub use key::GuestKey;
 pub use relay::wire::Key;
+pub use relay_link::RelayLink;
 pub use service::{
-    GuestHandle, GuestState, Joining, Notice, Options, Screens, Visited, WebAppHere, start,
+    GuestHandle, GuestState, Joining, Notice, Options, OwnerFloon, Screens, WebAppHere, start,
 };
 
 /// Whether `text` is a link to join a shared session.

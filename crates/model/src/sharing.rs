@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Pane, PaneId, PersonId, Project, Result, Tab, Workspace};
+use crate::{Error, Pane, PaneId, PersonId, Preview, Project, ProjectId, Result, Tab, Workspace};
 
 /// Characters a person's name keeps at most.
 pub const NAME_CHARS: usize = 40;
@@ -40,6 +40,15 @@ impl Share {
     #[must_use]
     pub fn writes(&self, person: PersonId) -> bool {
         self.writer == Some(person)
+    }
+}
+
+impl Project {
+    /// The web app the guests of `share`, one of this project's sessions,
+    /// may open: while the owner shares it with them and it is on.
+    #[must_use]
+    pub fn web_app_shared(&self, share: &Share) -> Option<&Preview> {
+        self.preview.as_ref().filter(|preview| share.web_app && preview.enabled)
     }
 }
 
@@ -127,12 +136,24 @@ impl Workspace {
     }
 
     /// Whether `person` may open `project`'s web app: one of its sessions
-    /// is shared with them, with the web app.
+    /// is shared with them with it ([`Project::web_app_shared`]).
     #[must_use]
-    pub fn opens_web_app(&self, person: PersonId, project: crate::ProjectId) -> bool {
+    pub fn opens_web_app(&self, person: PersonId, project: ProjectId) -> bool {
         self.shared_with(person).any(|(found, _, pane)| {
-            found.id == project && pane.share.as_ref().is_some_and(|share| share.web_app)
+            found.id == project
+                && pane.share.as_ref().and_then(|s| found.web_app_shared(s)).is_some()
         })
+    }
+
+    /// Forgets the people in no session any more: who joins again is
+    /// named again.
+    pub fn forget_people(&mut self) {
+        let guests: Vec<PersonId> = self
+            .panes()
+            .filter_map(|pane| pane.share.as_ref())
+            .flat_map(|share| share.guests.iter().copied())
+            .collect();
+        self.people.retain(|person| guests.contains(&person.id));
     }
 
     /// Takes everyone out of `pane`.
@@ -221,5 +242,40 @@ mod tests {
         let tab = workspace.find_pane(pane).unwrap().1.id;
         workspace.remove_tab(tab).unwrap();
         assert!(!workspace.sees(ana, pane));
+    }
+
+    #[test]
+    fn people_in_no_session_are_forgotten() {
+        let (mut workspace, pane) = workspace();
+        let other = workspace.split_pane(pane, crate::Axis::Vertical).unwrap();
+        let ana = workspace.add_person("Ana");
+        let ben = workspace.add_person("Ben");
+        workspace.add_guest(pane, ana).unwrap();
+        workspace.add_guest(other, ana).unwrap();
+        workspace.add_guest(pane, ben).unwrap();
+        workspace.remove_guest(pane, ana).unwrap();
+        workspace.stop_sharing(pane).unwrap();
+        workspace.forget_people();
+        // Ana is still in the other session; Ben in none.
+        assert!(workspace.person(ana).is_some());
+        assert!(workspace.person(ben).is_none());
+    }
+
+    #[test]
+    fn guests_open_a_web_app_shared_with_them_while_it_is_on() {
+        let (mut workspace, pane) = workspace();
+        let project = workspace.projects[0].id;
+        let preview =
+            Preview { address: "shop.localhost".parse().unwrap(), also: Vec::new(), enabled: true };
+        workspace.set_project_preview(project, Some(preview)).unwrap();
+        let ana = workspace.add_person("Ana");
+        workspace.add_guest(pane, ana).unwrap();
+        assert!(!workspace.opens_web_app(ana, project));
+        workspace.share_web_app(pane, true).unwrap();
+        assert!(workspace.opens_web_app(ana, project));
+        let mut off = workspace.projects[0].preview.clone().unwrap();
+        off.enabled = false;
+        workspace.set_project_preview(project, Some(off)).unwrap();
+        assert!(!workspace.opens_web_app(ana, project));
     }
 }

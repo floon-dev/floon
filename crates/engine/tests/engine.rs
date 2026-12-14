@@ -354,6 +354,16 @@ async fn clients_in_other_processes_speak_the_wire_protocol() {
         _ => None,
     });
     assert_eq!(refused.await, (Some(RequestId(41)), ErrorCode::NotAllowed));
+    // Nor is it sent the pane's screen, which it may ask for.
+    phone.receive(ClientMessage::WatchScreens { panes: vec![pane] });
+    let stop = Command::Interrupt { pane };
+    phone.receive(ClientMessage::Request { id: RequestId(42), command: stop });
+    next_message(&mut phone, |m| match m {
+        ServerMessage::Screen { .. } => panic!("a screen not shared with the guest"),
+        ServerMessage::Event(Event::Error { request: Some(RequestId(42)), .. }) => Some(()),
+        _ => None,
+    })
+    .await;
 
     // A watched screen comes whole first.
     owner.receive(ClientMessage::WatchScreens { panes: vec![pane] });
@@ -521,5 +531,204 @@ async fn a_guest_joins_one_session_sees_only_it_and_writes_when_let() {
     })
     .await;
     assert_eq!(why, Unshare::Removed);
+    started.client.connection.send(Command::Shutdown);
+}
+
+/// Opens an invite to `pane` from `owner`, floon's own interface.
+async fn open_invite(owner: &mut engine::Client, pane: model::PaneId) -> protocol::InviteId {
+    owner.connection.send(Command::Share { pane });
+    next(&mut owner.events, |event| match event {
+        Event::Sharing { invites, .. } => {
+            invites.iter().find(|invite| invite.pane == pane).map(|invite| invite.id)
+        }
+        _ => None,
+    })
+    .await
+}
+
+/// What floon's service that took a guest's connection says: `name`
+/// asks to join through `invite`, as `person` if they joined before.
+fn ask_to_join(invite: protocol::InviteId, name: &str, person: Option<model::PersonId>) -> Command {
+    Command::AskToJoin {
+        invite,
+        name: name.into(),
+        device: "Pixel 9".into(),
+        platform: "android".into(),
+        code: "123 456".into(),
+        person,
+    }
+}
+
+/// `name` joins through `invite`, asked by `service`, as `known` if
+/// they joined before, the owner allowing it; their person.
+async fn joins(
+    service: &mut engine::Client,
+    invite: protocol::InviteId,
+    name: &str,
+    known: Option<model::PersonId>,
+) -> model::PersonId {
+    let request = service.connection.send(ask_to_join(invite, name, known));
+    let ask = next(&mut service.events, |event| match event {
+        Event::Asked { request: asked, ask } if asked == request => Some(ask),
+        _ => None,
+    })
+    .await;
+    service.connection.send(Command::Allow { ask });
+    next(&mut service.events, |event| match event {
+        Event::Joined { ask: joined, person } if joined == ask => person,
+        _ => None,
+    })
+    .await
+}
+
+/// The reason `pane` is no longer shared with the guest of `events`.
+async fn unshared(events: &mut UnboundedReceiver<Event>, pane: model::PaneId) -> Unshare {
+    next(events, |event| match event {
+        Event::Unshared { pane: gone, why } if gone == pane => Some(why),
+        _ => None,
+    })
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn joins_are_asked_by_floon_alone_and_answered_by_the_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut started = engine::start(Saved::default(), None, dir.path());
+    let (mut workspace, mut view) = first_model(&mut started.client.events).await;
+    let pane = view.focused_pane(&workspace).unwrap();
+    let mut service = started.handle.connect(ClientKind::Service);
+    let invite = open_invite(&mut service, pane).await;
+
+    // The owner's phone may not ask for someone to join.
+    let mut phone = started.handle.connect(ClientKind::Remote(Grant::Owner));
+    let request = phone.connection.send(ask_to_join(invite, "Eve", None));
+    assert_eq!(error_for(&mut phone.events, request).await, ErrorCode::NotAllowed);
+
+    // Denied, no one joins.
+    let request = service.connection.send(ask_to_join(invite, "Eve", None));
+    let ask = next(&mut service.events, |event| match event {
+        Event::Asked { request: asked, ask } if asked == request => Some(ask),
+        _ => None,
+    })
+    .await;
+    started.client.connection.send(Command::Deny { ask });
+    let person = next(&mut service.events, |event| match event {
+        Event::Joined { ask: joined, person } if joined == ask => Some(person),
+        _ => None,
+    })
+    .await;
+    assert_eq!(person, None);
+
+    // Cancelled, the invite lets no one ask.
+    started.client.connection.send(Command::CancelInvite { invite });
+    next(&mut service.events, |event| match event {
+        Event::Sharing { invites, .. } if invites.is_empty() => Some(()),
+        _ => None,
+    })
+    .await;
+    let request = service.connection.send(ask_to_join(invite, "Eve", None));
+    assert_eq!(error_for(&mut service.events, request).await, ErrorCode::NotFound);
+
+    // No more invites are open at once than the relay keeps.
+    for _ in 0..protocol::MOST_INVITES {
+        started.client.connection.send(Command::SplitPane {
+            pane,
+            axis: Axis::Vertical,
+            launch: None,
+        });
+    }
+    wait_for(&mut started.client.events, &mut workspace, &mut view, |w, v| {
+        panes_shown(w, v) == protocol::MOST_INVITES + 1
+    })
+    .await;
+    let panes: Vec<_> = view.active_tab(&workspace).unwrap().panes.iter().map(|p| p.id).collect();
+    for pane in &panes[..protocol::MOST_INVITES] {
+        open_invite(&mut service, *pane).await;
+    }
+    let last = panes[protocol::MOST_INVITES];
+    let request = service.connection.send(Command::Share { pane: last });
+    assert_eq!(error_for(&mut service.events, request).await, ErrorCode::NotAllowed);
+    started.client.connection.send(Command::Shutdown);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn guests_out_of_a_session_hear_why_and_nothing_more_of_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut started = engine::start(Saved::default(), None, dir.path());
+    let (mut workspace, mut view) = first_model(&mut started.client.events).await;
+    let shared = view.focused_pane(&workspace).unwrap();
+    started.client.connection.send(Command::SplitPane {
+        pane: shared,
+        axis: Axis::Vertical,
+        launch: None,
+    });
+    wait_for(&mut started.client.events, &mut workspace, &mut view, |w, v| panes_shown(w, v) == 2)
+        .await;
+    let other = view.focused_pane(&workspace).unwrap();
+    let mut service = started.handle.connect(ClientKind::Service);
+    let invite = open_invite(&mut service, shared).await;
+    let ana = joins(&mut service, invite, "Ana", None).await;
+    let ben = joins(&mut service, invite, "Ben", None).await;
+    let invite = open_invite(&mut service, other).await;
+    assert_eq!(joins(&mut service, invite, "Ana", Some(ana)).await, ana);
+    let mut ana_phone = started.handle.connect(ClientKind::Remote(Grant::Guest(ana)));
+    let mut ben_phone = started.handle.connect(ClientKind::Remote(Grant::Guest(ben)));
+    let owner = &started.client.connection;
+
+    // Ana writes until Ben is let write instead: she is refused then.
+    owner.send(Command::GiveWriting { pane: shared, person: ana });
+    owner.send(Command::GiveWriting { pane: shared, person: ben });
+    next(&mut ana_phone.events, |event| match event {
+        Event::Shared { sessions } => sessions
+            .iter()
+            .any(|session| {
+                session.pane == shared && session.guests.iter().any(|g| g.writes && !g.you)
+            })
+            .then_some(()),
+        _ => None,
+    })
+    .await;
+    let prompt = Command::Prompt { pane: shared, text: "hi".into(), attachments: Vec::new() };
+    let request = ana_phone.connection.send(prompt);
+    let refused = next(&mut ana_phone.events, |event| match event {
+        Event::Error { request: Some(id), message, .. } if id == request => Some(message),
+        _ => None,
+    })
+    .await;
+    assert_eq!(refused, "Ask to write first");
+    let request = ana_phone.connection.send(Command::ClosePane { pane: shared });
+    let refused = next(&mut ana_phone.events, |event| match event {
+        Event::Error { request: Some(id), message, .. } if id == request => Some(message),
+        _ => None,
+    })
+    .await;
+    assert_eq!(refused, "Only the owner can do that");
+
+    // Removed from one session, Ana keeps the other, and hears nothing
+    // more of the first.
+    owner.send(Command::RemoveGuest { pane: shared, person: ana });
+    assert_eq!(unshared(&mut ana_phone.events, shared).await, Unshare::Removed);
+    owner.send(Command::Pane { pane: shared, input: PaneInput::Paste("echo still here\n".into()) });
+    owner.send(Command::SplitPane { pane: shared, axis: Axis::Horizontal, launch: None });
+    let activity = next(&mut ana_phone.events, |event| match event {
+        Event::Attention { pane, .. } | Event::Conversation { pane, .. } if pane == shared => {
+            panic!("told of a session she left")
+        }
+        Event::Activity { activity } => Some(activity),
+        _ => None,
+    })
+    .await;
+    assert!(activity.panes.keys().all(|pane| *pane == other), "{activity:?}");
+    let request = ana_phone.connection.send(Command::WatchConversations { panes: vec![shared] });
+    assert_eq!(error_for(&mut ana_phone.events, request).await, ErrorCode::NotAllowed);
+
+    // Ben leaves; closing the pane ends Ana's other session.
+    ben_phone.connection.send(Command::Leave { pane: shared });
+    assert_eq!(unshared(&mut ben_phone.events, shared).await, Unshare::Left);
+    owner.send(Command::ClosePane { pane: other });
+    assert_eq!(unshared(&mut ana_phone.events, other).await, Unshare::Ended);
+    // In no session, they are forgotten.
+    wait_for(&mut started.client.events, &mut workspace, &mut view, |w, _| w.people.is_empty())
+        .await;
     started.client.connection.send(Command::Shutdown);
 }

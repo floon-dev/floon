@@ -97,7 +97,8 @@ fn refused(project: &str, preview: &Preview, origin: Origin) -> Refusal {
 }
 
 /// Whether a device with `grant` opens `project`'s web app: the owner's
-/// do; a guest's while one of its sessions is shared with them with it.
+/// do; a guest's while one of its sessions is shared with them with it, as
+/// [`Workspace::opens_web_app`] decides for floon's every part.
 #[must_use]
 pub fn opens_web_app(workspace: &Workspace, project: ProjectId, grant: Grant) -> bool {
     match grant {

@@ -2,7 +2,7 @@
 //! a header with whose it is and the user's part, and the owner's
 //! terminal as their floon sends it.
 
-use guest::Visited;
+use guest::OwnerFloon;
 use protocol::SharedSession;
 use ratatui::{
     buffer::Buffer,
@@ -12,16 +12,27 @@ use ratatui::{
 };
 use screen::Screen;
 
-use super::{ViewContext, card, fill_row, put, round_ends, text_width, truncate, widen};
+use super::{
+    ViewContext, buttons_ending, card, fill_row, put, round_ends, text_width, truncate, widen,
+};
 use crate::{
     geometry::{PANE_PADDING, card_inner},
     hit::{Hit, HitMap, VisitButton},
     widgets::TerminalView,
 };
 
+/// The narrowest and lowest card a session shows in: a header and a row.
+const SMALLEST: (u16, u16) = (10, 2);
+
+/// Columns between the header's buttons.
+const BUTTONS_GAP: u16 = 1;
+
+/// Columns whose session it is needs at least, to be worth showing.
+const WHOSE_AT_LEAST: usize = 4;
+
 /// What the view shows.
 pub struct VisitView<'a> {
-    pub floon: &'a Visited,
+    pub floon: &'a OwnerFloon,
     pub session: &'a SharedSession,
     pub screen: Option<&'a Screen>,
 }
@@ -42,7 +53,7 @@ pub fn render(
     // Covers the user's own panes beneath.
     hits.add(tab_card, Hit::Overlay);
     let main = card_inner(tab_card);
-    if main.height < 2 || main.width < 10 {
+    if main.width < SMALLEST.0 || main.height < SMALLEST.1 {
         return None;
     }
     let header = Rect { height: 1, ..main };
@@ -66,33 +77,22 @@ fn render_header(
 ) {
     fill_row(buf, row, ctx.theme.active);
     let session = view.session;
-    // The buttons on the right, by the user's part.
-    let mut buttons: Vec<(VisitButton, &str)> = Vec::new();
+    // The buttons on the right, by the user's part; asking to write the
+    // one to press.
+    let mut buttons: Vec<(Hit, &str, bool)> = Vec::new();
     if view.floon.web_app(session).is_some() {
-        buttons.push((VisitButton::WebApp, "Web app"));
+        buttons.push((Hit::Visiting(VisitButton::WebApp), "Web app", false));
     }
     if view.floon.online {
         if session.writes {
-            buttons.push((VisitButton::GiveBack, "Give back"));
+            buttons.push((Hit::Visiting(VisitButton::GiveBack), "Give back", false));
         } else if !session.asked {
-            buttons.push((VisitButton::AskToWrite, "Ask to write"));
+            buttons.push((Hit::Visiting(VisitButton::AskToWrite), "Ask to write", true));
         }
     }
-    buttons.push((VisitButton::Leave, "Leave"));
-    let mut x = row.right().saturating_sub(1);
-    for &(button, label) in buttons.iter().rev() {
-        let label = format!(" {label} ");
-        x = x.saturating_sub(text_width(&label));
-        let hit = Hit::Visiting(button);
-        let style = match (button, ctx.hovered(hit)) {
-            (VisitButton::Leave, true) => ctx.theme.filled_hover(ctx.theme.danger),
-            (_, true) => ctx.theme.filled_hover(ctx.theme.accent),
-            (VisitButton::AskToWrite, false) => ctx.theme.selected,
-            (_, false) => ctx.theme.button,
-        };
-        hits.add(put(buf, x, row.y, &label, style, row.right()), hit);
-        x = x.saturating_sub(1);
-    }
+    buttons.push((Hit::Visiting(VisitButton::Leave), "Leave", false));
+    let end = (row.right().saturating_sub(1), row.y);
+    let x = buttons_ending(&buttons, end, BUTTONS_GAP, buf, ctx, hits).saturating_sub(BUTTONS_GAP);
     // What the user may do, before the buttons.
     let (part, part_style) = match (view.floon.online, session.writes, session.asked) {
         (false, _, _) => ("Offline", ctx.theme.muted),
@@ -119,7 +119,7 @@ fn render_header(
         format!("{} · {}", view.floon.name, session.project)
     };
     let room = usize::from(end.saturating_sub(at + 2));
-    if room > 3 {
+    if room >= WHOSE_AT_LEAST {
         put(buf, at + 2, row.y, &truncate(&whose, room), ctx.theme.muted, end);
     }
     round_ends(buf, row, Color::Reset);

@@ -11,7 +11,7 @@ mod phone;
 mod share;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
@@ -21,7 +21,7 @@ use crossterm::event::{Event as InputEvent, EventStream, MouseEvent, MouseEventK
 use engine::ScreenSource;
 use engine::{Connection, Started};
 use futures::StreamExt;
-use model::{PaneId, PanelKind, ProjectId, TabId, View, Workspace};
+use model::{PaneId, PanelKind, PersonId, ProjectId, TabId, View, Workspace};
 use protocol::{Activity, AgentSessions, Command, Event, PaneInput};
 use ratatui::layout::{Position, Rect};
 use screen::{CursorShape, GridSize, MouseButton};
@@ -303,6 +303,9 @@ struct App {
     sharing: crate::sharing::Sharing,
     /// The Share dialog of a session, when open.
     share: Option<ShareDialog>,
+    /// The guests told, before they first could write, that writing runs
+    /// commands on this computer as the user.
+    told_of_writing: HashSet<PersonId>,
     /// The user as a guest of others' sessions.
     guest: guest::Guesting,
 
@@ -384,6 +387,7 @@ impl App {
             phone: None,
             sharing: crate::sharing::Sharing::default(),
             share: None,
+            told_of_writing: HashSet::new(),
             guest: guest::Guesting::default(),
             pane_sizes: HashMap::new(),
             cursor_shape: None,
@@ -812,32 +816,47 @@ impl App {
                 false
             }
             InputEvent::Paste(text) => {
-                // Pasted text goes to the overlay's field; an overlay
-                // without one takes it so it does not reach the pane below.
-                if let Some(dialog) = &mut self.dialog {
-                    if let Some(input) = &mut dialog.input {
-                        input.insert(&text);
-                    } else if let Some(settings) = &mut dialog.settings {
-                        settings.paste(&text);
-                        dialog.error = None;
-                    }
-                } else if let Some(picker) = &mut self.picker {
-                    picker.query.insert(&text);
-                    picker.reset();
-                } else if self.diff.is_some() || self.commits.is_some() {
-                    // Nothing to paste into.
-                } else if self.tools.changes.focused && self.tools.changes.part == Part::Message {
-                    self.tools.changes.message.insert(&text);
-                    self.tools.changes.error = None;
-                } else if self.tools.files.focused && self.tools.files.search.active {
-                    self.tools.files.search.paste(&text);
-                    self.send_file_query();
-                } else if self.menu.is_none() {
-                    self.send_to_focused(PaneInput::Paste(text));
-                }
+                self.on_paste(text);
                 false
             }
             InputEvent::Resize(..) => false,
+        }
+    }
+
+    /// Pasted text goes where keys go: to the overlay's field, where it has
+    /// one, else nowhere, so that it does not reach the pane below; to the
+    /// session of another's that shows, while the user writes there; else
+    /// to the pane focused.
+    fn on_paste(&mut self, text: String) {
+        if let Some(dialog) = &mut self.dialog {
+            if let Some(input) = &mut dialog.input {
+                input.insert(&text);
+            } else if let Some(settings) = &mut dialog.settings {
+                settings.paste(&text);
+                dialog.error = None;
+            }
+        } else if self.phone.is_some()
+            || self.share.is_some()
+            || self.join_shown()
+            || self.diff.is_some()
+            || self.commits.is_some()
+        {
+            // Nothing to paste into.
+        } else if let Some(picker) = &mut self.picker {
+            picker.query.insert(&text);
+            picker.reset();
+        } else if self.tools.changes.focused && self.tools.changes.part == Part::Message {
+            self.tools.changes.message.insert(&text);
+            self.tools.changes.error = None;
+        } else if self.tools.files.focused && self.tools.files.search.active {
+            self.tools.files.search.paste(&text);
+            self.send_file_query();
+        } else if self.menu.is_some() {
+            // Nothing to paste into.
+        } else if self.guest.visiting.is_some() {
+            self.send_to_visited(PaneInput::Paste(text));
+        } else {
+            self.send_to_focused(PaneInput::Paste(text));
         }
     }
 }

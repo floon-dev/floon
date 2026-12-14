@@ -90,6 +90,26 @@ impl Phone {
 
     /// Runs the handshake, the phone saying `hello`; the code to compare.
     async fn handshake_saying(&mut self, psk: Option<&[u8; 32]>, hello: &str) -> String {
+        let mut state = self.knock(psk, hello).await;
+        let answer = loop {
+            if let Got::Frame(body) = self.next().await {
+                break body;
+            }
+        };
+        assert_eq!(answer[0], 3);
+        let mut payload = vec![0; 1024];
+        let len = state.read_message(&answer[1..], &mut payload).unwrap();
+        let hello: serde_json::Value = serde_json::from_slice(&payload[..len]).unwrap();
+        assert_eq!(hello["name"], "test floon");
+        let hash = state.get_handshake_hash();
+        let number = u32::from_be_bytes([hash[0], hash[1], hash[2], hash[3]]) % 1_000_000;
+        self.channel = Some(state.into_transport_mode().unwrap());
+        format!("{:03} {:03}", number / 1000, number % 1000)
+    }
+
+    /// Sends the handshake's first message, the phone saying `hello`;
+    /// the handshake, to go on with floon's answer.
+    async fn knock(&mut self, psk: Option<&[u8; 32]>, hello: &str) -> HandshakeState {
         let pattern = if psk.is_some() {
             "Noise_IKpsk1_25519_ChaChaPoly_BLAKE2s"
         } else {
@@ -111,20 +131,7 @@ impl Phone {
         let len = state.write_message(hello.as_bytes(), &mut first[1..]).unwrap();
         first.truncate(len + 1);
         self.send_frame(&first).await;
-        let answer = loop {
-            if let Got::Frame(body) = self.next().await {
-                break body;
-            }
-        };
-        assert_eq!(answer[0], 3);
-        let mut payload = vec![0; 1024];
-        let len = state.read_message(&answer[1..], &mut payload).unwrap();
-        let hello: serde_json::Value = serde_json::from_slice(&payload[..len]).unwrap();
-        assert_eq!(hello["name"], "test floon");
-        let hash = state.get_handshake_hash();
-        let number = u32::from_be_bytes([hash[0], hash[1], hash[2], hash[3]]) % 1_000_000;
-        self.channel = Some(state.into_transport_mode().unwrap());
-        format!("{:03} {:03}", number / 1000, number % 1000)
+        state
     }
 
     async fn send_frame(&mut self, body: &[u8]) {
@@ -497,6 +504,23 @@ async fn phone_hears<T>(phone: &mut Phone, pick: impl Fn(&serde_json::Value) -> 
     }
 }
 
+/// Connects the phone with `secret` again until the relay keeps it from
+/// `floon`, which forgets it soon.
+async fn kept_out(relay: &str, secret: [u8; 32], floon: Key) {
+    timeout(WAIT, async {
+        loop {
+            let mut phone = Phone::connect(relay, secret, floon).await;
+            phone.tell(&ToRelay::Watch { keys: vec![floon] }).await;
+            if matches!(phone.next().await, Got::Relay(FromRelay::Offline { .. })) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("kept out");
+}
+
 /// A guest's phone joins through `link`, saying it is `person`; the owner
 /// lets it in. Returns the phone, welcomed.
 async fn join(
@@ -584,13 +608,16 @@ async fn guests_join_a_session_through_its_link_and_leave_when_removed() {
     })
     .await;
     assert_eq!(why, "removed");
-    // floon ends her session; back later, the relay does not let her reach
-    // floon.
+    // In no session, she is told so; floon ends her session and forgets
+    // her phone: back later, the relay does not let her reach floon.
+    let sessions = phone_hears(&mut ana, |message| {
+        (message["event"]["type"] == "shared").then(|| message["event"]["sessions"].clone())
+    })
+    .await;
+    assert_eq!(sessions, serde_json::json!([]));
     let floon = ana.floon;
     drop(ana);
-    let mut ana = Phone::connect(&relay, ana_secret, floon).await;
-    ana.tell(&ToRelay::Watch { keys: vec![floon] }).await;
-    assert!(matches!(ana.next().await, Got::Relay(FromRelay::Offline { .. })));
+    kept_out(&relay, ana_secret, floon).await;
 
     // Ben stays in.
     let prompt = serde_json::json!({ "request": { "id": 2, "command": {
@@ -602,4 +629,180 @@ async fn guests_join_a_session_through_its_link_and_leave_when_removed() {
     })
     .await;
     assert_eq!(refused, "not_allowed");
+}
+
+/// A floon that runs, with a relay of its own.
+struct Floon {
+    relay: String,
+    started: engine::Started,
+    handle: remote::RemoteHandle,
+    /// The pane of the project floon starts with.
+    pane: model::PaneId,
+    _dir: tempfile::TempDir,
+}
+
+async fn floon() -> Floon {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let relay = format!("ws://{}", listener.local_addr().unwrap());
+    tokio::spawn(relay::serve(listener, relay::Config::default()));
+    let dir = tempfile::tempdir().unwrap();
+    let mut started = engine::start(Saved::default(), None, dir.path());
+    let options = remote::Options {
+        relay: relay.clone(),
+        folder: dir.path().join("remote"),
+        name: "test floon".into(),
+    };
+    let handle = remote::start(options, started.handle.clone(), started.screens.clone()).unwrap();
+    let pane = owner_hears(&mut started.client.events, |event| match event {
+        protocol::Event::Model { workspace, view } => view.focused_pane(&workspace),
+        _ => None,
+    })
+    .await;
+    Floon { relay, started, handle, pane, _dir: dir }
+}
+
+/// Shares `pane` from floon's own interface; the link, once floon made it.
+async fn share(owner: &mut engine::Client, pane: model::PaneId) -> String {
+    owner.connection.send(protocol::Command::Share { pane });
+    owner_hears(&mut owner.events, |event| match event {
+        protocol::Event::Sharing { invites, .. } => {
+            invites.iter().find(|invite| invite.pane == pane)?.link.clone()
+        }
+        _ => None,
+    })
+    .await
+}
+
+/// The owner's `phone` asks to stop the agent in `pane`, as request `id`,
+/// and hears that there is none.
+async fn stop(phone: &mut Phone, pane: model::PaneId, id: u64) {
+    let stop = serde_json::json!({ "request": { "id": id, "command": {
+        "type": "interrupt", "pane": pane,
+    } } });
+    phone.say(&serde_json::from_value(stop).unwrap()).await;
+    loop {
+        let message = phone.hear().await;
+        if message["event"]["type"] == "error" && message["event"]["request"] == id {
+            return;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_join_link_stays_good_after_the_owners_phone_opened_it() {
+    let Floon { relay, mut started, handle, pane, _dir } = floon().await;
+    let mut state = handle.state();
+    handle.pair();
+    let link = state_until(&mut state, |s| {
+        (s.relay == remote::RelayState::Connected)
+            .then(|| s.invite.as_ref().map(|i| i.link.clone()))
+            .flatten()
+    })
+    .await;
+    let (floon, psk) = read_link(&link);
+    let mut phone = Phone::connect(&relay, wire::random(), floon).await;
+    phone.tell(&ToRelay::Pair { floon, token: wire::pairing_token(&psk) }).await;
+    phone.until_online().await;
+    phone.handshake(Some(&psk)).await;
+    state_until(&mut state, |s| s.asking.clone()).await;
+    handle.decide(true);
+    phone.hear().await;
+    phone.hello().await;
+
+    // The owner's phone opens the session's join link, once floon is done
+    // registering it: it does not join its owner's session.
+    let link = share(&mut started.client, pane).await;
+    stop(&mut phone, pane, 5).await;
+    let (_, join_psk) = read_link(&link);
+    phone.tell(&ToRelay::Pair { floon, token: wire::pairing_token(&join_psk) }).await;
+    phone.knock(Some(&join_psk), r#"{"name":"Test phone","platform":"test"}"#).await;
+    // floon answers what the phone asks next only after it took that.
+    stop(&mut phone, pane, 6).await;
+
+    // The link lets a guest in still.
+    let (mut ana, _) = join(&relay, &link, "Ana", &mut started.client).await;
+    phone_hears(&mut ana, |message| (message["event"]["type"] == "shared").then_some(())).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_removed_while_away_is_told_on_coming_back_and_forgotten() {
+    let Floon { relay, mut started, handle: _handle, pane, _dir } = floon().await;
+    let link = share(&mut started.client, pane).await;
+    let (mut ana, secret) = join(&relay, &link, "Ana", &mut started.client).await;
+    let person: model::PersonId = phone_hears(&mut ana, |message| {
+        let guest = &message["event"]["sessions"][0]["guests"][0]["person"];
+        guest.as_str().map(|person| person.parse().unwrap())
+    })
+    .await;
+    let floon = ana.floon;
+    let online = |online: bool| {
+        move |event| match event {
+            protocol::Event::Sharing { presence, .. } => {
+                (presence.online.contains(&person) == online).then_some(())
+            }
+            _ => None,
+        }
+    };
+    owner_hears(&mut started.client.events, online(true)).await;
+    drop(ana);
+    owner_hears(&mut started.client.events, online(false)).await;
+    started.client.connection.send(protocol::Command::RemoveGuest { pane, person });
+
+    // Back, her phone is let in to be told she is in no session.
+    let mut ana = Phone::connect(&relay, secret, floon).await;
+    ana.tell(&ToRelay::Watch { keys: vec![floon] }).await;
+    ana.until_online().await;
+    ana.handshake(None).await;
+    assert!(matches!(ana.hello().await, ServerMessage::Welcome { .. }));
+    let sessions = phone_hears(&mut ana, |message| {
+        (message["event"]["type"] == "shared").then(|| message["event"]["sessions"].clone())
+    })
+    .await;
+    assert_eq!(sessions, serde_json::json!([]));
+
+    // Then floon forgets her phone, which reaches it no more.
+    loop {
+        if let Got::Relay(FromRelay::Offline { key }) = ana.next().await
+            && key == floon
+        {
+            break;
+        }
+    }
+    drop(ana);
+    let mut ana = Phone::connect(&relay, secret, floon).await;
+    ana.tell(&ToRelay::Watch { keys: vec![floon] }).await;
+    assert!(matches!(ana.next().await, Got::Relay(FromRelay::Offline { .. })));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_owner_learns_when_the_relay_keeps_no_more_invites() {
+    let Floon { mut started, handle, pane, _dir, .. } = floon().await;
+    let owner = &mut started.client;
+    for _ in 1..protocol::MOST_INVITES {
+        owner.connection.send(protocol::Command::SplitPane {
+            pane,
+            axis: model::Axis::Vertical,
+            launch: None,
+        });
+    }
+    let panes = owner_hears(&mut owner.events, |event| match event {
+        protocol::Event::Model { workspace, .. } => {
+            let panes: Vec<_> = workspace.panes().map(|pane| pane.id).collect();
+            (panes.len() == protocol::MOST_INVITES).then_some(panes)
+        }
+        _ => None,
+    })
+    .await;
+    // Invites closed stay at the relay until they expire there.
+    for pane in &panes {
+        share(owner, *pane).await;
+    }
+    for pane in &panes {
+        owner.connection.send(protocol::Command::StopSharing { pane: *pane });
+    }
+    for pane in &panes {
+        share(owner, *pane).await;
+    }
+    let problem = state_until(&mut handle.state(), |s| s.problem.clone()).await;
+    assert!(problem.contains("relay keeps at most"), "{problem}");
 }

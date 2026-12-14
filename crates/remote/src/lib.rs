@@ -19,10 +19,16 @@ mod sharing;
 mod tunnel;
 mod web_apps;
 
-pub use relay::{INVITE_FOR, wire::Key};
+pub use protocol::INVITE_FOR;
+pub use relay::wire::Key;
 pub use service::{
     Asking, DeviceState, Options, RelayState, RemoteHandle, RemoteState, Shown, start,
 };
+
+// The relay keeps the invites floon opens: as long as floon keeps one
+// open, and those to join sessions with one to pair a device.
+const _: () = assert!(relay::INVITE_FOR.as_secs() >= protocol::INVITE_FOR.as_secs());
+const _: () = assert!(protocol::MOST_INVITES < relay::MAX_INVITES);
 
 /// What devices call this computer: its host name.
 #[must_use]

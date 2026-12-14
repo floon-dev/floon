@@ -140,7 +140,12 @@ From revision 10, a session (a pane) can be shared with people
   sessions only. It sends `ask_to_write`, `give_back_writing` and
   `leave`; it reads its sessions' conversations; it prompts, answers,
   stops and types only in the one it writes to. Everything else is
-  refused with `not_allowed`.
+  refused with `not_allowed`, its message saying why (*Ask to write
+  first*, *Only the owner can do that*, *Not shared with you*). A guest
+  in no share any more gets an empty `shared`, and is then forgotten.
+- `invite_link` and `ask_to_join` come from floon itself, from the part
+  that takes the devices' connections: refused from any client.
+  `share` opens at most three invites at once.
 
 ## What floon works out
 

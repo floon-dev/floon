@@ -2,10 +2,20 @@
 //! owner, as the owner's clients see them; the sessions shared, as a
 //! guest's do.
 
+use std::time::Duration;
+
 use model::{PaneId, PersonId, ProjectColor, ProjectId};
 use serde::{Deserialize, Serialize};
 
 use crate::Status;
+
+/// How long an invite can be used, to pair a device or to join a
+/// session, from when it was opened or kept open longer.
+pub const INVITE_FOR: Duration = Duration::from_secs(5 * 60);
+
+/// Invites to join sessions open at once at most: as many as the relay
+/// keeps of a floon, but one, which stays free for pairing a device.
+pub const MOST_INVITES: usize = 3;
 
 /// Names an invite while it is open.
 #[derive(

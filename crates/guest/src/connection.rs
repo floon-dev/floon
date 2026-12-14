@@ -1,6 +1,6 @@
-//! One connection to an owner's floon, as a guest: through the relay, the
-//! handshake, the owner's answer when joining, then the protocol's
-//! messages both ways until it ends.
+//! One connection to an owner's floon, as a guest: through the guest's
+//! link to the relay ([`RelayLink`]), the handshake, the owner's answer
+//! when joining, then the protocol's messages both ways until it ends.
 
 use std::time::Duration;
 
@@ -9,37 +9,27 @@ use e2e::{
     hello::{DeviceHello, FloonHello, Pairing, PairingMessage},
     link::Link,
 };
-use futures::{SinkExt, StreamExt};
 use protocol::{
     Event,
     wire::{ClientMessage, Hello, PROTOCOL_VERSION, ServerMessage},
 };
-use relay::wire::{self, FromRelay, Key, ToRelay};
-use tokio::sync::mpsc;
-use tokio_tungstenite::{
-    MaybeTlsStream, WebSocketStream,
-    tungstenite::{Bytes, Message},
-};
+use relay::wire::{self, Key, RelayError};
+use tokio::{sync::mpsc, task::AbortHandle};
 use zeroize::Zeroizing;
 
-use crate::GuestKey;
+use crate::relay_link::{Arrival, Reach, RelayLink, Route};
 
-type Socket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
-
-/// How long the relay and floon have to answer a step of the hello.
+/// How long the floon has to answer the handshake.
 const ANSWER_IN: Duration = Duration::from_secs(15);
-
-/// How often the connection shows the relay it is alive.
-const PING_EVERY: Duration = Duration::from_secs(25);
 
 /// Where to connect to, and how.
 #[derive(Debug)]
 pub enum To {
     /// Asks to join through a session's link.
     Join(Link),
-    /// Comes back to the floon at `floon`, through `relay`, as a guest it
-    /// let in before.
-    Back { relay: String, floon: Key },
+    /// Comes back to the floon with key `floon`, as a guest it let in
+    /// before.
+    Back { floon: Key },
 }
 
 /// What the connection tells.
@@ -65,18 +55,19 @@ pub enum End {
     /// The guest is in no session of the floon any more: removed, left,
     /// or the sessions ended.
     Out,
-    /// The relay or the floon refused: the link expired, or the guest is
-    /// in no session any more.
-    Refused(String),
+    /// The relay did not pair the guest with the floon, which invited it:
+    /// the invite is used up, run out, or its floon is offline.
+    Refused(RelayError),
     /// The connection broke.
     Lost(String),
 }
 
-/// A connection to a floon, running.
+/// A connection to a floon, running until it is dropped.
 #[derive(Debug)]
 pub struct Connection {
     pub incoming: mpsc::UnboundedReceiver<Incoming>,
-    outgoing: mpsc::UnboundedSender<Outgoing>,
+    sender: Sender,
+    running: Running,
 }
 
 /// What goes to the floon.
@@ -87,31 +78,43 @@ enum Outgoing {
 }
 
 impl Connection {
-    /// Starts connecting `to` a floon, as the guest with `key`, saying
-    /// `hello` of itself.
+    /// Starts connecting `to` a floon through `relay`, as its guest,
+    /// saying `hello` of itself.
     #[must_use]
-    pub fn start(to: To, key: GuestKey, hello: DeviceHello) -> Self {
+    pub fn start(relay: &RelayLink, to: To, hello: DeviceHello) -> Self {
         let (incoming_tx, incoming) = mpsc::unbounded_channel();
         let (outgoing, outgoing_rx) = mpsc::unbounded_channel();
-        tokio::spawn(async move {
-            let end = match run(to, &key, &hello, &incoming_tx, outgoing_rx).await {
+        let relay = relay.clone();
+        let task = tokio::spawn(async move {
+            let end = match run(&relay, to, &hello, &incoming_tx, outgoing_rx).await {
                 Ok(()) => End::Lost("closed".into()),
                 Err(end) => end,
             };
             let _ = incoming_tx.send(Incoming::Ended(end));
         });
-        Self { incoming, outgoing }
+        Self { incoming, sender: Sender(outgoing), running: Running(task.abort_handle()) }
     }
 
     /// Sends a message of the protocol; lost once the connection ended.
     pub fn send(&self, message: ClientMessage) {
-        let _ = self.outgoing.send(Outgoing::Message(message));
+        self.sender.send(message);
     }
 
-    /// What sends, apart from what tells.
+    /// What sends, what tells, and what keeps it running, apart.
     #[must_use]
-    pub fn into_parts(self) -> (Sender, mpsc::UnboundedReceiver<Incoming>) {
-        (Sender(self.outgoing), self.incoming)
+    pub fn into_parts(self) -> (Sender, mpsc::UnboundedReceiver<Incoming>, Running) {
+        (self.sender, self.incoming, self.running)
+    }
+}
+
+/// A connection's task: dropped, the connection ends at once, whatever it
+/// waits for, and what it was asked to send is not sent.
+#[derive(Debug)]
+pub struct Running(AbortHandle);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 
@@ -134,46 +137,45 @@ impl Sender {
 
 /// The connection, until it ends.
 async fn run(
+    relay: &RelayLink,
     to: To,
-    key: &GuestKey,
     hello: &DeviceHello,
     incoming: &mpsc::UnboundedSender<Incoming>,
     mut outgoing: mpsc::UnboundedReceiver<Outgoing>,
 ) -> Result<(), End> {
-    let (relay, floon, psk) = match &to {
-        To::Join(link) => (link.relay.as_str(), link.floon, Some(link.secret.clone())),
-        To::Back { relay, floon } => (relay.as_str(), *floon, None),
+    let (floon, psk) = match &to {
+        To::Join(link) => (link.floon, Some(link.secret.clone())),
+        To::Back { floon } => (*floon, None),
     };
-    let mut relay = Relay::connect(relay, key).await?;
-    let ask = match &psk {
-        Some(psk) => ToRelay::Pair { floon, token: wire::pairing_token(psk) },
-        None => ToRelay::Watch { keys: vec![floon] },
+    let reach = match &psk {
+        Some(psk) => Reach::Pair(wire::pairing_token(psk)),
+        None => Reach::Watch,
     };
-    relay.tell(&ask).await?;
-    relay.until_online(floon).await?;
+    let mut route = relay.route(floon, reach);
+    until_online(&mut route).await?;
 
     // The handshake: floon answers only a guest it knows, or one that has
     // the link's secret.
     let payload = serde_json::to_vec(hello).expect("hellos serialize");
-    let (initiator, first) =
-        Initiator::start(&key.secret().to_bytes(), &floon, psk.as_deref(), &payload)
-            .map_err(|err| End::Lost(err.to_string()))?;
-    relay.send(floon, &first).await?;
-    let answer = relay.next_frame(floon, Some(ANSWER_IN)).await?;
-    let Some((Kind::Accept, answer)) = Kind::split(&answer) else {
-        return Err(End::Lost("no answer to the handshake".into()));
-    };
+    let secret = Zeroizing::new(relay.key().secret().to_bytes());
+    let (initiator, first) = Initiator::start(&secret, &floon, psk.as_deref(), &payload)
+        .map_err(|err| End::Lost(err.to_string()))?;
+    route.send(first);
+    let answer = tokio::time::timeout(ANSWER_IN, handshake_answer(&mut route))
+        .await
+        .map_err(|_| End::Lost("the floon did not answer".into()))??;
     let (said, mut channel, code) =
-        initiator.finish(answer).map_err(|err| End::Lost(err.to_string()))?;
+        initiator.finish(&answer).map_err(|err| End::Lost(err.to_string()))?;
     let name =
         serde_json::from_slice::<FloonHello>(&said).map_or_else(|_| String::new(), |h| h.name);
 
-    // Joining, the owner decides; the guest waits as long as it takes.
+    // Joining, the owner decides; the guest waits as long as it takes, or
+    // until the join is dropped.
     if psk.is_some() {
         let _ = incoming.send(Incoming::Asking { code });
-        let answer = relay.next_message(floon, &mut channel, None).await?;
+        let answer = next_message(&mut route, &mut channel).await?;
         match serde_json::from_slice::<PairingMessage>(&answer) {
-            Ok(PairingMessage { pairing: Pairing::Allowed }) => {}
+            Ok(PairingMessage { pairing: Pairing::Allowed }) => route.watch(),
             _ => return Err(End::Denied),
         }
     }
@@ -184,201 +186,112 @@ async fn run(
         version: meta::VERSION.into(),
         sessions_on_request: true,
     };
-    relay.say(floon, &mut channel, &ClientMessage::Hello(hello)).await?;
+    say(&route, &mut channel, &ClientMessage::Hello(hello))?;
+    // What was asked before the welcome was asked of a floon away: it is
+    // not for now.
+    while outgoing.try_recv().is_ok() {}
     let _ = incoming.send(Incoming::Welcome { floon: name });
 
-    let mut ping = tokio::time::interval(PING_EVERY);
     loop {
         tokio::select! {
-            got = relay.next(None) => {
-                let Some(message) = opened(got?, floon, &mut channel)? else { continue };
-                if message.first() == Some(&preview::wire::MARK) {
-                    if incoming.send(Incoming::Tunnel(Vec::clone(&message))).is_err() {
-                        return Ok(());
-                    }
-                    continue;
-                }
-                match serde_json::from_slice::<ServerMessage>(&message) {
-                    Ok(message) => {
-                        // Floon ends the session after telling the guest
-                        // they are in none.
-                        let out = matches!(
-                            &message,
-                            ServerMessage::Event(Event::Shared { sessions }) if sessions.is_empty()
-                        );
-                        if incoming.send(Incoming::Message(Box::new(message))).is_err() {
-                            return Ok(());
-                        }
-                        if out {
-                            return Err(End::Out);
-                        }
-                    }
-                    Err(err) => tracing::debug!(%err, "a message not understood"),
+            message = next_message(&mut route, &mut channel) => {
+                if !pass_on(message?, incoming)? {
+                    return Ok(());
                 }
             }
             message = outgoing.recv() => match message {
-                Some(Outgoing::Message(message)) => relay.say(floon, &mut channel, &message).await?,
-                Some(Outgoing::Tunnel(bytes)) => relay.seal(floon, &mut channel, &bytes).await?,
+                Some(Outgoing::Message(message)) => say(&route, &mut channel, &message)?,
+                Some(Outgoing::Tunnel(bytes)) => seal(&route, &mut channel, &bytes)?,
                 None => return Ok(()),
             },
-            _ = ping.tick() => relay.tell(&ToRelay::Ping).await?,
         }
     }
 }
 
-/// The guest's connection to the relay.
-struct Relay {
-    socket: Socket,
+/// Passes a message from the floon on; whether anyone still listens.
+fn pass_on(message: Vec<u8>, incoming: &mpsc::UnboundedSender<Incoming>) -> Result<bool, End> {
+    if message.first() == Some(&preview::wire::MARK) {
+        return Ok(incoming.send(Incoming::Tunnel(message)).is_ok());
+    }
+    let message = match serde_json::from_slice::<ServerMessage>(&message) {
+        Ok(message) => message,
+        Err(err) => {
+            tracing::debug!(%err, "a message not understood");
+            return Ok(true);
+        }
+    };
+    // Floon ends the session after telling the guest they are in none.
+    let out = matches!(
+        &message,
+        ServerMessage::Event(Event::Shared { sessions }) if sessions.is_empty()
+    );
+    if incoming.send(Incoming::Message(Box::new(message))).is_err() {
+        return Ok(false);
+    }
+    if out { Err(End::Out) } else { Ok(true) }
 }
 
-impl Relay {
-    /// Connects to the relay at `url` and proves the guest's key.
-    async fn connect(url: &str, key: &GuestKey) -> Result<Self, End> {
-        let address = format!("{}{}", url.trim_end_matches('/'), wire::PATH);
-        let (socket, _) =
-            tokio::time::timeout(ANSWER_IN, tokio_tungstenite::connect_async(address))
-                .await
-                .map_err(|_| End::Lost("the relay did not answer".into()))?
-                .map_err(|err| End::Lost(err.to_string()))?;
-        let mut relay = Self { socket };
-        let FromRelay::Challenge { relay: challenge } = relay.next_text().await? else {
-            return Err(End::Lost("the relay did not ask for a proof".into()));
-        };
-        let host = wire::host::of_url(url);
-        let hello =
-            ToRelay::Hello { key: key.key(), proof: wire::prove(key.secret(), &challenge, &host) };
-        relay.tell(&hello).await?;
-        match relay.next_text().await? {
-            FromRelay::Ready => Ok(relay),
-            other => Err(End::Refused(format!("{other:?}"))),
-        }
-    }
-
-    async fn tell(&mut self, message: &ToRelay) -> Result<(), End> {
-        let text = serde_json::to_string(message).expect("relay messages serialize");
-        self.socket.send(Message::text(text)).await.map_err(|err| End::Lost(err.to_string()))
-    }
-
-    async fn send(&mut self, to: Key, body: &[u8]) -> Result<(), End> {
-        let frame = Message::Binary(Bytes::from(wire::frame(&to, body)));
-        self.socket.send(frame).await.map_err(|err| End::Lost(err.to_string()))
-    }
-
-    /// Sends a message of the protocol, sealed.
-    async fn say(
-        &mut self,
-        to: Key,
-        channel: &mut Channel,
-        message: &ClientMessage,
-    ) -> Result<(), End> {
-        let plain = Zeroizing::new(serde_json::to_vec(message).expect("messages serialize"));
-        self.seal(to, channel, &plain).await
-    }
-
-    /// Sends `plain`, sealed.
-    async fn seal(&mut self, to: Key, channel: &mut Channel, plain: &[u8]) -> Result<(), End> {
-        let frames = channel.seal(plain).map_err(|err| End::Lost(err.to_string()))?;
-        for frame in frames {
-            self.send(to, &frame).await?;
-        }
-        Ok(())
-    }
-
-    /// The relay's next message, while saying hello.
-    async fn next_text(&mut self) -> Result<FromRelay, End> {
-        loop {
-            match self.next(Some(ANSWER_IN)).await? {
-                Got::Relay(message) => return Ok(message),
-                Got::Frame(..) => {}
-            }
-        }
-    }
-
-    /// Waits until the floon is at the relay.
-    async fn until_online(&mut self, floon: Key) -> Result<(), End> {
-        loop {
-            match self.next(None).await? {
-                Got::Relay(FromRelay::Online { key }) if key == floon => return Ok(()),
-                Got::Relay(FromRelay::Error { message, .. }) => return Err(End::Refused(message)),
-                Got::Relay(_) | Got::Frame(..) => {}
-            }
-        }
-    }
-
-    /// The next frame's body from `floon`.
-    async fn next_frame(&mut self, floon: Key, wait: Option<Duration>) -> Result<Vec<u8>, End> {
-        loop {
-            match self.next(wait).await? {
-                Got::Frame(from, body) if from == floon => return Ok(body),
-                Got::Relay(FromRelay::Offline { key }) if key == floon => {
-                    return Err(End::Lost("the floon went offline".into()));
-                }
-                Got::Relay(FromRelay::Error { message, .. }) => return Err(End::Refused(message)),
-                Got::Relay(_) | Got::Frame(..) => {}
-            }
-        }
-    }
-
-    /// The next whole message from `floon`, opened.
-    async fn next_message(
-        &mut self,
-        floon: Key,
-        channel: &mut Channel,
-        wait: Option<Duration>,
-    ) -> Result<Vec<u8>, End> {
-        loop {
-            let got = self.next(wait).await?;
-            if let Some(message) = opened(got, floon, channel)? {
-                return Ok(message);
-            }
-        }
-    }
-
-    async fn next(&mut self, wait: Option<Duration>) -> Result<Got, End> {
-        loop {
-            let next = match wait {
-                Some(wait) => tokio::time::timeout(wait, self.socket.next())
-                    .await
-                    .map_err(|_| End::Lost("no answer".into()))?,
-                None => self.socket.next().await,
-            };
-            match next {
-                Some(Ok(Message::Text(text))) => {
-                    if let Ok(message) = serde_json::from_str(&text) {
-                        return Ok(Got::Relay(message));
-                    }
-                }
-                Some(Ok(Message::Binary(frame))) => {
-                    if let Some((from, body)) = wire::split(&frame) {
-                        return Ok(Got::Frame(from, body.to_vec()));
-                    }
-                }
-                Some(Ok(Message::Close(_))) | None => return Err(End::Lost("closed".into())),
-                Some(Ok(_)) => {}
-                Some(Err(err)) => return Err(End::Lost(err.to_string())),
-            }
+/// Waits until the floon is at the relay, and reachable.
+async fn until_online(route: &mut Route) -> Result<(), End> {
+    loop {
+        match route.next().await {
+            Arrival::Online => return Ok(()),
+            Arrival::Offline | Arrival::Frame(_) => {}
+            Arrival::Refused(code) => return Err(End::Refused(code)),
+            Arrival::Lost(why) => return Err(End::Lost(why)),
         }
     }
 }
 
-/// What `got` completes of a message from `floon`: the whole message
-/// once its last part came.
-fn opened(got: Got, floon: Key, channel: &mut Channel) -> Result<Option<Vec<u8>>, End> {
-    match got {
-        Got::Frame(from, body) if from == floon => {
-            let Some((Kind::Data, part)) = Kind::split(&body) else { return Ok(None) };
-            channel.open(part).map_err(|err| End::Lost(err.to_string()))
+/// The next frame's body from the floon.
+async fn next_frame(route: &mut Route) -> Result<bytes::Bytes, End> {
+    loop {
+        match route.next().await {
+            Arrival::Frame(body) => return Ok(body),
+            Arrival::Online => {}
+            Arrival::Offline => return Err(End::Lost("the floon went offline".into())),
+            Arrival::Refused(code) => return Err(End::Refused(code)),
+            Arrival::Lost(why) => return Err(End::Lost(why)),
         }
-        Got::Relay(FromRelay::Offline { key }) if key == floon => {
-            Err(End::Lost("the floon went offline".into()))
-        }
-        Got::Relay(FromRelay::Error { message, .. }) => Err(End::Refused(message)),
-        Got::Relay(_) | Got::Frame(..) => Ok(None),
     }
 }
 
-/// Something from the relay.
-enum Got {
-    Relay(FromRelay),
-    Frame(Key, Vec<u8>),
+/// The floon's answer to the handshake. What it still sends of a
+/// connection before this one, over the same link to the relay, is passed
+/// over: it ends that one as this one starts.
+async fn handshake_answer(route: &mut Route) -> Result<bytes::Bytes, End> {
+    loop {
+        let frame = next_frame(route).await?;
+        match Kind::split(&frame) {
+            Some((Kind::Accept, answer)) => return Ok(bytes::Bytes::copy_from_slice(answer)),
+            Some((Kind::Data, _)) => {}
+            _ => return Err(End::Lost("no answer to the handshake".into())),
+        }
+    }
+}
+
+/// The next whole message from the floon, opened.
+async fn next_message(route: &mut Route, channel: &mut Channel) -> Result<Vec<u8>, End> {
+    loop {
+        let body = next_frame(route).await?;
+        let Some((Kind::Data, part)) = Kind::split(&body) else { continue };
+        if let Some(message) = channel.open(part).map_err(|err| End::Lost(err.to_string()))? {
+            return Ok(message);
+        }
+    }
+}
+
+/// Sends a message of the protocol, sealed.
+fn say(route: &Route, channel: &mut Channel, message: &ClientMessage) -> Result<(), End> {
+    let plain = Zeroizing::new(serde_json::to_vec(message).expect("messages serialize"));
+    seal(route, channel, &plain)
+}
+
+/// Sends `plain`, sealed.
+fn seal(route: &Route, channel: &mut Channel, plain: &[u8]) -> Result<(), End> {
+    let frames = channel.seal(plain).map_err(|err| End::Lost(err.to_string()))?;
+    for frame in frames {
+        route.send(frame);
+    }
+    Ok(())
 }

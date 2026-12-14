@@ -55,7 +55,7 @@ pub use screen_update::{Line, Run, ScreenUpdate};
 pub use screenshot::{MAX_SCREENSHOTS, Screenshot};
 pub use search::{FileMatch, Found};
 pub use sharing::{
-    Ask, AskId, AskKind, Invite, InviteId, Presence, SharedGuest, SharedSession, SharedWebApp,
-    Unshare,
+    Ask, AskId, AskKind, INVITE_FOR, Invite, InviteId, MOST_INVITES, Presence, SharedGuest,
+    SharedSession, SharedWebApp, Unshare,
 };
 pub use snapshot::{Snapshot, Status};

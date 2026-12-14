@@ -3,9 +3,9 @@
 //! shared with them. Checked by the engine for every command and every
 //! event, whatever the client asks.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 
-use model::{PaneId, PersonId, Workspace};
+use model::{PaneId, PersonId, Target, Workspace};
 use serde::{Deserialize, Serialize};
 
 use crate::{Command, Event, PaneInput};
@@ -46,6 +46,26 @@ impl Command {
         }
     }
 
+    /// What a client in another process with `grant` is told when it may
+    /// not send it, as `workspace` stands; none when it may.
+    #[must_use]
+    pub fn refusal(&self, grant: Grant, workspace: &Workspace) -> Option<&'static str> {
+        if self.allowed_for(grant, workspace) {
+            return None;
+        }
+        let refusal = match grant {
+            Grant::Owner => "Not allowed from another device",
+            Grant::Guest(person) => match (self.written_to(), self.target()) {
+                (Some(pane), _) if workspace.sees(person, pane) => "Ask to write first",
+                (_, Some(Target::Pane(pane))) if workspace.sees(person, pane) => {
+                    "Only the owner can do that"
+                }
+                _ => "Not shared with you",
+            },
+        };
+        Some(refusal)
+    }
+
     /// Whether only a guest sends it, about their own part.
     #[must_use]
     pub fn from_guests(&self) -> bool {
@@ -53,8 +73,10 @@ impl Command {
     }
 
     fn allowed_for_guest(&self, person: PersonId, workspace: &Workspace) -> bool {
+        if let Some(pane) = self.written_to() {
+            return workspace.writes(person, pane);
+        }
         let sees = |pane: &PaneId| workspace.sees(person, *pane);
-        let writes = |pane: &PaneId| workspace.writes(person, *pane);
         match self {
             Self::WatchConversations { panes } => panes.iter().all(sees),
             Self::ReadEarlier { pane, .. }
@@ -62,16 +84,23 @@ impl Command {
             | Self::AskToWrite { pane }
             | Self::GiveBackWriting { pane }
             | Self::Leave { pane } => sees(pane),
+            _ => false,
+        }
+    }
+
+    /// The pane it writes to, as at the owner's keyboard: what a guest
+    /// sends only as its writer.
+    fn written_to(&self) -> Option<PaneId> {
+        match self {
             Self::Prompt { pane, .. } | Self::Answer { pane, .. } | Self::Interrupt { pane } => {
-                writes(pane)
+                Some(*pane)
             }
-            // Typing, as at the owner's keyboard; the size and the
-            // scrolling stay the owner's.
+            // Typing; the size and the scrolling stay the owner's.
             Self::Pane {
                 pane,
                 input: PaneInput::Key(_) | PaneInput::Paste(_) | PaneInput::Mouse(_),
-            } => writes(pane),
-            _ => false,
+            } => Some(*pane),
+            _ => None,
         }
     }
 }
@@ -79,7 +108,9 @@ impl Command {
 impl Event {
     /// What a guest who sees `panes` is told of it, if anything: only
     /// what is about those panes, and the answers to their own requests,
-    /// which were checked when asked.
+    /// which were checked when asked. An image of a conversation is
+    /// answered only while they still watch it, which they do only while
+    /// they see its pane.
     #[must_use]
     pub fn for_guest(&self, panes: &HashSet<PaneId>) -> Option<Self> {
         let sees = |pane: &PaneId| panes.contains(pane);
@@ -91,7 +122,7 @@ impl Event {
             | Self::Error { request: Some(_), .. }
             | Self::ShutdownComplete => Some(self.clone()),
             Self::Activity { activity } => {
-                Some(Self::Activity { activity: std::sync::Arc::new(activity.only(panes)) })
+                Some(Self::Activity { activity: Arc::new(activity.only(panes)) })
             }
             Self::Screen { pane }
             | Self::Attention { pane, .. }
@@ -142,6 +173,75 @@ mod tests {
         assert!(Command::ClosePane { pane: shared }.allowed_for(Grant::Owner, &workspace));
         assert!(!Command::Shutdown.allowed_for(Grant::Owner, &workspace));
         assert!(!Command::AskToWrite { pane: shared }.allowed_for(Grant::Owner, &workspace));
+    }
+
+    #[test]
+    fn what_floons_own_services_tell_the_engine_comes_from_no_other_process() {
+        let Setup { workspace, ana, .. } = setup();
+        let link = Command::InviteLink { invite: crate::InviteId(1), link: "x".into() };
+        let join = Command::AskToJoin {
+            invite: crate::InviteId(1),
+            name: "Eve".into(),
+            device: "Pixel".into(),
+            platform: "android".into(),
+            code: "123 456".into(),
+            person: None,
+        };
+        for grant in [Grant::Owner, Grant::Guest(ana)] {
+            assert!(!link.allowed_for(grant, &workspace));
+            assert!(!join.allowed_for(grant, &workspace));
+        }
+        assert_eq!(link.refusal(Grant::Owner, &workspace), Some("Not allowed from another device"));
+    }
+
+    #[test]
+    fn a_guest_is_told_why_a_command_is_refused() {
+        let Setup { workspace, shared, other, ana } = setup();
+        let guest = Grant::Guest(ana);
+        let key = PaneInput::Key(KeyInput { code: KeyCode::Enter, modifiers: Modifiers::empty() });
+        let resize = PaneInput::Resize(screen::GridSize::new(80, 24));
+        assert_eq!(prompt(shared).refusal(guest, &workspace), Some("Ask to write first"));
+        let typing = Command::Pane { pane: shared, input: key };
+        assert_eq!(typing.refusal(guest, &workspace), Some("Ask to write first"));
+        for command in [
+            Command::ClosePane { pane: shared },
+            Command::RemoveGuest { pane: shared, person: ana },
+            Command::Share { pane: shared },
+            Command::Pane { pane: shared, input: resize },
+        ] {
+            assert_eq!(command.refusal(guest, &workspace), Some("Only the owner can do that"));
+        }
+        assert_eq!(prompt(other).refusal(guest, &workspace), Some("Not shared with you"));
+        assert_eq!(Command::Leave { pane: shared }.refusal(guest, &workspace), None);
+    }
+
+    #[test]
+    fn a_guest_taken_out_or_no_longer_writing_is_refused_at_once() {
+        let Setup { mut workspace, shared, other, ana } = setup();
+        let ben = workspace.add_person("Ben");
+        workspace.add_guest(shared, ben).unwrap();
+        workspace.add_guest(other, ana).unwrap();
+        workspace.give_writing(shared, ana).unwrap();
+        let guest = Grant::Guest(ana);
+        let key = PaneInput::Key(KeyInput { code: KeyCode::Enter, modifiers: Modifiers::empty() });
+        let typing = Command::Pane { pane: shared, input: key };
+        assert!(prompt(shared).allowed_for(guest, &workspace));
+
+        // Writing given to another, then taken back: Ana reads only.
+        workspace.give_writing(shared, ben).unwrap();
+        assert!(!prompt(shared).allowed_for(guest, &workspace));
+        assert!(!typing.allowed_for(guest, &workspace));
+        workspace.give_writing(shared, ana).unwrap();
+        workspace.take_writing(shared, None).unwrap();
+        assert!(!prompt(shared).allowed_for(guest, &workspace));
+
+        // Taken out of one session, she keeps the other.
+        workspace.remove_guest(shared, ana).unwrap();
+        let watch = |pane| Command::WatchConversations { panes: vec![pane] };
+        assert!(!watch(shared).allowed_for(guest, &workspace));
+        assert!(!Command::AskToWrite { pane: shared }.allowed_for(guest, &workspace));
+        assert!(watch(other).allowed_for(guest, &workspace));
+        assert_eq!(prompt(shared).refusal(guest, &workspace), Some("Not shared with you"));
     }
 
     #[test]
@@ -200,5 +300,25 @@ mod tests {
         assert!(floon_error.for_guest(&panes).is_none());
         let answer = Event::Taken { request: RequestId(1) };
         assert!(answer.for_guest(&panes).is_some());
+    }
+
+    #[test]
+    fn a_guest_hears_nothing_of_the_agents_of_other_panes() {
+        let Setup { shared, other, .. } = setup();
+        let panes = HashSet::from([shared]);
+        let attention = |pane| Event::Attention { pane, attention: crate::Attention::NeedsYou };
+        let conversation = |pane| Event::Conversation { pane, update: None };
+        let earlier = |pane| Event::Earlier {
+            request: RequestId(1),
+            pane,
+            session: "s".into(),
+            entries: Vec::new(),
+            earlier: false,
+        };
+        let events: [fn(PaneId) -> Event; 3] = [attention, conversation, earlier];
+        for told in events {
+            assert!(told(shared).for_guest(&panes).is_some());
+            assert!(told(other).for_guest(&panes).is_none());
+        }
     }
 }

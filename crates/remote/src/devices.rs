@@ -1,5 +1,6 @@
 //! The devices paired with floon, kept in floon's data folder: the
-//! owner's, and the guests' that joined a shared session.
+//! owner's, and the guests' that joined a shared session, until they are
+//! told they are in none any more.
 
 use std::path::{Path, PathBuf};
 
@@ -80,15 +81,10 @@ impl Devices {
         self.list.iter().find(|device| device.key == key)
     }
 
-    /// The keys of the devices that may connect: all but those paused,
-    /// and of the guests' only those `in_a_session` says are in one.
+    /// The keys of the devices that may connect: all but those paused.
     #[must_use]
-    pub fn allowed(&self, in_a_session: impl Fn(PersonId) -> bool) -> Vec<Key> {
-        self.list
-            .iter()
-            .filter(|device| !device.paused && device.guest.is_none_or(&in_a_session))
-            .map(|device| device.key)
-            .collect()
+    pub fn allowed(&self) -> Vec<Key> {
+        self.list.iter().filter(|device| !device.paused).map(|device| device.key).collect()
     }
 
     /// Adds `device`, in place of an earlier pairing of the same key.
@@ -173,15 +169,14 @@ mod tests {
     }
 
     #[test]
-    fn a_guests_device_may_connect_while_they_are_in_a_session() {
+    fn a_guests_device_works_with_their_grant() {
         let dir = tempfile::tempdir().unwrap();
         let mut devices = Devices::load(&dir.path().join("devices.json")).unwrap();
         let ana = PersonId::new();
         devices.add(device(1)).unwrap();
         devices.add(Device { guest: Some(ana), ..device(2) }).unwrap();
         assert_eq!(devices.get(Key([2; 32])).unwrap().grant(), Grant::Guest(ana));
-        assert_eq!(devices.allowed(|person| person == ana), [Key([1; 32]), Key([2; 32])]);
-        assert_eq!(devices.allowed(|_| false), [Key([1; 32])]);
+        assert_eq!(devices.allowed(), [Key([1; 32]), Key([2; 32])]);
     }
 
     #[test]
@@ -193,11 +188,11 @@ mod tests {
         devices.add(device(2)).unwrap();
         devices.seen(Key([2; 32]), 5).unwrap();
         let loaded = Devices::load(&path).unwrap();
-        assert_eq!(loaded.allowed(|_| true), [Key([1; 32]), Key([2; 32])]);
+        assert_eq!(loaded.allowed(), [Key([1; 32]), Key([2; 32])]);
         assert_eq!(loaded.get(Key([2; 32])).unwrap().seen, Some(5));
         assert!(devices.remove(Key([1; 32])).unwrap());
         assert!(!devices.remove(Key([1; 32])).unwrap());
-        assert_eq!(Devices::load(&path).unwrap().allowed(|_| true), [Key([2; 32])]);
+        assert_eq!(Devices::load(&path).unwrap().allowed(), [Key([2; 32])]);
     }
 
     #[test]
@@ -210,8 +205,8 @@ mod tests {
         devices.pause(Key([1; 32]), true).unwrap();
         let loaded = Devices::load(&path).unwrap();
         assert_eq!(loaded.list().len(), 2);
-        assert_eq!(loaded.allowed(|_| true), [Key([2; 32])]);
+        assert_eq!(loaded.allowed(), [Key([2; 32])]);
         devices.pause(Key([1; 32]), false).unwrap();
-        assert_eq!(Devices::load(&path).unwrap().allowed(|_| true), [Key([1; 32]), Key([2; 32])]);
+        assert_eq!(Devices::load(&path).unwrap().allowed(), [Key([1; 32]), Key([2; 32])]);
     }
 }

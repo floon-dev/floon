@@ -384,21 +384,9 @@ impl Engine {
     fn request(&mut self, route: Route, command: Command) -> bool {
         let Some(viewer) = self.clients.get(route.client) else { return false };
         if let ClientKind::Remote(grant) = viewer.kind
-            && !command.allowed_for(grant, &self.workspace)
+            && let Some(refusal) = command.refusal(grant, &self.workspace)
         {
-            let message = match grant {
-                // A guest that may see the session, but not write in it.
-                protocol::Grant::Guest(person)
-                    if matches!(command.target(), Some(model::Target::Pane(pane))
-                        if self.workspace.sees(person, pane)) =>
-                {
-                    "Ask to write first"
-                }
-                protocol::Grant::Guest(_) => "Not shared with you",
-                protocol::Grant::Owner => "Not allowed from another device",
-            };
-            let message = message.to_owned();
-            self.answer_error(route, ErrorCode::NotAllowed, message);
+            self.answer_error(route, ErrorCode::NotAllowed, refusal.to_owned());
             return false;
         }
         if command.names_too_many() {
@@ -477,20 +465,7 @@ impl Engine {
                 let list = self.screenshots.clear();
                 self.publish_screenshots(list);
             }
-            command @ (Command::Share { .. }
-            | Command::CancelInvite { .. }
-            | Command::InviteLink { .. }
-            | Command::AskToJoin { .. }
-            | Command::Allow { .. }
-            | Command::Deny { .. }
-            | Command::GiveWriting { .. }
-            | Command::TakeWriting { .. }
-            | Command::RemoveGuest { .. }
-            | Command::StopSharing { .. }
-            | Command::ShareWebApp { .. }
-            | Command::AskToWrite { .. }
-            | Command::GiveBackWriting { .. }
-            | Command::Leave { .. }) => self.share_command(route, command),
+            command if command.is_sharing() => self.share_command(route, command),
             command => {
                 let (mut workspace, mut view) = self.model(route.client);
                 match commands::apply(&mut workspace, &mut view, command) {
@@ -574,7 +549,9 @@ impl Engine {
     /// Every change of the model goes through here: each view follows what
     /// went away, terminals start and stop to match, and each client
     /// learns what changed for it.
-    fn change(&mut self, workspace: Workspace, asked: Option<(Route, View)>) {
+    fn change(&mut self, mut workspace: Workspace, asked: Option<(Route, View)>) {
+        // Who is in no session any more, removed or with its pane closed.
+        workspace.forget_people();
         let before = Arc::clone(&self.workspace);
         let workspace_changed = workspace != *before;
         // A terminal that cannot start is told to the client that made

@@ -6,20 +6,17 @@
 use std::time::Duration;
 
 use futures::{SinkExt, StreamExt};
-use relay::wire::{self, FromRelay, Key, MAX_FRAME, RelayError, ToRelay};
+use relay::{
+    client,
+    wire::{self, FromRelay, Key, RelayError, ToRelay},
+};
 use tokio::{
     sync::{OwnedSemaphorePermit, mpsc},
     task::JoinHandle,
 };
-use tokio_tungstenite::tungstenite::{Bytes, Message, protocol::WebSocketConfig};
+use tokio_tungstenite::tungstenite::{Bytes, Message};
 
 use crate::identity::Identity;
-
-/// How often floon pings the relay, to notice a lost connection.
-const PING_EVERY: Duration = Duration::from_secs(25);
-
-/// A relay that says nothing for this long is gone.
-const SILENT_FOR: Duration = Duration::from_secs(75);
 
 /// The longest wait before connecting again.
 const LONGEST_WAIT: Duration = Duration::from_secs(30);
@@ -40,6 +37,9 @@ pub(crate) enum Arrival {
     Frame(Key, Bytes),
     /// The relay could not do something.
     Refused(RelayError),
+    /// The relay answered a [`ToRelay::Ping`]: it took everything sent
+    /// before it, as it takes a connection's messages in turn.
+    Pong,
     /// The connection is lost; another is on its way.
     Lost,
 }
@@ -143,37 +143,16 @@ async fn connect(
     arrivals: &mpsc::Sender<Arrival>,
     departures: &mut mpsc::Receiver<Departure>,
 ) -> Result<bool, Lost> {
-    let address = format!("{}{}", url.trim_end_matches('/'), wire::PATH);
-    let config = WebSocketConfig::default()
-        .max_message_size(Some(MAX_FRAME))
-        .max_frame_size(Some(MAX_FRAME));
-    let (socket, _) = tokio_tungstenite::connect_async_with_config(address, Some(config), true)
-        .await
-        .map_err(Lost::before)?;
+    let socket = client::connect(url, identity.secret()).await.map_err(Lost::before)?;
     let (mut sink, mut stream) = socket.split();
-
-    let challenge = match next_text(&mut stream).await.map_err(Lost::before)? {
-        FromRelay::Challenge { relay } => relay,
-        other => return Err(Lost::before(format!("no challenge: {other:?}"))),
-    };
-    let host = wire::host::of_url(url);
-    let hello = ToRelay::Hello {
-        key: identity.key(),
-        proof: wire::prove(identity.secret(), &challenge, &host),
-    };
-    sink.send(text(&hello)).await.map_err(Lost::before)?;
-    match next_text(&mut stream).await.map_err(Lost::before)? {
-        FromRelay::Ready => {}
-        other => return Err(Lost::before(format!("not let in: {other:?}"))),
-    }
     tracing::info!("connected to the relay");
     let _ = arrivals.send(Arrival::Ready).await;
 
-    let mut ping = tokio::time::interval(PING_EVERY);
+    let mut ping = tokio::time::interval(client::PING_EVERY);
     let mut budget = wire::Budget::share(SHARE_OF_BUDGET);
     loop {
         tokio::select! {
-            message = tokio::time::timeout(SILENT_FOR, stream.next()) => {
+            message = tokio::time::timeout(client::SILENT_FOR, stream.next()) => {
                 let message = match message {
                     Ok(Some(Ok(message))) => message,
                     Ok(Some(Err(err))) => return Err(Lost::after(err)),
@@ -184,7 +163,8 @@ async fn connect(
                     Message::Text(text) => match serde_json::from_str(&text) {
                         Ok(FromRelay::Offline { key }) => Arrival::Offline(key),
                         Ok(FromRelay::Error { code, .. }) => Arrival::Refused(code),
-                        Ok(FromRelay::Online { .. } | FromRelay::Challenge { .. } | FromRelay::Ready | FromRelay::Pong) | Err(_) => continue,
+                        Ok(FromRelay::Pong) => Arrival::Pong,
+                        Ok(FromRelay::Online { .. } | FromRelay::Challenge { .. } | FromRelay::Ready) | Err(_) => continue,
                     },
                     Message::Binary(frame) => {
                         let Some((from, _)) = wire::split(&frame) else { continue };
@@ -199,7 +179,7 @@ async fn connect(
             }
             departure = departures.recv() => {
                 let (message, held) = match departure {
-                    Some(Departure::Relay(message)) => (text(&message), None),
+                    Some(Departure::Relay(message)) => (client::text(&message), None),
                     Some(Departure::Frame(to, body)) => (Message::Binary(wire::frame(&to, &body).into()), None),
                     Some(Departure::Held(to, body, held)) => (Message::Binary(wire::frame(&to, &body).into()), Some(held)),
                     None => return Ok(true),
@@ -214,25 +194,4 @@ async fn connect(
             _ = ping.tick() => sink.send(Message::Ping(Bytes::new())).await.map_err(Lost::after)?,
         }
     }
-}
-
-/// The next text message from the relay, during the hello.
-async fn next_text<S>(stream: &mut S) -> Result<FromRelay, String>
-where
-    S: futures::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
-{
-    let next = tokio::time::timeout(Duration::from_secs(10), stream.next()).await;
-    match next {
-        Ok(Some(Ok(Message::Text(text)))) => {
-            serde_json::from_str(&text).map_err(|err| err.to_string())
-        }
-        Ok(Some(Ok(other))) => Err(format!("unexpected message: {other:?}")),
-        Ok(Some(Err(err))) => Err(err.to_string()),
-        Ok(None) => Err("closed".into()),
-        Err(_) => Err("no answer".into()),
-    }
-}
-
-fn text(message: &ToRelay) -> Message {
-    Message::text(serde_json::to_string(message).expect("relay messages serialize"))
 }

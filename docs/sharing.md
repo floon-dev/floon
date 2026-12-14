@@ -68,7 +68,7 @@ phone.
 | `protocol` | `Grant` (owner or guest) with what a guest may send and is told (`grant.rs`); invites, asks and the guest's view (`sharing.rs`); revision 10 |
 | `engine` | Invites and asks; every event to a guest passes `Event::for_guest` in the outbox; every command `Command::allowed_for` (`crates/engine/src/sharing.rs`) |
 | `e2e` (new crate) | What both ends agree on: invite links, the Noise handshake and its hellos, messages in frames; moved out of `remote` so the guest's side shares it |
-| `remote` | Join invites, a device's person, the relay allowlist from the shares; pushes for guests (`crates/remote/src/sharing.rs`) |
+| `remote` | Join invites, a device's person, its guests' devices until told they are in no share; pushes for guests (`crates/remote/src/sharing.rs`) |
 | `relay` | Nothing new: join invites are pairing invites |
 | `guest` (new crate) | floon's side as a guest: its key, dialing another floon through the relay, asking to join, the protocol |
 | `tui` | The Share dialog, people in the pane header, asks; *Shared with me* in the sidebar, guest panes |
@@ -96,9 +96,9 @@ phone.
   runs, because the owner answers them from any interface, phone
   included.
 - **The remote crate keeps devices and keys.** It tells the engine who
-  a device's person is when the device connects, and follows the
-  engine's shares for the relay allowlist and for cutting connections.
-  It never decides what a guest may see.
+  a device's person is when the device connects, and forgets a guest's
+  device once the engine told it it is in no share any more. It never
+  decides what a guest may see.
 
 ## The model
 
@@ -119,7 +119,9 @@ engine             invites [Invite { id, pane, until, link }]
   and tells its guests.
 - People are named by themselves when they first join (the app and
   floon ask for a name once). The owner sees that name and the
-  device.
+  device. A person in no share any more is forgotten
+  (`Workspace::forget_people`, with every change of the workspace):
+  joining again, they are named again.
 
 ### What a client is
 
@@ -135,13 +137,21 @@ the workspace for every command and every event, so a change applies to
 the next message without reconnecting. A device keeps its guest in
 `devices.json`; without one it is the owner's.
 
+floon's own parts that work for the owner's devices, the remote crate's
+notifications and invites, connect as `ClientKind::Service`: told what
+the owner's clients are, and the only ones besides floon's own interface
+that may send what came through the relay (`InviteLink`, `AskToJoin`),
+which `Command::allowed_remotely` refuses from every other process.
+
 ## What a guest may do and is told
 
 Two functions in `protocol::grant` decide it, and the engine applies
 them where every command comes in and every event goes out:
 
 - `Command::allowed_for(grant, workspace)` for every command, with its
-  target.
+  target; `Command::refusal` says why not: *Ask to write first* for
+  what only the writer sends, *Only the owner can do that* for anything
+  else about a pane they see, *Not shared with you* otherwise.
 - `Event::for_guest(panes)` for every event, in each guest's outbox; an
   event about anything else is not sent. Screens are limited the same
   way by the guest's connection, to the panes of their last `Shared`.
@@ -155,6 +165,7 @@ them where every command comes in and every event goes out:
 | `Activity` | Of their panes only |
 | `Attention` | Their panes that ask something |
 | `Conversation`, `Screen` | Of their panes, when watched |
+| Answers to their requests | `Taken`, errors; an earlier page or an image of a conversation only while they still watch it |
 
 **May.** A guest may send:
 
@@ -162,32 +173,41 @@ them where every command comes in and every event goes out:
 |---|---|
 | `WatchConversations`, `ReadEarlier`, `ReadImage`, `WatchScreens` | For their panes |
 | `AskToWrite`, `GiveBackWriting`, `Leave` (new) | For their panes |
-| `Prompt`, `Answer`, `Interrupt`, keys and paste (`Pane` without resize) | As the writer |
-| Attachments with a prompt, `ReadAttachment` of their own | As the writer |
-| The web app's tunnel | For the projects of their shares, if the owner shares it |
+| `Prompt`, `Answer`, `Interrupt`, keys, paste and clicks (`Pane` but resizing and scrolling) | As the writer |
+| The web app's tunnel | For the projects of their shares, if the owner shares it and it is on (`Workspace::opens_web_app`, which `SharedSession.web_app` follows too) |
 
 Not: `FindFiles`, `View`, `WatchFolders`, `WatchSessions`, anything that
-changes the workspace, `allow_preview_origin`, resizing, and every owner
-command below.
+changes the workspace, `allow_preview_origin`, resizing and scrolling,
+files with a prompt and `ReadAttachment`, which only the owner's devices
+bring, and every owner command below.
 
 **Owner commands** (from floon or the owner's phone): `Share { pane }`
 (opens an invite), `CancelInvite`, `Allow { ask }`, `Deny { ask }`,
 `GiveWriting { pane, person }`, `TakeWriting { pane }`,
 `RemoveGuest { pane, person }`, `StopSharing { pane }`,
-`ShareWebApp { pane, shared }`. The remote crate, as an owner client, sends
-`InviteLink` and `AskToJoin`. Owner clients get `Sharing`: the invites,
-asks and which guests are connected; who is in which pane is in the
-workspace.
+`ShareWebApp { pane, shared }`. The remote crate, as a service client,
+sends `InviteLink` and `AskToJoin`. Owner clients get `Sharing`: the
+invites, asks and which guests are connected; who is in which pane is in
+the workspace.
 
 ## Joining
 
 1. **Share.** The owner chooses *Share* on a pane (floon or phone). The
-   engine opens an invite for 5 minutes. The remote crate makes its
+   engine opens an invite for `protocol::INVITE_FOR` (5 minutes), the
+   one lifetime of invites in floon, or keeps the open one that long
+   again; the remote crate follows it. The remote crate makes its
    secret and link, registers its token at the relay as a pairing
    invite, and only then tells the engine the link (`InviteLink`), so
-   a link shown works at once. It is good for any number of people
-   until it expires or is cancelled: the relay's token is used up by
-   each join and registered again.
+   a link shown works at once. The relay does not answer an invite,
+   but it takes a connection's messages in turn: floon sends a `Ping`
+   after its invites, and the `Pong` says the relay keeps them. It
+   refuses one beyond the four it keeps of a floon (`TooMuch`), which
+   floon shows as the remote's problem. So the engine opens at most
+   `protocol::MOST_INVITES` (3) at once, one being left for pairing a
+   device; invites closed stay at the relay until they expire there. An
+   invite is good for any number of people until it expires or is
+   cancelled: the relay's token is used up by each device that comes
+   with it, joining or not, and registered again once floon took it.
 2. **The link.** `https://floon.dev/join#1.<relay>.<floon key>.<secret>`:
    the pairing link's shape with `join`, so the app and floon know it
    asks to join, not to pair. The QR code holds it; *Copy link* copies
@@ -202,6 +222,11 @@ workspace.
 5. **Next time.** A guest's device that is already known asks to join
    another share without a new person; the owner still allows it.
 
+A device that leaves before the owner answers withdraws its join: floon
+denies it, at once or as soon as the engine says what waits. Where the
+owner allowed it as it left, the person let in is taken out again, so
+that no guest stays without a device.
+
 A device that only joined is never an owner device: it reaches floon,
 but `Access` gives it only its shares.
 
@@ -209,11 +234,15 @@ but `Access` gives it only its shares.
 
 The guest's floon keeps the floons it joined (key, relay, owner's
 floon name) and the name the user goes by in `guest/joined.json` of
-its data folder, with its own key (`guest/key`). The `guest` crate
-holds a connection to each joined floon, connecting again with a
-growing pause (1 s to a minute) while it is away, and gives the
-terminal interface their state and the screens watched, as `remote`
-gives it the paired phones. Only the first floon window joins.
+its data folder, with its own key (`guest/key`, made on the first
+join). The `guest` crate holds a connection to each joined floon, all
+through one link to each relay, since the relay knows a key by one
+connection only (`guest::relay_link`, as `remote`'s link carries all
+its devices). The link connects again with a growing pause (1 s to
+half a minute) while the relay is away, and keeps to what the relay
+takes. The crate gives the terminal interface their state and the
+screens watched, as `remote` gives it the paired phones. Only the first
+floon window joins.
 
 - **Joining.** *Join* in the status bar, paste the link, then the name
   the first time. While the owner decides, the dialog shows the code;
@@ -332,9 +361,15 @@ gives it the paired phones. Only the first floon window joins.
 - An invite is good for 5 minutes and every join is allowed by the
   owner, with a code on both screens: a leaked link alone lets no one
   in.
-- Removing a person removes their devices from the relay allowlist if
-  they have no other share, and ends their connections at once, after
-  telling them why.
+- Removing a person ends their connections at once, after telling them
+  why (`Unshared`, then an empty `Shared` once they are in no share),
+  and floon forgets their devices then.
+- **Removed while away.** A guest's device stays in `devices.json` and
+  on the relay allowlist until it was told it is in no share any more:
+  coming back, it connects as before, gets only the empty `Shared` any
+  guest in no share gets, and is forgotten. The app and the guest's
+  floon then forget that floon. A device of a person in no share learns
+  nothing else; one that never comes back stays kept.
 - The owner's floon must be running for a share to work: guests see
   *Jamil's floon is offline* otherwise.
 

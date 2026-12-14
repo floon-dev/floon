@@ -132,7 +132,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("joined.json");
         let mut joined = Joined::load(&path).unwrap();
-        assert!(joined.floons().is_empty());
+        assert_eq!(joined.floons(), []);
         let floon = JoinedFloon {
             relay: "wss://relay.example".into(),
             key: Key([4; 32]).to_text(),
@@ -142,7 +142,7 @@ mod tests {
         joined.add(floon.clone()).unwrap();
         joined.set_me("Ana").unwrap();
         let mut joined = Joined::load(&path).unwrap();
-        assert_eq!(joined.floons(), [floon.clone()]);
+        assert_eq!(joined.floons(), std::slice::from_ref(&floon));
         assert_eq!(joined.me(), Some("Ana"));
         assert_eq!(joined.floons()[0].key(), Some(Key([4; 32])));
         let pane = PaneId::new();
@@ -152,8 +152,8 @@ mod tests {
         let mut joined = Joined::load(&path).unwrap();
         assert_eq!(joined.leaving(Key([4; 32])), [pane]);
         joined.set_leaving(Key([4; 32]), pane, false).unwrap();
-        assert!(joined.leaving(Key([4; 32])).is_empty());
+        assert_eq!(joined.leaving(Key([4; 32])), []);
         joined.remove(Key([4; 32])).unwrap();
-        assert!(Joined::load(&path).unwrap().floons().is_empty());
+        assert_eq!(Joined::load(&path).unwrap().floons(), []);
     }
 }

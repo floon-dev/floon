@@ -14,8 +14,8 @@ use ratatui::{
 use remote::RelayState;
 
 use super::{
-    ViewContext, centered, dialog_buttons, fill_rounded, floating_card, lift_text,
-    phone::{host, minutes},
+    ViewContext, centered, dialog_buttons, floating_card,
+    linked::{LinkedRow, TIME_LEFT_ROW, host, minutes, relay_status, render_row, render_time_left},
     put,
     qr::{code, code_size, draw_code},
     text_width, truncate,
@@ -40,8 +40,13 @@ const STEPS: u16 = 38;
 /// Rows of the steps.
 const STEPS_ROWS: u16 = 8;
 
-/// How long a link to join holds, for its bar.
-const INVITE_FOR: u64 = 5 * 60;
+/// Rows below what the dialog shows: a blank one, the status line, a blank
+/// one and the buttons.
+const BELOW: u16 = 4;
+
+/// Columns and rows the dialog keeps from the screen's edges, to show the
+/// code to scan.
+const MARGIN: u16 = 1;
 
 /// The open Share dialog.
 #[derive(Debug)]
@@ -91,17 +96,12 @@ pub fn render(
     let web_app = Sharing::web_app(ctx.state.workspace, pane);
     let people = people_rows(&guests) + if web_app.is_some() { WEB_APP_ROWS } else { 0 };
     let stage = stage(view, people, screen);
-    let (lines, width) = match &stage {
-        Stage::Asking(..) => (4, WIDTH),
-        Stage::People(Some(Link { code: Some(code), .. })) => {
-            let (width, height) = code_size(code);
-            (height + 1 + people, width + GAP + STEPS + 2 * PAD.0)
-        }
-        Stage::People(Some(Link { code: None, .. })) => (STEPS_ROWS + 1 + people, WIDTH),
-        Stage::People(None) => (3 + people, WIDTH),
+    let (width, height) = match &stage {
+        Stage::Asking(..) => size(WIDTH, 4),
+        Stage::People(Some(Link { code: Some(code), .. })) => with_code(code, people),
+        Stage::People(Some(Link { code: None, .. })) => size(WIDTH, STEPS_ROWS + 1 + people),
+        Stage::People(None) => size(WIDTH, 3 + people),
     };
-    // A status line and the buttons below.
-    let height = lines + 4 + 2 * PAD.1;
     let area = centered(screen, width.min(screen.width), height.min(screen.height));
     let inner = area.inner(Margin::new(PAD.0, PAD.1));
     let bold = Style::new().add_modifier(Modifier::BOLD);
@@ -158,11 +158,22 @@ fn stage<'a>(view: &ShareView<'a>, people: u16, screen: Rect) -> Stage<'a> {
     let Some(invite) = view.sharing.invite(pane) else { return Stage::People(None) };
     // The code only where it fits beside the steps, above the guests.
     let code = invite.link.as_deref().and_then(code).filter(|code| {
-        let (width, height) = code_size(code);
-        width + GAP + STEPS + 2 * PAD.0 + 2 <= screen.width
-            && height + 1 + people + 6 + 2 * PAD.1 <= screen.height
+        let (width, height) = with_code(code, people);
+        width + 2 * MARGIN <= screen.width && height + 2 * MARGIN <= screen.height
     });
     Stage::People(Some(Link { invite, code }))
+}
+
+/// The dialog's size, around `lines` rows `width` wide with its frame.
+fn size(width: u16, lines: u16) -> (u16, u16) {
+    (width, lines + BELOW + 2 * PAD.1)
+}
+
+/// The dialog's size with `code` beside the steps, and `people` rows
+/// below.
+fn with_code(code: &QrCode, people: u16) -> (u16, u16) {
+    let (width, height) = code_size(code);
+    size(width + GAP + STEPS + 2 * PAD.0, height + 1 + people)
 }
 
 /// Rows the web app's switch takes: a blank one, the switch, a note.
@@ -283,20 +294,12 @@ fn render_link(
         let at = put(buf, x, row, &digit.to_string(), number, right).right() + 2;
         put(buf, at, row, line, Style::new(), right);
     }
-    let status = steps.y + 6;
-    let left = link.invite.until.saturating_sub(ctx.now);
+    let status = steps.y + TIME_LEFT_ROW;
+    let left = Duration::from_secs(link.invite.until.saturating_sub(ctx.now));
     if view.relay == RelayState::Connected && link.invite.link.is_some() {
-        let expires = format!("Link works for {}", minutes(Duration::from_secs(left)));
-        put(buf, x, status, &expires, ctx.theme.muted, right);
-        // What is left of the link's time, as a bar that empties.
-        let width = steps.width.min(STEPS);
-        let filled =
-            u16::try_from(u64::from(width) * left.min(INVITE_FOR) / INVITE_FOR).unwrap_or(width);
-        let bar = "━".repeat(usize::from(filled));
-        let rest = "━".repeat(usize::from(width - filled));
-        let drawn = put(buf, x, status + 1, &bar, Style::new().fg(ctx.theme.accent), right);
-        let dim = ctx.theme.muted.add_modifier(Modifier::DIM);
-        put(buf, drawn.right(), status + 1, &rest, dim, right);
+        let expires = format!("Link works for {}", minutes(left));
+        let bar = (x, status, steps.width.min(STEPS));
+        render_time_left(&expires, left, protocol::INVITE_FOR, bar, right, buf, ctx);
     } else {
         let making = format!("Connecting to {}…", host(view.relay_url));
         put(buf, x, status, &making, ctx.theme.muted, right);
@@ -317,7 +320,7 @@ fn render_people(
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
 ) {
-    let (right, bold) = (area.right(), Style::new().add_modifier(Modifier::BOLD));
+    let right = area.right();
     let mut y = area.y;
     let heading = if guests.is_empty() {
         "PEOPLE".to_owned()
@@ -326,80 +329,47 @@ fn render_people(
     };
     put(buf, area.x, y, &heading, ctx.theme.muted.add_modifier(Modifier::BOLD), right);
     y += 1;
-    let end = right.saturating_sub(1);
     let writing = Style::new().fg(ctx.theme.accent);
-    // The owner writes while no guest does.
-    let you_write = !guests.iter().any(|guest| guest.writes);
+    // The owner always writes, whoever else does.
     put(buf, area.x + 1, y, "●", writing, right);
-    put(buf, area.x + 3, y, "You", bold, right);
-    let (state, style) =
-        if you_write { ("Writing", writing) } else { ("Watching", ctx.theme.muted) };
-    put(buf, end.saturating_sub(text_width(state)), y, state, style, right);
+    put(buf, area.x + 3, y, "You", Style::new().add_modifier(Modifier::BOLD), right);
+    let end = right.saturating_sub(1);
+    put(buf, end.saturating_sub(text_width(OWNER_PART)), y, OWNER_PART, writing, right);
     y += 1;
-    let outside = ctx.theme.surface_color();
     for (index, guest) in guests.iter().enumerate() {
-        let row = Rect::new(area.x, y, area.width, 1);
-        let lit = index == dialog.selected;
-        let select = Hit::Share(ShareHit::Select(index));
-        let writes = if guest.writes { "Take back" } else { "Let write" };
-        let buttons = [(ShareHit::Writing(index), writes), (ShareHit::Remove(index), "Remove")];
-        let pointed =
-            ctx.hovered(select) || buttons.iter().any(|&(hit, _)| ctx.hovered(Hit::Share(hit)));
-        if lit {
-            fill_rounded(buf, row, ctx.theme.highlight, outside);
-        } else if pointed {
-            fill_rounded(buf, row, ctx.theme.hover, outside);
-        }
-        hits.add(row, select);
-        let (dot, dot_style) =
-            if guest.online { ("●", writing) } else { ("○", ctx.theme.muted) };
-        put(buf, area.x + 1, y, dot, dot_style, right);
-        let shown = lit || pointed;
-        let (state, state_style) = match (guest.writes, guest.online) {
+        let state = match (guest.writes, guest.online) {
             (true, _) => ("Writing", writing),
             (false, true) => ("Online", ctx.theme.muted),
             (false, false) => ("Offline", ctx.theme.muted),
         };
-        let buttons_width: u16 = buttons.iter().map(|&(_, label)| text_width(label) + 2).sum();
-        let tail = if shown { buttons_width } else { text_width(state) };
-        let name_right = end.saturating_sub(tail + 2);
-        let name = truncate(&guest.name, usize::from(name_right.saturating_sub(area.x + 3)));
-        put(buf, area.x + 3, y, &name, bold, name_right);
-        if lit {
-            lift_text(buf, row, ctx.theme.highlight);
-        }
-        if shown {
-            let words = if lit { ctx.theme.highlight } else { ctx.theme.button };
-            let mut x = end;
-            for &(hit, label) in buttons.iter().rev() {
-                let label = format!(" {label} ");
-                x = x.saturating_sub(text_width(&label));
-                let hit = Hit::Share(hit);
-                let style = match (hit, ctx.hovered(hit)) {
-                    (Hit::Share(ShareHit::Remove(_)), true) => {
-                        ctx.theme.filled_hover(ctx.theme.danger)
-                    }
-                    (_, true) => ctx.theme.filled_hover(ctx.theme.accent),
-                    (_, false) => words,
-                };
-                hits.add(put(buf, x, y, &label, style, right), hit);
-            }
-        } else {
-            put(buf, end.saturating_sub(text_width(state)), y, state, state_style, right);
-        }
+        let writes = if guest.writes { "Take back" } else { "Let write" };
+        let buttons = [
+            (Hit::Share(ShareHit::Writing(index)), writes),
+            (Hit::Share(ShareHit::Remove(index)), "Remove"),
+        ];
+        let row = LinkedRow {
+            name: &guest.name,
+            online: guest.online,
+            state,
+            lit: index == dialog.selected,
+            select: Hit::Share(ShareHit::Select(index)),
+            buttons: &buttons,
+        };
+        render_row(&row, Rect::new(area.x, y, area.width, 1), buf, ctx, hits);
         y += 1;
     }
 }
 
-/// What the remote service is doing, above the buttons.
+/// What the owner's row says: they write, whether a guest does or not.
+const OWNER_PART: &str = "Writing";
+
+/// What the remote service is doing, above the buttons: only once it is
+/// connected, or a problem; the link says while it connects.
 fn render_status(view: &ShareView<'_>, inner: Rect, buf: &mut Buffer, ctx: &ViewContext<'_>) {
+    if view.problem.is_none() && view.relay != RelayState::Connected {
+        return;
+    }
+    let (status, style) = relay_status(view.problem, view.relay, view.relay_url, ctx);
     let row = inner.bottom().saturating_sub(3);
-    let (status, style) = match (view.problem, view.relay) {
-        (Some(problem), _) => (problem.to_owned(), Style::new().fg(ctx.theme.danger)),
-        (None, RelayState::Connected) => {
-            (format!("End-to-end encrypted · via {}", host(view.relay_url)), ctx.theme.muted)
-        }
-        (None, _) => return,
-    };
     put(buf, inner.x, row, &truncate(&status, usize::from(inner.width)), style, inner.right());
 }

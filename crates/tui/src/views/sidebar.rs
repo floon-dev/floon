@@ -29,6 +29,10 @@ const NAME: u16 = 7;
 /// Widest a branch gets in a row.
 const BRANCH_WIDTH: u16 = 18;
 
+/// Rows the projects keep: below them, the sessions shared with the user
+/// show only if these are left.
+const PROJECT_ROWS_KEPT: u16 = 4;
+
 /// The scroll position of the projects list, when its rows do not fit.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ProjectList {
@@ -98,7 +102,7 @@ pub fn render(
     // The sessions shared with the user above it, as long as the projects
     // keep a few rows.
     let shared_rows = shared_rows(ctx);
-    let list = if shared_rows > 0 && list.height > shared_rows + 4 {
+    let list = if shared_rows > 0 && list.height > shared_rows + PROJECT_ROWS_KEPT {
         let top = list.bottom() - shared_rows;
         render_shared(Rect { y: top + 1, height: shared_rows - 1, ..list }, buf, ctx, hits);
         Rect { height: top - list.y, ..list }
@@ -382,7 +386,8 @@ fn render_shared(area: Rect, buf: &mut Buffer, ctx: &ViewContext<'_>, hits: &mut
         text.label(buf, &floon.name, Style::new().add_modifier(Modifier::BOLD));
         y += 1;
         if floon.sessions.is_empty() && y < area.bottom() {
-            put(buf, area.x + NAME, y, "Connecting…", ctx.theme.muted, right);
+            let waiting = if floon.online { "Loading…" } else { "Offline" };
+            put(buf, area.x + NAME, y, waiting, ctx.theme.muted, right);
             y += 1;
         }
         for session in floon.sessions.iter() {

@@ -20,7 +20,7 @@ use chacha20poly1305::{ChaCha20Poly1305, KeyInit, aead::Aead};
 use engine::{Client, ClientKind, EngineHandle, SessionsSent};
 use hkdf::Hkdf;
 use model::{PaneId, Workspace};
-use protocol::{Activity, Attention, Event, Grant, Overview};
+use protocol::{Activity, Attention, Event, Overview};
 use relay::wire::Key;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
@@ -101,8 +101,7 @@ pub(crate) struct Watcher {
 impl Watcher {
     pub(crate) fn start(engine: &EngineHandle) -> Self {
         // Told what a device of floon's owner is told.
-        let client =
-            engine.connect_with(ClientKind::Remote(Grant::Owner), SessionsSent::WhileWatched);
+        let client = engine.connect_with(ClientKind::Service, SessionsSent::WhileWatched);
         Self {
             client,
             workspace: Arc::default(),
