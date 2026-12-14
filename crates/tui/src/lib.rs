@@ -14,6 +14,7 @@ mod pointer;
 mod screen_guard;
 mod selection;
 mod sextants;
+mod sharing;
 mod theme;
 mod thumbnails;
 mod views;

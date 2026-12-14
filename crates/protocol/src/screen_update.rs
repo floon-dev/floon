@@ -3,8 +3,10 @@
 //! style, rather than every cell on its own. A full screen of a shell is a
 //! few kilobytes; a typed key changes a row or two.
 
-use screen::{Attrs, Cell, CellWidth, Color, Cursor, Screen, ScreenInfo};
+use screen::{Attrs, Cell, CellWidth, Color, Cursor, GridSize, Screen, ScreenInfo};
 use serde::{Deserialize, Serialize};
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 /// What changed on a screen, or all of it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -78,6 +80,64 @@ impl ScreenUpdate {
             cursor: next.cursor(),
             info: next.info().clone(),
         })
+    }
+}
+
+impl ScreenUpdate {
+    /// The screen it makes of `previous`, the one the client has: the
+    /// rows sent in place of theirs. A row not sent stays; with `full`, or
+    /// another size, there is none to keep.
+    #[must_use]
+    pub fn apply(&self, previous: Option<&Screen>) -> Screen {
+        let size = GridSize::new(self.cols, self.rows).clamped();
+        let (cols, rows) = (usize::from(size.cols), usize::from(size.rows));
+        let mut cells: Vec<Cell> = match previous {
+            Some(previous)
+                if !self.full
+                    && (previous.size().cols, previous.size().rows) == (size.cols, size.rows) =>
+            {
+                previous.rows().flatten().cloned().collect()
+            }
+            _ => vec![Cell::default(); cols * rows],
+        };
+        for line in &self.lines {
+            let y = usize::from(line.y);
+            if y >= rows {
+                continue;
+            }
+            let row = &mut cells[y * cols..(y + 1) * cols];
+            row.fill(Cell::default());
+            for run in &line.runs {
+                let mut x = usize::from(run.x);
+                for symbol in run.text.graphemes(true) {
+                    let wide = symbol.width() > 1;
+                    if x + usize::from(wide) >= cols {
+                        break;
+                    }
+                    let width = if wide { CellWidth::Wide } else { CellWidth::Narrow };
+                    let symbol = if symbol == " " { "" } else { symbol };
+                    row[x] = Cell {
+                        symbol: symbol.into(),
+                        width,
+                        fg: run.fg,
+                        bg: run.bg,
+                        attrs: run.attrs,
+                    };
+                    if wide {
+                        row[x + 1] = Cell {
+                            width: CellWidth::Spacer,
+                            fg: run.fg,
+                            bg: run.bg,
+                            attrs: run.attrs,
+                            ..Cell::default()
+                        };
+                    }
+                    x += 1 + usize::from(wide);
+                }
+            }
+        }
+        let cursor = self.cursor.filter(|cursor| cursor.x < size.cols && cursor.y < size.rows);
+        Screen::new(size, cells, cursor, self.info.clone())
     }
 }
 
@@ -187,6 +247,48 @@ mod tests {
         assert_eq!(runs.len(), 3);
         assert_eq!((runs[1].x, runs[1].text.as_str()), (2, "c"));
         assert_eq!((runs[2].x, runs[2].width, runs[2].text.as_str()), (3, 2, "界"));
+    }
+
+    #[test]
+    fn a_client_makes_the_same_screen_of_the_updates() {
+        let mut first = screen(&["$ ls", "", "a  b"], 12);
+        let bold = Cell { symbol: "c".into(), attrs: Attrs::BOLD, ..Cell::default() };
+        let wide = Cell { symbol: "界".into(), width: CellWidth::Wide, ..Cell::default() };
+        let spacer = Cell { width: CellWidth::Spacer, ..Cell::default() };
+        let mut cells: Vec<Cell> = first.rows().flatten().cloned().collect();
+        cells[12 + 1] = bold;
+        cells[12 + 2] = wide;
+        cells[12 + 3] = spacer;
+        first = Screen::new(first.size(), cells, None, ScreenInfo::default());
+        let client = ScreenUpdate::between(None, &first).unwrap().apply(None);
+        assert_eq!(texts(&client), texts(&first));
+        assert_eq!(client.row(1).unwrap()[1].attrs, Attrs::BOLD);
+        assert_eq!(client.row(1).unwrap()[2].width, CellWidth::Wide);
+        assert_eq!(client.row(1).unwrap()[3].width, CellWidth::Spacer);
+
+        // A row that changed, the others kept.
+        let mut cells: Vec<Cell> = first.rows().flatten().cloned().collect();
+        cells[24 + 6] = Cell { symbol: "c".into(), ..Cell::default() };
+        let next = Screen::new(first.size(), cells, None, ScreenInfo::default());
+        let update = ScreenUpdate::between(Some(&first), &next).unwrap();
+        assert_eq!(update.lines.len(), 1);
+        let client = update.apply(Some(&client));
+        assert_eq!(texts(&client)[2], "a  b  c");
+        assert_eq!(client.row(1).unwrap()[2].symbol, "界");
+    }
+
+    fn texts(screen: &Screen) -> Vec<String> {
+        screen
+            .rows()
+            .map(|row| {
+                let text: String = row
+                    .iter()
+                    .filter(|cell| cell.width != CellWidth::Spacer)
+                    .map(|cell| if cell.symbol.is_empty() { " " } else { cell.symbol.as_str() })
+                    .collect();
+                text.trim_end().to_owned()
+            })
+            .collect()
     }
 
     #[test]

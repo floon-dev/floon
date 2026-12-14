@@ -9,7 +9,7 @@ use hyper::{Request, Response, StatusCode, body::Incoming, header, service::serv
 use hyper_util::rt::TokioIo;
 use model::{Origin, Preview, ProjectId, Workspace};
 use preview::{Gate, Key};
-use protocol::Role;
+use protocol::Grant;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt, DuplexStream},
     net::TcpListener,
@@ -112,7 +112,7 @@ fn browser_at(address: &str, enabled: bool) -> Browser {
     let (workspace, seen) = watch::channel(Arc::new(workspace));
     let (report, refused) = mpsc::unbounded_channel();
     let (stream, proxy) = tokio::io::duplex(64 * 1024);
-    let gate = Gate::new(seen, project, Role::Owner, report);
+    let gate = Gate::new(seen, project, Grant::Owner, report);
     tokio::spawn(preview::serve(proxy, gate, Key::new(KEY).unwrap()));
     Browser { stream, workspace, project, refused }
 }

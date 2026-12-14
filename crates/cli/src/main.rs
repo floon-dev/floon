@@ -189,7 +189,20 @@ fn run(paths: &meta::Paths, config_path: std::path::PathBuf) -> miette::Result<(
                         .ok()
                 })
                 .flatten();
-            let options = tui::Options { config, config_path, update_checker, problems, remote };
+            // And joins others' sessions, with one key for this computer.
+            let guest = (window == 1)
+                .then(|| {
+                    let options = guest::Options {
+                        folder: paths.data_dir().join("guest"),
+                        device: remote::host_name(),
+                    };
+                    guest::start(options)
+                        .inspect_err(|err| problems.push(format!("Cannot join sessions: {err}")))
+                        .ok()
+                })
+                .flatten();
+            let options =
+                tui::Options { config, config_path, update_checker, problems, remote, guest };
             tui::run(started, options).await
         })
         .into_diagnostic()

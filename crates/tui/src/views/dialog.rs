@@ -78,6 +78,10 @@ pub enum OnConfirm {
         branches: Box<Branches>,
     },
     Perform(Action),
+    /// Joins the session of the link typed.
+    JoinLink,
+    /// Joins the session of `link`, by the name typed.
+    JoinAs(String),
     /// Nothing: the dialog only tells something.
     Close,
 }
@@ -185,6 +189,33 @@ impl Dialog {
 
     /// Tells something, e.g. why an operation is not carried out; only
     /// closes. Long lines wrap.
+    /// Asks for the link of a session to join.
+    #[must_use]
+    pub fn join_link() -> Self {
+        Self {
+            title: "Join a session".into(),
+            lines: vec!["Paste the link you got:".into()],
+            input: Some(TextInput::new("")),
+            settings: None,
+            error: None,
+            confirm_label: "Join".into(),
+            danger: false,
+            offset: Offset::default(),
+            on_confirm: OnConfirm::JoinLink,
+        }
+    }
+
+    /// Asks for the name the owner sees, the first time.
+    #[must_use]
+    pub fn join_name(link: &str) -> Self {
+        Self {
+            title: "Join a session".into(),
+            lines: vec!["Your name, as the owner sees it:".into()],
+            on_confirm: OnConfirm::JoinAs(link.to_owned()),
+            ..Self::join_link()
+        }
+    }
+
     #[must_use]
     pub fn notice(title: &str, lines: &[String]) -> Self {
         let lines = lines.iter().flat_map(|line| wrap(line, NOTICE_WIDTH)).collect();
@@ -327,6 +358,8 @@ impl Dialog {
             | OnConfirm::NewEntry { .. }
             | OnConfirm::RenameEntry(_)
             | OnConfirm::NewBranch { .. }
+            | OnConfirm::JoinLink
+            | OnConfirm::JoinAs(_)
             | OnConfirm::Close => None,
             OnConfirm::Perform(action) => action.target(),
         };

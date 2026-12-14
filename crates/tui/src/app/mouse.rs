@@ -195,6 +195,16 @@ impl App {
             self.on_phone_press(hit);
             return false;
         }
+        if self.share.is_some() {
+            self.on_share_press(hit);
+            return false;
+        }
+        if self.join_shown() {
+            if matches!(hit, Some(Hit::JoinClose | Hit::Backdrop)) {
+                self.close_join();
+            }
+            return false;
+        }
         if self.diff.is_some() {
             if let Some(Hit::DiffScrollbar(pane)) = hit
                 && let Some(viewer) = &mut self.diff
@@ -322,6 +332,10 @@ impl App {
                 return false;
             }
             Hit::PaneButton(pane, PaneButton::Close) => Action::ClosePane(pane),
+            Hit::PaneButton(pane, PaneButton::Share) => {
+                self.open_share(pane);
+                return false;
+            }
             Hit::ToolScrollbar => {
                 self.press_tool_scrollbar(mouse.row);
                 return false;
@@ -342,12 +356,22 @@ impl App {
                 return false;
             }
             Hit::Tab(tab) => {
+                self.stop_visiting();
                 self.drag = Some(Drag::Tab { tab, from: mouse.column, moved: false });
                 Action::Command(ViewCommand::SelectTab { tab }.into())
             }
             Hit::SidebarTab(tab) => {
+                self.stop_visiting();
                 self.drag = Some(Drag::SidebarTab { tab, from: mouse.row, moved: false });
                 Action::Command(ViewCommand::SelectTab { tab }.into())
+            }
+            Hit::Visit(pane) => {
+                self.visit_pane(pane);
+                return false;
+            }
+            Hit::Visiting(button) => {
+                self.on_visit_button(button);
+                return false;
             }
             Hit::CloseTab(tab) => Action::CloseTab(tab),
             Hit::NewTab => match self.snapshot().active_project() {
@@ -441,7 +465,9 @@ impl App {
             | Hit::DiffClose
             | Hit::DiffFold(..)
             | Hit::DiffScrollbar(_)
-            | Hit::Phone(_) => {
+            | Hit::Phone(_)
+            | Hit::Share(_)
+            | Hit::JoinClose => {
                 return false;
             }
         };
@@ -561,6 +587,10 @@ impl App {
             }
             ShellButton::Phone => {
                 self.open_phone();
+                return false;
+            }
+            ShellButton::Join => {
+                self.open_join();
                 return false;
             }
         };

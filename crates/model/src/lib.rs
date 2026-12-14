@@ -5,6 +5,9 @@
 //! shares. How one interface looks at it (focus, active tabs, folded
 //! projects and folders, panels) is its own [`View`].
 //!
+//! A pane may be shared with people ([`Share`]), who see that pane and no
+//! other.
+//!
 //! Everything here is plain, serializable data with the operations that keep
 //! it consistent. Running processes are not part of the model: the engine
 //! starts one terminal per pane.
@@ -13,12 +16,14 @@ mod agent;
 mod ids;
 mod layout;
 mod preview;
+mod sharing;
 mod view;
 mod workspace;
 
 pub use agent::{AgentKind, SessionRef};
-pub use ids::{PaneId, ProjectId, TabId};
+pub use ids::{PaneId, PersonId, ProjectId, TabId};
 pub use layout::{Axis, Branch, Layout, Split, SplitPath};
 pub use preview::{Address, AddressError, Origin, Preview};
+pub use sharing::{NAME_CHARS, Person, Share};
 pub use view::{Panel, PanelKind, Side, Tool, View};
 pub use workspace::{Error, Pane, Project, ProjectColor, Result, Tab, Target, Workspace};

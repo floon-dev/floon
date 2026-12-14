@@ -28,7 +28,10 @@ impl App {
         // A dialog that just popped up on its own waits a moment for Enter:
         // the user may have been typing into a terminal.
         if key.code == KeyCode::Enter
-            && (self.dialog.is_some() || self.commits.is_some() || self.phone.is_some())
+            && (self.dialog.is_some()
+                || self.commits.is_some()
+                || self.phone.is_some()
+                || self.share.is_some())
             && self.popped_up.is_some_and(|at| at.elapsed() < super::POP_UP_GRACE)
         {
             return false;
@@ -38,6 +41,16 @@ impl App {
         }
         if self.phone.is_some() {
             self.on_phone_key(key);
+            return false;
+        }
+        if self.share.is_some() {
+            self.on_share_key(key);
+            return false;
+        }
+        if self.join_shown() {
+            if matches!(key.code, KeyCode::Esc | KeyCode::Enter) {
+                self.close_join();
+            }
             return false;
         }
         if self.diff.is_some() {
@@ -89,12 +102,16 @@ impl App {
         if self.tools.changes.focused && self.on_changes_key(key) {
             return false;
         }
-        if self.layout.panes.is_empty() {
+        if self.layout.panes.is_empty() && self.guest.visiting.is_none() {
             return self.on_empty_key(key);
         }
         if let Some(key) = input::key_input(key) {
             self.selection = None;
-            self.send_to_focused(PaneInput::Key(key));
+            if self.guest.visiting.is_some() {
+                self.send_to_visited(PaneInput::Key(key));
+            } else {
+                self.send_to_focused(PaneInput::Key(key));
+            }
         }
         false
     }

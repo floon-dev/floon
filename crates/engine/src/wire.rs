@@ -5,7 +5,7 @@
 //! socket.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     path::PathBuf,
     sync::Arc,
     time::Duration,
@@ -13,7 +13,7 @@ use std::{
 
 use model::PaneId;
 use protocol::{
-    Command, ErrorCode, Event, Role, ScreenUpdate,
+    Command, ErrorCode, Event, Grant, ScreenUpdate,
     wire::{ClientMessage, ServerMessage, greet},
 };
 use term::Screen;
@@ -29,11 +29,16 @@ const SCREEN_EVERY: Duration = Duration::from_millis(150);
 pub struct WireClient {
     handle: EngineHandle,
     screens: Arc<dyn ScreenSource>,
-    role: Role,
+    grant: Grant,
+    /// For a guest, the panes shared with them, as the engine last said:
+    /// the only screens they are sent.
+    sees: Option<HashSet<PaneId>>,
     floon: String,
     /// Connected once the client said hello in a protocol floon speaks.
     client: Option<Client>,
-    /// The screens the client watches, each as last sent.
+    /// The screens the client asked for.
+    wanted: Vec<PaneId>,
+    /// Those it is sent, each as last sent.
     watched: HashMap<PaneId, Watched>,
     /// When the changed screens are sent next.
     screens_due: Option<Instant>,
@@ -54,26 +59,28 @@ struct Watched {
 
 impl std::fmt::Debug for WireClient {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("WireClient").field("role", &self.role).finish_non_exhaustive()
+        f.debug_struct("WireClient").field("grant", &self.grant).finish_non_exhaustive()
     }
 }
 
 impl WireClient {
-    /// A client of a person with `role`; `floon` is floon's version, told
-    /// in the welcome.
+    /// A client with `grant`; `floon` is floon's version, told in the
+    /// welcome.
     #[must_use]
     pub fn new(
         handle: EngineHandle,
         screens: Arc<dyn ScreenSource>,
-        role: Role,
+        grant: Grant,
         floon: impl Into<String>,
     ) -> Self {
         Self {
             handle,
             screens,
-            role,
+            grant,
+            sees: grant.guest().map(|_| HashSet::new()),
             floon: floon.into(),
             client: None,
+            wanted: Vec::new(),
             watched: HashMap::new(),
             screens_due: None,
             last_screens: None,
@@ -105,8 +112,8 @@ impl WireClient {
                 if self.client.is_some() || self.ended {
                     return;
                 }
-                // Files come only where they are kept, from who writes prompts.
-                let takes_files = self.attachments.is_some() && self.role.writes_prompts();
+                // Files come only where they are kept, from the owner.
+                let takes_files = self.attachments.is_some() && self.grant == Grant::Owner;
                 let answer = greet(&hello, &self.floon, takes_files.then_some(attachments::LIMITS));
                 if matches!(answer, ServerMessage::Welcome { .. }) {
                     tracing::info!(
@@ -119,7 +126,7 @@ impl WireClient {
                     } else {
                         SessionsSent::Always
                     };
-                    let kind = ClientKind::Remote(self.role);
+                    let kind = ClientKind::Remote(self.grant);
                     self.client = Some(self.handle.connect_with(kind, sessions));
                 } else {
                     self.ended = true;
@@ -130,10 +137,10 @@ impl WireClient {
                 if self.client.is_none() {
                     return;
                 }
-                // Files are kept and read here, by the connection of a paired
-                // device; the engine refuses them from any other client, and
-                // what this device may not do.
-                let folder = self.attachments.clone().filter(|_| command.allowed_for(self.role));
+                // Files are kept and read here, by the connection of one of
+                // the owner's devices; the engine refuses them from any other
+                // client.
+                let folder = self.attachments.clone().filter(|_| self.grant == Grant::Owner);
                 let command = match (command, folder) {
                     (Command::ReadAttachment { file }, Some(folder)) => {
                         let event = match attachments::read(&folder, &file) {
@@ -169,14 +176,8 @@ impl WireClient {
             // The device's, not the engine's: its connection keeps it.
             ClientMessage::Notifications { .. } => {}
             ClientMessage::WatchScreens { panes } => {
-                let mut watched = HashMap::with_capacity(panes.len());
-                for pane in panes {
-                    let screen =
-                        self.watched.remove(&pane).unwrap_or(Watched { sent: None, changed: true });
-                    watched.insert(pane, screen);
-                }
-                self.watched = watched;
-                self.schedule_screens();
+                self.wanted = panes;
+                self.watch_screens();
             }
         }
     }
@@ -215,12 +216,29 @@ impl WireClient {
                     self.schedule_screens();
                 }
             }
+            Event::Shared { sessions } if self.sees.is_some() => {
+                self.sees = Some(sessions.iter().map(|session| session.pane).collect());
+                self.watch_screens();
+                self.ready.push_back(ServerMessage::Event(Event::Shared { sessions }));
+            }
             Event::ShutdownComplete => {
                 self.ready.push_back(ServerMessage::Event(event));
                 self.ended = true;
             }
             event => self.ready.push_back(ServerMessage::Event(event)),
         }
+    }
+
+    /// Watches the screens wanted that the client may see.
+    fn watch_screens(&mut self) {
+        let sees = |pane: &PaneId| self.sees.as_ref().is_none_or(|sees| sees.contains(pane));
+        let mut watched = HashMap::with_capacity(self.wanted.len());
+        for pane in self.wanted.iter().filter(|pane| sees(pane)) {
+            let screen = self.watched.remove(pane).unwrap_or(Watched { sent: None, changed: true });
+            watched.insert(*pane, screen);
+        }
+        self.watched = watched;
+        self.schedule_screens();
     }
 
     fn schedule_screens(&mut self) {

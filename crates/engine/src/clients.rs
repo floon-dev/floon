@@ -12,10 +12,10 @@ use std::{
     },
 };
 
-use model::{PaneId, View, Workspace};
+use model::{PaneId, PersonId, View, Workspace};
 use protocol::{
-    AgentSessions, Attention, Command, ErrorCode, Event, Folder, GitStatus, Overview, RequestId,
-    Role, Snapshot,
+    AgentSessions, Attention, Command, ErrorCode, Event, Folder, GitStatus, Grant, Overview,
+    RequestId, SharedSession, Snapshot,
 };
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
@@ -31,9 +31,20 @@ pub enum ClientKind {
     /// floon's own interface, in floon's process: it may stop floon, and
     /// its view is the one saved.
     Local,
-    /// An app in another process, e.g. on a phone, of a person with this
-    /// role.
-    Remote(Role),
+    /// An app or a floon in another process, e.g. on a phone: the owner's,
+    /// or a guest's.
+    Remote(Grant),
+}
+
+impl ClientKind {
+    /// The guest, for a guest's client.
+    #[must_use]
+    pub fn guest(self) -> Option<PersonId> {
+        match self {
+            Self::Local => None,
+            Self::Remote(grant) => grant.guest(),
+        }
+    }
 }
 
 /// What reaches the engine from its clients.
@@ -161,31 +172,61 @@ impl Drop for Connection {
 }
 
 /// Delivers events to clients, also from the engine's background jobs.
+/// Every event to a guest passes [`Event::for_guest`] here, whoever sends
+/// it: a guest is told only of the panes shared with them.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Outbox(Arc<RwLock<HashMap<ClientId, UnboundedSender<Event>>>>);
+pub(crate) struct Outbox(Arc<RwLock<HashMap<ClientId, Recipient>>>);
+
+#[derive(Debug)]
+struct Recipient {
+    events: UnboundedSender<Event>,
+    /// For a guest, the panes they see.
+    guest: Option<HashSet<PaneId>>,
+}
+
+impl Recipient {
+    fn send(&self, event: Event) {
+        let event = match &self.guest {
+            Some(panes) => event.for_guest(panes),
+            None => Some(event),
+        };
+        if let Some(event) = event {
+            let _ = self.events.send(event);
+        }
+    }
+}
 
 impl Outbox {
-    fn add(&self, client: ClientId, events: UnboundedSender<Event>) {
-        self.0.write().unwrap_or_else(std::sync::PoisonError::into_inner).insert(client, events);
+    fn add(&self, client: ClientId, events: UnboundedSender<Event>, guest: bool) {
+        let recipient = Recipient { events, guest: guest.then(HashSet::new) };
+        self.0.write().unwrap_or_else(std::sync::PoisonError::into_inner).insert(client, recipient);
     }
 
     fn remove(&self, client: ClientId) {
         self.0.write().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&client);
     }
 
+    /// Sets the panes a guest's client sees.
+    pub(crate) fn let_see(&self, client: ClientId, panes: HashSet<PaneId>) {
+        let mut clients = self.0.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(Recipient { guest: Some(seen), .. }) = clients.get_mut(&client) {
+            *seen = panes;
+        }
+    }
+
     /// Sends `event` to one client.
     pub(crate) fn to(&self, client: ClientId, event: Event) {
         let clients = self.0.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(events) = clients.get(&client) {
-            let _ = events.send(event);
+        if let Some(recipient) = clients.get(&client) {
+            recipient.send(event);
         }
     }
 
     /// Sends `event` to every client.
     fn all(&self, event: &Event) {
         let clients = self.0.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        for events in clients.values() {
-            let _ = events.send(event.clone());
+        for recipient in clients.values() {
+            recipient.send(event.clone());
         }
     }
 
@@ -213,10 +254,12 @@ pub(crate) struct Viewer {
     /// The folders its file browser shows.
     folders: Vec<PathBuf>,
     /// The panes whose agents' conversations it shows.
-    conversations: Vec<PaneId>,
+    pub(crate) conversations: Vec<PaneId>,
     sessions: SessionsSent,
     /// Whether it watches the saved sessions, where it is sent them only then.
     watches_sessions: bool,
+    /// For a guest, the sessions shared with them as last told.
+    pub(crate) shared: Option<Arc<Vec<SharedSession>>>,
 }
 
 impl Viewer {
@@ -237,7 +280,7 @@ pub(crate) struct Clients {
 impl Clients {
     fn add(&mut self, connect: Connect, view: Arc<View>) {
         let Connect { client, kind, sessions, events } = connect;
-        self.outbox.add(client, events);
+        self.outbox.add(client, events, kind.guest().is_some());
         let viewer = Viewer {
             kind,
             view,
@@ -246,6 +289,7 @@ impl Clients {
             conversations: Vec::new(),
             sessions,
             watches_sessions: false,
+            shared: None,
         };
         self.viewers.insert(client, viewer);
     }
@@ -266,6 +310,11 @@ impl Clients {
 
     pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = (ClientId, &mut Viewer)> {
         self.viewers.iter_mut().map(|(&id, viewer)| (id, viewer))
+    }
+
+    /// The owner's clients: floon's own interface and the owner's devices.
+    pub(crate) fn owners(&self) -> impl Iterator<Item = ClientId> {
+        self.iter().filter(|(_, viewer)| viewer.kind.guest().is_none()).map(|(id, _)| id)
     }
 
     /// Where events go, for background jobs to answer.
@@ -331,7 +380,7 @@ impl Clients {
     /// `snapshot` with the client's own view, where it changed.
     fn publish_overviews(&mut self, snapshot: Snapshot<'_>) {
         for (&id, viewer) in &mut self.viewers {
-            if viewer.kind == ClientKind::Local {
+            if viewer.kind == ClientKind::Local || viewer.kind.guest().is_some() {
                 continue;
             }
             let overview = Snapshot { view: &viewer.view, ..snapshot }.overview();
@@ -361,6 +410,7 @@ impl Engine {
             self.clients.to(client, Event::Sessions { sessions: Arc::clone(&self.agent_sessions) });
         }
         self.clients.to(client, Event::GitBusy { busy: self.git_work.busy() });
+        self.tell_sharing(client);
         self.publish_overviews();
     }
 
@@ -375,6 +425,7 @@ impl Engine {
     pub(crate) fn disconnect(&mut self, client: ClientId) {
         tracing::info!(?client, "client disconnected");
         if self.clients.remove(client) {
+            self.publish_sharing();
             self.search.forget(client);
             self.watch_folders();
             self.read_conversations();
@@ -460,12 +511,20 @@ impl Engine {
             sessions: &self.agent_sessions,
         };
         self.clients.publish_overviews(snapshot);
+        self.publish_sharing();
     }
 
     /// Tells each client of the agents that ask for attention in the
     /// projects it shows: hidden ones keep working without telling.
     pub(crate) fn tell_attention(&self, told: &[(PaneId, Attention)]) {
         for (id, viewer) in self.clients.iter() {
+            // A guest is told of their sessions, wherever the owner looks.
+            if viewer.kind.guest().is_some() {
+                for &(pane, attention) in told {
+                    self.clients.to(id, Event::Attention { pane, attention });
+                }
+                continue;
+            }
             for (pane, attention) in attention::shown(&self.workspace, &viewer.view, told) {
                 self.clients.to(id, Event::Attention { pane, attention });
             }

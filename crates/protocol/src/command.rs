@@ -3,12 +3,13 @@
 use std::path::PathBuf;
 
 use model::{
-    Axis, Branch, Origin, PaneId, PanelKind, Preview, ProjectColor, ProjectId, TabId, Target, Tool,
+    Axis, Branch, Origin, PaneId, PanelKind, PersonId, Preview, ProjectColor, ProjectId, TabId,
+    Target, Tool,
 };
 use screen::{GridSize, KeyInput, MouseInput, Scroll};
 use serde::{Deserialize, Serialize};
 
-use crate::{FileOp, GitRequest, Launch};
+use crate::{AskId, FileOp, GitRequest, InviteId, Launch};
 
 /// Names a request of one client: the answers to it repeat it. Clients
 /// count their own; two clients may use the same.
@@ -235,6 +236,81 @@ pub enum Command {
     Interrupt {
         pane: PaneId,
     },
+    /// Opens an invite to join `pane`, for 10 minutes; see
+    /// [`Event::Sharing`](crate::Event). Added in revision 10.
+    Share {
+        pane: PaneId,
+    },
+    /// Closes an invite before it expires. Added in revision 10.
+    CancelInvite {
+        invite: InviteId,
+    },
+    /// The link of an invite, from the part of floon that made it. Added in
+    /// revision 10.
+    InviteLink {
+        invite: InviteId,
+        link: String,
+    },
+    /// Someone opened an invite and asks to join, as the part of floon
+    /// that took their connection says; it waits for the owner. Added in
+    /// revision 10.
+    AskToJoin {
+        invite: InviteId,
+        name: String,
+        device: String,
+        platform: String,
+        code: String,
+        /// The person, when their device joined a session before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        person: Option<PersonId>,
+    },
+    /// Answers what waits: lets them join, or write. Added in revision 10.
+    Allow {
+        ask: AskId,
+    },
+    /// Answers what waits with no. Added in revision 10.
+    Deny {
+        ask: AskId,
+    },
+    /// Lets a guest write to `pane`, instead of whoever did. Added in
+    /// revision 10.
+    GiveWriting {
+        pane: PaneId,
+        person: PersonId,
+    },
+    /// Lets no guest write to `pane`. Added in revision 10.
+    TakeWriting {
+        pane: PaneId,
+    },
+    /// Takes a guest out of `pane`. Added in revision 10.
+    RemoveGuest {
+        pane: PaneId,
+        person: PersonId,
+    },
+    /// Takes every guest out of `pane` and closes its invites. Added in
+    /// revision 10.
+    StopSharing {
+        pane: PaneId,
+    },
+    /// Lets the guests of `pane` open its project's web app, or not.
+    /// Added in revision 10.
+    ShareWebApp {
+        pane: PaneId,
+        shared: bool,
+    },
+    /// A guest asks the owner to let them write to `pane`. Added in
+    /// revision 10.
+    AskToWrite {
+        pane: PaneId,
+    },
+    /// A guest stops writing to `pane`. Added in revision 10.
+    GiveBackWriting {
+        pane: PaneId,
+    },
+    /// A guest leaves `pane`. Added in revision 10.
+    Leave {
+        pane: PaneId,
+    },
     /// Save the workspace and stop all terminals.
     Shutdown,
 }
@@ -358,7 +434,16 @@ impl Command {
             | Self::Pane { pane, .. }
             | Self::Prompt { pane, .. }
             | Self::Answer { pane, .. }
-            | Self::Interrupt { pane } => Some(Target::Pane(*pane)),
+            | Self::Interrupt { pane }
+            | Self::Share { pane }
+            | Self::GiveWriting { pane, .. }
+            | Self::TakeWriting { pane }
+            | Self::RemoveGuest { pane, .. }
+            | Self::StopSharing { pane }
+            | Self::ShareWebApp { pane, .. }
+            | Self::AskToWrite { pane }
+            | Self::GiveBackWriting { pane }
+            | Self::Leave { pane } => Some(Target::Pane(*pane)),
             Self::Rename { target, .. } => Some(*target),
             Self::View(command) => command.target(),
             Self::CreateProject { .. }
@@ -374,6 +459,11 @@ impl Command {
             | Self::WatchScreenshots { .. }
             | Self::DismissScreenshot { .. }
             | Self::ClearScreenshots
+            | Self::CancelInvite { .. }
+            | Self::InviteLink { .. }
+            | Self::AskToJoin { .. }
+            | Self::Allow { .. }
+            | Self::Deny { .. }
             | Self::Shutdown => None,
         }
     }

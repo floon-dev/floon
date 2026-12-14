@@ -2,12 +2,12 @@
 
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
-use model::{PaneId, View, Workspace};
+use model::{PaneId, PersonId, View, Workspace};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Activity, AgentSessions, ConversationUpdate, Entry, Folder, Found, GitAction, GitReply,
-    GitStatus, Overview, RequestId, Screenshot,
+    Activity, AgentSessions, Ask, AskId, ConversationUpdate, Entry, Folder, Found, GitAction,
+    GitReply, GitStatus, Invite, Overview, Presence, RequestId, Screenshot, SharedSession, Unshare,
 };
 
 /// A notification from the engine.
@@ -89,6 +89,27 @@ pub enum Event {
     /// counts one as sent, also as its connection drops right after.
     /// Added in revision 8.
     Taken { request: RequestId },
+    /// The open invites, what waits for the owner, and who of the guests
+    /// is connected; to the owner's clients, first and after every change.
+    /// Who is in which session is in the workspace, with each pane. Added
+    /// in revision 10.
+    Sharing { invites: Arc<Vec<Invite>>, asks: Arc<Vec<Ask>>, presence: Arc<Presence> },
+    /// The answer to [`Command::AskToJoin`](crate::Command): what waits
+    /// for the owner now. Added in revision 10.
+    Asked { request: RequestId, ask: AskId },
+    /// The owner answered a join: `person` joined, or none for no. Added
+    /// in revision 10.
+    Joined {
+        ask: AskId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        person: Option<PersonId>,
+    },
+    /// The sessions shared with the receiver, a guest; first and after
+    /// every change. The only view of floon a guest has. Added in
+    /// revision 10.
+    Shared { sessions: Arc<Vec<SharedSession>> },
+    /// The receiver, a guest, is no longer in `pane`. Added in revision 10.
+    Unshared { pane: PaneId, why: Unshare },
     /// All terminals are stopped and the workspace and view are saved.
     ShutdownComplete,
 }
@@ -133,7 +154,9 @@ impl From<&model::Error> for ErrorCode {
             | model::Error::TabNotFound(_)
             | model::Error::PaneNotFound(_)
             | model::Error::SplitNotFound
-            | model::Error::NoPreview(_) => Self::NotFound,
+            | model::Error::NoPreview(_)
+            | model::Error::PersonNotFound(_)
+            | model::Error::NotAGuest(_) => Self::NotFound,
             model::Error::AllowedInFloonOnly(_) => Self::NotAllowed,
         }
     }

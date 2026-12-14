@@ -210,12 +210,18 @@ fn agents(
     right + 1
 }
 
-/// The buttons of a tab, left to right: split while it has one pane (whose
-/// header would hold it otherwise, but the only pane has none), and close.
+/// The buttons of a tab, left to right: share and split while it has one
+/// pane (whose header would hold them otherwise, but the only pane has
+/// none), and close.
 fn tab_buttons(tab: &Tab) -> Vec<Hit> {
     let close = Hit::CloseTab(tab.id);
     if tab.panes.len() == 1 {
-        vec![Hit::PaneButton(tab.first_pane(), PaneButton::Split), close]
+        let pane = tab.first_pane();
+        vec![
+            Hit::PaneButton(pane, PaneButton::Share),
+            Hit::PaneButton(pane, PaneButton::Split),
+            close,
+        ]
     } else {
         vec![close]
     }

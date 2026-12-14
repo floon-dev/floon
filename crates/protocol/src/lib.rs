@@ -17,11 +17,12 @@ mod event;
 mod file_op;
 mod files;
 mod git;
+mod grant;
 mod overview;
-mod role;
 mod screen_update;
 mod screenshot;
 mod search;
+mod sharing;
 pub mod shell;
 mod snapshot;
 pub mod wire;
@@ -48,9 +49,13 @@ pub use git::{
     CommitInfo, DiffLine, DiffSource, FileDiff, GitAction, GitReply, GitRequest, Hunk, LineKind,
     Operation, PushPlan, Refusal, Unpublished, UpdatePlan, Upstream, count,
 };
+pub use grant::Grant;
 pub use overview::{Overview, Summary};
-pub use role::Role;
 pub use screen_update::{Line, Run, ScreenUpdate};
 pub use screenshot::{MAX_SCREENSHOTS, Screenshot};
 pub use search::{FileMatch, Found};
+pub use sharing::{
+    Ask, AskId, AskKind, Invite, InviteId, Presence, SharedGuest, SharedSession, SharedWebApp,
+    Unshare,
+};
 pub use snapshot::{Snapshot, Status};

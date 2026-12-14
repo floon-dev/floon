@@ -38,7 +38,12 @@ impl App {
         if self.drag.is_some() {
             return None;
         }
-        self.hover.and_then(Hit::hint)?;
+        let hit = self.hover?;
+        let says = match hit {
+            Hit::PickerRow(index) => self.picker_hint(index).is_some(),
+            _ => hit.hint().is_some(),
+        };
+        says.then_some(())?;
         self.hover_since.map(|since| since + TOOLTIP_DELAY)
     }
 
@@ -69,6 +74,8 @@ impl App {
     pub(super) fn modal(&self) -> bool {
         self.dialog.is_some()
             || self.phone.is_some()
+            || self.share.is_some()
+            || self.join_shown()
             || self.menu.is_some()
             || self.picker.is_some()
             || self.commits.is_some()
@@ -95,12 +102,25 @@ impl App {
             modal: self.modal(),
             spinner: spinner_frame(self.started.elapsed()),
             now: views::unix_now(),
+            sharing: &self.sharing,
+            guest: &self.guest.state,
+            visiting: self.guest.visiting.map(|visit| visit.pane),
         }
     }
 
     /// The hint to show by the pointer, once it rested long enough.
     pub(super) fn tooltip(&self) -> Option<Cow<'static, str>> {
-        self.tooltip_due().filter(|due| *due <= Instant::now()).and(self.hover.and_then(|hit| {
+        self.tooltip_due().filter(|due| *due <= Instant::now()).and_then(|_| self.hover_text())
+    }
+
+    /// What the picker's row at `index` says of itself, if anything.
+    fn picker_hint(&self, index: usize) -> Option<&'static str> {
+        self.picker.as_ref()?.hint(index, &self.view_context())
+    }
+
+    /// What the hovered element says of itself, if anything.
+    fn hover_text(&self) -> Option<Cow<'static, str>> {
+        self.hover.and_then(|hit| {
             match hit {
                 // The quit button's shortcut, if there is one.
                 Hit::Shell(ShellButton::Quit) => {
@@ -176,9 +196,10 @@ impl App {
                     let status = changes.status(repository)?;
                     Some(Cow::Owned(count_hint(count, status)?))
                 }
+                Hit::PickerRow(index) => self.picker_hint(index).map(Cow::Borrowed),
                 _ => hit.hint().map(Cow::Borrowed),
             }
-        }))
+        })
     }
 
     #[expect(clippy::too_many_lines, reason = "draws each layer of the screen in turn")]
@@ -234,7 +255,18 @@ impl App {
                     &ctx,
                     &mut hits,
                 );
-                if layout.panes.is_empty() {
+                // A session shared with the user shows in place of the tab,
+                // its card closed to the tabs above.
+                if let Some((floon, session)) = self.visited() {
+                    let screen = self
+                        .options
+                        .guest
+                        .as_ref()
+                        .and_then(|guest| guest.screens().screen(session.pane));
+                    let view =
+                        views::visit::VisitView { floon, session, screen: screen.as_deref() };
+                    cursor = views::visit::render(&view, layout.tab_card, buf, &ctx, &mut hits);
+                } else if layout.panes.is_empty() {
                     let starters = Starters::new(layout.main, &ctx);
                     views::empty::render(&starters, layout.main, buf, &ctx, &mut hits);
                 }
@@ -296,6 +328,23 @@ impl App {
                         &mut hits,
                     );
                     shown.phone = Some(area);
+                    cursor = None;
+                }
+                if let Some(dialog) = &self.share {
+                    let view = views::share::ShareView {
+                        dialog,
+                        sharing: &self.sharing,
+                        relay: self.remote.relay,
+                        relay_url: &self.options.config.remote.relay,
+                        problem: self.remote.problem.as_deref(),
+                    };
+                    shown.share = Some(views::share::render(&view, screen, buf, &ctx, &mut hits));
+                    cursor = None;
+                }
+                if let Some(joining) =
+                    self.guest.state.joining.as_ref().filter(|_| self.guest.joining)
+                {
+                    shown.join = Some(views::join::render(joining, screen, buf, &ctx, &mut hits));
                     cursor = None;
                 }
                 if let Some(dialog) = &self.dialog {
@@ -420,6 +469,7 @@ fn animate_new(
         (Anim::Dialog, shown.dialog, previous.dialog),
         (Anim::Dialog, shown.picker, previous.picker),
         (Anim::Dialog, shown.phone, previous.phone),
+        (Anim::Dialog, shown.share, previous.share),
         (Anim::Dialog, shown.commits, previous.commits),
         (Anim::Dialog, shown.diff, previous.diff),
     ] {

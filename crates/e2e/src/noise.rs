@@ -147,6 +147,56 @@ impl Handshake {
     }
 }
 
+/// A handshake a device starts, with floon's key it knows.
+pub struct Initiator {
+    state: HandshakeState,
+}
+
+impl std::fmt::Debug for Initiator {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Initiator").finish_non_exhaustive()
+    }
+}
+
+impl Initiator {
+    /// Starts it with the device's secret key, saying `payload`; `psk` is
+    /// an invite's secret, to pair or join. Returns the first message, a
+    /// frame's body, its kind included.
+    pub fn start(
+        secret: &[u8; 32],
+        floon: &Key,
+        psk: Option<&[u8; 32]>,
+        payload: &[u8],
+    ) -> Result<(Self, Vec<u8>), Error> {
+        let builder = snow::Builder::new(if psk.is_some() { PAIR } else { CONNECT }.parse()?)
+            .local_private_key(secret)?
+            .remote_public_key(&floon.0)?
+            .prologue(PROLOGUE)?;
+        let builder = match psk {
+            Some(psk) => builder.psk(1, psk)?,
+            None => builder,
+        };
+        let mut state = builder.build_initiator()?;
+        let mut message = vec![0; MAX_MESSAGE + 1];
+        message[0] = if psk.is_some() { Kind::Pair } else { Kind::Connect } as u8;
+        let len = state.write_message(payload, &mut message[1..])?;
+        message.truncate(len + 1);
+        Ok((Self { state }, message))
+    }
+
+    /// Reads floon's answer (a frame's body after its kind), which ends
+    /// the handshake: what floon said, the channel, and the code both
+    /// sides show to compare.
+    pub fn finish(mut self, answer: &[u8]) -> Result<(Vec<u8>, Channel, String), Error> {
+        let mut payload = vec![0; MAX_MESSAGE];
+        let len = self.state.read_message(answer, &mut payload)?;
+        payload.truncate(len);
+        let code = code(self.state.get_handshake_hash());
+        let channel = Channel { transport: self.state.into_transport_mode()?, parts: Vec::new() };
+        Ok((payload, channel, code))
+    }
+}
+
 /// Six digits both sides work out from the handshake, to compare: they
 /// match only when both did the handshake with each other.
 fn code(hash: &[u8]) -> String {
@@ -204,58 +254,8 @@ impl Channel {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
-
-    #[test]
-    fn a_prompts_files_fit_in_one_message() {
-        let total = engine::ATTACHMENT_LIMITS.total.expect("a total") as usize;
-        // In Base64 a third more, with a megabyte for the prompt and JSON.
-        assert!(total.div_ceil(3) * 4 + 1024 * 1024 <= MAX_PLAIN);
-    }
-
-    /// A device's side, as the app does it.
-    pub(crate) struct Device {
-        state: HandshakeState,
-    }
-
-    impl Device {
-        pub(crate) fn start(
-            secret: &[u8; 32],
-            floon: &Key,
-            psk: Option<&[u8; 32]>,
-            payload: &[u8],
-        ) -> (Self, Vec<u8>) {
-            let builder =
-                snow::Builder::new(if psk.is_some() { PAIR } else { CONNECT }.parse().unwrap())
-                    .local_private_key(secret)
-                    .unwrap()
-                    .remote_public_key(&floon.0)
-                    .unwrap()
-                    .prologue(PROLOGUE)
-                    .unwrap();
-            let builder = match psk {
-                Some(psk) => builder.psk(1, psk).unwrap(),
-                None => builder,
-            };
-            let mut state = builder.build_initiator().unwrap();
-            let mut message = vec![0; MAX_MESSAGE];
-            let len = state.write_message(payload, &mut message).unwrap();
-            message.truncate(len);
-            (Self { state }, message)
-        }
-
-        /// Reads floon's answer (a frame's body without its kind).
-        pub(crate) fn finish(mut self, answer: &[u8]) -> (Vec<u8>, Channel, String) {
-            let mut payload = vec![0; MAX_MESSAGE];
-            let len = self.state.read_message(answer, &mut payload).unwrap();
-            payload.truncate(len);
-            let code = code(self.state.get_handshake_hash());
-            let channel =
-                Channel { transport: self.state.into_transport_mode().unwrap(), parts: Vec::new() };
-            (payload, channel, code)
-        }
-    }
 
     fn secret() -> [u8; 32] {
         relay::wire::random()
@@ -268,13 +268,14 @@ pub(crate) mod tests {
     #[test]
     fn a_paired_device_connects_and_both_talk() {
         let (floon, phone) = (secret(), secret());
-        let (device, first) = Device::start(&phone, &key(&floon), None, b"hello");
-        let handshake = Handshake::read(&floon, None, &first).unwrap();
+        let (device, first) = Initiator::start(&phone, &key(&floon), None, b"hello").unwrap();
+        assert_eq!(Kind::split(&first).unwrap().0, Kind::Connect);
+        let handshake = Handshake::read(&floon, None, &first[1..]).unwrap();
         assert_eq!(handshake.device(), key(&phone));
         assert_eq!(handshake.payload(), b"hello");
         let (answer, mut floon_side, floon_code) = handshake.answer(b"welcome").unwrap();
         assert_eq!(Kind::split(&answer).unwrap().0, Kind::Accept);
-        let (payload, mut phone_side, phone_code) = device.finish(&answer[1..]);
+        let (payload, mut phone_side, phone_code) = device.finish(&answer[1..]).unwrap();
         assert_eq!(payload, b"welcome");
         assert_eq!(floon_code, phone_code);
         assert_eq!(floon_code.len(), 7);
@@ -294,11 +295,13 @@ pub(crate) mod tests {
     #[test]
     fn pairing_needs_the_secret_and_the_right_floon() {
         let (floon, phone, psk) = (secret(), secret(), secret());
-        let (_, first) = Device::start(&phone, &key(&floon), Some(&psk), b"");
-        assert!(Handshake::read(&floon, Some(&secret()), &first).is_err());
-        assert!(Handshake::read(&floon, None, &first).is_err());
-        assert!(Handshake::read(&secret(), Some(&psk), &first).is_err());
-        assert!(Handshake::read(&floon, Some(&psk), &first).is_ok());
+        let (_, first) = Initiator::start(&phone, &key(&floon), Some(&psk), b"").unwrap();
+        let (kind, first) = Kind::split(&first).unwrap();
+        assert_eq!(kind, Kind::Pair);
+        assert!(Handshake::read(&floon, Some(&secret()), first).is_err());
+        assert!(Handshake::read(&floon, None, first).is_err());
+        assert!(Handshake::read(&secret(), Some(&psk), first).is_err());
+        assert!(Handshake::read(&floon, Some(&psk), first).is_ok());
     }
 
     #[test]
@@ -319,10 +322,10 @@ pub(crate) mod tests {
     #[test]
     fn tampered_frames_are_refused() {
         let (floon, phone) = (secret(), secret());
-        let (device, first) = Device::start(&phone, &key(&floon), None, b"");
+        let (device, first) = Initiator::start(&phone, &key(&floon), None, b"").unwrap();
         let (answer, mut floon_side, _) =
-            Handshake::read(&floon, None, &first).unwrap().answer(b"").unwrap();
-        let (_, mut phone_side, _) = device.finish(&answer[1..]);
+            Handshake::read(&floon, None, &first[1..]).unwrap().answer(b"").unwrap();
+        let (_, mut phone_side, _) = device.finish(&answer[1..]).unwrap();
         let mut frame = floon_side.seal(b"hi").unwrap().remove(0);
         frame[3] ^= 1;
         assert!(phone_side.open(&frame[1..]).is_err());

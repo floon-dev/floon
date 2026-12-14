@@ -320,6 +320,91 @@
         }
       ]
     },
+    "Ask": {
+      "description": "What waits for the owner's answer.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/AskId"
+        },
+        "pane": {
+          "$ref": "#/$defs/PaneId"
+        }
+      },
+      "oneOf": [
+        {
+          "description": "Someone opened an invite and asks to join.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "description": "Shown on both screens: allow only if they match.",
+              "type": "string"
+            },
+            "device": {
+              "description": "Their device, e.g. `Pixel 9`.",
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "join"
+            },
+            "name": {
+              "description": "As they named themselves.",
+              "type": "string"
+            },
+            "person": {
+              "description": "The person, when their device joined a session before.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PersonId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "platform": {
+              "description": "`android`, `ios`, `linux`, …",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name",
+            "device",
+            "platform",
+            "code"
+          ]
+        },
+        {
+          "description": "A guest asks to write.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "write"
+            },
+            "person": {
+              "$ref": "#/$defs/PersonId"
+            }
+          },
+          "required": [
+            "kind",
+            "person"
+          ]
+        }
+      ],
+      "required": [
+        "id",
+        "pane"
+      ]
+    },
+    "AskId": {
+      "description": "Names what waits for the owner while it waits.",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
     "AttachmentLimits": {
       "description": "The files a connection takes with a prompt.",
       "type": "object",
@@ -1430,6 +1515,126 @@
           ]
         },
         {
+          "description": "The open invites, what waits for the owner, and who of the guests\nis connected; to the owner's clients, first and after every change.\nWho is in which session is in the workspace, with each pane. Added\nin revision 10.",
+          "type": "object",
+          "properties": {
+            "asks": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Ask"
+              }
+            },
+            "invites": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Invite"
+              }
+            },
+            "presence": {
+              "$ref": "#/$defs/Presence"
+            },
+            "type": {
+              "type": "string",
+              "const": "sharing"
+            }
+          },
+          "required": [
+            "type",
+            "invites",
+            "asks",
+            "presence"
+          ]
+        },
+        {
+          "description": "The answer to [`Command::AskToJoin`](crate::Command): what waits\nfor the owner now. Added in revision 10.",
+          "type": "object",
+          "properties": {
+            "ask": {
+              "$ref": "#/$defs/AskId"
+            },
+            "request": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "type": {
+              "type": "string",
+              "const": "asked"
+            }
+          },
+          "required": [
+            "type",
+            "request",
+            "ask"
+          ]
+        },
+        {
+          "description": "The owner answered a join: `person` joined, or none for no. Added\nin revision 10.",
+          "type": "object",
+          "properties": {
+            "ask": {
+              "$ref": "#/$defs/AskId"
+            },
+            "person": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PersonId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "joined"
+            }
+          },
+          "required": [
+            "type",
+            "ask"
+          ]
+        },
+        {
+          "description": "The sessions shared with the receiver, a guest; first and after\nevery change. The only view of floon a guest has. Added in\nrevision 10.",
+          "type": "object",
+          "properties": {
+            "sessions": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/SharedSession"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "shared"
+            }
+          },
+          "required": [
+            "type",
+            "sessions"
+          ]
+        },
+        {
+          "description": "The receiver, a guest, is no longer in `pane`. Added in revision 10.",
+          "type": "object",
+          "properties": {
+            "pane": {
+              "$ref": "#/$defs/PaneId"
+            },
+            "type": {
+              "type": "string",
+              "const": "unshared"
+            },
+            "why": {
+              "$ref": "#/$defs/Unshare"
+            }
+          },
+          "required": [
+            "type",
+            "pane",
+            "why"
+          ]
+        },
+        {
           "description": "All terminals are stopped and the workspace and view are saved.",
           "type": "object",
           "properties": {
@@ -2094,6 +2299,42 @@
         "lines"
       ]
     },
+    "Invite": {
+      "description": "An open invite to join a session.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/InviteId"
+        },
+        "link": {
+          "description": "What to open on the guest's phone or floon, once floon made it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pane": {
+          "$ref": "#/$defs/PaneId"
+        },
+        "until": {
+          "description": "When it expires, in seconds since 1970.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "pane",
+        "until"
+      ]
+    },
+    "InviteId": {
+      "description": "Names an invite while it is open.",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
     "Layout": {
       "description": "A layout tree: either a single pane or a split into two sub-layouts.",
       "oneOf": [
@@ -2267,6 +2508,17 @@
               "type": "null"
             }
           ]
+        },
+        "share": {
+          "description": "Who else works in it, if anyone.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Share"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -2355,6 +2607,41 @@
           "type": "string",
           "const": "tools"
         }
+      ]
+    },
+    "Person": {
+      "description": "Someone a session was shared with, as they named themselves.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/PersonId"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ]
+    },
+    "PersonId": {
+      "description": "Identifies a person a session is shared with.",
+      "type": "string"
+    },
+    "Presence": {
+      "description": "Who is connected, of the people sessions are shared with.",
+      "type": "object",
+      "properties": {
+        "online": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PersonId"
+          }
+        }
+      },
+      "required": [
+        "online"
       ]
     },
     "Preview": {
@@ -3411,6 +3698,150 @@
         "id"
       ]
     },
+    "Share": {
+      "description": "The people in a pane besides its owner.",
+      "type": "object",
+      "properties": {
+        "guests": {
+          "description": "In the order they joined.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PersonId"
+          }
+        },
+        "web_app": {
+          "description": "Whether the guests may open the project's web app, through the\nowner's floon.",
+          "type": "boolean"
+        },
+        "writer": {
+          "description": "The guest who may write, if one.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PersonId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "guests"
+      ]
+    },
+    "SharedGuest": {
+      "description": "A guest, as the other guests see them.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "person": {
+          "$ref": "#/$defs/PersonId"
+        },
+        "writes": {
+          "type": "boolean"
+        },
+        "you": {
+          "description": "The receiver.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "person",
+        "name",
+        "writes",
+        "online",
+        "you"
+      ]
+    },
+    "SharedSession": {
+      "description": "A session shared with the receiver, a guest.",
+      "type": "object",
+      "properties": {
+        "asked": {
+          "description": "Whether the receiver asked to write and waits.",
+          "type": "boolean"
+        },
+        "color": {
+          "$ref": "#/$defs/ProjectColor"
+        },
+        "guests": {
+          "description": "Everyone in it besides the owner, the receiver among them.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SharedGuest"
+          }
+        },
+        "label": {
+          "description": "What it is called, as the owner sees it.",
+          "type": "string"
+        },
+        "pane": {
+          "$ref": "#/$defs/PaneId"
+        },
+        "project": {
+          "description": "The project it belongs to.",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/Status"
+        },
+        "web_app": {
+          "description": "The project's web app, while the owner shares it and it is on.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SharedWebApp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "writes": {
+          "description": "Whether the receiver may write.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "pane",
+        "label",
+        "status",
+        "project",
+        "color",
+        "guests",
+        "writes",
+        "asked"
+      ]
+    },
+    "SharedWebApp": {
+      "description": "A project's web app, shared with the guests of one of its sessions:\nthey open it through the owner's floon, as the owner's devices do.",
+      "type": "object",
+      "properties": {
+        "address": {
+          "description": "Where it opens, e.g. `http://shop.localhost/admin`.",
+          "type": "string"
+        },
+        "also": {
+          "description": "The further servers its pages load from, e.g.\n`http://localhost:5173`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "project": {
+          "description": "The project, which a stream of the tunnel names.",
+          "$ref": "#/$defs/ProjectId"
+        }
+      },
+      "required": [
+        "project",
+        "address"
+      ]
+    },
     "Side": {
       "description": "Screen edge a panel is docked to.",
       "type": "string",
@@ -3652,6 +4083,26 @@
         "commits"
       ]
     },
+    "Unshare": {
+      "description": "Why a guest is no longer in a session.",
+      "oneOf": [
+        {
+          "description": "The owner took them out.",
+          "type": "string",
+          "const": "removed"
+        },
+        {
+          "description": "The owner stopped sharing it, or closed it.",
+          "type": "string",
+          "const": "ended"
+        },
+        {
+          "description": "They left.",
+          "type": "string",
+          "const": "left"
+        }
+      ]
+    },
     "UpdatePlan": {
       "description": "How to bring in incoming commits, as checked: safe to carry out as long\nas the branch and its upstream are still where they were.",
       "type": "object",
@@ -3840,6 +4291,13 @@
       "description": "The projects with their tabs and panes: the document the user arranged,\npersisted between runs and the same for every user interface. How each\ninterface looks at it (focus, active tabs, panels) is its [`View`].\n\n[`View`]: crate::View",
       "type": "object",
       "properties": {
+        "people": {
+          "description": "The people sessions were shared with.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Person"
+          }
+        },
         "projects": {
           "type": "array",
           "items": {

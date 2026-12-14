@@ -1,0 +1,23 @@
+[package]
+name = "e2e"
+description = "The encryption between floon and a device, end to end through the relay: the Noise handshake both sides do, and the messages in frames."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+relay.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+snow.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+x25519-dalek.workspace = true
+
+[lints]
+workspace = true

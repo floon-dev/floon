@@ -133,7 +133,7 @@ order. The pre-shared key goes into the first message (`psk1`, not
 ask its user. Both sides show six digits made from the handshake's hash,
 to compare.
 
-floon does it with `snow` (`crates/remote/src/noise.rs`), the app in
+floon does it with `snow` (`crates/e2e/src/noise.rs`), the app in
 TypeScript with the audited `@noble` libraries (`src/link/noise.ts`):
 no native module, so that it runs alike on both platforms, in a
 browser and in Node's tests. Fixed values in the tests of both check
@@ -250,9 +250,10 @@ hold its data (SSH, Docker, databases, debuggers:
 neither offered nor allowed from a device; they can still be allowed in
 floon, in the project's settings.
 
-**Who may.** The owner (`preview::opens_previews`). A colleague's invite
-will say, for each project it shares, whether its web app comes with it;
-they then reach that project's servers only, through the owner's floon.
+**Who may.** The owner, and a guest while a session of the project is
+shared with them with its web app (`preview::opens_web_app`): they reach
+that project's servers only, through the owner's floon, and are not
+offered to allow others.
 The web app runs on the owner's computer with its data: whoever opens it
 works with that data.
 
@@ -407,18 +408,11 @@ On a laptop, floon keeps the computer from sleeping while an agent
 works and a device is paired (`systemd-inhibit`, `caffeinate`), as
 long as the system lets it: a closed lid may still put it to sleep.
 
-## Sharing, later
+## Sharing
 
-What sharing needs is in the shape from the start: people, roles and
-scopes in every pairing; several devices per floon at the relay; the
-engine checking every command against the client's grant; who wrote
-what, recorded. What remains is the interface for it: inviting a
-colleague with a link (a pairing with a role and a scope), presence,
-and showing who answered.
-
-A colleague who may write prompts may, through the agent, run commands
-on the computer as its owner. Shared work belongs on a server, not on
-a personal laptop.
+A colleague joins one agent session at a time, from the app or their
+own floon: see [sharing.md](sharing.md). There, the roles below give
+way to the owner and per-share guests.
 
 ## Order
 
@@ -435,4 +429,4 @@ Steps 1 to 3 are done, and step 4 on Android; the relay runs at
 5. **Codex, OpenCode** conversations; keeping the laptop
    awake.
 6. **`floon serve`**, and the terminal interface as its client.
-7. **Sharing**: invites, roles, scopes, presence.
+7. **Sharing**: see [sharing.md](sharing.md).

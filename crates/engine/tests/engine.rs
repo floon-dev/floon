@@ -5,7 +5,7 @@ use std::{sync::Arc, time::Duration};
 use engine::{ClientKind, Connection, SessionsSent};
 use model::{Axis, View, Workspace};
 use protocol::{
-    Command, ErrorCode, Event, PaneInput, RequestId, Role, ViewCommand,
+    AskKind, Command, ErrorCode, Event, Grant, PaneInput, RequestId, Unshare, ViewCommand,
     wire::{ClientMessage, Hello, PROTOCOL_VERSION, ServerMessage},
 };
 use store::{Saved, StateStore};
@@ -138,7 +138,7 @@ async fn clients_have_their_own_view_and_their_own_answers() {
     let dir = tempfile::tempdir().unwrap();
     let mut started = engine::start(Saved::default(), None, dir.path());
     let (mut workspace, mut view) = first_model(&mut started.client.events).await;
-    let mut phone = started.handle.connect(ClientKind::Remote(Role::Owner));
+    let mut phone = started.handle.connect(ClientKind::Remote(Grant::Owner));
     let (mut phone_workspace, mut phone_view) = first_model(&mut phone.events).await;
 
     // A second project, made by the phone: the phone shows it, the
@@ -197,7 +197,7 @@ async fn a_client_gets_what_others_watched_before() {
     assert_eq!(path, folder);
 
     // The folder is watched already: the phone gets its listing at once.
-    let mut phone = started.handle.connect(ClientKind::Remote(Role::Owner));
+    let mut phone = started.handle.connect(ClientKind::Remote(Grant::Owner));
     phone.connection.send(watch);
     assert_eq!(next(&mut phone.events, listed).await, (folder, listing));
     started.client.connection.send(Command::Shutdown);
@@ -231,12 +231,12 @@ async fn saved_sessions_reach_a_phone_that_asks_for_them_only_while_it_watches()
     };
     // floon's own interface, and an app that does not ask, are sent them.
     next(&mut started.client.events, sessions).await;
-    let mut always = started.handle.connect(ClientKind::Remote(Role::Owner));
+    let mut always = started.handle.connect(ClientKind::Remote(Grant::Owner));
     let seen = until_overview(&mut always.events).await;
     assert!(seen.iter().any(|event| matches!(event, Event::Sessions { .. })));
 
     let mut phone =
-        started.handle.connect_with(ClientKind::Remote(Role::Owner), SessionsSent::WhileWatched);
+        started.handle.connect_with(ClientKind::Remote(Grant::Owner), SessionsSent::WhileWatched);
     let seen = until_overview(&mut phone.events).await;
     assert!(!seen.iter().any(|event| matches!(event, Event::Sessions { .. })), "{seen:?}");
     phone.connection.send(Command::WatchSessions { watch: true });
@@ -250,7 +250,7 @@ async fn overviews_follow_each_clients_view() {
     let mut started = engine::start(Saved::default(), None, dir.path());
     let (mut workspace, mut view) = first_model(&mut started.client.events).await;
     let project = workspace.projects[0].id;
-    let mut phone = started.handle.connect(ClientKind::Remote(Role::Owner));
+    let mut phone = started.handle.connect(ClientKind::Remote(Grant::Owner));
     let overview = |event| match event {
         Event::Overview { overview } => Some(overview),
         _ => None,
@@ -311,7 +311,7 @@ async fn clients_in_other_processes_speak_the_wire_protocol() {
     let mut phone = engine::WireClient::new(
         started.handle.clone(),
         started.screens.clone(),
-        Role::Watcher,
+        Grant::Guest(model::PersonId::new()),
         "9.9.9",
     )
     .with_attachments(dir.path().join("attachments"));
@@ -327,14 +327,14 @@ async fn clients_in_other_processes_speak_the_wire_protocol() {
         ServerMessage::Welcome { floon, attachments, .. } => Some((floon, attachments)),
         _ => None,
     });
-    // A watcher writes no prompts, and so brings no files.
+    // A guest brings no files.
     assert_eq!(welcome.await, ("9.9.9".to_owned(), None));
 
-    // Who writes prompts learns what files may come with them.
+    // The owner learns what files may come with prompts.
     let mut owner = engine::WireClient::new(
         started.handle.clone(),
         started.screens.clone(),
-        Role::Owner,
+        Grant::Owner,
         "9.9.9",
     )
     .with_attachments(dir.path().join("attachments"));
@@ -345,7 +345,8 @@ async fn clients_in_other_processes_speak_the_wire_protocol() {
     });
     assert_eq!(limits.await.map(|limits| limits.files), Some(10));
 
-    // Answers carry the client's own ids; a watcher may not write prompts.
+    // Answers carry the client's own ids; a guest of no session may not
+    // write prompts.
     let prompt = Command::Prompt { pane, text: "hi".into(), attachments: Vec::new() };
     phone.receive(ClientMessage::Request { id: RequestId(41), command: prompt });
     let refused = next_message(&mut phone, |m| match m {
@@ -355,8 +356,8 @@ async fn clients_in_other_processes_speak_the_wire_protocol() {
     assert_eq!(refused.await, (Some(RequestId(41)), ErrorCode::NotAllowed));
 
     // A watched screen comes whole first.
-    phone.receive(ClientMessage::WatchScreens { panes: vec![pane] });
-    let screen = next_message(&mut phone, |m| match m {
+    owner.receive(ClientMessage::WatchScreens { panes: vec![pane] });
+    let screen = next_message(&mut owner, |m| match m {
         ServerMessage::Screen { pane: shown, update } => Some((shown, update.full)),
         _ => None,
     });
@@ -369,7 +370,7 @@ async fn clients_of_another_protocol_are_refused() {
     let dir = tempfile::tempdir().unwrap();
     let started = engine::start(Saved::default(), None, dir.path());
     let mut phone =
-        engine::WireClient::new(started.handle.clone(), started.screens.clone(), Role::Owner, "1");
+        engine::WireClient::new(started.handle.clone(), started.screens.clone(), Grant::Owner, "1");
     let hello = Hello {
         protocol: PROTOCOL_VERSION + 1,
         client: "test".into(),
@@ -406,4 +407,119 @@ async fn a_session_a_pane_continues_is_shown_there_not_started_again() {
     })
     .await;
     assert_eq!(workspace.project(project).unwrap().tabs.len(), tabs);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_joins_one_session_sees_only_it_and_writes_when_let() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut started = engine::start(Saved::default(), None, dir.path());
+    let (mut workspace, mut view) = first_model(&mut started.client.events).await;
+    let shared = view.focused_pane(&workspace).unwrap();
+    started.client.connection.send(Command::SplitPane {
+        pane: shared,
+        axis: Axis::Vertical,
+        launch: None,
+    });
+    wait_for(&mut started.client.events, &mut workspace, &mut view, |w, v| panes_shown(w, v) == 2)
+        .await;
+    let owner = &mut started.client;
+
+    // The owner shares; the part of floon that took the guest's
+    // connection asks for them, and the owner lets them in.
+    owner.connection.send(Command::Share { pane: shared });
+    let invite = next(&mut owner.events, |event| match event {
+        Event::Sharing { invites, .. } => invites.first().map(|invite| invite.id),
+        _ => None,
+    })
+    .await;
+    let join = Command::AskToJoin {
+        invite,
+        name: "Ana".into(),
+        device: "Pixel 9".into(),
+        platform: "android".into(),
+        code: "1234".into(),
+        person: None,
+    };
+    let request = owner.connection.send(join);
+    let ask = next(&mut owner.events, |event| match event {
+        Event::Asked { request: asked, ask } if asked == request => Some(ask),
+        _ => None,
+    })
+    .await;
+    owner.connection.send(Command::Allow { ask });
+    let ana = next(&mut owner.events, |event| match event {
+        Event::Joined { ask: joined, person } if joined == ask => person,
+        _ => None,
+    })
+    .await;
+
+    // The guest is told their session, and nothing of the rest.
+    let mut guest = started.handle.connect(ClientKind::Remote(Grant::Guest(ana)));
+    let sessions = next(&mut guest.events, |event| match event {
+        Event::Model { .. } | Event::Sessions { .. } | Event::GitBusy { .. } => {
+            panic!("a guest told the owner's state: {event:?}")
+        }
+        Event::Shared { sessions } => Some(sessions),
+        _ => None,
+    })
+    .await;
+    assert_eq!(sessions.iter().map(|session| session.pane).collect::<Vec<_>>(), [shared]);
+    assert!(!sessions[0].writes);
+    // What its agent does comes with it, and only of their session.
+    let activity = next(&mut guest.events, |event| match event {
+        Event::Activity { activity } if activity.panes.contains_key(&shared) => Some(activity),
+        _ => None,
+    })
+    .await;
+    assert!(activity.panes.keys().all(|pane| *pane == shared), "{activity:?}");
+    // An owner's device connecting now is told the sharing as it is.
+    let mut phone = started.handle.connect(ClientKind::Remote(Grant::Owner));
+    let online = next(&mut phone.events, |event| match event {
+        Event::Sharing { presence, .. } => Some(presence.online.clone()),
+        _ => None,
+    })
+    .await;
+    assert_eq!(online, [ana]);
+    let other = view
+        .active_tab(&workspace)
+        .unwrap()
+        .panes
+        .iter()
+        .map(|p| p.id)
+        .find(|p| *p != shared)
+        .unwrap();
+    let request = guest.connection.send(Command::ClosePane { pane: other });
+    assert_eq!(error_for(&mut guest.events, request).await, ErrorCode::NotAllowed);
+    let prompt = Command::Prompt { pane: shared, text: "hi".into(), attachments: Vec::new() };
+    let request = guest.connection.send(prompt.clone());
+    assert_eq!(error_for(&mut guest.events, request).await, ErrorCode::NotAllowed);
+
+    // They ask to write; the owner lets them.
+    guest.connection.send(Command::AskToWrite { pane: shared });
+    let ask = next(&mut started.client.events, |event| match event {
+        Event::Sharing { asks, .. } => {
+            asks.iter().find(|ask| ask.kind == AskKind::Write { person: ana }).map(|ask| ask.id)
+        }
+        _ => None,
+    })
+    .await;
+    started.client.connection.send(Command::Allow { ask });
+    next(&mut guest.events, |event| match event {
+        Event::Shared { sessions } if sessions[0].writes => Some(()),
+        _ => None,
+    })
+    .await;
+    // Writing now: what refuses the prompt is the shell, no agent, not them.
+    let request = guest.connection.send(prompt);
+    assert_eq!(error_for(&mut guest.events, request).await, ErrorCode::NoAgent);
+
+    // Taken out, they are told so at once.
+    started.client.connection.send(Command::RemoveGuest { pane: shared, person: ana });
+    let why = next(&mut guest.events, |event| match event {
+        Event::Unshared { pane, why } if pane == shared => Some(why),
+        _ => None,
+    })
+    .await;
+    assert_eq!(why, Unshare::Removed);
+    started.client.connection.send(Command::Shutdown);
 }

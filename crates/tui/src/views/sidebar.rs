@@ -95,6 +95,16 @@ pub fn render(
     } else {
         area
     };
+    // The sessions shared with the user above it, as long as the projects
+    // keep a few rows.
+    let shared_rows = shared_rows(ctx);
+    let list = if shared_rows > 0 && list.height > shared_rows + 4 {
+        let top = list.bottom() - shared_rows;
+        render_shared(Rect { y: top + 1, height: shared_rows - 1, ..list }, buf, ctx, hits);
+        Rect { height: top - list.y, ..list }
+    } else {
+        list
+    };
     render_projects(list, list_state, buf, ctx, hits);
 }
 
@@ -330,6 +340,75 @@ fn sessions_text(project: &Project, ctx: &ViewContext<'_>) -> String {
     match ctx.state.resumable(project.id).count() {
         0 => ctx.theme.icons.history.to_owned(),
         saved => format!("{} {saved}", ctx.theme.icons.history),
+    }
+}
+
+/// Rows of the sessions shared with the user, a blank one above them
+/// included: none while there are none.
+fn shared_rows(ctx: &ViewContext<'_>) -> u16 {
+    let floons = &ctx.guest.floons;
+    if floons.is_empty() {
+        return 0;
+    }
+    let sessions: usize = floons.iter().map(|floon| floon.sessions.len().max(1)).sum();
+    u16::try_from(2 + floons.len() + sessions).unwrap_or(u16::MAX)
+}
+
+/// The sessions others share with the user, by whose floon they are on;
+/// a click shows one.
+fn render_shared(area: Rect, buf: &mut Buffer, ctx: &ViewContext<'_>, hits: &mut HitMap) {
+    let right = area.right();
+    put(buf, area.x + TOGGLE, area.y, "SHARED WITH ME", ctx.theme.heading, right);
+    let mut y = area.y + 1;
+    for floon in &ctx.guest.floons {
+        if y >= area.bottom() {
+            return;
+        }
+        let (dot, dot_style) = if floon.online {
+            (symbols::DOT, Style::new().fg(ctx.theme.accent))
+        } else {
+            ("○", ctx.theme.muted)
+        };
+        put(buf, area.x + TOGGLE, y, dot, dot_style, right);
+        let mut text = Row::new(
+            Rect::new(area.x, y, area.width, 1),
+            area.x + TOGGLE + 2,
+            right.saturating_sub(1),
+        )
+        .gap(1);
+        if !floon.online {
+            text.detail(buf, "offline", ctx.theme.muted);
+        }
+        text.label(buf, &floon.name, Style::new().add_modifier(Modifier::BOLD));
+        y += 1;
+        if floon.sessions.is_empty() && y < area.bottom() {
+            put(buf, area.x + NAME, y, "Connecting…", ctx.theme.muted, right);
+            y += 1;
+        }
+        for session in floon.sessions.iter() {
+            if y >= area.bottom() {
+                return;
+            }
+            let row = Rect::new(area.x, y, area.width, 1);
+            let hit = Hit::Visit(session.pane);
+            if ctx.visiting == Some(session.pane) {
+                fill_rounded(buf, row, ctx.theme.highlight, ctx.theme.bar_color());
+            } else if ctx.hovered(hit) {
+                fill_rounded(buf, row, ctx.theme.hover, ctx.theme.bar_color());
+            }
+            let (symbol, symbol_style) = ctx.status_symbol(session.status);
+            put(buf, area.x + BADGE_LETTER, y, symbol, symbol_style, right);
+            let mut text = Row::new(row, area.x + NAME, right.saturating_sub(1)).gap(1);
+            if session.writes {
+                text.detail(buf, "writing", Style::new().fg(ctx.theme.accent));
+            }
+            text.label(buf, &session.label, Style::new());
+            if ctx.visiting == Some(session.pane) {
+                super::lift_text(buf, row, ctx.theme.highlight);
+            }
+            hits.add(row, hit);
+            y += 1;
+        }
     }
 }
 

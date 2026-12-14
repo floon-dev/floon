@@ -1,12 +1,12 @@
 //! Who may open which project's web app, and which servers its pages may
 //! reach: decided from the workspace as it is now, for a device of a person
-//! with a role. Every connection is checked against it, and ends when it
+//! with a grant. Every connection is checked against it, and ends when it
 //! changes.
 
 use std::sync::Arc;
 
 use model::{Origin, Preview, ProjectId, Workspace};
-use protocol::Role;
+use protocol::Grant;
 use tokio::sync::{mpsc, watch};
 
 /// What a device may open of one project's web app.
@@ -44,14 +44,14 @@ pub enum Refusal {
 }
 
 impl Access {
-    /// What a device of a person with `role` may open of `project`'s web
+    /// What a device of a person with `grant` may open of `project`'s web
     /// app in `workspace`.
     #[must_use]
-    pub fn of(workspace: &Workspace, project: ProjectId, role: Role) -> Self {
+    pub fn of(workspace: &Workspace, project: ProjectId, grant: Grant) -> Self {
         let Some(found) = workspace.project(project) else {
             return Self::Closed(Closed::NoProject);
         };
-        if !opens_previews(role) {
+        if !opens_web_app(workspace, project, grant) {
             return Self::Closed(Closed::NotAllowed);
         }
         let name = found.name.clone();
@@ -96,11 +96,14 @@ fn refused(project: &str, preview: &Preview, origin: Origin) -> Refusal {
     Refusal::Origin { project: project.to_owned(), origin, allowed }
 }
 
-/// Whether a person with `role` opens projects' web apps. A colleague's
-/// invite will say so for each project it shares.
+/// Whether a device with `grant` opens `project`'s web app: the owner's
+/// do; a guest's while one of its sessions is shared with them with it.
 #[must_use]
-pub fn opens_previews(role: Role) -> bool {
-    matches!(role, Role::Owner)
+pub fn opens_web_app(workspace: &Workspace, project: ProjectId, grant: Grant) -> bool {
+    match grant {
+        Grant::Owner => true,
+        Grant::Guest(person) => workspace.opens_web_app(person, project),
+    }
 }
 
 /// What one connection of a device's browser is checked against: the
@@ -111,7 +114,7 @@ pub fn opens_previews(role: Role) -> bool {
 pub struct Gate {
     workspace: watch::Receiver<Arc<Workspace>>,
     project: ProjectId,
-    role: Role,
+    grant: Grant,
     refused: mpsc::UnboundedSender<(ProjectId, Origin)>,
 }
 
@@ -120,16 +123,16 @@ impl Gate {
     pub fn new(
         workspace: watch::Receiver<Arc<Workspace>>,
         project: ProjectId,
-        role: Role,
+        grant: Grant,
         refused: mpsc::UnboundedSender<(ProjectId, Origin)>,
     ) -> Self {
-        Self { workspace, project, role, refused }
+        Self { workspace, project, grant, refused }
     }
 
     /// The access as it is now.
     #[must_use]
     pub fn access(&self) -> Access {
-        Access::of(&self.workspace.borrow(), self.project, self.role)
+        Access::of(&self.workspace.borrow(), self.project, self.grant)
     }
 
     /// Returns once the access differs from `access`, or the session ended.
@@ -167,27 +170,43 @@ mod tests {
     }
 
     #[test]
-    fn only_an_owner_opens_a_web_app_that_is_on() {
+    fn the_owner_opens_a_web_app_that_is_on() {
         let (open, id) = workspace(Some(preview(true)));
-        assert!(matches!(Access::of(&open, id, Role::Owner), Access::Open { .. }));
-        let closed = |workspace: &Workspace, role| match Access::of(workspace, id, role) {
+        assert!(matches!(Access::of(&open, id, Grant::Owner), Access::Open { .. }));
+        let closed = |workspace: &Workspace, grant| match Access::of(workspace, id, grant) {
             Access::Closed(closed) => Some(closed),
             Access::Open { .. } => None,
         };
-        assert_eq!(closed(&open, Role::Collaborator), Some(Closed::NotAllowed));
-        assert_eq!(closed(&open, Role::Watcher), Some(Closed::NotAllowed));
+        assert_eq!(closed(&open, Grant::Guest(model::PersonId::new())), Some(Closed::NotAllowed));
         let (off, _) = workspace(Some(preview(false)));
-        let off = Access::of(&off, id, Role::Owner);
+        let off = Access::of(&off, id, Grant::Owner);
         assert!(off.at("shop.localhost", 80).is_err());
         let (none, _) = workspace(None);
-        assert!(matches!(Access::of(&none, id, Role::Owner), Access::Closed(_)));
-        assert_eq!(closed(&Workspace::default(), Role::Owner), Some(Closed::NoProject));
+        assert!(matches!(Access::of(&none, id, Grant::Owner), Access::Closed(_)));
+        assert_eq!(closed(&Workspace::default(), Grant::Owner), Some(Closed::NoProject));
+    }
+
+    #[test]
+    fn a_guest_opens_the_web_app_of_a_session_shared_with_it() {
+        let (mut workspace, id) = workspace(Some(preview(true)));
+        let pane = workspace.project(id).unwrap().tabs[0].panes[0].id;
+        let ana = workspace.add_person("Ana");
+        workspace.add_guest(pane, ana).unwrap();
+        let opens = |workspace: &Workspace| {
+            matches!(Access::of(workspace, id, Grant::Guest(ana)), Access::Open { .. })
+        };
+        assert!(!opens(&workspace));
+        workspace.share_web_app(pane, true).unwrap();
+        assert!(opens(&workspace));
+        // Out of the session, out of the web app.
+        workspace.remove_guest(pane, ana).unwrap();
+        assert!(!opens(&workspace));
     }
 
     #[test]
     fn pages_reach_only_the_origins_allowed() {
         let (workspace, id) = workspace(Some(preview(true)));
-        let access = Access::of(&workspace, id, Role::Owner);
+        let access = Access::of(&workspace, id, Grant::Owner);
         assert!(access.at("shop.localhost", 80).is_ok());
         assert!(access.at("localhost", 5173).is_ok());
         let Err(Refusal::Origin { origin, allowed, .. }) = access.at("localhost", 3306) else {

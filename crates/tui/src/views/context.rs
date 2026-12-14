@@ -9,6 +9,7 @@ use ratatui::style::Style;
 use crate::{
     hit::Hit,
     selection::Selection,
+    sharing::Sharing,
     theme::{Theme, symbols},
 };
 
@@ -28,6 +29,12 @@ pub struct ViewContext<'a> {
     pub spinner: &'static str,
     /// Seconds since the Unix epoch, for "5 min ago".
     pub now: u64,
+    /// Who is in the shared sessions, and what they ask.
+    pub sharing: &'a Sharing,
+    /// The sessions others share with the user.
+    pub guest: &'a guest::GuestState,
+    /// The session shared with the user that shows, if one does.
+    pub visiting: Option<model::PaneId>,
 }
 
 /// Seconds since the Unix epoch.

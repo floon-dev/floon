@@ -3,16 +3,18 @@
 
 use std::{sync::Arc, time::Duration};
 
-use qrcode::{Color as Module, EcLevel, QrCode};
+use qrcode::QrCode;
 use ratatui::{
     buffer::Buffer,
     layout::{Margin, Rect},
-    style::{Color, Modifier, Style},
+    style::{Modifier, Style},
 };
 use remote::{RelayState, RemoteState};
 
 use super::{
-    ViewContext, ago, centered, fill_rounded, floating_card, lift_text, put, text_width, truncate,
+    ViewContext, ago, centered, dialog_buttons, fill_rounded, floating_card, lift_text, put,
+    qr::{code, code_size, draw_code},
+    text_width, truncate,
 };
 use crate::hit::{Hit, HitMap, PhoneHit};
 
@@ -27,14 +29,6 @@ const GAP: u16 = 4;
 
 /// Columns of the steps beside the code.
 const STEPS: u16 = 36;
-
-/// Modules of white around the code, which cameras need to find it.
-const QUIET: usize = 2;
-
-/// The code's colors: dark on light, as cameras expect, whatever the
-/// terminal's theme.
-const DARK: Color = Color::Rgb(0, 0, 0);
-const LIGHT: Color = Color::Rgb(255, 255, 255);
 
 /// The open phone dialog.
 #[derive(Debug, Default)]
@@ -58,17 +52,11 @@ fn stage(state: &RemoteState) -> Stage<'_> {
         return Stage::Asking(asking);
     }
     if let Some(invite) = &state.invite
-        && let Ok(code) = QrCode::with_error_correction_level(invite.link.as_bytes(), EcLevel::L)
+        && let Some(code) = code(&invite.link)
     {
         return Stage::Invite(invite, code);
     }
     Stage::Phones
-}
-
-/// Rows the code takes: two modules a row, with half blocks.
-fn code_size(code: &QrCode) -> (u16, u16) {
-    let modules = u16::try_from(code.width() + 2 * QUIET).unwrap_or(u16::MAX);
-    (modules, modules.div_ceil(2))
 }
 
 /// A button of the dialog: what it does, its label, and whether Enter
@@ -117,7 +105,11 @@ pub fn render(
         }
         Stage::Phones => render_phones(dialog, remote, relay, inner, buf, ctx, hits),
     };
-    render_buttons(&buttons, inner, buf, ctx, hits);
+    let buttons: Vec<_> = buttons
+        .into_iter()
+        .map(|(hit, label, primary)| (Hit::Phone(hit), label, primary))
+        .collect();
+    dialog_buttons(&buttons, inner, buf, ctx, hits);
     area
 }
 
@@ -357,95 +349,16 @@ fn render_phones(
     vec![(PhoneHit::Close, "Close", false), (PhoneHit::Pair, "Pair a phone", true)]
 }
 
-/// The buttons, right-aligned at the bottom.
-fn render_buttons(
-    buttons: &[DialogButton],
-    inner: Rect,
-    buf: &mut Buffer,
-    ctx: &ViewContext<'_>,
-    hits: &mut HitMap,
-) {
-    let row = inner.bottom().saturating_sub(1);
-    let mut x = inner.right();
-    for &(button, label, primary) in buttons.iter().rev() {
-        let label = format!(" {label} ");
-        x = x.saturating_sub(text_width(&label));
-        let hit = Hit::Phone(button);
-        let style = match (primary, ctx.hovered(hit)) {
-            (true, true) => ctx.theme.filled_hover(ctx.theme.accent),
-            (true, false) => ctx.theme.selected,
-            (false, true) => ctx.theme.hover,
-            (false, false) => ctx.theme.button,
-        };
-        hits.add(put(buf, x, row, &label, style, inner.right()), hit);
-        x = x.saturating_sub(2);
-    }
-}
-
-/// Draws the code with half blocks: the upper half of each cell one
-/// module, the lower half the one below.
-fn draw_code(buf: &mut Buffer, code: &QrCode, x: u16, y: u16) {
-    let width = code.width();
-    let modules = code.to_colors();
-    let at = |column: usize, row: usize| -> Color {
-        let inside = |n: usize| n >= QUIET && n < width + QUIET;
-        if inside(column)
-            && inside(row)
-            && modules[(row - QUIET) * width + column - QUIET] == Module::Dark
-        {
-            DARK
-        } else {
-            LIGHT
-        }
-    };
-    let size = width + 2 * QUIET;
-    for (cell_row, row) in (0..size).step_by(2).enumerate() {
-        for column in 0..size {
-            let (Ok(dx), Ok(dy)) = (u16::try_from(column), u16::try_from(cell_row)) else {
-                continue;
-            };
-            if let Some(cell) = buf.cell_mut((x + dx, y + dy)) {
-                cell.set_symbol("▀").set_fg(at(column, row)).set_bg(at(column, row + 1));
-                cell.modifier = Modifier::empty();
-            }
-        }
-    }
-}
-
 /// `4:32`.
-fn minutes(left: Duration) -> String {
+pub(super) fn minutes(left: Duration) -> String {
     let seconds = left.as_secs();
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
 /// The relay's host, for people: `relay.floon.dev`.
-fn host(relay: &str) -> &str {
+pub(super) fn host(relay: &str) -> &str {
     let host = relay.split_once("://").map_or(relay, |(_, rest)| rest);
     host.split('/').next().unwrap_or(host)
-}
-
-#[test]
-fn the_code_drawn_holds_every_module() {
-    let code =
-        QrCode::with_error_correction_level(b"https://floon.dev/pair#1.abc", EcLevel::L).unwrap();
-    let (width, height) = code_size(&code);
-    let mut buf = Buffer::empty(Rect::new(0, 0, width + 2, height + 2));
-    draw_code(&mut buf, &code, 1, 1);
-    let modules = code.to_colors();
-    let size = code.width();
-    for row in 0..size {
-        let y = row + QUIET;
-        for column in 0..size {
-            let x = 1 + u16::try_from(column + QUIET).unwrap();
-            let cell = &buf[(x, 1 + u16::try_from(y / 2).unwrap())];
-            // Even rows are a cell's upper half, its foreground.
-            let drawn = if y.is_multiple_of(2) { cell.fg } else { cell.bg };
-            let expected = if modules[row * size + column] == Module::Dark { DARK } else { LIGHT };
-            assert_eq!(drawn, expected, "module {column}, {row}");
-        }
-    }
-    // The quiet zone around it is light.
-    assert_eq!(buf[(1, 1)].fg, LIGHT);
 }
 
 #[test]

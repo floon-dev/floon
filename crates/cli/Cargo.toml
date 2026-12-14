@@ -17,6 +17,7 @@ path = "src/main.rs"
 clap.workspace = true
 directories.workspace = true
 engine.workspace = true
+guest.workspace = true
 meta.workspace = true
 protocol.workspace = true
 miette.workspace = true

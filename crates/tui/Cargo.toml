@@ -14,6 +14,7 @@ base64.workspace = true
 crossterm.workspace = true
 engine.workspace = true
 futures.workspace = true
+guest.workspace = true
 image.workspace = true
 model.workspace = true
 protocol.workspace = true

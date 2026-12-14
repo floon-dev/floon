@@ -73,7 +73,11 @@ pub fn render(
         let x = phone_x + 1 + text_width("Phone ");
         put(buf, x, area.y, "●", Style::new().fg(ctx.theme.accent), x + 1);
     }
-    let end = phone_x.saturating_sub(1);
+    // Joining a session someone shares.
+    let button = Button::new("Join", Hit::Shell(ShellButton::Join), ctx);
+    let join_x = phone_x.saturating_sub(button.width() + 2);
+    button.draw(buf, join_x, area.y, ctx, hits);
+    let end = join_x.saturating_sub(1);
 
     let logo = Style::new().fg(LOGO_COLOR);
     let mut x = put(buf, content.x, area.y, LOGO, logo, end).right() + 1;

@@ -113,6 +113,14 @@ pub struct Activity {
 }
 
 impl Activity {
+    /// Only what runs in `panes`.
+    #[must_use]
+    pub fn only(&self, panes: &HashSet<PaneId>) -> Self {
+        let panes = self.panes.iter().filter(|(pane, _)| panes.contains(pane));
+        let panes = panes.map(|(pane, activity)| (*pane, activity.clone())).collect();
+        Self { panes, ..Self::default() }
+    }
+
     #[must_use]
     pub fn pane(&self, pane: PaneId) -> Option<&PaneActivity> {
         self.panes.get(&pane)

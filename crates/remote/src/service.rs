@@ -13,8 +13,13 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use e2e::{
+    Channel, Handshake, Kind,
+    hello::{DeviceHello, FloonHello},
+};
 use engine::{EngineHandle, ScreenSource};
-use protocol::{Role, wire::PushService as WirePushService};
+use model::PersonId;
+use protocol::{Grant, wire::PushService as WirePushService};
 use relay::wire::{Key, PushService, RelayError, ToRelay};
 use tokio::{
     sync::{mpsc, oneshot, watch},
@@ -23,14 +28,13 @@ use tokio::{
 use tokio_tungstenite::tungstenite::Bytes;
 
 use crate::{
-    devices::{Device, Devices, OWNER, Scope},
-    hello::{DeviceHello, FloonHello},
+    devices::{Device, Devices},
     identity::Identity,
-    invite::Invite,
-    noise::{Handshake, Kind},
+    invite::{Invite, Purpose},
     push::{self, Notification, Watcher},
     relay_link::{Arrival, Departure, RelayLink},
-    session::{Notifications, QUEUE, Session},
+    session::{Notifications, QUEUE, Session, Start},
+    sharing::{Change, Sharer},
 };
 
 /// How the remote service runs.
@@ -196,7 +200,10 @@ pub fn start(
     let (ended_tx, ended) = mpsc::unbounded_channel();
     let (notifications_tx, notifications) = mpsc::unbounded_channel();
     let presence = Arc::new(Presence::default());
+    let sharer = Sharer::start(&engine);
     let mut service = Service {
+        sharer,
+        joining: HashMap::new(),
         presence: Arc::clone(&presence),
         options,
         identity: None,
@@ -241,6 +248,10 @@ struct Service {
     watcher: Option<Watcher>,
     invite: Option<Invite>,
     asking: Option<Asked>,
+    /// The invites to shared sessions, and who joined them.
+    sharer: Sharer,
+    /// Devices that ask to join a session, until the owner answers.
+    joining: HashMap<Key, Joining>,
     sessions: HashMap<Key, Running>,
     next_session: u64,
     problem: Option<String>,
@@ -252,7 +263,13 @@ struct Asked {
     device: Key,
     hello: DeviceHello,
     code: String,
-    decide: oneshot::Sender<bool>,
+    decide: oneshot::Sender<Option<Grant>>,
+}
+
+/// A device that asks to join a session.
+struct Joining {
+    hello: DeviceHello,
+    decide: oneshot::Sender<Option<Grant>>,
 }
 
 /// A running session.
@@ -289,6 +306,7 @@ impl Service {
                     None => self.watcher = None,
                 },
                 () = expires(invite_until) => self.invite = None,
+                Some(change) = self.sharer.next() => self.shared(change),
             }
             self.connect_if_needed();
             self.watch_if_needed();
@@ -309,6 +327,69 @@ impl Service {
         }
     }
 
+    /// Follows what changed of sharing.
+    fn shared(&mut self, change: Change) {
+        match change {
+            Change::Opened(id) => {
+                let Some(key) = self.identity().map(Identity::key) else { return };
+                let invite =
+                    Invite::new(Purpose::Join, &self.options.relay, key, std::time::Instant::now());
+                self.sharer.open(id, invite);
+            }
+            Change::Invite(token) => {
+                if self.relay == RelayState::Connected {
+                    self.tell_relay(ToRelay::Invite { token });
+                    self.sharer.registered();
+                }
+            }
+            Change::Answered { device, person } => self.joined(device, person),
+            Change::People => {
+                // A guest in no session any more is let in no more. Their
+                // session, told why, ends itself.
+                self.tell_relay(ToRelay::Allow { keys: self.allowed() });
+            }
+        }
+    }
+
+    /// Lets in the device that asked to join, as `person`, or not.
+    fn joined(&mut self, device: Key, person: Option<PersonId>) {
+        let Some(joining) = self.joining.remove(&device) else { return };
+        let Some(person) = person else {
+            let _ = joining.decide.send(None);
+            return;
+        };
+        let known = Device {
+            key: device,
+            name: joining.hello.name,
+            platform: joining.hello.platform,
+            guest: Some(person),
+            paired: now(),
+            seen: Some(now()),
+            paused: false,
+            push: None,
+        };
+        if let Err(err) = self.devices.add(known) {
+            self.problem = Some(format!("Could not keep the device: {err}"));
+            let _ = joining.decide.send(None);
+            return;
+        }
+        self.tell_relay(ToRelay::Allow { keys: self.allowed() });
+        tracing::info!(?device, "guest joined");
+        let _ = joining.decide.send(Some(Grant::Guest(person)));
+    }
+
+    /// The devices the relay lets reach floon: the owner's, those of the
+    /// guests in a session, and those whose session has yet to end: a
+    /// guest no longer in one is told so first.
+    fn allowed(&self) -> Vec<Key> {
+        let guests = self.sharer.guests();
+        let mut allowed = self.devices.allowed(|person| guests.contains(&person));
+        let ending: Vec<Key> =
+            self.sessions.keys().filter(|device| !allowed.contains(device)).copied().collect();
+        allowed.extend(ending);
+        allowed
+    }
+
     /// Watches agents while a device takes notifications, and only then.
     fn watch_if_needed(&mut self) {
         let needed =
@@ -321,13 +402,18 @@ impl Service {
     }
 
     /// Sends `notification` to each device that takes notifications and
-    /// whose app is not open: not connected, or away.
+    /// whose app is not open: not connected, or away; to a guest's, only
+    /// of their sessions.
     fn notify(&self, notification: &Notification) {
         let Some(identity) = &self.identity else { return };
         if self.presence.at_the_computer() {
             return;
         }
-        for device in self.devices.list() {
+        // A guest's devices are told only of their sessions.
+        let told = |device: &&Device| {
+            device.guest.is_none_or(|person| self.sharer.sees(person, notification.pane))
+        };
+        for device in self.devices.list().iter().filter(told) {
             let Some(push) = device.push.as_ref().filter(|_| !device.paused) else { continue };
             if self.sessions.get(&device.key).is_some_and(|running| !running.away) {
                 continue;
@@ -353,7 +439,8 @@ impl Service {
         match control {
             Control::Pair => {
                 let Some(key) = self.identity().map(Identity::key) else { return };
-                let invite = Invite::new(&self.options.relay, key, Instant::now().into_std());
+                let invite =
+                    Invite::new(Purpose::Pair, &self.options.relay, key, Instant::now().into_std());
                 self.tell_relay(ToRelay::Invite { token: invite.token() });
                 self.invite = Some(invite);
             }
@@ -368,7 +455,7 @@ impl Service {
                     Err(err) => self.problem = Some(format!("Could not remove the device: {err}")),
                 }
                 self.sessions.remove(&key);
-                self.tell_relay(ToRelay::Allow { keys: self.devices.allowed() });
+                self.tell_relay(ToRelay::Allow { keys: self.allowed() });
             }
             Control::Pause(key, paused) => {
                 match self.devices.pause(key, paused) {
@@ -378,7 +465,7 @@ impl Service {
                 if paused {
                     self.sessions.remove(&key);
                 }
-                self.tell_relay(ToRelay::Allow { keys: self.devices.allowed() });
+                self.tell_relay(ToRelay::Allow { keys: self.allowed() });
             }
         }
     }
@@ -391,9 +478,7 @@ impl Service {
                 key: asked.device,
                 name: asked.hello.name,
                 platform: asked.hello.platform,
-                person: OWNER.into(),
-                role: Role::Owner,
-                scope: Scope::All,
+                guest: None,
                 paired: now(),
                 seen: Some(now()),
                 paused: false,
@@ -401,23 +486,27 @@ impl Service {
             };
             if let Err(err) = self.devices.add(device) {
                 self.problem = Some(format!("Could not keep the device: {err}"));
-                let _ = asked.decide.send(false);
+                let _ = asked.decide.send(None);
                 return;
             }
-            self.tell_relay(ToRelay::Allow { keys: self.devices.allowed() });
+            self.tell_relay(ToRelay::Allow { keys: self.allowed() });
             tracing::info!(device = ?asked.device, "device paired");
         }
-        let _ = asked.decide.send(allow);
+        let _ = asked.decide.send(allow.then_some(Grant::Owner));
     }
 
     async fn arrival(&mut self, arrival: Arrival) {
         match arrival {
             Arrival::Ready => {
                 self.relay = RelayState::Connected;
-                self.tell_relay(ToRelay::Allow { keys: self.devices.allowed() });
+                self.tell_relay(ToRelay::Allow { keys: self.allowed() });
                 if let Some(invite) = &self.invite {
                     self.tell_relay(ToRelay::Invite { token: invite.token() });
                 }
+                for token in self.sharer.tokens() {
+                    self.tell_relay(ToRelay::Invite { token });
+                }
+                self.sharer.registered();
             }
             Arrival::Offline(key) => self.leave(key),
             Arrival::Frame(from, body) => self.frame(from, &body).await,
@@ -430,6 +519,7 @@ impl Service {
                 self.relay = RelayState::Connecting;
                 self.sessions.clear();
                 self.asking = None;
+                self.withdraw_joins();
             }
         }
     }
@@ -443,6 +533,16 @@ impl Service {
         }
         if self.asking.as_ref().is_some_and(|asked| asked.device == key) {
             self.asking = None;
+        }
+        if self.joining.remove(&key).is_some() {
+            self.sharer.withdraw(key);
+        }
+    }
+
+    /// Withdraws the joins waiting: their devices are gone.
+    fn withdraw_joins(&mut self) {
+        for device in std::mem::take(&mut self.joining).into_keys() {
+            self.sharer.withdraw(device);
         }
     }
 
@@ -461,52 +561,96 @@ impl Service {
                     tracing::debug!(device = ?from, "not paired, or paused");
                     return;
                 };
-                let role = device.role;
-                if let Some((channel, _)) = self.handshake(from, None, rest).await {
-                    self.start_session(from, role, channel, None);
+                let grant = device.grant();
+                if grant.guest().is_some_and(|person| !self.sharer.guests().contains(&person)) {
+                    tracing::debug!(device = ?from, "a guest in no session");
+                    return;
+                }
+                let Some(handshake) = self.read_handshake(from, None, rest) else { return };
+                if let Some((channel, _)) = self.accept(from, handshake).await {
+                    self.start_session(from, Start::Known(grant), channel);
                     let _ = self.devices.seen(from, now());
                 }
             }
-            Kind::Pair => {
-                if self.asking.is_some() {
-                    return;
-                }
-                let Some(invite) = self.invite.take() else { return };
-                let Some((channel, (hello, code))) =
-                    self.handshake(from, Some(*invite.secret()), rest).await
-                else {
-                    // A failed try uses the invite up, as at the relay.
-                    return;
-                };
-                let (decide, approval) = oneshot::channel();
-                self.asking = Some(Asked { device: from, hello, code, decide });
-                self.start_session(from, Role::Owner, channel, Some(approval));
-            }
+            Kind::Pair => self.pair_or_join(from, rest).await,
             Kind::Accept => {}
+        }
+    }
+
+    /// A device that saw an invite: pairs with floon's, or asks to join a
+    /// session with one of the sessions'.
+    async fn pair_or_join(&mut self, from: Key, message: &[u8]) {
+        if self.asking.is_some() || self.joining.contains_key(&from) {
+            return;
+        }
+        let pairing = self.invite.as_ref().map(|invite| *invite.secret());
+        if let Some(handshake) =
+            pairing.and_then(|psk| self.read_handshake(from, Some(&psk), message))
+        {
+            self.invite = None;
+            let Some((channel, (hello, code))) = self.accept(from, handshake).await else { return };
+            let (decide, approval) = oneshot::channel();
+            self.asking = Some(Asked { device: from, hello, code, decide });
+            self.start_session(from, Start::Asking(approval), channel);
+            return;
+        }
+        let Some(secret) = self.identity.as_ref().map(|identity| identity.secret().to_bytes())
+        else {
+            return;
+        };
+        let joined = self.sharer.invite_for(|psk| {
+            Handshake::read(&secret, Some(psk), message).ok().filter(|h| h.device() == from)
+        });
+        let Some((invite, handshake)) = joined else {
+            // A failed try uses the invite up, as at the relay.
+            self.invite = None;
+            for token in self.sharer.tokens() {
+                self.tell_relay(ToRelay::Invite { token });
+            }
+            return;
+        };
+        // The owner's own device does not join their sessions as a guest.
+        let known = self.devices.get(from).map(|device| device.guest);
+        if known == Some(None) {
+            tracing::debug!(device = ?from, "the owner's device asked to join");
+            return;
+        }
+        let Some((channel, (hello, code))) = self.accept(from, handshake).await else { return };
+        let (decide, approval) = oneshot::channel();
+        self.joining.insert(from, Joining { hello: hello.clone(), decide });
+        self.start_session(from, Start::Asking(approval), channel);
+        self.sharer.ask(invite, from, known.flatten(), hello, code);
+    }
+
+    /// Reads a device's first handshake message, under the pre-shared key
+    /// `psk` for one that saw an invite.
+    fn read_handshake(
+        &self,
+        from: Key,
+        psk: Option<&[u8; 32]>,
+        message: &[u8],
+    ) -> Option<Handshake> {
+        let secret = self.identity.as_ref()?.secret().to_bytes();
+        match Handshake::read(&secret, psk, message) {
+            Ok(handshake) if handshake.device() == from => Some(handshake),
+            Ok(_) => {
+                tracing::debug!(device = ?from, "handshake under another key");
+                None
+            }
+            Err(err) => {
+                tracing::debug!(device = ?from, %err, "handshake failed");
+                None
+            }
         }
     }
 
     /// Answers a device's handshake: the channel, and what the device said
     /// with the code to compare.
-    async fn handshake(
+    async fn accept(
         &mut self,
         from: Key,
-        psk: Option<[u8; 32]>,
-        message: &[u8],
-    ) -> Option<(crate::noise::Channel, (DeviceHello, String))> {
-        let identity = self.identity.as_ref()?;
-        let secret = identity.secret().to_bytes();
-        let handshake = match Handshake::read(&secret, psk.as_ref(), message) {
-            Ok(handshake) if handshake.device() == from => handshake,
-            Ok(_) => {
-                tracing::debug!(device = ?from, "handshake under another key");
-                return None;
-            }
-            Err(err) => {
-                tracing::debug!(device = ?from, %err, "handshake failed");
-                return None;
-            }
-        };
+        handshake: Handshake,
+    ) -> Option<(Channel, (DeviceHello, String))> {
         let hello = DeviceHello::read(handshake.payload());
         let floon = FloonHello { name: self.options.name.clone() };
         let payload = serde_json::to_vec(&floon).expect("hellos serialize");
@@ -516,13 +660,7 @@ impl Service {
         Some((channel, (hello, code)))
     }
 
-    fn start_session(
-        &mut self,
-        device: Key,
-        role: Role,
-        channel: crate::noise::Channel,
-        approval: Option<oneshot::Receiver<bool>>,
-    ) {
+    fn start_session(&mut self, device: Key, start: Start, channel: Channel) {
         let Some(link) = &self.link else { return };
         let (frames_tx, frames) = mpsc::channel(QUEUE);
         let (keep, dropped) = oneshot::channel();
@@ -530,17 +668,17 @@ impl Service {
         let session = Session {
             device,
             id: self.next_session,
-            role,
+            start,
             channel,
             engine: self.engine.clone(),
             screens: self.screens.clone(),
             frames,
             departures: link.departures(),
             ended: self.ended_tx.clone(),
-            approval,
             dropped,
             attachments: self.options.folder.join("attachments"),
             notifications: self.notifications_tx.clone(),
+            workspace: self.sharer.workspace(),
         };
         // A session of before ends as its frames stop.
         self.sessions.insert(
@@ -553,9 +691,16 @@ impl Service {
     fn ended(&mut self, device: Key, id: u64) {
         if self.sessions.get(&device).is_some_and(|running| running.id == id) {
             self.sessions.remove(&device);
+            // A guest in no session any more is let in no more.
+            if !self.allowed().contains(&device) {
+                self.tell_relay(ToRelay::Allow { keys: self.allowed() });
+            }
         }
         if self.asking.as_ref().is_some_and(|asked| asked.device == device) {
             self.asking = None;
+        }
+        if !self.sessions.contains_key(&device) && self.joining.remove(&device).is_some() {
+            self.sharer.withdraw(device);
         }
     }
 
@@ -575,8 +720,13 @@ impl Service {
     /// Connects to the relay while there is something to connect for, and
     /// disconnects when there is not.
     fn connect_if_needed(&mut self) {
-        let needed =
-            !self.devices.allowed().is_empty() || self.invite.is_some() || self.asking.is_some();
+        let needed = !self.allowed().is_empty()
+            || self.invite.is_some()
+            || self.asking.is_some()
+            || self.sharer.inviting()
+            || !self.joining.is_empty()
+            // A session ends itself, after its last words.
+            || !self.sessions.is_empty();
         if needed && self.link.is_none() {
             let Some(identity) = self.identity().cloned() else { return };
             self.link = Some(RelayLink::start(
@@ -585,9 +735,9 @@ impl Service {
                 self.arrivals_tx.clone(),
             ));
             self.relay = RelayState::Connecting;
-        } else if !needed && self.link.is_some() {
-            self.link = None;
-            self.sessions.clear();
+        } else if !needed && let Some(link) = self.link.take() {
+            link.close();
+            self.withdraw_joins();
             self.relay = RelayState::Off;
         }
     }
@@ -616,10 +766,12 @@ impl Service {
                 platform: asked.hello.platform.clone(),
                 code: asked.code.clone(),
             }),
+            // The owner's; a guest's show with their sessions.
             devices: self
                 .devices
                 .list()
                 .iter()
+                .filter(|device| device.guest.is_none())
                 .map(|device| DeviceState {
                     key: device.key,
                     name: device.name.clone(),

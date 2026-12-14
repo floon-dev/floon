@@ -64,6 +64,20 @@ pub(crate) fn apply(
         | Command::WatchScreenshots { .. }
         | Command::DismissScreenshot { .. }
         | Command::ClearScreenshots
+        | Command::Share { .. }
+        | Command::CancelInvite { .. }
+        | Command::InviteLink { .. }
+        | Command::AskToJoin { .. }
+        | Command::Allow { .. }
+        | Command::Deny { .. }
+        | Command::GiveWriting { .. }
+        | Command::TakeWriting { .. }
+        | Command::RemoveGuest { .. }
+        | Command::StopSharing { .. }
+        | Command::ShareWebApp { .. }
+        | Command::AskToWrite { .. }
+        | Command::GiveBackWriting { .. }
+        | Command::Leave { .. }
         | Command::Shutdown => {}
     }
     Ok(())

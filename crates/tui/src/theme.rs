@@ -405,6 +405,8 @@ pub struct Icons {
     pub close: &'static str,
     /// Opens the menu to split a pane.
     pub split: &'static str,
+    /// Shares a session.
+    pub share: &'static str,
     pub panel_left: &'static str,
     pub panel_right: &'static str,
     pub quit: &'static str,
@@ -437,6 +439,7 @@ impl Icons {
         add: "+",
         close: "×",
         split: "⊞",
+        share: "⚇",
         panel_left: "◧",
         panel_right: "◨",
         quit: "⏻",
@@ -461,6 +464,7 @@ impl Icons {
         add: "\u{f44d}",            // oct-plus
         close: "\u{f467}",          // oct-x
         split: "\u{f4b4}",          // oct-columns
+        share: "\u{f415}",          // oct-person
         panel_left: "\u{f514}",     // oct-sidebar_collapse
         panel_right: "\u{f515}",    // oct-sidebar_expand
         quit: "\u{f426}",           // oct-sign_out
@@ -517,6 +521,7 @@ mod tests {
             add,
             close,
             split,
+            share,
             panel_left,
             panel_right,
             quit,
@@ -538,6 +543,7 @@ mod tests {
             add,
             close,
             split,
+            share,
             panel_left,
             panel_right,
             quit,

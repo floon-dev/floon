@@ -158,9 +158,10 @@ fn show(title: &str, body: &str) -> Result<(), String> {
         .map_err(|err| err.to_string())
 }
 
-/// Opens a file or folder in the app the desktop chose for it, e.g. an
-/// image viewer. Fails over SSH, where the desktop is on another machine.
-pub fn open_with_system(path: &std::path::Path) -> std::io::Result<()> {
+/// Opens a file, folder or address in the app the desktop chose for it,
+/// e.g. an image viewer or the browser. Fails over SSH, where the desktop
+/// is on another machine.
+pub fn open_with_system(path: impl AsRef<std::ffi::OsStr>) -> std::io::Result<()> {
     if over_ssh() {
         return Err(std::io::Error::other("the desktop is on another machine"));
     }

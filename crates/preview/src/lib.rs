@@ -15,7 +15,8 @@ mod pages;
 mod proxy;
 mod sni;
 mod target;
+pub mod wire;
 
-pub use access::{Access, Closed, Gate, Refusal, opens_previews};
+pub use access::{Access, Closed, Gate, Refusal, opens_web_app};
 pub use key::Key;
 pub use proxy::serve;

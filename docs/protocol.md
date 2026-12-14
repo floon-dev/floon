@@ -109,6 +109,7 @@ A client numbers its requests. Events that answer one carry its id in
 | `git` | a `git` request: a plan to confirm, a result, a refusal |
 | `files_found` | a `find_files` request; only the latest query of a client is answered |
 | `taken` | a `prompt`, `answer` or `interrupt` that went to the agent, from revision 8: a client counts it as sent then, also if its connection drops right after |
+| `asked` | an `ask_to_join`, from revision 10: what waits for the owner now |
 
 `error` has a `code` to act on and a `message` to show:
 
@@ -120,6 +121,26 @@ A client numbers its requests. Events that answer one carry its id in
 | `cannot_start` | a program could not start |
 | `cannot_change_file` | a file or folder could not be made, renamed, moved or deleted |
 | `cannot_save` | the workspace could not be saved |
+
+## Sharing
+
+From revision 10, a session (a pane) can be shared with people
+([sharing.md](sharing.md)). A client is the owner's or a guest's:
+
+- **The owner's** clients see who is in which pane in the workspace
+  (`people`, each pane's `share`), and get `sharing`: the open invites,
+  what waits for an answer (`asks`: a join, or a guest asking to write)
+  and which guests are connected. They send `share`, `cancel_invite`,
+  `allow`, `deny`, `give_writing`, `take_writing`, `remove_guest` and
+  `stop_sharing`. `joined` says how a join was answered.
+- **A guest's** client gets no `model`, `overview`, `sessions` or folders.
+  It gets `shared`: the sessions shared with it, who is in each and
+  whether it writes; and `unshared` when it is out of one, with why. It
+  is told the activity, attention, conversation and screen of its
+  sessions only. It sends `ask_to_write`, `give_back_writing` and
+  `leave`; it reads its sessions' conversations; it prompts, answers,
+  stops and types only in the one it writes to. Everything else is
+  refused with `not_allowed`.
 
 ## What floon works out
 

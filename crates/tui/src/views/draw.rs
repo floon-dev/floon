@@ -68,8 +68,9 @@ impl<'a> Button<'a> {
         Self { hover_fg, ..self }
     }
 
-    /// The icon button of a pane or tab: split, or close in the danger
-    /// color; quiet until hovered.
+    /// The icon button of a pane or tab: share, split, or close in the
+    /// danger color; quiet until hovered, but for a session shared or
+    /// asked to join.
     #[must_use]
     pub fn icon(hit: Hit, ctx: &ViewContext<'_>) -> Self {
         let icons = ctx.theme.icons;
@@ -77,9 +78,25 @@ impl<'a> Button<'a> {
             Hit::CloseTab(_) | Hit::PaneButton(_, PaneButton::Close) => {
                 (icons.close, ctx.theme.danger)
             }
+            Hit::PaneButton(_, PaneButton::Share) => (icons.share, ctx.theme.accent),
             _ => (icons.split, ctx.theme.accent),
         };
-        Self { text, hit, idle: ctx.theme.muted, hover_fg }
+        let idle = match hit {
+            Hit::PaneButton(pane, PaneButton::Share) if ctx.sharing.asks(pane).next().is_some() => {
+                Style::new().fg(ctx.theme.attention)
+            }
+            Hit::PaneButton(pane, PaneButton::Share)
+                if ctx
+                    .state
+                    .workspace
+                    .find_pane(pane)
+                    .is_some_and(|(_, _, p)| p.share.is_some()) =>
+            {
+                Style::new().fg(ctx.theme.accent)
+            }
+            _ => ctx.theme.muted,
+        };
+        Self { text, hit, idle, hover_fg }
     }
 
     #[must_use]
@@ -396,5 +413,30 @@ pub fn round_ends(buf: &mut Buffer, row: Rect, outside: Color) {
         }
         let fill = cell.bg;
         cell.set_symbol(symbol).set_fg(fill).set_bg(outside);
+    }
+}
+
+/// A dialog's buttons, right-aligned in the last row of `inner`: what
+/// each does, its label, and whether Enter presses it.
+pub fn dialog_buttons(
+    buttons: &[(Hit, &str, bool)],
+    inner: Rect,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
+    let row = inner.bottom().saturating_sub(1);
+    let mut x = inner.right();
+    for &(hit, label, primary) in buttons.iter().rev() {
+        let label = format!(" {label} ");
+        x = x.saturating_sub(text_width(&label));
+        let style = match (primary, ctx.hovered(hit)) {
+            (true, true) => ctx.theme.filled_hover(ctx.theme.accent),
+            (true, false) => ctx.theme.selected,
+            (false, true) => ctx.theme.hover,
+            (false, false) => ctx.theme.button,
+        };
+        hits.add(put(buf, x, row, &label, style, inner.right()), hit);
+        x = x.saturating_sub(2);
     }
 }

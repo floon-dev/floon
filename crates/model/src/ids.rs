@@ -54,3 +54,7 @@ id!(
     /// Identifies a pane (one terminal).
     PaneId
 );
+id!(
+    /// Identifies a person a session is shared with.
+    PersonId
+);

@@ -3,10 +3,12 @@
 
 mod draw;
 mod git;
+mod guest;
 mod keyboard;
 mod mouse;
 mod perform;
 mod phone;
+mod share;
 
 use std::{
     collections::HashMap,
@@ -47,6 +49,7 @@ use crate::{
         picker::{Choice, Picker},
         placement::Offset,
         screenshots::Shelf,
+        share::ShareDialog,
         sidebar::ProjectList,
         tab_switcher::TabSwitcher,
         toast::{Toast, ToastKind},
@@ -90,6 +93,8 @@ pub struct Options {
     pub problems: Vec<String>,
     /// Pairs phones and serves them; `None` where this window does not.
     pub remote: Option<remote::RemoteHandle>,
+    /// Joins others' sessions; `None` where this window does not.
+    pub guest: Option<::guest::GuestHandle>,
 }
 
 /// Runs the user interface until the user quits.
@@ -196,6 +201,8 @@ struct Shown {
     commits: Option<Rect>,
     diff: Option<Rect>,
     phone: Option<Rect>,
+    share: Option<Rect>,
+    join: Option<Rect>,
     /// Highest toast id drawn so far.
     toast: Option<u64>,
 }
@@ -292,6 +299,12 @@ struct App {
     remote: Arc<remote::RemoteState>,
     /// The phone dialog, when open.
     phone: Option<PhoneDialog>,
+    /// What the engine says of sharing: links open, who asks, who is online.
+    sharing: crate::sharing::Sharing,
+    /// The Share dialog of a session, when open.
+    share: Option<ShareDialog>,
+    /// The user as a guest of others' sessions.
+    guest: guest::Guesting,
 
     /// Grid size last reported per pane, to resize terminals only on change.
     pane_sizes: HashMap<PaneId, GridSize>,
@@ -369,6 +382,9 @@ impl App {
             toasts: Vec::new(),
             remote: Arc::default(),
             phone: None,
+            sharing: crate::sharing::Sharing::default(),
+            share: None,
+            guest: guest::Guesting::default(),
             pane_sizes: HashMap::new(),
             cursor_shape: None,
         }
@@ -387,6 +403,11 @@ impl App {
         if let Some(changes) = &mut remote_changes {
             self.remote = changes.borrow_and_update().clone();
         }
+        let mut guest_changes = self.options.guest.as_ref().map(::guest::GuestHandle::state);
+        if let Some(changes) = &mut guest_changes {
+            self.guest.state = changes.borrow_and_update().clone();
+        }
+        let mut guest_screens = self.options.guest.as_ref().map(|guest| guest.screens().changes());
         // When the last frame was drawn: animations and spinners draw the
         // next one a fixed time after it. A deadline, not a sleep started
         // anew on each pass, which events arriving often would postpone
@@ -463,11 +484,18 @@ impl App {
                     self.reload_config();
                     needs_draw = true;
                 }
-                Some(state) = next_remote(&mut remote_changes), if remote_changes.is_some() => {
+                Some(state) = next_change(&mut remote_changes), if remote_changes.is_some() => {
                     self.on_remote_state(state);
                     needs_draw = true;
                 }
-                () = tokio::time::sleep(Duration::from_secs(1)), if self.phone_counting_down() => {
+                Some(state) = next_change(&mut guest_changes), if guest_changes.is_some() => {
+                    self.on_guest_state(state);
+                    needs_draw = true;
+                }
+                Some(_) = next_change(&mut guest_screens), if guest_screens.is_some() => {
+                    needs_draw |= self.guest.visiting.is_some();
+                }
+                () = tokio::time::sleep(Duration::from_secs(1)), if self.phone_counting_down() || self.share_counting_down() => {
                     needs_draw = true;
                 }
                 progress = next_update(&mut self.updates), if self.updates.is_some() => {
@@ -591,6 +619,11 @@ impl App {
                 return false;
             }
             Event::Error { message, .. } => self.toast(message, ToastKind::Error),
+            Event::Sharing { invites, asks, presence } => self.on_sharing(invites, asks, presence),
+            Event::Joined { ask, person } => {
+                self.on_joined(ask, person);
+                return true;
+            }
             // The overview is drawn from the workspace, view and activity
             // this interface has already; conversations are for apps that
             // show agents as a chat.
@@ -600,6 +633,10 @@ impl App {
             | Event::Image { .. }
             | Event::Attachment { .. }
             | Event::Taken { .. }
+            // For a client that asks to join, and guests' clients only.
+            | Event::Asked { .. }
+            | Event::Shared { .. }
+            | Event::Unshared { .. }
             | Event::ShutdownComplete => {
                 return false;
             }
@@ -611,6 +648,7 @@ impl App {
     /// overlays acting on them, a selection, a drag, remembered sizes.
     fn forget_what_is_gone(&mut self) {
         let workspace = Arc::clone(&self.workspace);
+        self.forget_closed_share();
         if self.menu.as_ref().is_some_and(|menu| !menu.is_valid(&workspace)) {
             self.menu = None;
         }
@@ -821,13 +859,10 @@ async fn next_update(
     }
 }
 
-/// The remote service's state once it changes; never without the service.
-async fn next_remote(
-    changes: &mut Option<tokio::sync::watch::Receiver<Arc<remote::RemoteState>>>,
-) -> Option<Arc<remote::RemoteState>> {
+/// A watched value once it changes; never once its sender is gone.
+async fn next_change<T: Clone>(changes: &mut Option<tokio::sync::watch::Receiver<T>>) -> Option<T> {
     let Some(receiver) = changes else { return std::future::pending().await };
     if receiver.changed().await.is_err() {
-        // The service ended: nothing changes any more.
         *changes = None;
         return None;
     }

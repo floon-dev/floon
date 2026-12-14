@@ -545,6 +545,7 @@ dependencies = [
  "clap",
  "directories",
  "engine",
+ "guest",
  "meta",
  "miette",
  "protocol",
@@ -1041,6 +1042,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
+name = "e2e"
+version = "0.1.20"
+dependencies = [
+ "base64 0.22.1",
+ "relay",
+ "serde",
+ "serde_json",
+ "snow",
+ "x25519-dalek",
+ "zeroize",
+]
+
+[[package]]
 name = "ecdsa"
 version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1490,6 +1504,37 @@ dependencies = [
  "ff",
  "rand_core 0.10.1",
  "subtle",
+]
+
+[[package]]
+name = "guest"
+version = "0.1.20"
+dependencies = [
+ "base64 0.22.1",
+ "bytes",
+ "e2e",
+ "engine",
+ "futures",
+ "getrandom 0.4.3",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "meta",
+ "model",
+ "preview",
+ "protocol",
+ "relay",
+ "remote",
+ "screen",
+ "serde",
+ "serde_json",
+ "store",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite",
+ "tracing",
+ "x25519-dalek",
+ "zeroize",
 ]
 
 [[package]]
@@ -3056,6 +3101,8 @@ dependencies = [
  "screen",
  "serde",
  "serde_json",
+ "unicode-segmentation",
+ "unicode-width 0.2.3",
 ]
 
 [[package]]
@@ -3411,6 +3458,7 @@ version = "0.1.20"
 dependencies = [
  "base64 0.22.1",
  "chacha20poly1305",
+ "e2e",
  "engine",
  "futures",
  "hkdf",
@@ -4600,6 +4648,7 @@ dependencies = [
  "crossterm",
  "engine",
  "futures",
+ "guest",
  "image",
  "meta",
  "model",

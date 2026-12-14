@@ -61,6 +61,21 @@ pub enum Entry<'a> {
     NewBranch(&'a str),
 }
 
+impl Entry<'_> {
+    /// What choosing it does, where it does not say so itself: the branch
+    /// checked out does nothing.
+    #[must_use]
+    pub fn hint(&self) -> Option<&'static str> {
+        match self {
+            Self::Branch(BranchPlace::Current, _) | Self::NewTab(_) | Self::NewBranch(_) => None,
+            Self::Branch(_, branch) if branch.remote.is_some() => {
+                Some("Check out as a local branch")
+            }
+            Self::Branch(..) => Some("Switch to this branch"),
+        }
+    }
+}
+
 /// An open picker.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Picker {
@@ -142,6 +157,13 @@ impl Picker {
         };
         let branches = choice.branches.clone()?;
         Some(Dialog::new_branch(&choice.repository, branches, &branches::suggested_name(name)))
+    }
+
+    /// What choosing the row at `index` does, said while hovering it,
+    /// where the row does not say so itself.
+    #[must_use]
+    pub fn hint(&self, index: usize, ctx: &ViewContext<'_>) -> Option<&'static str> {
+        self.entries(ctx).get(index)?.hint()
     }
 
     /// What choosing the row at `index` does: nothing for the branch
@@ -527,6 +549,8 @@ mod tests {
         assert_eq!(rows("de"), ["dev", "new de"]);
         assert_eq!(rows("dev"), ["dev"]);
         assert_eq!(super::branches::suggested_name("fix  login bug"), "fix-login-bug");
+        let hints: Vec<_> = branch_entries(&branches, "").iter().map(Entry::hint).collect();
+        assert_eq!(hints, [None, None, Some("Switch to this branch")]);
     }
 
     #[test]

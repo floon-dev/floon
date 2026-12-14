@@ -34,6 +34,7 @@ mod monitor;
 mod processes;
 mod screenshots;
 mod search;
+mod sharing;
 mod terminals;
 mod wire;
 
@@ -65,6 +66,7 @@ use crate::{
     processes::Processes,
     screenshots::Screenshots,
     search::Search,
+    sharing::Sharing,
     terminals::Terminals,
 };
 
@@ -152,6 +154,7 @@ pub fn start(saved: Saved, store: Option<StateStore>, cwd: &Path) -> Started {
         git_work,
         screenshots,
         conversations,
+        sharing: Sharing::default(),
         activity: Arc::default(),
         agent_sessions: Arc::default(),
         launches,
@@ -230,6 +233,8 @@ struct Engine {
     screenshots: Screenshots,
     /// The agents' conversations that clients watch.
     conversations: Conversations,
+    /// Invites, and what waits for the owner.
+    sharing: Sharing,
     activity: Arc<Activity>,
     agent_sessions: Arc<AgentSessions>,
     /// Commands to type into new shells once they show their prompt.
@@ -372,15 +377,27 @@ impl Engine {
         }
         self.publish_activity();
         self.read_conversations();
+        self.expire_invites();
     }
 
     /// Takes a client's request; returns whether the engine is to stop.
     fn request(&mut self, route: Route, command: Command) -> bool {
         let Some(viewer) = self.clients.get(route.client) else { return false };
-        if let ClientKind::Remote(role) = viewer.kind
-            && !command.allowed_for(role)
+        if let ClientKind::Remote(grant) = viewer.kind
+            && !command.allowed_for(grant, &self.workspace)
         {
-            let message = "Not allowed from another device".to_owned();
+            let message = match grant {
+                // A guest that may see the session, but not write in it.
+                protocol::Grant::Guest(person)
+                    if matches!(command.target(), Some(model::Target::Pane(pane))
+                        if self.workspace.sees(person, pane)) =>
+                {
+                    "Ask to write first"
+                }
+                protocol::Grant::Guest(_) => "Not shared with you",
+                protocol::Grant::Owner => "Not allowed from another device",
+            };
+            let message = message.to_owned();
             self.answer_error(route, ErrorCode::NotAllowed, message);
             return false;
         }
@@ -460,6 +477,20 @@ impl Engine {
                 let list = self.screenshots.clear();
                 self.publish_screenshots(list);
             }
+            command @ (Command::Share { .. }
+            | Command::CancelInvite { .. }
+            | Command::InviteLink { .. }
+            | Command::AskToJoin { .. }
+            | Command::Allow { .. }
+            | Command::Deny { .. }
+            | Command::GiveWriting { .. }
+            | Command::TakeWriting { .. }
+            | Command::RemoveGuest { .. }
+            | Command::StopSharing { .. }
+            | Command::ShareWebApp { .. }
+            | Command::AskToWrite { .. }
+            | Command::GiveBackWriting { .. }
+            | Command::Leave { .. }) => self.share_command(route, command),
             command => {
                 let (mut workspace, mut view) = self.model(route.client);
                 match commands::apply(&mut workspace, &mut view, command) {
@@ -647,13 +678,20 @@ impl Engine {
         }
     }
 
-    /// The panes on display: those of the tab each client shows.
+    /// The panes on display: those of the tab each of the owner's clients
+    /// shows, and those shared with a guest connected.
     fn shown_panes(&self) -> HashSet<PaneId> {
-        self.clients
-            .iter()
-            .filter_map(|(_, viewer)| viewer.view.active_tab(&self.workspace))
-            .flat_map(|tab| tab.panes.iter().map(|pane| pane.id))
-            .collect()
+        let mut shown = HashSet::new();
+        for (_, viewer) in self.clients.iter() {
+            if let Some(person) = viewer.kind.guest() {
+                let shared = self.workspace.shared_with(person);
+                shown.extend(shared.map(|(_, _, pane)| pane.id));
+            } else {
+                let tab = viewer.view.active_tab(&self.workspace);
+                shown.extend(tab.iter().flat_map(|tab| tab.panes.iter().map(|pane| pane.id)));
+            }
+        }
+        shown
     }
 
     /// Starts the next terminal waiting to.

@@ -9,6 +9,8 @@ use ratatui::layout::{Position, Rect};
 /// Buttons in a pane header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PaneButton {
+    /// Opens the session's Share dialog: its link, and who is in it.
+    Share,
     /// Opens the menu with the ways to split.
     Split,
     Close,
@@ -29,6 +31,8 @@ pub enum ShellButton {
     Screenshots,
     /// Opens the phone dialog: pairing, the phones paired.
     Phone,
+    /// Joins a session someone shares, with its link.
+    Join,
     Quit,
 }
 
@@ -151,6 +155,14 @@ pub enum Hit {
     DialogButton(DialogButton),
     /// An element of the phone dialog.
     Phone(PhoneHit),
+    /// An element of the Share dialog.
+    Share(ShareHit),
+    /// A session shared with the user, in the sidebar: shows it.
+    Visit(PaneId),
+    /// A button of the session shared with the user that shows.
+    Visiting(VisitButton),
+    /// Cancels or closes the join under way.
+    JoinClose,
     /// The tab of a tool in the tools panel.
     Tool(Tool),
     /// Index into the file browser's rows.
@@ -287,11 +299,44 @@ pub enum PhoneHit {
     Pause(usize),
 }
 
+/// The buttons of a session shared with the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum VisitButton {
+    WebApp,
+    AskToWrite,
+    GiveBack,
+    Leave,
+}
+
+/// The elements of the Share dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ShareHit {
+    /// Opens a link to join, or keeps the open one longer.
+    Invite,
+    /// Copies the link to join.
+    CopyLink,
+    /// Answers what was asked first.
+    Allow,
+    Deny,
+    /// Index into the guests: chooses them.
+    Select(usize),
+    /// Lets the guest at the index write, or takes writing back.
+    Writing(usize),
+    /// Removes the guest at the index.
+    Remove(usize),
+    /// Ends the share for every guest.
+    StopSharing,
+    /// Shares the project's web app with the guests, or stops.
+    WebApp,
+    Close,
+}
+
 impl Hit {
     /// Short explanation shown as a tooltip while hovering.
     #[must_use]
     pub fn hint(self) -> Option<&'static str> {
         Some(match self {
+            Self::PaneButton(_, PaneButton::Share) => "Share this session",
             Self::PaneButton(_, PaneButton::Split) => "Split terminal",
             Self::PaneButton(_, PaneButton::Close) => "Close terminal",
             Self::PaneHeader(_) => "Double-click to rename",
@@ -345,9 +390,17 @@ impl Hit {
             Self::Shell(ShellButton::Shortcuts) => "Keyboard shortcuts",
             Self::Shell(ShellButton::Screenshots) => "Show or hide screenshots",
             Self::Shell(ShellButton::Phone) => "Agents on your phone",
+            Self::Shell(ShellButton::Join) => "Join a session shared with you",
+            Self::Visiting(VisitButton::WebApp) => "Open their web app in your browser",
+            Self::Visiting(VisitButton::AskToWrite) => "Ask the owner to let you write",
+            Self::Visiting(VisitButton::GiveBack) => "Stop writing",
+            Self::Visiting(VisitButton::Leave) => "Leave this session",
             Self::Phone(PhoneHit::Remove(_)) => "Unpair this phone",
             Self::Phone(PhoneHit::Pause(_)) => "Disconnect · stays paired",
             Self::Phone(PhoneHit::CopyLink) => "Copy the link, to open on a phone",
+            Self::Share(ShareHit::Remove(_)) => "Remove from this session",
+            Self::Share(ShareHit::StopSharing) => "End it for everyone",
+            Self::Share(ShareHit::WebApp) => "Let them open this project's web app",
             Self::ScrollScreenshots(true) => "Older screenshots",
             Self::ScrollScreenshots(false) => "Newer screenshots",
             Self::ClearScreenshots => "Remove all from the list; the files stay",
@@ -375,6 +428,9 @@ impl Hit {
             | Self::Screenshot(_)
             | Self::DialogButton(_)
             | Self::Phone(_)
+            | Self::Share(_)
+            | Self::Visit(_)
+            | Self::JoinClose
             // Labelled where they are.
             | Self::SettingsField(_)
             | Self::SettingsColor(_) => return None,

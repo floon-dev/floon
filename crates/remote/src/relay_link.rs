@@ -58,14 +58,22 @@ pub(crate) enum Departure {
 #[derive(Debug)]
 pub(crate) struct RelayLink {
     departures: mpsc::Sender<Departure>,
-    task: JoinHandle<()>,
+    /// Stopped when dropped, unless closed.
+    task: Option<JoinHandle<()>>,
 }
 
 impl RelayLink {
     pub(crate) fn start(url: String, identity: Identity, arrivals: mpsc::Sender<Arrival>) -> Self {
         let (departures, queued) = mpsc::channel(1024);
         let task = tokio::spawn(run(url, identity, arrivals, queued));
-        Self { departures, task }
+        Self { departures, task: Some(task) }
+    }
+
+    /// Leaves the relay once what is queued is sent: the last words of
+    /// sessions that ended.
+    pub(crate) fn close(mut self) {
+        // Without its sender, the connection ends after the queue.
+        drop(self.task.take());
     }
 
     pub(crate) fn departures(&self) -> mpsc::Sender<Departure> {
@@ -75,7 +83,9 @@ impl RelayLink {
 
 impl Drop for RelayLink {
     fn drop(&mut self) {
-        self.task.abort();
+        if let Some(task) = &self.task {
+            task.abort();
+        }
     }
 }
 
@@ -91,6 +101,10 @@ async fn run(
             Ok(ready) => (ready, "the relay closed the connection".to_owned()),
             Err(Lost { ready, reason }) => (ready, reason),
         };
+        // Closed by floon, its queue sent.
+        if departures.is_closed() && departures.is_empty() {
+            return;
+        }
         tracing::info!(%reason, "relay connection lost");
         if arrivals.send(Arrival::Lost).await.is_err() {
             return;

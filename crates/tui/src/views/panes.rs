@@ -123,7 +123,7 @@ fn header(
     hits.add(row, Hit::PaneHeader(area.pane));
 
     // Buttons on the right; the last icon ends where the terminal text does.
-    let buttons = [PaneButton::Split, PaneButton::Close];
+    let buttons = [PaneButton::Share, PaneButton::Split, PaneButton::Close];
     let buttons_width = u16::try_from(buttons.len()).unwrap_or(0) * ICON_BUTTON;
     let start = row.right().saturating_sub(buttons_width);
     // Too narrow for the buttons: the title gets their room.
@@ -134,6 +134,18 @@ fn header(
         for kind in buttons {
             let hit = Hit::PaneButton(area.pane, kind);
             x = Button::icon(hit, ctx).draw(buf, x, row.y, ctx, hits).right();
+        }
+    }
+
+    // Who is in a shared session, or asks to: a pill right before the
+    // buttons, which opens its Share dialog.
+    if let Some((text, color)) = sharing_pill(area.pane, ctx) {
+        let width = pill_width(&text);
+        if title_end >= row.x + width + 12 {
+            title_end -= width;
+            let shown = pill(buf, title_end, row.y, &text, ctx.theme.tint(color), row.right());
+            hits.add(shown, Hit::PaneButton(area.pane, PaneButton::Share));
+            title_end = title_end.saturating_sub(1);
         }
     }
 
@@ -188,6 +200,33 @@ fn header(
             .right();
     }
     round_ends(buf, row, Color::Reset);
+}
+
+/// What a shared session's pill says: who asks, who writes, or how many
+/// are in it.
+fn sharing_pill(pane: model::PaneId, ctx: &ViewContext<'_>) -> Option<(String, Color)> {
+    let workspace = ctx.state.workspace;
+    if let Some(ask) = ctx.sharing.asks(pane).next() {
+        let who = crate::sharing::asker(ask, workspace);
+        let asks = match ask.kind {
+            protocol::AskKind::Join { .. } => "wants in",
+            protocol::AskKind::Write { .. } => "asks to write",
+        };
+        return Some((format!("{who} {asks}"), ctx.theme.attention));
+    }
+    let guests = ctx.sharing.guests(workspace, pane);
+    if guests.is_empty() {
+        return None;
+    }
+    if let Some(writer) = guests.iter().find(|guest| guest.writes) {
+        return Some((format!("{} writes", writer.name), ctx.theme.accent));
+    }
+    let first = &guests[0].name;
+    let shared = match guests.len() {
+        1 => format!("Shared · {first}"),
+        count => format!("Shared · {first} +{}", count - 1),
+    };
+    Some((shared, ctx.theme.accent))
 }
 
 /// Draws the terminal screen; returns the cursor position if visible.

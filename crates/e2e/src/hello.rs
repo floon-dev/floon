@@ -13,6 +13,10 @@ pub struct DeviceHello {
     pub name: String,
     /// `ios`, `android`, `web`.
     pub platform: String,
+    /// What its user goes by, when they join a shared session: what the
+    /// owner and the other guests see.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
 }
 
 impl DeviceHello {
@@ -20,12 +24,16 @@ impl DeviceHello {
     /// something floon should not show, is made safe.
     #[must_use]
     pub fn read(payload: &[u8]) -> Self {
-        let hello: Self = serde_json::from_slice(payload)
-            .unwrap_or_else(|_| Self { name: String::new(), platform: String::new() });
+        let hello: Self = serde_json::from_slice(payload).unwrap_or_else(|_| Self {
+            name: String::new(),
+            platform: String::new(),
+            person: None,
+        });
         let name = shown(&hello.name);
         Self {
             name: if name.is_empty() { "A device".into() } else { name },
             platform: shown(&hello.platform),
+            person: hello.person.map(|person| shown(&person)).filter(|person| !person.is_empty()),
         }
     }
 }
@@ -46,9 +54,9 @@ pub enum Pairing {
     Denied,
 }
 
-#[derive(Serialize)]
-pub(crate) struct PairingMessage {
-    pub(crate) pairing: Pairing,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PairingMessage {
+    pub pairing: Pairing,
 }
 
 /// `text` as floon may show it in a terminal: no control characters,
@@ -57,11 +65,14 @@ fn shown(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).take(NAME_CHARS).collect::<String>().trim().to_owned()
 }
 
+#[cfg(test)]
 #[test]
 fn names_cannot_reach_the_terminal_raw() {
     let hello = DeviceHello::read(br#"{"name":"\u001b[31mevil\u0007","platform":"ios"}"#);
     assert_eq!(hello.name, "[31mevil");
     assert_eq!(DeviceHello::read(b"nonsense").name, "A device");
+    let joining = DeviceHello::read(br#"{"name":"Pixel","platform":"android","person":" Ana\n"}"#);
+    assert_eq!(joining.person.as_deref(), Some("Ana"));
     let long = format!(r#"{{"name":"{}","platform":"x"}}"#, "a".repeat(500));
     assert_eq!(DeviceHello::read(long.as_bytes()).name.len(), NAME_CHARS);
 }

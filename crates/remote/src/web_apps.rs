@@ -6,7 +6,7 @@
 use std::{collections::HashSet, sync::Arc};
 
 use model::{Origin, ProjectId, Workspace};
-use protocol::{Role, wire::ServerMessage};
+use protocol::{Grant, wire::ServerMessage};
 use tokio::sync::{mpsc, watch};
 
 use crate::tunnel::{Outgoing, Tunnel};
@@ -41,21 +41,25 @@ pub(crate) struct WebApps {
     /// Until the device is told its workspace, its browser's connections
     /// wait, rather than find no project.
     early: Option<Vec<Vec<u8>>>,
+    /// Whether the device may allow servers, and so is told of those
+    /// refused: the owner's.
+    allows: bool,
 }
 
 impl WebApps {
-    /// The web apps of a device of a person with `role`.
-    pub(crate) fn new(role: Role) -> Self {
+    /// The web apps of a device of a person with `grant`.
+    pub(crate) fn new(grant: Grant) -> Self {
         let (workspace, seen) = watch::channel(Arc::new(Workspace::default()));
         let (refused_tx, refused) = mpsc::unbounded_channel();
         let (out_tx, out) = mpsc::unbounded_channel();
         Self {
             workspace,
-            tunnel: Tunnel::new(seen, role, refused_tx, out_tx),
+            tunnel: Tunnel::new(seen, grant, refused_tx, out_tx),
             out,
             refused,
             told: HashSet::new(),
             early: Some(Vec::new()),
+            allows: grant == Grant::Owner,
         }
     }
 
@@ -103,7 +107,8 @@ impl WebApps {
     /// The device is told a page of `project` reached for `origin`: once,
     /// and never of a server that should not be one tap away.
     fn tell(&mut self, project: ProjectId, origin: Origin) -> Option<ServerMessage> {
-        let tells = !origin.controls_the_computer()
+        let tells = self.allows
+            && !origin.controls_the_computer()
             && self.told.len() < TOLD
             && self.told.insert((project, origin.clone()));
         tells.then_some(ServerMessage::PreviewRefused { project, origin })
@@ -117,7 +122,7 @@ mod tests {
     use model::Preview;
 
     use super::*;
-    use crate::tunnel::{MARK, Message, Op};
+    use preview::wire::{MARK, Message, Op};
 
     fn origin(text: &str) -> Origin {
         text.parse().unwrap()
@@ -125,7 +130,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_browser_waits_for_the_workspace() {
-        let mut web_apps = WebApps::new(Role::Owner);
+        let mut web_apps = WebApps::new(Grant::Owner);
         // A stream that names no project: reset, once it is looked at.
         web_apps.receive(vec![MARK, Op::Open as u8, 0, 0, 0, 7]);
         let waited = tokio::time::timeout(Duration::from_millis(50), web_apps.next()).await;
@@ -138,7 +143,7 @@ mod tests {
 
     #[test]
     fn refusals_are_told_once_and_again_when_taken_back() {
-        let mut web_apps = WebApps::new(Role::Owner);
+        let mut web_apps = WebApps::new(Grant::Owner);
         let mut workspace = Workspace::default();
         let project = workspace.add_project(None, "/shop".into());
         let vite = origin("localhost:5173");
@@ -156,8 +161,14 @@ mod tests {
     }
 
     #[test]
+    fn guests_are_not_told_of_servers_they_may_not_allow() {
+        let mut web_apps = WebApps::new(Grant::Guest(model::PersonId::new()));
+        assert!(web_apps.tell(ProjectId::new(), origin("localhost:5173")).is_none());
+    }
+
+    #[test]
     fn servers_that_control_the_computer_are_never_told() {
-        let mut web_apps = WebApps::new(Role::Owner);
+        let mut web_apps = WebApps::new(Grant::Owner);
         assert!(web_apps.tell(ProjectId::new(), origin("localhost:2375")).is_none());
     }
 }

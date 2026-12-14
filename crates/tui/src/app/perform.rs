@@ -274,6 +274,12 @@ impl App {
                 problem
             }
             OnConfirm::Perform(action) => return self.perform(action.clone()),
+            OnConfirm::JoinLink => self.join_link(&value),
+            OnConfirm::JoinAs(link) if value.is_empty() => Some("Enter your name".to_owned()),
+            OnConfirm::JoinAs(link) => {
+                self.join_as(link, &value);
+                None
+            }
             OnConfirm::Close => None,
         };
         // What cannot be done is said in the dialog, which stays open.

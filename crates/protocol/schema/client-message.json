@@ -110,6 +110,12 @@
         "open_code"
       ]
     },
+    "AskId": {
+      "description": "Names what waits for the owner while it waits.",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
     "Attachment": {
       "description": "A change of the sender's [`View`](model::View): what it shows, not\nwhat the workspace contains.\nA file that comes with a prompt.",
       "type": "object",
@@ -848,6 +854,287 @@
           ]
         },
         {
+          "description": "Opens an invite to join `pane`, for 10 minutes; see\n[`Event::Sharing`](crate::Event). Added in revision 10.",
+          "type": "object",
+          "properties": {
+            "pane": {
+              "$ref": "#/$defs/PaneId"
+            },
+            "type": {
+              "type": "string",
+              "const": "share"
+            }
+          },
+          "required": [
+            "type",
+            "pane"
+          ]
+        },
+        {
+          "description": "Closes an invite before it expires. Added in revision 10.",
+          "type": "object",
+          "properties": {
+            "invite": {
+              "$ref": "#/$defs/InviteId"
+            },
+            "type": {
+              "type": "string",
+              "const": "cancel_invite"
+            }
+          },
+          "required": [
+            "type",
+            "invite"
+          ]
+        },
+        {
+          "description": "The link of an invite, from the part of floon that made it. Added in\nrevision 10.",
+          "type": "object",
+          "properties": {
+            "invite": {
+              "$ref": "#/$defs/InviteId"
+            },
+            "link": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "invite_link"
+            }
+          },
+          "required": [
+            "type",
+            "invite",
+            "link"
+          ]
+        },
+        {
+          "description": "Someone opened an invite and asks to join, as the part of floon\nthat took their connection says; it waits for the owner. Added in\nrevision 10.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "device": {
+              "type": "string"
+            },
+            "invite": {
+              "$ref": "#/$defs/InviteId"
+            },
+            "name": {
+              "type": "string"
+            },
+            "person": {
+              "description": "The person, when their device joined a session before.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PersonId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "platform": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "ask_to_join"
+            }
+          },
+          "required": [
+            "type",
+            "invite",
+            "name",
+            "device",
+            "platform",
+            "code"
+          ]
+        },
+        {
+          "description": "Answers what waits: lets them join, or write. Added in revision 10.",
+          "type": "object",
+          "properties": {
+            "ask": {
+              "$ref": "#/$defs/AskId"
+            },
+            "type": {
+              "type": "string",
+              "const": "allow"
+            }
+          },
+          "required": [
+            "type",
+            "ask"
+          ]
+        },
+        {
+          "description": "Answers what waits with no. Added in revision 10.",
+          "type": "object",
+          "properties": {
+            "ask": {
+              "$ref": "#/$defs/AskId"
+            },
+            "type": {
+              "type": "string",
+              "const": "deny"
+            }
+          },
+          "required": [
+            "type",
+            "ask"
+          ]
+        },
+        {
+          "description": "Lets a guest write to `pane`, instead of whoever did. Added in\nrevision 10.",
+          "type": "object",
+          "properties": {
+            "pane": {
+              "$ref": "#/$defs/PaneId"
+            },
+            "person": {
+              "$ref": "#/$defs/PersonId"
+            },
+            "type": {
+              "type": "string",
+              "const": "give_writing"
+            }
+          },
+          "required": [
+            "type",
+            "pane",
+            "person"
+          ]
+        },
+        {
+          "description": "Lets no guest write to `pane`. Added in revision 10.",
+          "type": "object",
+          "properties": {
+            "pane": {
+              "$ref": "#/$defs/PaneId"
+            },
+            "type": {
+              "type": "string",
+              "const": "take_writing"
+            }
+          },
+          "required": [
+            "type",
+            "pane"
+          ]
+        },
+        {
+          "description": "Takes a guest out of `pane`. Added in revision 10.",
+          "type": "object",
+          "properties": {
+            "pane": {
+              "$ref": "#/$defs/PaneId"
+            },
+            "person": {
+              "$ref": "#/$defs/PersonId"
+            },
+            "type": {
+              "type": "string",
+              "const": "remove_guest"
+            }
+          },
+          "required": [
+            "type",
+            "pane",
+            "person"
+          ]
+        },
+        {
+          "description": "Takes every guest out of `pane` and closes its invites. Added in\nrevision 10.",
+          "type": "object",
+          "properties": {
+            "pane": {
+              "$ref": "#/$defs/PaneId"
+            },
+            "type": {
+              "type": "string",
+              "const": "stop_sharing"
+            }
+          },
+          "required": [
+            "type",
+            "pane"
+          ]
+        },
+        {
+          "description": "Lets the guests of `pane` open its project's web app, or not.\nAdded in revision 10.",
+          "type": "object",
+          "properties": {
+            "pane": {
+              "$ref": "#/$defs/PaneId"
+            },
+            "shared": {
+              "type": "boolean"
+            },
+            "type": {
+              "type": "string",
+              "const": "share_web_app"
+            }
+          },
+          "required": [
+            "type",
+            "pane",
+            "shared"
+          ]
+        },
+        {
+          "description": "A guest asks the owner to let them write to `pane`. Added in\nrevision 10.",
+          "type": "object",
+          "properties": {
+            "pane": {
+              "$ref": "#/$defs/PaneId"
+            },
+            "type": {
+              "type": "string",
+              "const": "ask_to_write"
+            }
+          },
+          "required": [
+            "type",
+            "pane"
+          ]
+        },
+        {
+          "description": "A guest stops writing to `pane`. Added in revision 10.",
+          "type": "object",
+          "properties": {
+            "pane": {
+              "$ref": "#/$defs/PaneId"
+            },
+            "type": {
+              "type": "string",
+              "const": "give_back_writing"
+            }
+          },
+          "required": [
+            "type",
+            "pane"
+          ]
+        },
+        {
+          "description": "A guest leaves `pane`. Added in revision 10.",
+          "type": "object",
+          "properties": {
+            "pane": {
+              "$ref": "#/$defs/PaneId"
+            },
+            "type": {
+              "type": "string",
+              "const": "leave"
+            }
+          },
+          "required": [
+            "type",
+            "pane"
+          ]
+        },
+        {
           "description": "Save the workspace and stop all terminals.",
           "type": "object",
           "properties": {
@@ -1451,6 +1738,12 @@
         "version"
       ]
     },
+    "InviteId": {
+      "description": "Names an invite while it is open.",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
     "KeyCode": {
       "description": "A key, independent of the UI toolkit and the emulator backend.",
       "oneOf": [
@@ -1776,6 +2069,10 @@
           "const": "tools"
         }
       ]
+    },
+    "PersonId": {
+      "description": "Identifies a person a session is shared with.",
+      "type": "string"
     },
     "Preview": {
       "description": "The web app of a project, for devices to open.",

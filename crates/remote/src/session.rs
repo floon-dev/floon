@@ -1,25 +1,27 @@
 //! A device's session, after its handshake: a task of its own, which opens
 //! what the device sends, has the engine do it, and seals what the engine
 //! says back; the connections of the device's browser to web apps go
-//! through its tunnel. A device that pairs first waits for the user to
-//! allow it.
+//! through its tunnel. A device that pairs or joins first waits for the
+//! user to allow it.
 
 use std::{path::PathBuf, sync::Arc};
 
+use e2e::{
+    Channel,
+    hello::{Pairing, PairingMessage},
+};
 use engine::{EngineHandle, ScreenSource, WireClient};
 use protocol::{
-    Event, Role,
+    Event, Grant,
     wire::{ClientMessage, PushAddress, ServerMessage},
 };
 use relay::wire::Key;
-use tokio::sync::{OwnedSemaphorePermit, mpsc, oneshot};
+use tokio::sync::{OwnedSemaphorePermit, mpsc, oneshot, watch};
 use tokio_tungstenite::tungstenite::Bytes;
 
 use crate::{
-    hello::{Pairing, PairingMessage},
-    noise::Channel,
     relay_link::Departure,
-    tunnel::{self, Outgoing},
+    tunnel::Outgoing,
     web_apps::{Next, WebApps},
 };
 
@@ -32,7 +34,7 @@ pub(crate) struct Session {
     pub(crate) device: Key,
     /// Tells this session from a later one of the same device.
     pub(crate) id: u64,
-    pub(crate) role: Role,
+    pub(crate) start: Start,
     pub(crate) channel: Channel,
     pub(crate) engine: EngineHandle,
     pub(crate) screens: Arc<dyn ScreenSource>,
@@ -41,8 +43,6 @@ pub(crate) struct Session {
     pub(crate) departures: mpsc::Sender<Departure>,
     /// Told when the session ends.
     pub(crate) ended: mpsc::UnboundedSender<(Key, u64)>,
-    /// For a device that pairs: whether the user allows it.
-    pub(crate) approval: Option<oneshot::Receiver<bool>>,
     /// Ends when floon drops the session, as the device is removed or
     /// disconnected: at once, not after what it sent before.
     pub(crate) dropped: oneshot::Receiver<()>,
@@ -51,6 +51,18 @@ pub(crate) struct Session {
     /// Where what the device says of its notifications goes: to floon's
     /// service, which keeps it.
     pub(crate) notifications: mpsc::UnboundedSender<Notifications>,
+    /// The workspace, for a guest's web apps: a guest is not told it.
+    pub(crate) workspace: watch::Receiver<Arc<model::Workspace>>,
+}
+
+/// How a session starts.
+pub(crate) enum Start {
+    /// A device paired before, or a guest's that joined: it works with
+    /// this grant.
+    Known(Grant),
+    /// A device that pairs or joins: it waits for what the user allows
+    /// it, if anything, and then works with that grant.
+    Asking(oneshot::Receiver<Option<Grant>>),
 }
 
 /// What a device said of its notifications, in a session.
@@ -72,18 +84,24 @@ impl Session {
     }
 
     async fn serve(&mut self) -> Result<(), String> {
-        if let Some(approval) = self.approval.take() {
-            let allowed = self.wait_for(approval).await?;
-            let pairing = if allowed { Pairing::Allowed } else { Pairing::Denied };
-            self.send(&PairingMessage { pairing }).await?;
-            if !allowed {
-                return Err("pairing denied".into());
+        let start = std::mem::replace(&mut self.start, Start::Asking(oneshot::channel().1));
+        let grant = match start {
+            Start::Known(grant) => grant,
+            Start::Asking(approval) => {
+                let allowed = self.wait_for(approval).await?;
+                let pairing = if allowed.is_some() { Pairing::Allowed } else { Pairing::Denied };
+                self.send(&PairingMessage { pairing }).await?;
+                allowed.ok_or("pairing denied")?
             }
-        }
+        };
+        let guest = grant.guest().is_some();
         let mut client =
-            WireClient::new(self.engine.clone(), self.screens.clone(), self.role, meta::VERSION)
+            WireClient::new(self.engine.clone(), self.screens.clone(), grant, meta::VERSION)
                 .with_attachments(self.attachments.clone());
-        let mut web_apps = WebApps::new(self.role);
+        let mut web_apps = WebApps::new(grant);
+        if guest {
+            web_apps.shown(&self.workspace.borrow_and_update());
+        }
         loop {
             let woke = tokio::select! {
                 // Before anything else: what a dropped device sent does not run.
@@ -92,15 +110,17 @@ impl Session {
                 frame = self.frames.recv() => Woke::Frame(frame),
                 message = client.next() => Woke::Message(message),
                 next = web_apps.next() => Woke::WebApps(next),
+                Ok(()) = self.workspace.changed(), if guest => Woke::Workspace,
             };
             match woke {
+                Woke::Workspace => web_apps.shown(&self.workspace.borrow_and_update()),
                 Woke::Frame(None) | Woke::Message(None) => return Ok(()),
                 Woke::Frame(Some(frame)) => {
                     let Some(message) = self.channel.open(&frame).map_err(|err| err.to_string())?
                     else {
                         continue;
                     };
-                    if message.first() == Some(&tunnel::MARK) {
+                    if message.first() == Some(&preview::wire::MARK) {
                         web_apps.receive(message);
                         continue;
                     }
@@ -119,6 +139,13 @@ impl Session {
                         web_apps.shown(workspace);
                     }
                     self.send(&message).await?;
+                    // A guest in no session any more has nothing to do here.
+                    if guest
+                        && let ServerMessage::Event(Event::Shared { sessions }) = &message
+                        && sessions.is_empty()
+                    {
+                        return Err("no session shared any more".into());
+                    }
                 }
                 Woke::WebApps(Next::Tunnel(Outgoing { message, held })) => {
                     self.seal(&message, held).await?;
@@ -129,11 +156,14 @@ impl Session {
     }
 
     /// The user's decision; what the device sends meanwhile is dropped.
-    async fn wait_for(&mut self, mut approval: oneshot::Receiver<bool>) -> Result<bool, String> {
+    async fn wait_for(
+        &mut self,
+        mut approval: oneshot::Receiver<Option<Grant>>,
+    ) -> Result<Option<Grant>, String> {
         loop {
             tokio::select! {
                 _ = &mut self.dropped => return Err("ended by floon".into()),
-                decision = &mut approval => return Ok(decision.unwrap_or(false)),
+                decision = &mut approval => return Ok(decision.ok().flatten()),
                 frame = self.frames.recv() => if frame.is_none() {
                     return Err("the device left before the decision".into());
                 },
@@ -174,4 +204,6 @@ enum Woke {
     Frame(Option<Bytes>),
     Message(Option<ServerMessage>),
     WebApps(Next),
+    /// The workspace changed, for a guest's web apps.
+    Workspace,
 }

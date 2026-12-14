@@ -135,7 +135,7 @@ impl ProjectSettings {
             self.also.value().split([' ', ',']).filter(|text| !text.is_empty()).collect();
         if address.is_empty() {
             return if self.web || !also.is_empty() {
-                Err("Enter the address of the project's web app".to_owned())
+                Err("Enter the web app's address".to_owned())
             } else {
                 Ok(None)
             };
@@ -186,7 +186,7 @@ impl ProjectSettings {
         };
         text_field(area.y, SettingsField::Name, &self.name, Style::new(), buf, hits);
         text_field(area.y + 2, SettingsField::Folder, &self.folder, Style::new(), buf, hits);
-        let moved = "New terminals start there; open ones stay.";
+        let moved = "New terminals start here. Open ones stay.";
         put(buf, field_x, area.y + 3, moved, note, right);
 
         let colors = area.y + 5;
@@ -215,13 +215,13 @@ impl ProjectSettings {
             format!("Hide with {}", self.hide_key)
         };
         self.switch(buf, area, hide, SettingsField::Hide, self.hideable, &what, ctx, hits);
-        let quiet = "Hidden, it keeps running, without notifying.";
+        let quiet = "Hidden, it keeps running but stays quiet.";
         put(buf, field_x, hide + 1, quiet, note, right);
 
         let web = area.y + 12;
-        let open = "Open it in floon on phones";
+        let open = "Open it on your phones";
         self.switch(buf, area, web, SettingsField::Web, self.web, open, ctx, hits);
-        let through = "Phones reach it through this computer.";
+        let through = "Guests too, once you share it with them.";
         put(buf, field_x, web + 1, through, note, right);
         // Turned off, its addresses are kept, shown dim.
         let dim = if self.web { Style::new() } else { note };
@@ -229,9 +229,9 @@ impl ProjectSettings {
         let runs = "Where it runs, e.g. http://localhost:3000";
         put(buf, field_x, web + 4, runs, note, right);
         text_field(web + 6, SettingsField::Also, &self.also, dim, buf, hits);
-        let uses = "Other servers its pages use, e.g. Vite's";
+        let uses = "Other servers its pages load from,";
         put(buf, field_x, web + 7, uses, note, right);
-        let several = "localhost:5173. Separate several by spaces.";
+        let several = "e.g. localhost:5173. Separate with spaces.";
         put(buf, field_x, web + 8, several, note, right);
         cursor
     }

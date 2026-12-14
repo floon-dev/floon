@@ -1,22 +1,12 @@
-//! The devices paired with floon, kept in floon's data folder: who each
-//! belongs to, what it may do (its role) and with what (its scope).
+//! The devices paired with floon, kept in floon's data folder: the
+//! owner's, and the guests' that joined a shared session.
 
 use std::path::{Path, PathBuf};
 
-use protocol::{Role, wire::PushAddress};
+use model::PersonId;
+use protocol::{Grant, wire::PushAddress};
 use relay::wire::Key;
 use serde::{Deserialize, Serialize};
-
-/// Who a device belongs to: floon's owner, or later a colleague.
-pub const OWNER: &str = "owner";
-
-/// What part of floon a device works with.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", tag = "kind")]
-pub enum Scope {
-    /// Every project. With sharing, a list of projects joins it.
-    All,
-}
 
 /// A paired device.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -26,10 +16,9 @@ pub struct Device {
     pub name: String,
     /// `ios`, `android`, …
     pub platform: String,
-    /// The person it belongs to; see [`OWNER`].
-    pub person: String,
-    pub role: Role,
-    pub scope: Scope,
+    /// The guest it belongs to; none for the owner's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guest: Option<PersonId>,
     /// When it paired, in seconds since 1970.
     pub paired: u64,
     /// When it was last connected, in seconds since 1970.
@@ -43,6 +32,15 @@ pub struct Device {
     /// is not open; as the device last said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub push: Option<PushAddress>,
+}
+
+impl Device {
+    /// What it may do: everything for the owner's, a guest's sessions for
+    /// a guest's.
+    #[must_use]
+    pub fn grant(&self) -> Grant {
+        self.guest.map_or(Grant::Owner, Grant::Guest)
+    }
 }
 
 /// The paired devices, and where they are kept.
@@ -82,10 +80,15 @@ impl Devices {
         self.list.iter().find(|device| device.key == key)
     }
 
-    /// The keys of the devices that may connect: all but those paused.
+    /// The keys of the devices that may connect: all but those paused,
+    /// and of the guests' only those `in_a_session` says are in one.
     #[must_use]
-    pub fn allowed(&self) -> Vec<Key> {
-        self.list.iter().filter(|device| !device.paused).map(|device| device.key).collect()
+    pub fn allowed(&self, in_a_session: impl Fn(PersonId) -> bool) -> Vec<Key> {
+        self.list
+            .iter()
+            .filter(|device| !device.paused && device.guest.is_none_or(&in_a_session))
+            .map(|device| device.key)
+            .collect()
     }
 
     /// Adds `device`, in place of an earlier pairing of the same key.
@@ -154,14 +157,31 @@ mod tests {
             key: Key([key; 32]),
             name: "Pixel".into(),
             platform: "android".into(),
-            person: OWNER.into(),
-            role: Role::Owner,
-            scope: Scope::All,
+            guest: None,
             paired: 1,
             seen: None,
             paused: false,
             push: None,
         }
+    }
+
+    #[test]
+    fn devices_paired_before_guests_are_the_owners() {
+        let json = r#"{"devices":[{"key":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE","name":"Pixel","platform":"android","person":"owner","role":"owner","scope":{"kind":"all"},"paired":1}]}"#;
+        let saved: Saved = serde_json::from_str(json).unwrap();
+        assert_eq!(saved.devices[0].grant(), Grant::Owner);
+    }
+
+    #[test]
+    fn a_guests_device_may_connect_while_they_are_in_a_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut devices = Devices::load(&dir.path().join("devices.json")).unwrap();
+        let ana = PersonId::new();
+        devices.add(device(1)).unwrap();
+        devices.add(Device { guest: Some(ana), ..device(2) }).unwrap();
+        assert_eq!(devices.get(Key([2; 32])).unwrap().grant(), Grant::Guest(ana));
+        assert_eq!(devices.allowed(|person| person == ana), [Key([1; 32]), Key([2; 32])]);
+        assert_eq!(devices.allowed(|_| false), [Key([1; 32])]);
     }
 
     #[test]
@@ -173,11 +193,11 @@ mod tests {
         devices.add(device(2)).unwrap();
         devices.seen(Key([2; 32]), 5).unwrap();
         let loaded = Devices::load(&path).unwrap();
-        assert_eq!(loaded.allowed(), [Key([1; 32]), Key([2; 32])]);
+        assert_eq!(loaded.allowed(|_| true), [Key([1; 32]), Key([2; 32])]);
         assert_eq!(loaded.get(Key([2; 32])).unwrap().seen, Some(5));
         assert!(devices.remove(Key([1; 32])).unwrap());
         assert!(!devices.remove(Key([1; 32])).unwrap());
-        assert_eq!(Devices::load(&path).unwrap().allowed(), [Key([2; 32])]);
+        assert_eq!(Devices::load(&path).unwrap().allowed(|_| true), [Key([2; 32])]);
     }
 
     #[test]
@@ -190,8 +210,8 @@ mod tests {
         devices.pause(Key([1; 32]), true).unwrap();
         let loaded = Devices::load(&path).unwrap();
         assert_eq!(loaded.list().len(), 2);
-        assert_eq!(loaded.allowed(), [Key([2; 32])]);
+        assert_eq!(loaded.allowed(|_| true), [Key([2; 32])]);
         devices.pause(Key([1; 32]), false).unwrap();
-        assert_eq!(Devices::load(&path).unwrap().allowed(), [Key([1; 32]), Key([2; 32])]);
+        assert_eq!(Devices::load(&path).unwrap().allowed(|_| true), [Key([1; 32]), Key([2; 32])]);
     }
 }

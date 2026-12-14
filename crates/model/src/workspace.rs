@@ -4,7 +4,10 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Axis, Branch, Layout, Origin, PaneId, Preview, ProjectId, SessionRef, Split, TabId};
+use crate::{
+    Axis, Branch, Layout, Origin, PaneId, Person, PersonId, Preview, ProjectId, SessionRef, Share,
+    Split, TabId,
+};
 
 /// Errors of model operations.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -19,6 +22,10 @@ pub enum Error {
     SplitNotFound,
     #[error("project {0} has no web app")]
     NoPreview(ProjectId),
+    #[error("person {0} does not exist")]
+    PersonNotFound(PersonId),
+    #[error("{0} is not in this session")]
+    NotAGuest(PersonId),
     #[error(
         "{0} controls the computer or holds its data: allow it in floon, in the project's settings"
     )]
@@ -132,6 +139,9 @@ pub struct Pane {
     /// it when floon starts again. Added in revision 5.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<SessionRef>,
+    /// Who else works in it, if anyone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub share: Option<Share>,
 }
 
 /// A group of panes arranged in a layout.
@@ -146,7 +156,7 @@ pub struct Tab {
 
 impl Tab {
     fn new(cwd: PathBuf) -> Self {
-        let pane = Pane { id: PaneId::new(), name: None, cwd, session: None };
+        let pane = Pane { id: PaneId::new(), name: None, cwd, session: None, share: None };
         Self { id: TabId::new(), name: None, layout: Layout::Pane(pane.id), panes: vec![pane] }
     }
 
@@ -204,6 +214,9 @@ impl Project {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Workspace {
     pub projects: Vec<Project>,
+    /// The people sessions were shared with.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub people: Vec<Person>,
 }
 
 impl Workspace {
@@ -358,7 +371,7 @@ impl Workspace {
     pub fn split_pane(&mut self, id: PaneId, axis: Axis) -> Result<PaneId> {
         let tab = self.tab_of_pane_mut(id)?;
         let cwd = tab.pane(id).map(|pane| pane.cwd.clone()).ok_or(Error::PaneNotFound(id))?;
-        let new = Pane { id: PaneId::new(), name: None, cwd, session: None };
+        let new = Pane { id: PaneId::new(), name: None, cwd, session: None, share: None };
         tab.layout.split(id, axis, new.id);
         let new_id = new.id;
         tab.panes.push(new);
@@ -483,6 +496,10 @@ impl Workspace {
             .ok_or(Error::TabNotFound(id))
     }
 
+    pub(crate) fn pane_mut(&mut self, id: PaneId) -> Result<&mut Pane> {
+        self.tab_of_pane_mut(id)?.pane_mut(id).ok_or(Error::PaneNotFound(id))
+    }
+
     fn tab_of_pane_mut(&mut self, id: PaneId) -> Result<&mut Tab> {
         self.projects
             .iter_mut()
@@ -540,7 +557,13 @@ mod tests {
         let broken = ws.tab_mut(tab).unwrap();
         // A pane listed but not laid out, one laid out but not listed, one
         // listed in another tab too and a share that is not a number.
-        broken.panes.push(Pane { id: PaneId::new(), name: None, cwd: "/x".into(), session: None });
+        broken.panes.push(Pane {
+            id: PaneId::new(),
+            name: None,
+            cwd: "/x".into(),
+            session: None,
+            share: None,
+        });
         broken.panes.push(first_pane);
         broken.panes.retain(|p| p.id != other);
         broken.layout.split_at_mut(&[]).unwrap().ratio = f32::NAN;
