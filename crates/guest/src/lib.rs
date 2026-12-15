@@ -16,7 +16,7 @@ mod service;
 mod tunnel;
 mod web_app;
 
-pub use connection::{Connection, End, Incoming, Running, Sender, To, pair_computer};
+pub use connection::{Connection, End, Incoming, Paired, Running, Sender, To, pair};
 pub use key::GuestKey;
 pub use relay::wire::Key;
 pub use relay_link::RelayLink;

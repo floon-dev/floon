@@ -41,6 +41,7 @@ async fn main() {
         name: "terminal".into(),
         platform: "linux".into(),
         person: Some(name.clone()),
+        syncs: false,
     };
     let mut connection = Connection::start(&RelayLink::start(relay, key), to, hello);
     let mut lines = BufReader::new(tokio::io::stdin()).lines();

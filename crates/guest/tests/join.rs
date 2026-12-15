@@ -191,7 +191,12 @@ async fn screen_comes(guest: &GuestHandle, floon: Key, pane: PaneId) {
 }
 
 fn hello() -> DeviceHello {
-    DeviceHello { name: "laptop".into(), platform: "linux".into(), person: Some("Ana".into()) }
+    DeviceHello {
+        name: "laptop".into(),
+        platform: "linux".into(),
+        person: Some("Ana".into()),
+        syncs: false,
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

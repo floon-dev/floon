@@ -8,7 +8,7 @@ use std::{path::PathBuf, sync::Arc};
 
 use e2e::{
     Channel,
-    hello::{Pairing, PairingMessage},
+    hello::{Pairing, PairingMessage, SyncMessage},
 };
 use engine::{EngineHandle, ScreenSource, WireClient};
 use protocol::{
@@ -18,6 +18,7 @@ use protocol::{
 use relay::wire::Key;
 use tokio::sync::{OwnedSemaphorePermit, mpsc, oneshot, watch};
 use tokio_tungstenite::tungstenite::Bytes;
+use zeroize::Zeroizing;
 
 use crate::{
     relay_link::Departure,
@@ -61,7 +62,20 @@ pub(crate) enum Start {
     Known(Grant),
     /// A device that pairs or joins: it waits for what the user allows
     /// it, if anything, and then works with that grant.
-    Asking(oneshot::Receiver<Option<Grant>>),
+    Asking(oneshot::Receiver<Option<Allowed>>),
+}
+
+/// What the user allowed a device.
+pub(crate) struct Allowed {
+    pub(crate) grant: Grant,
+    /// For a floon that syncs: who syncs, and the sync key, encoded.
+    pub(crate) sync: Option<Zeroizing<Vec<u8>>>,
+}
+
+impl From<Grant> for Allowed {
+    fn from(grant: Grant) -> Self {
+        Self { grant, sync: None }
+    }
 }
 
 /// A session that ended, for floon's service.
@@ -109,7 +123,15 @@ impl Session {
                 let allowed = self.wait_for(approval).await?;
                 let pairing = if allowed.is_some() { Pairing::Allowed } else { Pairing::Denied };
                 self.send(&PairingMessage { pairing }).await?;
-                allowed.ok_or("pairing denied")?
+                let allowed = allowed.ok_or("pairing denied")?;
+                if let Some(identity) = allowed.sync {
+                    let message = SyncMessage { sync: String::from_utf8_lossy(&identity).into() };
+                    let message = Zeroizing::new(
+                        serde_json::to_vec(&message).map_err(|err| err.to_string())?,
+                    );
+                    self.seal(&message, None).await?;
+                }
+                allowed.grant
             }
         };
         let guest = grant.guest().is_some();
@@ -177,8 +199,8 @@ impl Session {
     /// The user's decision; what the device sends meanwhile is dropped.
     async fn wait_for(
         &mut self,
-        mut approval: oneshot::Receiver<Option<Grant>>,
-    ) -> Result<Option<Grant>, String> {
+        mut approval: oneshot::Receiver<Option<Allowed>>,
+    ) -> Result<Option<Allowed>, String> {
         loop {
             tokio::select! {
                 _ = &mut self.dropped => return Err("ended by floon".into()),

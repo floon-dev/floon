@@ -347,7 +347,12 @@ impl Service {
     }
 
     fn hello(&self, name: Option<String>) -> DeviceHello {
-        DeviceHello { name: self.options.device.clone(), platform: "floon".into(), person: name }
+        DeviceHello {
+            name: self.options.device.clone(),
+            platform: "floon".into(),
+            person: name,
+            syncs: false,
+        }
     }
 
     /// The guest's key, made now if it is not yet.

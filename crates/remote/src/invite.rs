@@ -12,7 +12,6 @@ use zeroize::Zeroizing;
 
 /// An open invite.
 pub struct Invite {
-    purpose: Purpose,
     secret: Zeroizing<[u8; 32]>,
     token: Token,
     link: String,
@@ -33,13 +32,7 @@ impl Invite {
         let secret = Zeroizing::new(relay::wire::random());
         let link = Link { purpose, relay: relay.to_owned(), floon: key, secret: secret.clone() };
         let link = link.write(meta::WEBSITE);
-        Self { purpose, token: pairing_token(&secret), secret, link, until }
-    }
-
-    /// What it lets its device do.
-    #[must_use]
-    pub fn purpose(&self) -> Purpose {
-        self.purpose
+        Self { token: pairing_token(&secret), secret, link, until }
     }
 
     /// The link for the QR code.

@@ -112,6 +112,12 @@ of floon.
    `"denied"`). The secret is spent. The app keeps the floon, under the
    name floon told it.
 
+A floon on another of the owner's computers pairs the same way, with
+the same link pasted. Its hello says `"syncs": true`: floon asks
+*"laptop (floon) wants to pair"*, and once allowed it also sends
+`{"sync": …}`, the owner's person id and sync key (see `docs/sync.md`).
+The other floon is then a paired device like a phone.
+
 floon lists its paired devices with when each was last seen. It
 disconnects any of them, which stays paired but is kept out until floon
 connects it again, and removes any of them; either way the relay drops

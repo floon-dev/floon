@@ -317,7 +317,12 @@ mod tests {
     }
 
     fn hello() -> DeviceHello {
-        DeviceHello { name: "Pixel".into(), platform: "android".into(), person: Some("Ana".into()) }
+        DeviceHello {
+            name: "Pixel".into(),
+            platform: "android".into(),
+            person: Some("Ana".into()),
+            syncs: false,
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

@@ -3,7 +3,6 @@
 //!
 //! `https://floon.dev/pair#1.<relay>.<floon key>.<secret>`
 //! `https://floon.dev/join#1.<relay>.<floon key>.<secret>`
-//! `https://floon.dev/computer#1.<relay>.<floon key>.<secret>`
 //!
 //! `1` is the link's version; the relay's address is in URL-safe Base64,
 //! the key and the secret too. What follows `#` never leaves the device.
@@ -22,9 +21,6 @@ pub enum Purpose {
     Pair,
     /// Ask to join a shared session.
     Join,
-    /// Pair another of the owner's computers, to sync sessions with: it
-    /// is given the sync key.
-    Computer,
 }
 
 impl Purpose {
@@ -32,7 +28,6 @@ impl Purpose {
         match self {
             Self::Pair => "pair",
             Self::Join => "join",
-            Self::Computer => "computer",
         }
     }
 }
@@ -78,7 +73,6 @@ impl Link {
         let purpose = match start.rsplit('/').next()? {
             "pair" => Purpose::Pair,
             "join" => Purpose::Join,
-            "computer" => Purpose::Computer,
             _ => return None,
         };
         let mut parts = fragment.split('.');
@@ -113,9 +107,6 @@ mod tests {
         assert_eq!(read.purpose, Purpose::Join);
         assert_eq!((read.relay.as_str(), read.floon), ("wss://relay.example.com", Key([3; 32])));
         assert_eq!(*read.secret, [5; 32]);
-        let computer = Link { purpose: Purpose::Computer, ..read }.write("https://floon.dev");
-        assert!(computer.starts_with("https://floon.dev/computer#1."), "{computer}");
-        assert_eq!(Link::read(&computer).unwrap().purpose, Purpose::Computer);
         assert!(Link::read("https://floon.dev/join#2.a.b.c").is_none());
         assert!(Link::read("https://floon.dev/other#1.a.b.c").is_none());
         assert!(Link::read("hello").is_none());

@@ -329,8 +329,8 @@ compress.
   a random nonce, and bound to their ref and version, so the host can't
   move them to another.
 - The sync key is made by my first computer, and given to my other
-  computers when I pair them, like a phone (*Pair a computer*, in the
-  same dialog).
+  computers when I pair them: a computer pairs like a phone, with the
+  same *Pair a device* link (see step 4).
 - Piece sizes stay visible to the host. For conversations this tells
   little; padding pieces is possible later if it matters.
 
@@ -463,7 +463,8 @@ taken as the last turn):
 - **Pane header**: a small mark while syncing, a warning mark when a
   sync failed (hover: why, and *Retry*), the *not pushed* note.
 - **Sidebar**: *Synced* under each project, as above.
-- **Settings**: *Pair a computer*, next to *Pair a phone*.
+- **Settings**: *Pair a device*, one dialog for phones and computers.
+  On the other computer, floon takes the link pasted.
 
 ## Security
 
@@ -507,17 +508,19 @@ Each step is tested on its own before the next.
    `store/src/sync_identity.rs`, `remote`, `guest`): my person id and
    sync key in one file only I can read (`sync/identity`), made by my
    first computer; each computer's own id (`sync/computer`), never
-   shared. Pairing a computer the way the phone pairs: a
-   `floon.dev/computer#…` link, Noise over the relay with the link's
-   secret, the same 6 digits on both, and once I allow it the computer
-   is given my person id and sync key, nothing else. It is no device of
-   the other floon's. Tested end to end with a relay and two floons.
+   shared. A computer pairs like a phone, with the same link: Noise
+   over the relay with the link's secret, the same 6 digits on both.
+   Its floon says it syncs; once I allow it, it becomes one of the
+   other floon's devices and is also given my person id and sync key.
+   *Remove* cuts its access at once but can't take the key back; a new
+   key for all my computers comes later. Tested end to end with a relay
+   and two floons, including coming back as a device.
 5. **The sync engine** (`engine`): after each turn export, pack, commit,
    queue; when to push; listing versions, *Newer on*, divergence,
    continue. Tested with two floons on one computer and a local remote.
 6. **Protocol and interface** (`model`, `protocol`, `tui`): the pane
-   menu, the header, *Synced*, the Continue dialog, *Pair a computer*
-   and pasting its link on the other computer. Then tested on two
+   menu, the header, *Synced*, the Continue dialog, *Pair a device* for
+   phones and computers, and pasting its link on the other computer. Then tested on two
    computers.
 
 ### Seams for later
@@ -544,6 +547,11 @@ No code for Team or Hand off is written before they are built.
 
 ## Later
 
+- **Working in another computer's sessions from my terminal**, as the
+  phone does: a paired floon is already one of that floon's devices
+  and connects back without the code; what's missing is the interface,
+  its sessions listed and opened in a pane.
+- A new sync key for all my computers, after removing one.
 - The app lists synced versions and continues one on a computer.
 - Tidying: delete old versions, or ones not continued for a while.
 - A version handed to one person without a live share, encrypted to

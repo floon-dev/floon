@@ -249,9 +249,12 @@ async fn a_phone_pairs_works_comes_back_is_disconnected_and_removed() {
     let code = phone.handshake(Some(&psk)).await;
     let asking = state_until(&mut state, |s| s.asking.clone()).await;
     assert_eq!((asking.name.as_str(), asking.code.as_str()), ("Test phone", code.as_str()));
+    assert!(!asking.syncs);
     handle.decide(true);
     assert_eq!(phone.hear().await, serde_json::json!({ "pairing": "allowed" }));
+    // A phone is given no sync key, and none is made for it.
     assert!(matches!(phone.hello().await, ServerMessage::Welcome { .. }));
+    assert!(!dir.path().join("sync-identity").exists());
     let model = phone.hear().await;
     assert_eq!(model["event"]["type"], "model");
     state_until(&mut state, |s| (s.devices.len() == 1 && s.devices[0].connected).then_some(()))

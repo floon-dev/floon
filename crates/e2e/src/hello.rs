@@ -17,6 +17,10 @@ pub struct DeviceHello {
     /// owner and the other guests see.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,
+    /// A floon on another of the owner's computers, which pairs: it syncs
+    /// sessions too, and is given the sync key with the pairing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub syncs: bool,
 }
 
 impl DeviceHello {
@@ -28,12 +32,14 @@ impl DeviceHello {
             name: String::new(),
             platform: String::new(),
             person: None,
+            syncs: false,
         });
         let name = shown(&hello.name);
         Self {
             name: if name.is_empty() { "A device".into() } else { name },
             platform: shown(&hello.platform),
             person: hello.person.map(|person| shown(&person)).filter(|person| !person.is_empty()),
+            syncs: hello.syncs,
         }
     }
 }
@@ -59,12 +65,18 @@ pub struct PairingMessage {
     pub pairing: Pairing,
 }
 
-/// What floon gives a computer it pairs, after [`PairingMessage`] with
-/// `allowed`: who syncs, and their sync key (`sync::Identity`, encoded).
-/// The session ends with it.
+/// What floon gives a device that [`syncs`](DeviceHello::syncs), right
+/// after [`PairingMessage`] with `allowed`: who syncs, and their sync key
+/// (`sync::Identity`, encoded).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncMessage {
     pub sync: String,
+}
+
+impl Drop for SyncMessage {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.sync);
+    }
 }
 
 impl std::fmt::Debug for SyncMessage {
@@ -87,6 +99,9 @@ fn names_cannot_reach_the_terminal_raw() {
     assert_eq!(DeviceHello::read(b"nonsense").name, "A device");
     let joining = DeviceHello::read(br#"{"name":"Pixel","platform":"android","person":" Ana\n"}"#);
     assert_eq!(joining.person.as_deref(), Some("Ana"));
+    assert!(!joining.syncs);
+    let floon = DeviceHello::read(br#"{"name":"laptop","platform":"linux","syncs":true}"#);
+    assert!(floon.syncs);
     let long = format!(r#"{{"name":"{}","platform":"x"}}"#, "a".repeat(500));
     assert_eq!(DeviceHello::read(long.as_bytes()).name.len(), NAME_CHARS);
 }
