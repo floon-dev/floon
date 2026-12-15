@@ -236,10 +236,22 @@ only `refs/floon/*`. It never touches the project's folder or its
 - Listing uses `git ls-remote <remote> refs/floon/…`, with the prefix,
   so the host sends only these refs. Never while typing; on opening a
   project, every few minutes, and on opening *Synced*.
-- Fetching takes the commits of changed refs; their content comes when
-  a version is continued. A partial clone (`--filter=blob:none`) does
-  this where the host supports it, else the ref is fetched whole. Both
-  stay inside floon's local copy.
+- Fetching takes the commits and trees of changed refs; their blobs
+  come when a version is continued, the missing ones in one request
+  (`fetch --stdin` with their ids). A partial clone
+  (`--filter=blob:none`) does this where the host supports it, else the
+  ref is fetched whole. Both stay inside floon's local copy.
+- git never fetches a missing object by itself (`GIT_NO_LAZY_FETCH`),
+  and pushes are not thin (`--no-thin`): a thin pack reads the
+  parent's blobs as bases for deltas, which the copy needn't have, and
+  sealed objects make no deltas anyway.
+- Tested on GitHub (December 2026, a private repository, over HTTPS):
+  it takes `refs/floon/…` and serves them partly. 20 MB pushed in 6 to
+  8 s; listing and fetching without blobs 1.7 s; the 21 blobs then in
+  one request 2 s; a push after a turn 1.7 s; a push of a version that
+  went on elsewhere refused, not overwritten. Run it again, also for
+  other hosts, with the ignored test `a_real_host…` in
+  `local_copy_tests.rs`.
 - Every git call runs without prompts: `GIT_TERMINAL_PROMPT=0`,
   `GCM_INTERACTIVE=never`, and SSH with `BatchMode=yes` and a connect
   timeout. If a push needs a password or a key touch, it fails at once;
@@ -248,14 +260,16 @@ only `refs/floon/*`. It never touches the project's folder or its
 
 ## The format
 
-A sync commit holds a tree:
+A sync commit holds the Version (above) in its message, sealed and in
+base64, so that listing versions needs only commits, and a tree:
 
 ```text
-version          the Version, above
-manifest         the session's files, each as a list of pieces
+manifest         the session's files, each as its pieces and images
 p/<name>         a piece of a file, compressed (and encrypted)
 i/<name>         an image found in the conversation, as its bytes (encrypted)
 ```
+
+Commits are by `floon <sync@floon.invalid>`: no one's name or address.
 
 ### Pieces
 
@@ -484,10 +498,11 @@ Each step is tested on its own before the next.
 2. **The format** (`sync` crate): pieces, images, compression, names,
    encryption, manifest, format version; a version written and restored
    byte for byte, tampering refused. Measured on large real sessions.
-3. **floon's local copy** (`engine/src/git`): commits without a working
-   tree, the push queue, push, list, fetch, without prompts, behind a
-   transport interface. Tested against a local bare remote, then a
-   private test repository on GitHub.
+3. **floon's local copy** (`engine/src/git/local_copy.rs`): commits
+   without a working tree (`git fast-import`), the push queue, push,
+   list, fetch, read, without prompts. Tested against a local bare
+   remote, then a private test repository on GitHub. The transport
+   interface comes with step 5, where the engine uses it.
 4. **Me and my computers**: person and computer ids, the sync key in a
    file only I can read, pairing a computer the way the phone pairs
    (a code, then Noise over the relay).

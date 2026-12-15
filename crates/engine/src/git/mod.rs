@@ -7,6 +7,10 @@ pub(crate) mod branches;
 #[cfg(test)]
 mod branches_tests;
 pub(crate) mod diff;
+#[cfg_attr(not(test), expect(dead_code, reason = "session sync's engine uses it"))]
+pub(crate) mod local_copy;
+#[cfg(test)]
+mod local_copy_tests;
 pub(crate) mod ops;
 #[cfg(test)]
 mod ops_tests;

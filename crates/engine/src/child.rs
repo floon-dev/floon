@@ -2,7 +2,7 @@
 //! the terminal, read while it runs, and stopped when it hangs.
 
 use std::{
-    io::Read,
+    io::{Read, Write},
     process::{Command, ExitStatus, Stdio},
     time::{Duration, Instant},
 };
@@ -21,44 +21,65 @@ pub(crate) struct Finished {
 
 /// Runs `command` to its end, without input; an error if it could not
 /// start, or ran longer than `timeout` and was stopped.
-pub(crate) fn run(mut command: Command, timeout: Duration) -> std::io::Result<Finished> {
-    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+pub(crate) fn run(command: Command, timeout: Duration) -> std::io::Result<Finished> {
+    run_with(command, None, timeout)
+}
+
+/// Runs `command` to its end with `input`, if any, as what it reads.
+pub(crate) fn run_with(
+    mut command: Command,
+    input: Option<&[u8]>,
+    timeout: Duration,
+) -> std::io::Result<Finished> {
+    let stdin = if input.is_some() { Stdio::piped() } else { Stdio::null() };
+    command.stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped());
     // Its own process group, out of the terminal's foreground: a program
     // that still opens the terminal is stopped rather than reading the
     // user's keys, and the timeout ends it and what it started.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     let mut child = command.spawn()?;
-    // Read while it runs, so that a full pipe never blocks it.
-    let read = |pipe: Option<Box<dyn Read + Send>>| {
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            if let Some(mut pipe) = pipe {
-                let _ = pipe.read_to_end(&mut bytes);
+    let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+    std::thread::scope(|scope| {
+        // Written while it runs, so that it can answer as it reads; the
+        // pipe closes when all is written, or when it stopped reading.
+        if let (Some(mut stdin), Some(input)) = (stdin, input) {
+            scope.spawn(move || {
+                let _ = stdin.write_all(input);
+            });
+        }
+        // Read while it runs, so that a full pipe never blocks it.
+        let read = |pipe: Option<Box<dyn Read + Send>>| {
+            scope.spawn(move || {
+                let mut bytes = Vec::new();
+                if let Some(mut pipe) = pipe {
+                    let _ = pipe.read_to_end(&mut bytes);
+                }
+                bytes
+            })
+        };
+        let stdout = read(stdout.map(|p| Box::new(p) as Box<dyn Read + Send>));
+        let stderr = read(stderr.map(|p| Box::new(p) as Box<dyn Read + Send>));
+        let started = Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait()? {
+                break status;
             }
-            bytes
-        })
-    };
-    let stdout = read(child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
-    let stderr = read(child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
-    let started = Instant::now();
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
-        }
-        if started.elapsed() > timeout {
-            stop(&mut child);
-            let program = command.get_program().to_string_lossy().into_owned();
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::TimedOut,
-                format!("{program} took longer than {} s and was stopped", timeout.as_secs()),
-            ));
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    let stdout = stdout.join().unwrap_or_default();
-    let stderr = stderr.join().unwrap_or_default();
-    Ok(Finished { status, stdout, stderr })
+            if started.elapsed() > timeout {
+                // Its pipes close with it, which ends the threads.
+                stop(&mut child);
+                let program = command.get_program().to_string_lossy().into_owned();
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    format!("{program} took longer than {} s and was stopped", timeout.as_secs()),
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let stdout = stdout.join().unwrap_or_default();
+        let stderr = stderr.join().unwrap_or_default();
+        Ok(Finished { status, stdout, stderr })
+    })
 }
 
 /// Stops a program and what it started: asked first, so that it removes
@@ -97,6 +118,13 @@ mod tests {
         assert_eq!(finished.stdout, b"out\n");
         assert_eq!(finished.stderr, b"err\n");
         assert_eq!(finished.status.code(), Some(3));
+    }
+
+    #[test]
+    fn a_program_reads_what_it_is_given() {
+        let input = vec![b'x'; 1 << 20];
+        let finished = run_with(Command::new("cat"), Some(&input), Duration::from_secs(10));
+        assert_eq!(finished.unwrap().stdout, input);
     }
 
     #[test]

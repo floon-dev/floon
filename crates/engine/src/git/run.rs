@@ -34,6 +34,8 @@ pub(crate) struct Git {
     args: Vec<OsString>,
     network: Network,
     patient: bool,
+    env: Vec<(&'static str, OsString)>,
+    input: Option<Vec<u8>>,
 }
 
 /// What a finished git command printed.
@@ -80,7 +82,7 @@ impl Git {
         ] {
             args.push(arg.into());
         }
-        Self { args, network: Network::None, patient: false }
+        Self { args, network: Network::None, patient: false, env: Vec::new(), input: None }
     }
 
     pub(crate) fn arg(mut self, arg: impl AsRef<OsStr>) -> Self {
@@ -95,6 +97,17 @@ impl Git {
 
     pub(crate) fn network(self, network: Network) -> Self {
         Self { network, ..self }
+    }
+
+    /// With the environment variable `name` set to `value`.
+    pub(crate) fn env(mut self, name: &'static str, value: impl Into<OsString>) -> Self {
+        self.env.push((name, value.into()));
+        self
+    }
+
+    /// With `input` as what git reads.
+    pub(crate) fn input(self, input: Vec<u8>) -> Self {
+        Self { input: Some(input), ..self }
     }
 
     /// For a command that writes to the repository and may run hooks:
@@ -129,6 +142,9 @@ impl Git {
                 .env("SSH_ASKPASS", "false")
                 .env("GCM_INTERACTIVE", "never");
         }
+        for (name, value) in &self.env {
+            command.env(name, value);
+        }
         command
     }
 
@@ -141,7 +157,7 @@ impl Git {
             Network::Interactive => NETWORK_TIMEOUT,
             Network::Background => BACKGROUND_TIMEOUT,
         };
-        let finished = crate::child::run(self.command(), timeout)?;
+        let finished = crate::child::run_with(self.command(), self.input.as_deref(), timeout)?;
         Ok(Output { status: finished.status, stdout: finished.stdout, stderr: finished.stderr })
     }
 
