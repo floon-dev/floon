@@ -43,7 +43,7 @@ use term::{KeyCode, KeyInput, Modifiers, ProgramStatus};
 pub(crate) use self::{
     form::{Form, FormKeys},
     question::{Asked, Input, Reply, asks_user},
-    saved::Snapshot,
+    saved::{RelPath, SavedFile, Snapshot},
     transcript::{Image, Page, Transcript},
 };
 use crate::history::SessionFiles;
@@ -204,7 +204,6 @@ pub(crate) fn transcript(agent: AgentKind, id: &str) -> Option<Box<dyn Transcrip
 
 /// The session `id` of `agent` as files, to sync. Reads the file system,
 /// and may run the agent's program: call it from a background worker.
-#[expect(dead_code, reason = "session sync uses it from its engine step")]
 pub(crate) fn export(agent: AgentKind, id: &str) -> io::Result<Snapshot> {
     if !is_plain(id) {
         return Err(saved::invalid(format!("not a session id: {id}")));
@@ -215,7 +214,6 @@ pub(crate) fn export(agent: AgentKind, id: &str) -> io::Result<Snapshot> {
 /// Puts `snapshot` where its agent continues it in `folder`, in place of
 /// the session's copy on this computer. Never while the agent runs the
 /// session: call it from a background worker.
-#[expect(dead_code, reason = "session sync uses it from its engine step")]
 pub(crate) fn import(snapshot: &Snapshot, folder: &Path) -> io::Result<()> {
     if !is_plain(&snapshot.id) {
         return Err(saved::invalid(format!("not a session id: {}", snapshot.id)));

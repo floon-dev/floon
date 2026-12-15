@@ -15,11 +15,11 @@
 use std::{
     collections::HashMap,
     fmt::Write as _,
-    fs::File,
     path::{Path, PathBuf},
 };
 
 use super::{Git, Network};
+use crate::file_lock::FileLock;
 
 /// Where floon keeps what the remote has.
 const REMOTE: &str = "refs/remote/";
@@ -258,6 +258,53 @@ impl LocalCopy {
         self.tip(&remote_name(reference))
     }
 
+    /// Puts `reference` here on what was fetched of it, as this computer
+    /// takes the remote's version; the commit. Refused if it holds
+    /// commits the remote's doesn't: they would be lost.
+    pub(crate) fn take_fetched(&self, reference: &str) -> Result<String, String> {
+        if !reference.starts_with(PREFIX) || !plain(reference) {
+            return Err(format!("not a ref of floon's: {reference}"));
+        }
+        let _lock = self.lock()?;
+        let fetched =
+            self.fetched(reference).ok_or_else(|| format!("{reference} was not fetched"))?;
+        if let Some(here) = self.tip(reference)
+            && !self.is_ancestor(&here, &fetched)
+        {
+            return Err("this computer has turns of it the remote doesn't".into());
+        }
+        self.git().args(["update-ref", "--end-of-options", reference, &fetched]).run()?;
+        Ok(fetched)
+    }
+
+    /// Puts `reference` here on what was fetched of it, whatever it held:
+    /// once floon kept this computer's turns in another version.
+    pub(crate) fn drop_to_fetched(&self, reference: &str) -> Result<String, String> {
+        if !reference.starts_with(PREFIX) || !plain(reference) {
+            return Err(format!("not a ref of floon's: {reference}"));
+        }
+        let _lock = self.lock()?;
+        let fetched =
+            self.fetched(reference).ok_or_else(|| format!("{reference} was not fetched"))?;
+        self.git().args(["update-ref", "--end-of-options", reference, &fetched]).run()?;
+        Ok(fetched)
+    }
+
+    /// The newest commit `one` and `other` both come from, if any.
+    pub(crate) fn common(&self, one: &str, other: &str) -> Option<String> {
+        if !is_oid(one) || !is_oid(other) {
+            return None;
+        }
+        self.git().args(["merge-base", one, other]).read().ok().filter(|base| is_oid(base))
+    }
+
+    /// Whether `ancestor` is `commit` or comes before it.
+    pub(crate) fn is_ancestor(&self, ancestor: &str, commit: &str) -> bool {
+        is_oid(ancestor)
+            && is_oid(commit)
+            && self.git().args(["merge-base", "--is-ancestor", ancestor, commit]).succeeds()
+    }
+
     /// Puts `reference` in the push queue: it goes with the next push,
     /// also of another floon, or after a restart.
     pub(crate) fn queue(&self, reference: &str) -> Result<(), String> {
@@ -374,22 +421,8 @@ impl LocalCopy {
     }
 
     /// Holds the copy for this floon until dropped.
-    fn lock(&self) -> Result<Lock, String> {
-        std::fs::create_dir_all(&self.dir).map_err(|err| err.to_string())?;
-        Lock::take(&self.dir.join("floon.lock")).map_err(|err| format!("Could not lock: {err}"))
-    }
-}
-
-/// A held lock on a file: other floons wait for it.
-#[derive(Debug)]
-struct Lock(#[expect(dead_code, reason = "held until dropped")] File);
-
-impl Lock {
-    fn take(path: &Path) -> std::io::Result<Self> {
-        let file =
-            std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path)?;
-        rustix::fs::flock(&file, rustix::fs::FlockOperation::LockExclusive)?;
-        Ok(Self(file))
+    fn lock(&self) -> Result<FileLock, String> {
+        FileLock::take(&self.dir.join("floon.lock")).map_err(|err| format!("Could not lock: {err}"))
     }
 }
 

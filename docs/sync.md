@@ -448,8 +448,11 @@ taken as the last turn):
 - **A sync after a turn** stores the grown last piece and the turn's new
   images: up to a piece's size compressed, usually tens to a hundred KB.
 - **Packing reads the whole session**: 2 s and 1.3 GB of memory for the
-  760 MB session, on a background worker. The engine (step 5) reads
-  only what was added to a file that only grows, and packs only that.
+  760 MB session, on a background worker. In the engine, a sync after
+  a turn of a 416 MB Claude Code session takes 1.3 s and stores only
+  what changed; a 136 KB Codex session 86 ms. Reading only what was
+  added to a file that only grows would make large sessions cheap
+  too, if checking that nothing before it changed stays exact.
 - **Listing** is one `git ls-remote` per remote, for floon's refs only.
 - **Continuing** downloads only what this computer doesn't have; on my
   own computers usually the last few pieces.
@@ -515,9 +518,20 @@ Each step is tested on its own before the next.
    *Remove* cuts its access at once but can't take the key back; a new
    key for all my computers comes later. Tested end to end with a relay
    and two floons, including coming back as a device.
-5. **The sync engine** (`engine`): after each turn export, pack, commit,
-   queue; when to push; listing versions, *Newer on*, divergence,
-   continue. Tested with two floons on one computer and a local remote.
+5. **The sync engine** (`engine/src/syncing`): a turn is finished when
+   a pane's agent stops working on its session; then export, pack,
+   commit, queue, on one background worker. Pushed at once the first
+   time, then after a quiet minute or at most every 2 minutes, at once
+   when the agent ends, and when floon quits (waited for up to 15 s).
+   Versions listed every 5 minutes, *newer* where another computer
+   synced since. Continuing pushes this computer's turns first. When
+   both went on, the remote's version stays and this computer's turns
+   go on in a new one, *from* where they split. A refused push is kept
+   with its reason and not retried. What this computer syncs is in
+   `sync/sessions.json`, shared by its floons under a lock. Tested with
+   two computers on one machine and a local remote, and with real
+   sessions of all four agents, restored byte for byte. Turning sync on
+   comes with the pane menu in step 6.
 6. **Protocol and interface** (`model`, `protocol`, `tui`): the pane
    menu, the header, *Synced*, the Continue dialog, *Pair a device* for
    phones and computers, and pasting its link on the other computer. Then tested on two

@@ -25,6 +25,7 @@ mod child;
 mod clients;
 mod commands;
 mod conversations;
+mod file_lock;
 mod file_ops;
 mod folders;
 mod git;
@@ -36,6 +37,7 @@ mod processes;
 mod screenshots;
 mod search;
 mod sharing;
+mod syncing;
 mod terminals;
 mod wire;
 
@@ -48,7 +50,8 @@ use std::{
 
 use model::{PaneId, ProjectId, SessionRef, View, Workspace};
 use protocol::{
-    Activity, AgentActivity, AgentSessions, Command, ErrorCode, Event, MOST_NAMED, PaneInput,
+    Activity, AgentActivity, AgentSessions, AgentState, Command, ErrorCode, Event, MOST_NAMED,
+    PaneInput,
 };
 use store::{Saved, StateError, StateStore};
 use term::{GhosttyEmulator, GridSize, SpawnSpec, TerminalEvent, TerminalSession};
@@ -68,11 +71,13 @@ use crate::{
     screenshots::Screenshots,
     search::Search,
     sharing::Sharing,
+    syncing::Syncer,
     terminals::Terminals,
 };
 
 pub use file_ops::is_text;
 pub use folders::{expand_home, project_folder};
+pub use syncing::SyncOptions;
 pub use wire::WireClient;
 
 /// How often agent states are updated.
@@ -114,12 +119,31 @@ impl std::fmt::Debug for Started {
     }
 }
 
+/// What the engine does beyond its workspace.
+#[derive(Debug, Clone, Default)]
+pub struct Options {
+    /// Where and as whom agent sessions sync; without, none does.
+    pub sync: Option<SyncOptions>,
+}
+
+/// Starts the engine on the current Tokio runtime, with nothing beyond
+/// its workspace; see [`start_with`].
+#[must_use]
+pub fn start(saved: Saved, store: Option<StateStore>, cwd: &Path) -> Started {
+    start_with(saved, store, cwd, Options::default())
+}
+
 /// Starts the engine on the current Tokio runtime.
 ///
 /// `saved` is the restored state (or a fresh one); `store` persists
 /// changes. A workspace without projects gets one for `cwd`.
 #[must_use]
-pub fn start(saved: Saved, store: Option<StateStore>, cwd: &Path) -> Started {
+pub fn start_with(
+    saved: Saved,
+    store: Option<StateStore>,
+    cwd: &Path,
+    options: Options,
+) -> Started {
     let Saved { mut workspace, mut view } = saved;
     if workspace.projects.is_empty() {
         let project = workspace.add_project(None, cwd.to_owned());
@@ -136,6 +160,7 @@ pub fn start(saved: Saved, store: Option<StateStore>, cwd: &Path) -> Started {
     let (git_work, git_finished) = GitWork::new();
     let (screenshots, screenshot_changes) = Screenshots::new();
     let (conversations, conversations_read) = Conversations::new();
+    let (syncer, sync_jobs) = Syncer::new(options.sync);
 
     let launches = resumes(&workspace);
     let mut engine = Engine {
@@ -156,6 +181,7 @@ pub fn start(saved: Saved, store: Option<StateStore>, cwd: &Path) -> Started {
         screenshots,
         conversations,
         sharing: Sharing::default(),
+        syncer,
         activity: Arc::default(),
         agent_sessions: Arc::default(),
         launches,
@@ -189,6 +215,7 @@ pub fn start(saved: Saved, store: Option<StateStore>, cwd: &Path) -> Started {
         git_finished,
         screenshot_changes,
         conversations_read,
+        sync_jobs,
     };
     tokio::spawn(engine.run(channels));
 
@@ -207,6 +234,7 @@ struct Channels {
     git_finished: UnboundedReceiver<Finished>,
     screenshot_changes: UnboundedReceiver<PathBuf>,
     conversations_read: UnboundedReceiver<Done<Readers, Reading>>,
+    sync_jobs: UnboundedReceiver<Done<syncing::Kept, syncing::Finished>>,
 }
 
 struct Engine {
@@ -236,6 +264,8 @@ struct Engine {
     conversations: Conversations,
     /// Invites, and what waits for the owner.
     sharing: Sharing,
+    /// Agent sessions synced to the projects' remotes.
+    syncer: Syncer,
     activity: Arc<Activity>,
     agent_sessions: Arc<AgentSessions>,
     /// Commands to type into new shells once they show their prompt.
@@ -315,6 +345,7 @@ impl Engine {
                 Some(index) = channels.indexed.recv() => self.search.indexed(index, self.clients.outbox()),
                 Some(finished) = channels.git_finished.recv() => self.on_git_finished(finished),
                 Some(done) = channels.conversations_read.recv() => self.on_conversations_read(done),
+                Some(done) = channels.sync_jobs.recv() => self.syncer.finished(done, Instant::now()),
                 Some(path) = channels.screenshot_changes.recv() => {
                     let list = self.screenshots.changed(path, Instant::now());
                     self.publish_screenshots(list);
@@ -329,6 +360,7 @@ impl Engine {
         }
         let written = self.writer.settle(&mut channels.written).await;
         self.on_written(written);
+        self.syncer.quit(&mut channels.sync_jobs).await;
         self.shutdown();
     }
 
@@ -372,6 +404,7 @@ impl Engine {
             self.observe();
             self.save();
             self.fetch_in_background();
+            self.syncer.tick(Instant::now());
         }
         if self.ticks.is_multiple_of(OBSERVE_EVERY * SCAN_EVERY) {
             self.scan();
@@ -755,7 +788,34 @@ impl Engine {
             self.emit(&Event::Activity { activity: Arc::clone(&self.activity) });
             let told = self.attention.between(&before, &self.activity, Instant::now());
             self.tell_attention(&told);
+            self.sync_turns(&before);
             self.publish_overviews();
+        }
+    }
+
+    /// Tells sync of the turns agents finished since `before`: a pane's
+    /// agent worked on a session and now doesn't, as it is done, asks
+    /// something, or ended. One that ended is as a pane closed: its
+    /// syncs go at once.
+    fn sync_turns(&mut self, before: &Activity) {
+        for (pane, was) in &before.panes {
+            let Some(AgentActivity { kind, session: Some(id), state, .. }) = &was.agent else {
+                continue;
+            };
+            let now = self.activity.pane(*pane).and_then(|pane| pane.agent.as_ref());
+            let same = now.filter(|now| now.kind == *kind && now.session.as_ref() == Some(id));
+            let finished = *state == AgentState::Working
+                && same.is_none_or(|now| now.state != AgentState::Working);
+            if finished && let Some((project, ..)) = self.workspace.find_pane(*pane) {
+                let title = self
+                    .agent_sessions
+                    .find(project.id, *kind, id)
+                    .map(|session| session.title.clone());
+                self.syncer.turn_finished(*kind, id, project.root.clone(), title);
+            }
+            if same.is_none() {
+                self.syncer.closed(*kind, id);
+            }
         }
     }
 

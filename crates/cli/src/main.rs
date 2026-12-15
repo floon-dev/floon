@@ -173,7 +173,15 @@ fn run(paths: &meta::Paths, config_path: std::path::PathBuf) -> miette::Result<(
         .wrap_err("failed to start the async runtime")?;
     runtime
         .block_on(async {
-            let started = engine::start(saved, store, &cwd);
+            // Every window syncs its agents' sessions; they share what
+            // this computer syncs, under a lock.
+            let sync = engine::SyncOptions {
+                folder: paths.data_dir().join("sync"),
+                identity: paths.data_dir().join("sync").join("identity"),
+                computer_name: remote::host_name(),
+            };
+            let options = engine::Options { sync: Some(sync) };
+            let started = engine::start_with(saved, store, &cwd, options);
             shut_down_on_signals(started.handle.clone());
             let mut problems: Vec<String> = problem.into_iter().collect();
             // One window serves phones, so that they see one workspace.

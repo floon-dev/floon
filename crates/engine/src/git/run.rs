@@ -173,7 +173,6 @@ impl Git {
     }
 
     /// Whether git ran and succeeded.
-    #[cfg(test)]
     pub(crate) fn succeeds(&self) -> bool {
         self.output().is_ok_and(|output| output.status.success())
     }

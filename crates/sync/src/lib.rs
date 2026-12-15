@@ -28,6 +28,7 @@ mod key;
 mod manifest;
 mod pack;
 mod sealing;
+mod version;
 
 pub use self::{
     error::Error,
@@ -35,6 +36,7 @@ pub use self::{
     key::SyncKey,
     pack::{File, Object, Packed, pack, unpack},
     sealing::{Kind, Sealing},
+    version::{Point, Version},
 };
 
 /// The format this crate writes, and the newest it reads.
