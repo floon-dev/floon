@@ -11,15 +11,22 @@
 //! conversations are there too ([`conversation`]).
 
 mod conversation;
+mod saved;
 
-use std::path::{Path, PathBuf};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 
 use protocol::{AgentKind, AgentSession};
 use rusqlite::OptionalExtension;
 use serde_json::Value;
 
 use self::conversation::{Messages, Session};
-use super::{Agent, Form, FormKeys, Transcript, form, option_value, steps::StepsTranscript};
+use super::{
+    Agent, Form, FormKeys, Snapshot, Transcript, form, option_value, program_path, search_path,
+    steps::StepsTranscript,
+};
 use crate::history::{SessionFiles, clean, folder_list, open_database};
 
 pub(super) struct OpenCode;
@@ -77,6 +84,24 @@ impl Agent for OpenCode {
         ];
         FormKeys { written_next: &WRITTEN_NEXT, ..FormKeys::TABS }
     }
+
+    fn export(&self, id: &str) -> io::Result<Snapshot> {
+        saved::export_with(&program()?, &search_path::get(), id)
+    }
+
+    fn import(&self, snapshot: &Snapshot, folder: &Path) -> io::Result<()> {
+        let database = database().ok_or_else(|| not_found("no home folder"))?;
+        saved::import_with(&program()?, &search_path::get(), &database, snapshot, folder)
+    }
+}
+
+/// Where `opencode` is.
+fn program() -> io::Result<PathBuf> {
+    program_path("opencode").ok_or_else(|| not_found("OpenCode is not installed"))
+}
+
+fn not_found(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::NotFound, message)
 }
 
 /// The questions of the last `question` tool of session `id`, while it

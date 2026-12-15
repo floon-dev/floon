@@ -19,6 +19,7 @@ rusqlite.workspace = true
 serde_json.workspace = true
 store.workspace = true
 sysinfo.workspace = true
+tempfile.workspace = true
 term.workspace = true
 tokio.workspace = true
 tracing.workspace = true
@@ -26,9 +27,6 @@ trash.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 rustix.workspace = true
-
-[dev-dependencies]
-tempfile.workspace = true
 
 [lints]
 workspace = true

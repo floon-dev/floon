@@ -5,9 +5,11 @@
 //! git branch, the titles Claude gives the session and the prompts.
 
 mod conversation;
+mod saved;
 
 use std::{
     collections::HashSet,
+    io,
     path::{Path, PathBuf},
 };
 
@@ -15,7 +17,7 @@ use protocol::{AgentKind, AgentSession};
 use serde_json::Value;
 
 use super::{
-    Agent, Form, Transcript,
+    Agent, Form, Snapshot, Transcript,
     form::{self},
     option_value,
 };
@@ -60,6 +62,19 @@ impl Agent for Claude {
     fn form(&self, id: &str) -> Option<Form> {
         waiting_form(&read_tail(&conversation::find(id)?, FORM_TAIL)?)
     }
+
+    fn export(&self, id: &str) -> io::Result<Snapshot> {
+        saved::export_in(&config()?, id)
+    }
+
+    fn import(&self, snapshot: &Snapshot, folder: &Path) -> io::Result<()> {
+        saved::import_in(&config()?, snapshot, folder)
+    }
+}
+
+/// [`config_dir`], which there must be.
+fn config() -> io::Result<PathBuf> {
+    config_dir().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no home folder"))
 }
 
 /// The end of a session's file where a question it waits for is: the

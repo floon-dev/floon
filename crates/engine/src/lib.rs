@@ -21,6 +21,7 @@ mod attachments;
 pub use attachments::LIMITS as ATTACHMENT_LIMITS;
 mod attention;
 mod background;
+mod child;
 mod clients;
 mod commands;
 mod conversations;

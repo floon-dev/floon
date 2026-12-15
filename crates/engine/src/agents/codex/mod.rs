@@ -7,8 +7,12 @@
 //! `codex resume <id>` continues one.
 
 mod conversation;
+mod saved;
 
-use std::path::{Path, PathBuf};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 
 use protocol::{AgentKind, AgentSession};
 use serde_json::Value;
@@ -16,7 +20,7 @@ use term::{KeyCode, KeyInput, Modifiers};
 
 use self::conversation::{Rollout, reply_answers};
 use super::{
-    Agent, Form, FormKeys, Transcript,
+    Agent, Form, FormKeys, Snapshot, Transcript,
     form::{self, FormQuestion, Opener},
     steps::{Lines, StepsTranscript},
 };
@@ -94,6 +98,21 @@ impl Agent for Codex {
     fn asks_while_working(&self) -> bool {
         true
     }
+
+    fn export(&self, id: &str) -> io::Result<Snapshot> {
+        saved::export_in(&home_dir()?, id)
+    }
+
+    fn import(&self, snapshot: &Snapshot, _folder: &Path) -> io::Result<()> {
+        // Codex continues a session by its id, in the folder it is
+        // started in.
+        saved::import_in(&home_dir()?, snapshot)
+    }
+}
+
+/// [`home`], which there must be.
+fn home_dir() -> io::Result<PathBuf> {
+    home().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no home folder"))
 }
 
 /// The end of a rollout where a question it waits for is: the last lines

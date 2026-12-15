@@ -24,12 +24,14 @@ mod codex;
 mod form;
 mod opencode;
 mod question;
+mod saved;
 mod search_path;
 mod steps;
 mod transcript;
 
 use std::{
     collections::HashMap,
+    io,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -41,6 +43,7 @@ use term::{KeyCode, KeyInput, Modifiers, ProgramStatus};
 pub(crate) use self::{
     form::{Form, FormKeys},
     question::{Asked, Input, Reply, asks_user},
+    saved::Snapshot,
     transcript::{Image, Page, Transcript},
 };
 use crate::history::SessionFiles;
@@ -116,6 +119,23 @@ pub(crate) trait Agent: Sync {
     fn transcript(&self, _id: &str) -> Option<Box<dyn Transcript>> {
         None
     }
+
+    /// Its session `id` as files, to sync: a plain id. Reads the file
+    /// system, and may run the agent's program: called from a background
+    /// worker.
+    fn export(&self, id: &str) -> io::Result<Snapshot>;
+
+    /// Puts `snapshot` where the agent continues it in `folder`, in place
+    /// of the session's copy on this computer, if there is one. Never
+    /// while the agent runs the session. Called from a background worker.
+    fn import(&self, snapshot: &Snapshot, folder: &Path) -> io::Result<()>;
+
+    /// `snapshot` as another person's account can continue it. Changes
+    /// nothing yet: team sync will leave out what only the first account
+    /// can read (see `docs/sync.md`).
+    fn portable(&self, snapshot: Snapshot) -> Snapshot {
+        snapshot
+    }
 }
 
 /// The handler of `kind`.
@@ -182,6 +202,40 @@ pub(crate) fn transcript(agent: AgentKind, id: &str) -> Option<Box<dyn Transcrip
     is_plain(id).then(|| of(agent).transcript(id)).flatten()
 }
 
+/// The session `id` of `agent` as files, to sync. Reads the file system,
+/// and may run the agent's program: call it from a background worker.
+#[expect(dead_code, reason = "session sync uses it from its engine step")]
+pub(crate) fn export(agent: AgentKind, id: &str) -> io::Result<Snapshot> {
+    if !is_plain(id) {
+        return Err(saved::invalid(format!("not a session id: {id}")));
+    }
+    of(agent).export(id)
+}
+
+/// Puts `snapshot` where its agent continues it in `folder`, in place of
+/// the session's copy on this computer. Never while the agent runs the
+/// session: call it from a background worker.
+#[expect(dead_code, reason = "session sync uses it from its engine step")]
+pub(crate) fn import(snapshot: &Snapshot, folder: &Path) -> io::Result<()> {
+    if !is_plain(&snapshot.id) {
+        return Err(saved::invalid(format!("not a session id: {}", snapshot.id)));
+    }
+    of(snapshot.agent).import(snapshot, folder)
+}
+
+/// `snapshot` as another person's account can continue it.
+#[expect(dead_code, reason = "team sync uses it")]
+pub(crate) fn portable(snapshot: Snapshot) -> Snapshot {
+    of(snapshot.agent).portable(snapshot)
+}
+
+/// Where `program` is on the `PATH` of the user's shell.
+fn program_path(program: &str) -> Option<PathBuf> {
+    std::env::split_paths(&search_path::get())
+        .map(|dir| dir.join(program))
+        .find(|path| path.is_file())
+}
+
 /// Whether a session's id is only letters, digits, `-` and `_`: safe to
 /// type into a shell and to name a file with. Ids come from command lines
 /// and agents' files.
@@ -216,11 +270,7 @@ fn option_value(command: &[String], options: &[&str]) -> Option<String> {
 /// The agents whose program is on the `PATH` of the user's shell. Reads the file system and, the first time, starts the
 /// shell: call it from a background worker.
 pub(crate) fn installed() -> Vec<AgentKind> {
-    let path = search_path::get();
-    all()
-        .filter(|agent| std::env::split_paths(&path).any(|dir| dir.join(agent.program()).is_file()))
-        .map(Agent::kind)
-        .collect()
+    all().filter(|agent| program_path(agent.program()).is_some()).map(Agent::kind).collect()
 }
 
 /// Programs that run agents written as scripts.

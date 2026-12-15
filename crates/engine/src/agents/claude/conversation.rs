@@ -40,15 +40,21 @@ pub(super) fn find(id: &str) -> Option<PathBuf> {
     find_in(&config_dir()?, id)
 }
 
-/// The file of session `id` in the configuration folder `config`.
-fn find_in(config: &Path, id: &str) -> Option<PathBuf> {
+/// The file of session `id` in the configuration folder `config`; the
+/// one written last, where a synced session is under two folders.
+pub(super) fn find_in(config: &Path, id: &str) -> Option<PathBuf> {
     let projects = config.join("projects");
     let name = format!("{id}.jsonl");
     std::fs::read_dir(projects)
         .ok()?
         .filter_map(Result::ok)
         .map(|folder| folder.path().join(&name))
-        .find(|path| path.is_file())
+        .filter_map(|path| {
+            let meta = std::fs::metadata(&path).ok().filter(std::fs::Metadata::is_file)?;
+            Some((meta.modified().ok()?, path))
+        })
+        .max_by_key(|(modified, _)| *modified)
+        .map(|(_, path)| path)
 }
 
 /// Follows a session of Claude Code.

@@ -9,8 +9,11 @@
 //! the steps of each in `brain/<id>/.system_generated/logs/transcript.jsonl`,
 //! a JSON Lines file. `agy --conversation <id>` continues one.
 
+mod saved;
+
 use std::{
     collections::BTreeMap,
+    io,
     path::{Path, PathBuf},
 };
 
@@ -18,7 +21,7 @@ use protocol::{AgentKind, AgentSession, Content, Entry, Note, ToolState};
 use serde_json::Value;
 
 use super::{
-    Agent, Form, FormKeys, Transcript,
+    Agent, Form, FormKeys, Snapshot, Transcript,
     form::{self, FormQuestion},
     option_value,
     steps::{Lines, Steps, StepsTranscript},
@@ -68,6 +71,16 @@ impl Agent for Antigravity {
     fn form(&self, id: &str) -> Option<Form> {
         let path = home()?.join("brain").join(id).join(".system_generated/logs/transcript.jsonl");
         waiting_form(&read_tail(&path, FORM_TAIL)?)
+    }
+
+    fn export(&self, id: &str) -> io::Result<Snapshot> {
+        saved::export_in(&home_dir()?, id)
+    }
+
+    fn import(&self, snapshot: &Snapshot, _folder: &Path) -> io::Result<()> {
+        // Antigravity continues a conversation by its id, in the folder
+        // it is started in.
+        saved::import_in(&home_dir()?, snapshot)
     }
 
     fn form_keys(&self) -> FormKeys {
@@ -121,6 +134,11 @@ fn waiting_form(tail: &str) -> Option<Form> {
 /// Where Antigravity CLI keeps its files.
 fn home() -> Option<PathBuf> {
     Some(std::env::home_dir()?.join(".gemini").join("antigravity-cli"))
+}
+
+/// [`home`], which there must be.
+fn home_dir() -> io::Result<PathBuf> {
+    home().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no home folder"))
 }
 
 /// The conversations the user had in `folders`: not those of its own
