@@ -25,6 +25,7 @@ relay.workspace = true
 screen.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sync.workspace = true
 store.workspace = true
 tokio = { workspace = true, features = ["net", "io-util"] }
 tokio-tungstenite.workspace = true

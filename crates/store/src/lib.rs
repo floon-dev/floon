@@ -1,11 +1,17 @@
-//! Persistence of the user configuration and the workspace.
+//! Persistence of the user configuration, the workspace, and who syncs
+//! sessions.
 
 mod config;
 mod state;
+mod sync_identity;
 mod watch;
 
 pub use config::{Config, ConfigError, IconSet, KeyConfig, RemoteConfig, UiConfig, UpdateConfig};
 pub use state::{Saved, StateError, StateLock, StateStore};
+pub use sync_identity::{
+    load_or_create_computer_id, load_or_create_sync_identity, load_sync_identity,
+    save_sync_identity,
+};
 pub use watch::{FileWatcher, watch_file};
 
 use std::path::Path;

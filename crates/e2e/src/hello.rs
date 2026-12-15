@@ -59,6 +59,20 @@ pub struct PairingMessage {
     pub pairing: Pairing,
 }
 
+/// What floon gives a computer it pairs, after [`PairingMessage`] with
+/// `allowed`: who syncs, and their sync key (`sync::Identity`, encoded).
+/// The session ends with it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncMessage {
+    pub sync: String,
+}
+
+impl std::fmt::Debug for SyncMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SyncMessage(…)")
+    }
+}
+
 /// `text` as floon may show it in a terminal: no control characters,
 /// which could move the cursor or change colors, and not too long.
 fn shown(text: &str) -> String {

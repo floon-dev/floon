@@ -176,7 +176,7 @@ fn document_aad(kind: Kind, place: &str) -> String {
     format!("floon sync {} {} at {place}", crate::FORMAT, kind.label())
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write;
     bytes.iter().fold(String::with_capacity(bytes.len() * 2), |mut out, byte| {
         let _ = write!(out, "{byte:02x}");

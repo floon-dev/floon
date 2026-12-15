@@ -1531,6 +1531,7 @@ dependencies = [
  "serde",
  "serde_json",
  "store",
+ "sync",
  "tempfile",
  "tokio",
  "tokio-tungstenite",
@@ -4033,10 +4034,12 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "sync",
  "tempfile",
  "thiserror 2.0.21",
  "toml",
  "tracing",
+ "zeroize",
 ]
 
 [[package]]

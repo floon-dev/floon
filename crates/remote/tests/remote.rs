@@ -220,6 +220,7 @@ async fn a_phone_pairs_works_comes_back_is_disconnected_and_removed() {
     let options = remote::Options {
         relay: relay.clone(),
         folder: dir.path().join("remote"),
+        sync_identity: dir.path().join("sync-identity"),
         name: "test floon".into(),
     };
     let handle = remote::start(options, started.handle.clone(), started.screens.clone()).unwrap();
@@ -314,6 +315,7 @@ async fn a_phone_without_the_code_cannot_pair() {
     let options = remote::Options {
         relay: relay.clone(),
         folder: dir.path().join("remote"),
+        sync_identity: dir.path().join("sync-identity"),
         name: "test floon".into(),
     };
     let handle = remote::start(options, started.handle.clone(), started.screens.clone()).unwrap();
@@ -352,6 +354,7 @@ async fn paired() -> Paired {
     let options = remote::Options {
         relay: relay.clone(),
         folder: dir.path().join("remote"),
+        sync_identity: dir.path().join("sync-identity"),
         name: "test floon".into(),
     };
     let handle = remote::start(options, started.handle.clone(), started.screens.clone()).unwrap();
@@ -563,6 +566,7 @@ async fn guests_join_a_session_through_its_link_and_leave_when_removed() {
     let options = remote::Options {
         relay: relay.clone(),
         folder: dir.path().join("remote"),
+        sync_identity: dir.path().join("sync-identity"),
         name: "test floon".into(),
     };
     let handle = remote::start(options, started.handle.clone(), started.screens.clone()).unwrap();
@@ -650,6 +654,7 @@ async fn floon() -> Floon {
     let options = remote::Options {
         relay: relay.clone(),
         folder: dir.path().join("remote"),
+        sync_identity: dir.path().join("sync-identity"),
         name: "test floon".into(),
     };
     let handle = remote::start(options, started.handle.clone(), started.screens.clone()).unwrap();

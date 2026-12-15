@@ -22,6 +22,7 @@
 
 mod chunk;
 mod error;
+mod identity;
 mod images;
 mod key;
 mod manifest;
@@ -30,6 +31,7 @@ mod sealing;
 
 pub use self::{
     error::Error,
+    identity::{Identity, is_id, new_id},
     key::SyncKey,
     pack::{File, Object, Packed, pack, unpack},
     sealing::{Kind, Sealing},

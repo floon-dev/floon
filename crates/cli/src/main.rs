@@ -183,6 +183,7 @@ fn run(paths: &meta::Paths, config_path: std::path::PathBuf) -> miette::Result<(
                         relay: config.remote.relay.clone(),
                         folder: paths.data_dir().join("remote"),
                         name: remote::host_name(),
+                        sync_identity: paths.data_dir().join("sync").join("identity"),
                     };
                     remote::start(options, started.handle.clone(), started.screens.clone())
                         .inspect_err(|err| problems.push(format!("Phones cannot connect: {err}")))

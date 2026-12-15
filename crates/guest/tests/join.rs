@@ -39,6 +39,7 @@ impl Owner {
         let options = remote::Options {
             relay: relay.to_owned(),
             folder: dir.path().join("remote"),
+            sync_identity: dir.path().join("sync-identity"),
             name: name.into(),
         };
         let mut owner = Self { started, options, remote: None, _dir: dir };

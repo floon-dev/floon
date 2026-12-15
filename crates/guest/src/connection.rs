@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use e2e::{
     Channel, Initiator, Kind,
-    hello::{DeviceHello, FloonHello, Pairing, PairingMessage},
-    link::Link,
+    hello::{DeviceHello, FloonHello, Pairing, PairingMessage, SyncMessage},
+    link::{Link, Purpose},
 };
 use protocol::{
     Event,
@@ -206,6 +206,45 @@ async fn run(
             },
         }
     }
+}
+
+/// Pairs this computer with the floon that made `link`, another of the
+/// user's computers, to sync sessions with: says `hello` of itself, tells
+/// `asking` the code both show once that floon's user is asked, waits for
+/// them as long as it takes, and is given who syncs and their sync key.
+/// Nothing else: this computer is no device of that floon's.
+pub async fn pair_computer(
+    relay: &RelayLink,
+    link: Link,
+    hello: &DeviceHello,
+    asking: impl FnOnce(String),
+) -> Result<sync::Identity, End> {
+    if link.purpose != Purpose::Computer {
+        return Err(End::Lost("not a link to pair a computer".into()));
+    }
+    let mut route = relay.route(link.floon, Reach::Pair(wire::pairing_token(&link.secret)));
+    until_online(&mut route).await?;
+    let payload = serde_json::to_vec(hello).expect("hellos serialize");
+    let secret = Zeroizing::new(relay.key().secret().to_bytes());
+    let (initiator, first) = Initiator::start(&secret, &link.floon, Some(&link.secret), &payload)
+        .map_err(|err| End::Lost(err.to_string()))?;
+    route.send(first);
+    let answer = tokio::time::timeout(ANSWER_IN, handshake_answer(&mut route))
+        .await
+        .map_err(|_| End::Lost("the floon did not answer".into()))??;
+    let (_, mut channel, code) =
+        initiator.finish(&answer).map_err(|err| End::Lost(err.to_string()))?;
+    asking(code);
+    let decided = next_message(&mut route, &mut channel).await?;
+    match serde_json::from_slice::<PairingMessage>(&decided) {
+        Ok(PairingMessage { pairing: Pairing::Allowed }) => {}
+        _ => return Err(End::Denied),
+    }
+    let given = Zeroizing::new(next_message(&mut route, &mut channel).await?);
+    let message: SyncMessage = serde_json::from_slice(&given)
+        .map_err(|_| End::Lost("the floon gave no sync key".into()))?;
+    let sync = Zeroizing::new(message.sync);
+    sync::Identity::decode(sync.as_bytes()).ok_or_else(|| End::Lost("an odd sync key".into()))
 }
 
 /// Passes a message from the floon on; whether anyone still listens.

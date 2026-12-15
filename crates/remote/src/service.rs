@@ -15,7 +15,7 @@ use std::{
 
 use e2e::{
     Channel, Handshake, Kind,
-    hello::{DeviceHello, FloonHello},
+    hello::{DeviceHello, FloonHello, Pairing, PairingMessage, SyncMessage},
 };
 use engine::{EngineHandle, ScreenSource};
 use model::{PaneId, PersonId};
@@ -46,6 +46,9 @@ pub struct Options {
     pub folder: PathBuf,
     /// What devices call this floon: the computer's name.
     pub name: String,
+    /// Where who syncs sessions here, and their sync key, are kept: given
+    /// to a computer that pairs, made first if there are none.
+    pub sync_identity: PathBuf,
 }
 
 /// What the service shows.
@@ -76,15 +79,19 @@ pub enum RelayState {
 pub struct Shown {
     pub link: String,
     pub until: Instant,
+    /// To pair a computer, not a phone.
+    pub computer: bool,
 }
 
-/// A device that asks to work with floon.
+/// A device that asks to work with floon, or a computer to sync with it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Asking {
     pub name: String,
     pub platform: String,
     /// The code the device shows too.
     pub code: String,
+    /// A computer, which asks for the sync key.
+    pub computer: bool,
 }
 
 /// A paired device as shown.
@@ -104,6 +111,7 @@ pub struct DeviceState {
 #[derive(Debug, Clone, Copy)]
 enum Control {
     Pair,
+    PairComputer,
     StopPairing,
     Decide(bool),
     Remove(Key),
@@ -157,6 +165,12 @@ impl RemoteHandle {
     /// Opens an invite to pair a device, in place of an earlier one.
     pub fn pair(&self) {
         let _ = self.control.send(Control::Pair);
+    }
+
+    /// Opens an invite for another computer of the user's, which is
+    /// given the sync key once the user allows it.
+    pub fn pair_computer(&self) {
+        let _ = self.control.send(Control::PairComputer);
     }
 
     /// Closes the invite, and denies a device that waits.
@@ -263,7 +277,15 @@ struct Asked {
     device: Key,
     hello: DeviceHello,
     code: String,
-    decide: oneshot::Sender<Option<Grant>>,
+    waits: Waits,
+}
+
+/// What waits for the user's decision.
+enum Waits {
+    /// A device's session, which then goes on or ends.
+    Device(oneshot::Sender<Option<Grant>>),
+    /// A computer's channel, over which it is given the sync key.
+    Computer(Channel),
 }
 
 /// A device that asks to join a session.
@@ -442,13 +464,8 @@ impl Service {
 
     fn control(&mut self, control: Control) {
         match control {
-            Control::Pair => {
-                let Some(key) = self.identity().map(Identity::key) else { return };
-                let until = std::time::Instant::now() + INVITE_FOR;
-                let invite = Invite::new(Purpose::Pair, &self.options.relay, key, until);
-                self.tell_relay(ToRelay::Invite { token: invite.token() });
-                self.invite = Some(invite);
-            }
+            Control::Pair => self.invite(Purpose::Pair),
+            Control::PairComputer => self.invite(Purpose::Computer),
             Control::StopPairing => {
                 self.invite = None;
                 self.decide(false);
@@ -475,9 +492,22 @@ impl Service {
         }
     }
 
+    /// Opens the invite to pair, for `purpose`, in place of any other.
+    fn invite(&mut self, purpose: Purpose) {
+        let Some(key) = self.identity().map(Identity::key) else { return };
+        let until = std::time::Instant::now() + INVITE_FOR;
+        let invite = Invite::new(purpose, &self.options.relay, key, until);
+        self.tell_relay(ToRelay::Invite { token: invite.token() });
+        self.invite = Some(invite);
+    }
+
     /// Ends the wait of the device that asks.
     fn decide(&mut self, allow: bool) {
         let Some(asked) = self.asking.take() else { return };
+        let decide = match asked.waits {
+            Waits::Device(decide) => decide,
+            Waits::Computer(channel) => return self.give_sync_key(asked.device, channel, allow),
+        };
         if allow {
             let device = Device {
                 key: asked.device,
@@ -491,13 +521,53 @@ impl Service {
             };
             if let Err(err) = self.devices.add(device) {
                 self.problem = Some(format!("Could not keep the device: {err}"));
-                let _ = asked.decide.send(None);
+                let _ = decide.send(None);
                 return;
             }
             self.tell_relay(ToRelay::Allow { keys: self.allowed() });
             tracing::info!(device = ?asked.device, "device paired");
         }
-        let _ = asked.decide.send(allow.then_some(Grant::Owner));
+        let _ = decide.send(allow.then_some(Grant::Owner));
+    }
+
+    /// Tells the computer that asked whether the user allowed it, and if
+    /// so gives it who syncs here and their sync key. That is all it is
+    /// given: it is no device of floon's.
+    fn give_sync_key(&mut self, computer: Key, mut channel: Channel, allow: bool) {
+        let identity = if allow {
+            match store::load_or_create_sync_identity(&self.options.sync_identity) {
+                Ok(identity) => Some(identity),
+                Err(err) => {
+                    self.problem = Some(format!("Could not read the sync key: {err}"));
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let pairing = if identity.is_some() { Pairing::Allowed } else { Pairing::Denied };
+        let mut messages = vec![zeroize::Zeroizing::new(
+            serde_json::to_vec(&PairingMessage { pairing }).expect("messages serialize"),
+        )];
+        if let Some(identity) = &identity {
+            let sync = String::from_utf8_lossy(&identity.encode()).into_owned();
+            messages.push(zeroize::Zeroizing::new(
+                serde_json::to_vec(&SyncMessage { sync }).expect("messages serialize"),
+            ));
+        }
+        let Some(departures) = self.link.as_ref().map(RelayLink::departures) else { return };
+        for message in &messages {
+            let Ok(frames) = channel.seal(message) else { return };
+            for frame in frames {
+                if departures.try_send(Departure::Frame(computer, frame)).is_err() {
+                    self.problem = Some("Could not reach the computer: try again".into());
+                    return;
+                }
+            }
+        }
+        if identity.is_some() {
+            tracing::info!(?computer, "computer paired: given the sync key");
+        }
     }
 
     async fn arrival(&mut self, arrival: Arrival) {
@@ -608,10 +678,16 @@ impl Service {
         if let Some(handshake) =
             pairing.and_then(|psk| self.read_handshake(from, Some(&psk), message))
         {
-            self.invite = None;
+            let computer =
+                self.invite.take().is_some_and(|invite| invite.purpose() == Purpose::Computer);
             let Some((channel, (hello, code))) = self.accept(from, handshake).await else { return };
+            if computer {
+                let waits = Waits::Computer(channel);
+                self.asking = Some(Asked { device: from, hello, code, waits });
+                return;
+            }
             let (decide, approval) = oneshot::channel();
-            self.asking = Some(Asked { device: from, hello, code, decide });
+            self.asking = Some(Asked { device: from, hello, code, waits: Waits::Device(decide) });
             self.start_session(from, Start::Asking(approval), channel);
             return;
         }
@@ -803,11 +879,13 @@ impl Service {
             invite: self.invite.as_ref().map(|invite| Shown {
                 link: invite.link().to_owned(),
                 until: Instant::from_std(invite.until()),
+                computer: invite.purpose() == Purpose::Computer,
             }),
             asking: self.asking.as_ref().map(|asked| Asking {
                 name: asked.hello.name.clone(),
                 platform: asked.hello.platform.clone(),
                 code: asked.code.clone(),
+                computer: matches!(asked.waits, Waits::Computer(_)),
             }),
             // The owner's; a guest's show with their sessions.
             devices: self

@@ -24,6 +24,7 @@ relay = { path = "crates/relay" }
 remote = { path = "crates/remote" }
 screen = { path = "crates/screen" }
 store = { path = "crates/store" }
+sync = { path = "crates/sync" }
 term = { path = "crates/term" }
 tui = { path = "crates/tui" }
 update = { path = "crates/update" }

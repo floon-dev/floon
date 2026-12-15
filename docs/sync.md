@@ -503,14 +503,21 @@ Each step is tested on its own before the next.
    list, fetch, read, without prompts. Tested against a local bare
    remote, then a private test repository on GitHub. The transport
    interface comes with step 5, where the engine uses it.
-4. **Me and my computers**: person and computer ids, the sync key in a
-   file only I can read, pairing a computer the way the phone pairs
-   (a code, then Noise over the relay).
+4. **Me and my computers** (`sync/src/identity.rs`,
+   `store/src/sync_identity.rs`, `remote`, `guest`): my person id and
+   sync key in one file only I can read (`sync/identity`), made by my
+   first computer; each computer's own id (`sync/computer`), never
+   shared. Pairing a computer the way the phone pairs: a
+   `floon.dev/computer#…` link, Noise over the relay with the link's
+   secret, the same 6 digits on both, and once I allow it the computer
+   is given my person id and sync key, nothing else. It is no device of
+   the other floon's. Tested end to end with a relay and two floons.
 5. **The sync engine** (`engine`): after each turn export, pack, commit,
    queue; when to push; listing versions, *Newer on*, divergence,
    continue. Tested with two floons on one computer and a local remote.
 6. **Protocol and interface** (`model`, `protocol`, `tui`): the pane
-   menu, the header, *Synced*, the Continue dialog. Then tested on two
+   menu, the header, *Synced*, the Continue dialog, *Pair a computer*
+   and pasting its link on the other computer. Then tested on two
    computers.
 
 ### Seams for later
