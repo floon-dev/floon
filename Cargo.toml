@@ -95,6 +95,7 @@ unicode-segmentation = "1.13"
 unicode-width = "0.2"
 x25519-dalek = { version = "3", features = ["static_secrets"] }
 zeroize = "1.9"
+zstd = "0.13"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
