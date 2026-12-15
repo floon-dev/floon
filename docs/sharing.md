@@ -6,8 +6,9 @@ fits floon's parts, and the order it is built in. It builds on
 [remote.md](remote.md) (relay, pairing, devices) and
 [protocol.md](protocol.md).
 
-Handing a session over, to continue it on another computer with its own
-agent, is a different feature: *session sync*, not this.
+Continuing a session on another computer, with its own agent, is
+*session sync*: see [sync.md](sync.md). Handing a shared session off
+to a guest is part of it.
 
 ## The use case
 
