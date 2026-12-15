@@ -100,6 +100,20 @@ impl GitStatus {
             .filter(|status| **status == FileStatus::Untracked)
             .copied()
     }
+
+    /// The commits to update with and to push, `(behind, ahead)`: none
+    /// to update with while the branch is unpublished or its upstream is
+    /// gone.
+    #[must_use]
+    pub fn commits_to_sync(&self) -> (usize, usize) {
+        if let Some(unpublished) = &self.unpublished {
+            return (0, unpublished.commits);
+        }
+        match &self.upstream {
+            Some(upstream) if !upstream.gone => (upstream.behind, upstream.ahead),
+            _ => (0, 0),
+        }
+    }
 }
 
 /// What a user interface knows of version control: the status of each
@@ -324,6 +338,19 @@ pub fn natural_order(a: &str, b: &str) -> std::cmp::Ordering {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Unpublished, Upstream};
+
+    #[test]
+    fn commits_to_sync_follow_the_upstream_unless_unpublished_or_gone() {
+        let upstream = |gone| Upstream { name: "origin/main".into(), ahead: 2, behind: 14, gone };
+        let status =
+            |upstream, unpublished| GitStatus { upstream, unpublished, ..GitStatus::default() };
+        assert_eq!(status(Some(upstream(false)), None).commits_to_sync(), (14, 2));
+        assert_eq!(status(Some(upstream(true)), None).commits_to_sync(), (0, 0));
+        let unpublished = Unpublished { remote: "origin".into(), commits: 3 };
+        assert_eq!(status(None, Some(unpublished)).commits_to_sync(), (0, 3));
+        assert_eq!(GitStatus::default().commits_to_sync(), (0, 0));
+    }
 
     fn entry(name: &str, kind: EntryKind) -> FolderEntry {
         FolderEntry { name: name.into(), kind, ignored: name == "target", link: false }

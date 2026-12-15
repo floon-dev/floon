@@ -5,6 +5,7 @@ use model::{PanelKind, Tool};
 use ratatui::{
     buffer::Buffer,
     layout::{Position, Rect},
+    style::Style,
 };
 
 use super::{
@@ -99,7 +100,19 @@ pub fn render(
         } else {
             ctx.theme.heading
         };
-        let area = put(buf, x, panel.card.y, &label, style, right);
+        let mut area = put(buf, x, panel.card.y, &label, style, right);
+        // Behind the Git tab, while another tool is open: the commits to
+        // update with and to push, as the Git tool's branch shows them.
+        if tool == Tool::Git && tool != active {
+            let (behind, ahead) = views.changes.commits_to_sync();
+            let counts = [(behind, '↓', ctx.theme.accent), (ahead, '↑', ctx.theme.busy)];
+            for (count, arrow, color) in counts.into_iter().filter(|(count, ..)| *count > 0) {
+                let text = format!("{arrow}{count} ");
+                let drawn =
+                    put(buf, area.right(), panel.card.y, &text, Style::new().fg(color), right);
+                area.width = drawn.right().saturating_sub(area.x);
+            }
+        }
         hits.add(area, hit);
         x = area.right() + 1;
     }

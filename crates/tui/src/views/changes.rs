@@ -137,6 +137,18 @@ impl ChangesView {
         self.changes.get(repository).map(AsRef::as_ref)
     }
 
+    /// The commits to update with and to push, `(behind, ahead)`, over
+    /// all repositories shown.
+    #[must_use]
+    pub fn commits_to_sync(&self) -> (usize, usize) {
+        self.list
+            .repositories
+            .iter()
+            .filter_map(|(path, _)| self.status(path))
+            .map(GitStatus::commits_to_sync)
+            .fold((0, 0), |(behind, ahead), (b, a)| (behind + b, ahead + a))
+    }
+
     /// Whether any git operation runs, for the spinner.
     #[must_use]
     pub fn is_busy(&self) -> bool {
