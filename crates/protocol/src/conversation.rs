@@ -16,6 +16,12 @@ pub struct Conversation {
     pub entries: Vec<Entry>,
     /// Earlier entries were left out.
     pub earlier: bool,
+    /// Prompts sent to the agent that it has not taken yet, oldest first,
+    /// each a [`Content::Prompt`]: one leaves as it shows among `entries`,
+    /// which an agent at work does after its turn or its step. Added in
+    /// revision 12.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<Entry>,
 }
 
 /// One thing said or done in a conversation.
@@ -146,13 +152,17 @@ pub struct ConversationUpdate {
     pub entries: Vec<Entry>,
     /// Earlier entries were left out.
     pub earlier: bool,
+    /// [`Conversation::waiting`], all of it, in every update: one without
+    /// it leaves none waiting. Added in revision 12.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<Entry>,
 }
 
 impl ConversationUpdate {
     /// What changed from `previous`, the conversation the client has, to
     /// `next`; all of `next` without one, or when it is not how `previous`
     /// went on: another session, or entries gone. `None` when nothing
-    /// changed.
+    /// changed, the prompts waiting included.
     #[must_use]
     pub fn between(previous: Option<&Conversation>, next: &Conversation) -> Option<Self> {
         let continued = previous.filter(|previous| {
@@ -170,7 +180,8 @@ impl ConversationUpdate {
             .filter(|(index, entry)| previous.entries.get(*index) != Some(entry))
             .map(|(_, entry)| entry.clone())
             .collect();
-        (!entries.is_empty()).then(|| Self { full: false, entries, ..Self::full_header(next) })
+        let changed = !entries.is_empty() || previous.waiting != next.waiting;
+        changed.then(|| Self { full: false, entries, ..Self::full_header(next) })
     }
 
     /// All of `conversation`.
@@ -186,6 +197,7 @@ impl ConversationUpdate {
             full: true,
             entries: Vec::new(),
             earlier: conversation.earlier,
+            waiting: conversation.waiting.clone(),
         }
     }
 
@@ -199,8 +211,10 @@ impl ConversationUpdate {
                 session: self.session.clone(),
                 entries: Vec::new(),
                 earlier: self.earlier,
+                waiting: Vec::new(),
             },
         };
+        conversation.waiting.clone_from(&self.waiting);
         for entry in &self.entries {
             match conversation.entries.iter_mut().find(|old| old.id == entry.id) {
                 Some(old) => *old = entry.clone(),
@@ -232,7 +246,13 @@ mod tests {
     }
 
     fn conversation(entries: Vec<Entry>) -> Conversation {
-        Conversation { agent: AgentKind::ClaudeCode, session: "s".into(), entries, earlier: false }
+        Conversation {
+            agent: AgentKind::ClaudeCode,
+            session: "s".into(),
+            entries,
+            earlier: false,
+            waiting: Vec::new(),
+        }
     }
 
     #[test]
@@ -258,6 +278,28 @@ mod tests {
         let other = Conversation { session: "other".into(), ..before.clone() };
         assert!(ConversationUpdate::between(Some(&before), &other).unwrap().full);
         assert!(ConversationUpdate::between(None, &before).unwrap().full);
+    }
+
+    #[test]
+    fn prompts_waiting_come_with_every_update_and_their_change_is_one() {
+        let prompt = |id: &str| Entry {
+            id: id.into(),
+            at: None,
+            content: Content::Prompt { text: "also".into(), images: 0, files: Vec::new() },
+        };
+        let before = conversation(vec![entry("a", "hi")]);
+        let waiting = Conversation { waiting: vec![prompt("w1")], ..before.clone() };
+        let update = ConversationUpdate::between(Some(&before), &waiting).unwrap();
+        assert!(!update.full);
+        assert_eq!(update.entries, Vec::<Entry>::new());
+        assert_eq!(update.apply(Some(before.clone())), waiting);
+
+        // Taken: it shows among the entries as it leaves the waiting.
+        let taken = conversation(vec![entry("a", "hi"), prompt("p")]);
+        let update = ConversationUpdate::between(Some(&waiting), &taken).unwrap();
+        assert_eq!(update.waiting, Vec::<Entry>::new());
+        assert_eq!(update.apply(Some(waiting.clone())), taken);
+        assert_eq!(ConversationUpdate::between(Some(&waiting), &waiting), None);
     }
 
     #[test]

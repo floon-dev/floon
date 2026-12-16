@@ -31,6 +31,7 @@ impl Engine {
         if self.agent_in(route, pane).is_none() {
             return;
         }
+        self.prompt_sent(pane, &text);
         self.send_to_pane(pane, PaneInput::Paste(text));
         self.taken(route);
         let Some(terminal) = self.terminals.get(pane) else { return };

@@ -219,8 +219,9 @@ impl<S: Steps> Transcript for StepsTranscript<S> {
             }
         }
         let (entries, earlier) = self.walk();
+        let session = self.session.clone();
         let conversation =
-            Conversation { agent: S::AGENT, session: self.session.clone(), entries, earlier };
+            Conversation { agent: S::AGENT, session, entries, earlier, waiting: Vec::new() };
         if self.last.as_ref() == Some(&conversation) {
             return None;
         }

@@ -319,7 +319,10 @@ two sources, each where it is best:
    (`AgentActivity::session`). An agent's handler turns its format into
    one shape, the `Conversation`: prompts, replies (Markdown), tool
    calls with their result, notes (compacted, interrupted). The app
-   draws it as a chat.
+   draws it as a chat. A prompt sent while the agent works is in its
+   record only once the agent takes it, after its step or its turn:
+   till then floon sends it with the conversation as `waiting`, and
+   the app shows it faded with a clock, so it shows at once and once.
 2. **The question**, as cards with buttons. A permission (*Allow
    once / Always / No*) and a choice are read from the screen, where
    floon already recognises them (`agents::asks_user`); a question the
@@ -389,6 +392,7 @@ All additions to protocol 2; each raises `PROTOCOL_REVISION`.
 |---|---|
 | `watch_conversations` command, `conversation` event | The conversations a client shows: all first, then what changed |
 | `prompt` command | Writes a prompt to an agent and submits it, with the files that come with it |
+| `waiting` of a conversation | The prompts sent that the agent has not taken yet, till it records them |
 | `attachments` in `welcome` | How many files, and how large, a prompt may bring on this connection |
 | `sessions_on_request` in `hello`, `watch_sessions` command | A phone is sent the saved sessions only while it shows them |
 | `read_earlier` command, `earlier` event | A conversation's earlier entries, a page at a time, as the user scrolls back |

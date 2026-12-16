@@ -12,10 +12,13 @@
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
 use model::PaneId;
-use protocol::{Activity, AgentKind, Conversation, ConversationUpdate, ErrorCode, Event};
+use protocol::{
+    Activity, AgentKind, AgentState, Conversation, ConversationUpdate, ErrorCode, Event,
+};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::{
@@ -23,6 +26,7 @@ use crate::{
     agents::{self, Image, Page, Transcript},
     background::{Done, Worker},
     clients::Route,
+    waiting::Waiting,
 };
 
 /// What a pane's conversation is now, by pane.
@@ -66,12 +70,21 @@ pub(crate) struct Conversations {
     asked: Vec<Asked>,
     /// Those it reads now.
     reading: Vec<Route>,
+    /// The prompts sent that the agents have not taken yet.
+    waiting: Waiting,
 }
 
 impl Conversations {
     pub(crate) fn new() -> (Self, UnboundedReceiver<Done<Readers, Reading>>) {
         let (reader, read) = Worker::new("read conversations", Readers::default());
-        (Self { reader, told: HashMap::new(), asked: Vec::new(), reading: Vec::new() }, read)
+        let conversations = Self {
+            reader,
+            told: HashMap::new(),
+            asked: Vec::new(),
+            reading: Vec::new(),
+            waiting: Waiting::default(),
+        };
+        (conversations, read)
     }
 }
 
@@ -287,12 +300,62 @@ impl Engine {
         }
         let watched = self.clients.conversations_watched();
         for (pane, now) in read.into_iter().filter(|(pane, _)| watched.contains(pane)) {
-            let before = self.conversations.told.insert(pane, now.clone());
-            let Some(update) = change(before, now.as_deref()) else { continue };
-            for client in self.clients.watching_conversation(pane) {
-                self.clients.to(client, Event::Conversation { pane, update: update.clone() });
+            self.tell_conversation(pane, now);
+        }
+    }
+
+    /// `text` was sent to the agent in `pane`: it waits there till the
+    /// agent records it, and those watching see it at once.
+    pub(crate) fn prompt_sent(&mut self, pane: PaneId, text: &str) {
+        let told = self.conversations.told.get(&pane).cloned().flatten();
+        let last = told.as_ref().and_then(|told| told.entries.last()).map(|last| last.id.clone());
+        let millis =
+            SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_millis());
+        let millis = u64::try_from(millis).unwrap_or(u64::MAX);
+        self.conversations.waiting.sent(pane, text, last, millis);
+        if told.is_some() {
+            self.tell_conversation(pane, told);
+        }
+    }
+
+    /// Lets go of the prompts the agents at rest did not take, telling
+    /// those watching.
+    pub(crate) fn settle_waiting(&mut self) {
+        for pane in self.conversations.waiting.panes() {
+            if let Some(Some(told)) = self.conversations.told.get(&pane).cloned() {
+                self.tell_conversation(pane, Some(told));
+            } else {
+                // Not watched: no one to tell.
+                let agent = self.agent_state(pane);
+                self.conversations.waiting.settle(pane, None, agent, Instant::now());
             }
         }
+    }
+
+    /// Tells the clients watching `pane` its conversation as it is `now`,
+    /// with the prompts that wait there.
+    fn tell_conversation(&mut self, pane: PaneId, now: Option<Arc<Conversation>>) {
+        let agent = self.agent_state(pane);
+        let waiting =
+            self.conversations.waiting.settle(pane, now.as_deref(), agent, Instant::now());
+        let now = now.map(|now| {
+            if now.waiting == waiting {
+                now
+            } else {
+                Arc::new(Conversation { waiting, ..Conversation::clone(&now) })
+            }
+        });
+        let before = self.conversations.told.insert(pane, now.clone());
+        let Some(update) = change(before, now.as_deref()) else { return };
+        for client in self.clients.watching_conversation(pane) {
+            self.clients.to(client, Event::Conversation { pane, update: update.clone() });
+        }
+    }
+
+    /// How the agent in `pane` is doing; `None` without one.
+    fn agent_state(&self, pane: PaneId) -> Option<AgentState> {
+        let agent = self.activity.pane(pane).and_then(|activity| activity.agent.as_ref());
+        agent.map(|agent| agent.state)
     }
 }
 
@@ -328,7 +391,14 @@ mod tests {
             })
             .collect();
         let session = "s".to_owned();
-        Arc::new(Conversation { agent: AgentKind::ClaudeCode, session, entries, earlier: false })
+        let waiting = Vec::new();
+        Arc::new(Conversation {
+            agent: AgentKind::ClaudeCode,
+            session,
+            entries,
+            earlier: false,
+            waiting,
+        })
     }
 
     #[test]

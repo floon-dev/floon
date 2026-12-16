@@ -685,6 +685,13 @@
         },
         "session": {
           "type": "string"
+        },
+        "waiting": {
+          "description": "[`Conversation::waiting`], all of it, in every update: one without\nit leaves none waiting. Added in revision 12.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Entry"
+          }
         }
       },
       "required": [

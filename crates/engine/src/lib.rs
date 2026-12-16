@@ -39,6 +39,7 @@ mod search;
 mod sharing;
 mod syncing;
 mod terminals;
+mod waiting;
 mod wire;
 
 use std::{
@@ -422,6 +423,7 @@ impl Engine {
         }
         self.publish_activity();
         self.read_conversations();
+        self.settle_waiting();
         self.expire_invites();
     }
 

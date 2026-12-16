@@ -113,6 +113,7 @@ impl Transcript for ClaudeTranscript {
             session: self.session.clone(),
             entries: walk.entries,
             earlier: walk.earlier,
+            waiting: Vec::new(),
         };
         if self.last.as_ref() == Some(&conversation) {
             return None;
