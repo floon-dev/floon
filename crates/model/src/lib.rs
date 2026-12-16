@@ -17,6 +17,7 @@ mod ids;
 mod layout;
 mod preview;
 mod sharing;
+mod sync;
 mod view;
 mod workspace;
 
@@ -25,5 +26,6 @@ pub use ids::{PaneId, PersonId, ProjectId, TabId};
 pub use layout::{Axis, Branch, Layout, Split, SplitPath};
 pub use preview::{Address, AddressError, Origin, Preview};
 pub use sharing::{NAME_CHARS, Person, Share};
+pub use sync::SyncMode;
 pub use view::{Panel, PanelKind, Side, Tool, View};
 pub use workspace::{Error, Pane, Project, ProjectColor, Result, Tab, Target, Workspace};

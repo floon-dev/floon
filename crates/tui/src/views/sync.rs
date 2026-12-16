@@ -28,7 +28,7 @@ pub fn pane_sync<'a>(
 /// a sync of it failed or went on elsewhere.
 #[must_use]
 pub fn shown(session: &SessionSync) -> bool {
-    session.on || session.problem.is_some()
+    session.mode.is_on() || session.problem.is_some()
 }
 
 /// What hovering a session's sync mark says.
@@ -38,7 +38,7 @@ pub fn status(session: &SessionSync) -> String {
         (Some(why), _) => format!("Sync failed: {why} Click to try again."),
         (None, SyncProgress::Syncing) => "Syncing…".to_owned(),
         (None, SyncProgress::Waiting) => "Synced here, goes out soon".to_owned(),
-        (None, SyncProgress::Synced) if session.on => "Synced".to_owned(),
+        (None, SyncProgress::Synced) if session.mode.is_on() => "Synced".to_owned(),
         (None, SyncProgress::Synced) => "Not syncing".to_owned(),
     };
     if let Some(newer) = &session.newer {
@@ -128,7 +128,7 @@ mod tests {
         let session = SessionSync {
             agent: AgentKind::Codex,
             id: "s".into(),
-            on: true,
+            mode: protocol::SyncMode::Private,
             progress: SyncProgress::Waiting,
             problem: Some("The remote refused it.".into()),
             code_not_pushed: true,

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use guest::{GuestState, Pairing};
 use model::{PaneId, ProjectId};
-use protocol::{Command, SyncState};
+use protocol::{Command, SyncMode, SyncState};
 
 use super::App;
 use crate::{
@@ -35,7 +35,7 @@ impl App {
             return PaneSync::Unavailable;
         };
         match self.sync.session(agent, id) {
-            Some(session) if session.on => PaneSync::On,
+            Some(session) if session.mode.is_on() => PaneSync::On,
             _ => PaneSync::Off,
         }
     }
@@ -47,7 +47,8 @@ impl App {
         let failed = views::sync::pane_sync(&state, &self.sync, pane)
             .is_some_and(|session| session.problem.is_some());
         if failed {
-            self.engine.send(Command::SyncNow { pane });
+            // Set again: tried from the start, should it not have started.
+            self.engine.send(Command::SetSync { pane, mode: SyncMode::Private });
             return;
         }
         let entries = actions::sync_menu(pane, self.pane_sync(pane));
@@ -84,10 +85,10 @@ impl App {
         if !guest::is_pair_link(link) {
             return Some("That is not a link to pair.".into());
         }
-        let Some(guest) = &self.options.guest else {
+        if self.options.guest.is_none() {
             return Some("Pairing works in the first window.".into());
-        };
-        if guest.has_sync_key() {
+        }
+        if self.sync.has_key {
             let lines = vec![
                 "This computer has a sync key already.".to_owned(),
                 "Pairing takes the other floon's: sessions synced with this one's".to_owned(),

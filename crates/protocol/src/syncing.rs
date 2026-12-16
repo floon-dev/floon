@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use model::{AgentKind, ProjectId};
+use model::{AgentKind, ProjectId, SyncMode};
 use serde::{Deserialize, Serialize};
 
 /// What syncs: sent to floon's own interface first and after every
@@ -13,6 +13,9 @@ use serde::{Deserialize, Serialize};
 pub struct SyncState {
     /// Whether this floon syncs sessions at all.
     pub available: bool,
+    /// Whether this computer has a sync key: made by its first sync, or
+    /// given when it was paired with another computer.
+    pub has_key: bool,
     /// The sessions this computer syncs, or synced.
     pub sessions: Vec<SessionSync>,
     /// Each project's versions not open here, the latest first.
@@ -45,8 +48,8 @@ pub struct SessionSync {
     pub agent: AgentKind,
     /// The agent's id of the session.
     pub id: String,
-    /// Whether it syncs after each turn.
-    pub on: bool,
+    /// How it syncs after each turn.
+    pub mode: SyncMode,
     pub progress: SyncProgress,
     /// Why its last sync failed, until one works.
     #[serde(default, skip_serializing_if = "Option::is_none")]

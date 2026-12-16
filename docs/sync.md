@@ -339,7 +339,11 @@ compress.
   move them to another.
 - The sync key is made by my first computer, and given to my other
   computers when I pair them: a computer pairs like a phone, with the
-  same *Pair a device* link (see step 4).
+  same *Pair a device* link (see step 4). The computer paired keeps the
+  floon it paired with (`guest/paired.json`), with its key, to reach it
+  again: working in its sessions from here will. The guest's side hands
+  the sync key to whoever keeps it (`KeepSyncKey`), so it doesn't know
+  where sync keeps it.
 - Piece sizes stay visible to the host. For conversations this tells
   little; padding pieces is possible later if it matters.
 
@@ -487,8 +491,9 @@ taken as the last turn):
   *Pair a device* shows the code and link; *Paste a link…* takes the
   link of another computer's floon, as does *Join* when given one.
   Both show the same code to compare.
-- Sync is part of floon's own interface only: the commands are refused
-  from phones and guests, and its events go only to local clients.
+- Sync is set in floon's own interface only, the project's default
+  too: the commands are refused from phones, other devices and guests,
+  and its events go only to local clients. The phone shows no sync.
 
 ## Security
 
@@ -569,12 +574,12 @@ Each step is tested on its own before the next.
 One pipeline: export, portable copy, redact, pack, seal, send. Team and
 Hand off add to it at four places and change nothing that exists:
 
-| Seam | First release | Later |
-|---|---|---|
-| Audience: ref prefix and sealing | *Private*: encrypted, `refs/floon/me/…` | *Team*: redacted, readable, `refs/floon/team/…` |
-| The agent's portable copy | Unchanged files | Leaves out what only the first account can read |
-| Transport | The git remote, through floon's local copy | The share's link, for Hand off |
-| `Version { person, from }` | My versions, and two computers that went on | A version from someone else's |
+| Seam | First release | Later | In the code |
+|---|---|---|---|
+| Audience: ref prefix and sealing | *Private*: encrypted, `refs/floon/me/…` | *Team*: redacted, readable, `refs/floon/team/…` | `syncing/audience.rs`; `Me` names a version's audience; `SyncMode` adds `Team` |
+| The agent's portable copy | Unchanged files | Leaves out what only the first account can read | `agents::portable` |
+| Transport | The git remote, through floon's local copy | The share's link, for Hand off | `syncing/content.rs` holds what a version is, apart from `work.rs`, which keeps it in the local copy |
+| `Version { person, from }` | My versions, and two computers that went on | A version from someone else's | `sync::Version` |
 
 No code for Team or Hand off is written before they are built.
 

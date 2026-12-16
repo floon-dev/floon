@@ -29,6 +29,24 @@ pub enum AgentKind {
 }
 
 impl AgentKind {
+    /// Its id, as the protocol and synced versions name it, e.g.
+    /// `claude_code`.
+    #[must_use]
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "claude_code",
+            Self::Codex => "codex",
+            Self::Antigravity => "antigravity",
+            Self::OpenCode => "open_code",
+        }
+    }
+
+    /// The agent of the id `id`, if floon knows it.
+    #[must_use]
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|agent| agent.id() == id)
+    }
+
     /// Every agent floon knows.
     pub const ALL: [Self; 4] = [Self::ClaudeCode, Self::Codex, Self::Antigravity, Self::OpenCode];
 
@@ -49,4 +67,18 @@ impl AgentKind {
 pub struct SessionRef {
     pub agent: AgentKind,
     pub id: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_are_the_names_on_the_wire() {
+        for agent in AgentKind::ALL {
+            assert_eq!(serde_json::to_value(agent).unwrap(), agent.id());
+            assert_eq!(AgentKind::from_id(agent.id()), Some(agent));
+        }
+        assert_eq!(AgentKind::from_id("gemini"), None);
+    }
 }

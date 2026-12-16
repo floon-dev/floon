@@ -175,6 +175,26 @@ mod tests {
         assert!(!Command::AskToWrite { pane: shared }.allowed_for(Grant::Owner, &workspace));
     }
 
+    /// Sync is set in floon's own interface only: no other device or
+    /// guest sends any of it, a project's default neither.
+    #[test]
+    fn sync_comes_from_floons_own_interface_only() {
+        let Setup { workspace, shared, ana, .. } = setup();
+        let project = workspace.projects[0].id;
+        let commands = [
+            Command::SetProjectSync { project, mode: crate::SyncMode::Private },
+            Command::SetSync { pane: shared, mode: crate::SyncMode::Private },
+            Command::SyncNow { pane: shared },
+            Command::ListSynced,
+            Command::ContinueSynced { project, version: "v".into() },
+        ];
+        for command in commands {
+            for grant in [Grant::Owner, Grant::Guest(ana)] {
+                assert!(!command.allowed_for(grant, &workspace), "{command:?}");
+            }
+        }
+    }
+
     #[test]
     fn what_floons_own_services_tell_the_engine_comes_from_no_other_process() {
         let Setup { workspace, ana, .. } = setup();

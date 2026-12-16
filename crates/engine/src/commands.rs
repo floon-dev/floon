@@ -26,7 +26,7 @@ pub(crate) fn apply(
         Command::SetProjectHideable { project, hideable } => {
             workspace.set_project_hideable(project, hideable)?;
         }
-        Command::SetProjectSync { project, sync } => workspace.set_project_sync(project, sync)?,
+        Command::SetProjectSync { project, mode } => workspace.set_project_sync(project, mode)?,
         Command::SetProjectPreview { project, preview } => {
             workspace.set_project_preview(project, preview)?;
         }

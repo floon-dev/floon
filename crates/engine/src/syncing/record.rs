@@ -4,9 +4,10 @@
 
 use std::{io, path::PathBuf};
 
-use model::AgentKind;
+use model::{AgentKind, SyncMode};
 use serde::{Deserialize, Serialize};
 
+use super::audience::Audience;
 use crate::file_lock::FileLock;
 
 /// A session this computer syncs, or synced.
@@ -28,8 +29,8 @@ pub(crate) struct Synced {
     pub base: Option<String>,
     /// Its syncs so far.
     pub turns: u32,
-    /// Whether it syncs after each turn.
-    pub on: bool,
+    /// How it syncs after each turn.
+    pub mode: SyncMode,
     /// Why its last sync failed, until one works.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
@@ -39,19 +40,19 @@ pub(crate) struct Synced {
 }
 
 impl Synced {
-    /// Its ref, for `person`.
-    pub(crate) fn reference(&self, person: &str) -> String {
-        reference(person, &self.session, &self.version)
+    /// Its ref, kept for `audience`.
+    pub(crate) fn reference(&self, audience: &Audience) -> String {
+        audience.reference(&self.session, &self.version)
     }
 
     pub(crate) fn is(&self, agent: AgentKind, agent_session: &str) -> bool {
         self.agent == agent && self.agent_session == agent_session
     }
-}
 
-/// The ref of `version` of `session`, of `person`.
-pub(crate) fn reference(person: &str, session: &str, version: &str) -> String {
-    format!("refs/floon/me/{person}/{session}/{version}")
+    /// Whether it syncs after each turn.
+    pub(crate) fn is_on(&self) -> bool {
+        self.mode.is_on()
+    }
 }
 
 /// The file of what this computer syncs.
@@ -120,7 +121,7 @@ mod tests {
             remote: "/r".into(),
             base: None,
             turns: 0,
-            on: true,
+            mode: SyncMode::Private,
             problem: None,
             code_not_pushed: false,
         }

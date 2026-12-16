@@ -196,7 +196,10 @@ async fn the_guest_side_pairs_and_keeps_the_sync_key() {
     let options = guest::Options {
         folder: dir.path().join("guest"),
         device: "laptop".into(),
-        sync_identity: identity.clone(),
+        keep_sync_key: {
+            let identity = identity.clone();
+            guest::KeepSyncKey::new(move |given| store::save_sync_identity(&identity, given))
+        },
     };
     let guest = guest::start(options).unwrap();
     let pairing = |state: &guest::GuestState| state.pairing.clone();
@@ -225,6 +228,11 @@ async fn the_guest_side_pairs_and_keeps_the_sync_key() {
     assert_eq!(paired, "desktop");
     let kept = store::load_sync_identity(&identity).unwrap().expect("kept here");
     assert_eq!(Some(kept), store::load_sync_identity(&owner.identity).unwrap());
+    // The floon paired with is kept, to reach it again.
+    let paired: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.path().join("guest/paired.json")).unwrap())
+            .unwrap();
+    assert_eq!(paired["floons"][0]["name"], "desktop");
     guest.close_pairing();
     guest_until(&mut state, |s| s.pairing.is_none().then_some(())).await;
 }

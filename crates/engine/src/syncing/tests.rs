@@ -7,18 +7,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-use model::{AgentKind, ProjectId};
-use protocol::{RequestId, SyncProgress};
+use model::{AgentKind, ProjectId, SyncMode};
+use protocol::SyncProgress;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::{
-    Continued, Continuing, Finished, IDLE_FOR, Kept, PUSH_EVERY, Plan, SyncOptions, Syncer,
+    Continued, DEFAULT_AGAIN_AFTER, Finished, IDLE_FOR, Kept, PUSH_EVERY, Plan, SyncOptions,
+    Syncer,
     work_tests::{Agent, SESSION},
 };
-use crate::{
-    background::Done,
-    clients::{ClientId, Route},
-};
+use crate::background::Done;
 
 fn git(dir: &Path, args: &[&str]) {
     let status = std::process::Command::new("git")
@@ -74,12 +72,6 @@ impl Computer {
     }
 }
 
-/// Where a continue's tab would open.
-fn continuing() -> Continuing {
-    let route = Route { client: ClientId(1), request: RequestId(1) };
-    Continuing { route, project: ProjectId::new() }
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn a_turn_on_the_laptop_is_continued_on_the_desktop() {
     let dir = tempfile::tempdir().unwrap();
@@ -98,7 +90,7 @@ async fn a_turn_on_the_laptop_is_continued_on_the_desktop() {
     assert!(laptop.syncer.plans.is_empty());
 
     // Turned on, it syncs at once.
-    laptop.syncer.set(AgentKind::ClaudeCode, SESSION, checkout.clone(), None, true);
+    laptop.syncer.set(AgentKind::ClaudeCode, SESSION, checkout.clone(), None, SyncMode::Private);
     let state = laptop.syncer.state(&[], none_open);
     assert_eq!(state.sessions.len(), 0, "not on until its job ran");
     laptop.settle().await;
@@ -144,13 +136,12 @@ async fn a_turn_on_the_laptop_is_continued_on_the_desktop() {
     // Open there already, it isn't offered.
     let open = desktop.syncer.state(&on_desktop, |_, id| id == SESSION);
     assert_eq!(open.versions(project), []);
-    desktop.syncer.take(&versions[0].version, folder.clone(), continuing()).unwrap();
+    let ticket = desktop.syncer.take(&versions[0].version, folder.clone()).unwrap();
     let continued = desktop.settle().await;
-    assert!(
-        matches!(&continued[..], [Continued::Ready { agent_session, .. }] if agent_session == SESSION)
-    );
+    assert!(matches!(&continued[..],
+        [Continued::Ready { ticket: t, agent_session, .. }] if agent_session == SESSION && *t == ticket));
     assert_eq!(desktop.agent.read(SESSION), laptop.agent.read(SESSION));
-    assert!(desktop.syncer.synced[0].on);
+    assert!(desktop.syncer.synced[0].is_on());
     assert_eq!(desktop.syncer.state(&on_desktop, none_open).versions(project), []);
 
     // It goes on there; the laptop sees it newer.
@@ -169,7 +160,7 @@ async fn a_turn_on_the_laptop_is_continued_on_the_desktop() {
     let newer = state.session(AgentKind::ClaudeCode, SESSION).unwrap().newer.as_ref().unwrap();
     assert_eq!(newer.computer, "desktop");
     // A version gone from the remote can't be continued.
-    let gone = laptop.syncer.take("0".repeat(32).as_str(), PathBuf::from("/nowhere"), continuing());
+    let gone = laptop.syncer.take("0".repeat(32).as_str(), PathBuf::from("/nowhere"));
     assert!(gone.is_err());
 }
 
@@ -181,7 +172,7 @@ async fn a_failed_save_is_told_until_one_works() {
     let mut laptop = Computer::new(dir.path(), "laptop", &sync::Identity::generate(), &remote);
     let checkout = laptop.checkout.clone();
     // The agent has no such session.
-    laptop.syncer.set(AgentKind::Codex, SESSION, checkout.clone(), None, true);
+    laptop.syncer.set(AgentKind::Codex, SESSION, checkout.clone(), None, SyncMode::Private);
     laptop.settle().await;
     let state = laptop.syncer.state(&[], |_, _| false);
     assert!(state.sessions[0].problem.as_deref().unwrap().contains("Could not read the session"));
@@ -200,15 +191,49 @@ async fn sessions_sync_by_default_unless_set_on_their_own() {
     let mut laptop = Computer::new(dir.path(), "laptop", &sync::Identity::generate(), &remote);
     let checkout = laptop.checkout.clone();
     laptop.agent.write(SESSION, &[("session.jsonl", b"{}\n")]);
-    laptop.syncer.sync_by_default(AgentKind::ClaudeCode, SESSION, &checkout, None);
-    laptop.syncer.sync_by_default(AgentKind::ClaudeCode, SESSION, &checkout, None);
+    let now = Instant::now();
+    laptop.syncer.sync_by_default(AgentKind::ClaudeCode, SESSION, &checkout, None, now);
+    laptop.syncer.sync_by_default(AgentKind::ClaudeCode, SESSION, &checkout, None, now);
     laptop.settle().await;
     assert_eq!(laptop.syncer.synced.len(), 1);
-    assert!(laptop.syncer.synced[0].on);
-    laptop.syncer.set(AgentKind::ClaudeCode, SESSION, checkout.clone(), None, false);
-    laptop.syncer.sync_by_default(AgentKind::ClaudeCode, SESSION, &checkout, None);
+    assert!(laptop.syncer.synced[0].is_on());
+    laptop.syncer.set(AgentKind::ClaudeCode, SESSION, checkout.clone(), None, SyncMode::Off);
+    laptop.syncer.sync_by_default(AgentKind::ClaudeCode, SESSION, &checkout, None, now);
     laptop.settle().await;
-    assert!(!laptop.syncer.synced[0].on, "turned off stays off");
+    assert!(!laptop.syncer.synced[0].is_on(), "turned off stays off");
+}
+
+/// A checkout without a remote can't sync: the session says why, and a
+/// project's default doesn't try again at every tick.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_without_a_remote_says_why_and_is_not_tried_at_every_tick() {
+    let dir = tempfile::tempdir().unwrap();
+    let remote = dir.path().join("remote.git");
+    git(dir.path(), &["init", "--quiet", "--bare", "-b", "main", remote.to_str().unwrap()]);
+    let mut laptop = Computer::new(dir.path(), "laptop", &sync::Identity::generate(), &remote);
+    let alone = dir.path().join("alone");
+    git(dir.path(), &["init", "--quiet", "-b", "main", alone.to_str().unwrap()]);
+    laptop.agent.write(SESSION, &[("session.jsonl", b"{}\n")]);
+
+    let now = Instant::now();
+    laptop.syncer.sync_by_default(AgentKind::ClaudeCode, SESSION, &alone, None, now);
+    laptop.settle().await;
+    let state = laptop.syncer.state(&[], |_, _| false);
+    let session = state.session(AgentKind::ClaudeCode, SESSION).expect("shown, with why");
+    assert_eq!(session.mode, SyncMode::Private);
+    assert!(session.problem.as_deref().unwrap().contains("no remote"));
+
+    laptop.syncer.sync_by_default(AgentKind::ClaudeCode, SESSION, &alone, None, now);
+    assert!(laptop.syncer.jobs.is_empty() && !laptop.syncer.worker.busy(), "not tried again");
+    let later = Instant::now() + DEFAULT_AGAIN_AFTER;
+    laptop.syncer.sync_by_default(AgentKind::ClaudeCode, SESSION, &alone, None, later);
+    assert!(!laptop.syncer.jobs.is_empty() || laptop.syncer.worker.busy(), "tried again later");
+    laptop.settle().await;
+
+    // Turned off, nothing is left to say.
+    laptop.syncer.set(AgentKind::ClaudeCode, SESSION, alone, None, SyncMode::Off);
+    laptop.settle().await;
+    assert_eq!(laptop.syncer.state(&[], |_, _| false).sessions, []);
 }
 
 #[test]

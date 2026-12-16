@@ -24,6 +24,7 @@ use crate::{
     GuestKey, RelayLink,
     connection::{Connection, End, Incoming, Paired, Running, Sender, To},
     joined::{Joined, JoinedFloon},
+    pairing::{self, KeepSyncKey, PairedFloons, Pairing, PairingState},
     tunnel::Tunnel,
     web_app::{self, OpenStream, Served},
 };
@@ -45,8 +46,8 @@ pub struct Options {
     pub folder: PathBuf,
     /// This computer's name, which owners see with the guest's.
     pub device: String,
-    /// Where the sync key given when this computer pairs is kept.
-    pub sync_identity: PathBuf,
+    /// Keeps the sync key given when this computer pairs.
+    pub keep_sync_key: KeepSyncKey,
 }
 
 /// What the interface shows.
@@ -107,23 +108,6 @@ pub enum Joining {
     Failed(String),
 }
 
-/// Where pairing this computer with another floon is.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Pairing {
-    Connecting,
-    /// The other floon's owner is asked; the code both screens show.
-    Asking {
-        code: String,
-    },
-    /// Paired with the floon of the computer named: its sessions sync
-    /// here.
-    Paired {
-        floon: String,
-    },
-    /// It did not work: why.
-    Failed(String),
-}
-
 /// Something to tell the guest once.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
@@ -140,7 +124,7 @@ pub fn start(options: Options) -> std::io::Result<GuestHandle> {
     let screens = Arc::new(Screens::default());
     let (incoming_tx, incoming) = mpsc::unbounded_channel();
     let (open_tx, opens) = mpsc::unbounded_channel();
-    let sync_identity = options.sync_identity.clone();
+    let paired = PairedFloons::load(&options.folder.join("paired.json"))?;
     let mut service = Service {
         options,
         key: None,
@@ -149,7 +133,8 @@ pub fn start(options: Options) -> std::io::Result<GuestHandle> {
         floons: Vec::new(),
         live: HashMap::new(),
         joining: None,
-        pairing: None,
+        pairing: PairingState::default(),
+        paired,
         notices: Vec::new(),
         next: 0,
         incoming_tx,
@@ -172,7 +157,7 @@ pub fn start(options: Options) -> std::io::Result<GuestHandle> {
     }
     service.publish();
     tokio::spawn(service.run(controls, incoming, opens));
-    Ok(GuestHandle { control, state, screens, sync_identity })
+    Ok(GuestHandle { control, state, screens })
 }
 
 /// What the interface asks of the guest's side.
@@ -204,7 +189,6 @@ pub struct GuestHandle {
     control: mpsc::UnboundedSender<Control>,
     state: watch::Receiver<Arc<GuestState>>,
     screens: Arc<Screens>,
-    sync_identity: PathBuf,
 }
 
 impl GuestHandle {
@@ -232,13 +216,6 @@ impl GuestHandle {
     /// it becomes one of that floon's devices, and is given its sync key.
     pub fn pair(&self, link: String) {
         let _ = self.control.send(Control::Pair { link });
-    }
-
-    /// Whether this computer has a sync key: its own, made by its first
-    /// sync, or given when it paired.
-    #[must_use]
-    pub fn has_sync_key(&self) -> bool {
-        self.sync_identity.exists()
     }
 
     /// Stops pairing, or forgets how it ended.
@@ -317,13 +294,6 @@ enum Heard {
     PairEnded(u64, Result<Paired, End>),
 }
 
-/// This computer pairing with another floon.
-struct UnderWay {
-    number: u64,
-    relay: String,
-    task: tokio::task::AbortHandle,
-}
-
 /// A connection running.
 struct Live {
     number: u64,
@@ -364,7 +334,9 @@ struct Service {
     floons: Vec<OwnerFloon>,
     live: HashMap<Key, Live>,
     joining: Option<(Joining, Option<Join>)>,
-    pairing: Option<(Pairing, Option<UnderWay>)>,
+    pairing: PairingState,
+    /// The floons on the person's other computers paired with.
+    paired: PairedFloons,
     notices: Vec<Notice>,
     /// Numbers connections, requests and notices.
     next: u64,
@@ -399,7 +371,7 @@ impl Service {
                     }
                     Heard::Told(from, told) => self.told(from, told),
                     Heard::Retry(key, number) => self.retry(key, number),
-                    Heard::PairAsking(number, code) => self.pair_asking(number, code),
+                    Heard::PairAsking(number, code) => self.pairing.asking(number, code),
                     Heard::PairEnded(number, ended) => self.pair_ended(number, ended),
                 },
                 Some(open) = opens.recv() => {
@@ -448,13 +420,12 @@ impl Service {
     /// Leaves the relays no connection goes through any more.
     fn drop_unused_links(&mut self) {
         let joining = self.joining.as_ref().and_then(|(_, join)| join.as_ref());
-        let pairing = self.pairing.as_ref().and_then(|(_, pairing)| pairing.as_ref());
         let used: HashSet<&str> = self
             .live
             .values()
             .map(|live| live.relay.as_str())
             .chain(joining.map(|join| join.relay.as_str()))
-            .chain(pairing.map(|pairing| pairing.relay.as_str()))
+            .chain(self.pairing.relay())
             .collect();
         self.links.retain(|url, _| used.contains(url.as_str()));
     }
@@ -630,13 +601,13 @@ impl Service {
         self.close_pairing();
         let Some(link) = Link::read(link).filter(|link| link.purpose == e2e::link::Purpose::Pair)
         else {
-            self.pairing = Some((Pairing::Failed("That is not a link to pair".into()), None));
+            self.pairing.show(Pairing::Failed("That is not a link to pair".into()));
             return;
         };
         let relay = match self.link(&link.relay) {
             Ok(relay) => relay,
             Err(err) => {
-                self.pairing = Some((Pairing::Failed(err), None));
+                self.pairing.show(Pairing::Failed(err));
                 return;
             }
         };
@@ -654,43 +625,27 @@ impl Service {
             let ended = crate::connection::pair(&relay, link, hello, asking).await;
             let _ = tell.send(Heard::PairEnded(number, ended));
         });
-        let pairing = UnderWay { number, relay: url, task: task.abort_handle() };
-        self.pairing = Some((Pairing::Connecting, Some(pairing)));
+        self.pairing.start(number, url, task.abort_handle());
     }
 
     /// Stops the pairing under way, or forgets how it ended.
     fn close_pairing(&mut self) {
-        if let Some((_, Some(pairing))) = self.pairing.take() {
-            pairing.task.abort();
+        if self.pairing.close() {
             self.drop_unused_links();
         }
     }
 
-    fn pair_asking(&mut self, number: u64, code: String) {
-        if let Some((pairing, Some(under_way))) = &mut self.pairing
-            && under_way.number == number
-        {
-            *pairing = Pairing::Asking { code };
-        }
-    }
-
-    /// A pairing ended: paired, its sync key is kept.
+    /// A pairing ended: paired, what it gave is kept.
     fn pair_ended(&mut self, number: u64, ended: Result<Paired, End>) {
-        let Some((_, Some(under_way))) = &self.pairing else { return };
-        if under_way.number != number {
-            return;
-        }
+        let Some(relay) = self.pairing.ended(number) else { return };
         let shown = match ended {
             Ok(paired) => {
-                match store::save_sync_identity(&self.options.sync_identity, &paired.identity) {
-                    Ok(()) => Pairing::Paired { floon: paired.name },
-                    Err(err) => Pairing::Failed(format!("Could not keep the sync key: {err}")),
-                }
+                pairing::keep(&paired, relay, &self.options.keep_sync_key, &mut self.paired)
             }
             Err(End::Denied) => Pairing::Failed("Not allowed".into()),
             Err(end) => Pairing::Failed(not_joined(end)),
         };
-        self.pairing = Some((shown, None));
+        self.pairing.show(shown);
         self.drop_unused_links();
     }
 
@@ -991,7 +946,7 @@ impl Service {
                 .cloned()
                 .collect(),
             joining: self.joining.as_ref().map(|(joining, _)| joining.clone()),
-            pairing: self.pairing.as_ref().map(|(pairing, _)| pairing.clone()),
+            pairing: self.pairing.shown().cloned(),
             notices: self.notices.clone(),
         };
         self.state.send_if_modified(|shown| {

@@ -1,7 +1,8 @@
 //! The work of syncing, each step blocking, for a background worker:
 //! saving a turn in floon's local copy, pushing, listing versions, and
-//! continuing one. The agents are reached through [`Sessions`], so that
-//! all of it is tested without them.
+//! continuing one. What a version holds is [`content`]'s; where it is
+//! kept and how it is sealed, its [`Audience`]'s. The agents are reached
+//! through [`Sessions`], so that all of it is tested without them.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -9,15 +10,18 @@ use std::{
     path::Path,
 };
 
-use model::AgentKind;
-use sync::{Point, Sealing, Version};
+use model::{AgentKind, SyncMode};
+use sync::{Point, Version};
 
 use super::{
-    project::Code,
-    record::{Records, Synced, reference},
+    audience::Audience,
+    content::{self, About},
+    error::SyncError,
+    me::Me,
+    record::{Records, Synced},
 };
 use crate::{
-    agents::{self, RelPath, SavedFile, Snapshot},
+    agents::{self, Snapshot},
     git::local_copy::{LocalCopy, NewCommit, Pushed},
 };
 
@@ -44,35 +48,6 @@ impl Sessions for Agents {
     }
 }
 
-/// Who syncs here: the person, their key, and this computer.
-#[derive(Debug, Clone)]
-pub(crate) struct Me {
-    pub person: String,
-    pub sealing: Sealing,
-    pub computer: String,
-    pub computer_name: String,
-}
-
-impl Me {
-    pub(crate) fn new(identity: &sync::Identity, computer: String, computer_name: String) -> Self {
-        Self {
-            person: identity.person.clone(),
-            sealing: Sealing::private(&identity.key),
-            computer,
-            computer_name,
-        }
-    }
-}
-
-/// What a sync tells of a session besides its files.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct About {
-    pub title: Option<String>,
-    pub code: Code,
-    /// When, in seconds since 1970.
-    pub at: u64,
-}
-
 /// A turn saved in floon's local copy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Saved {
@@ -91,37 +66,17 @@ pub(crate) fn save(
     records: &Records,
     synced: &Synced,
     about: &About,
-) -> Result<Saved, String> {
-    let snapshot = sessions
-        .export(synced.agent, &synced.agent_session)
-        .map_err(|err| format!("Could not read the session: {err}"))?;
-    let files: Vec<sync::File> = snapshot
-        .files
-        .into_iter()
-        .map(|file| sync::File { path: file.path.as_str().to_owned(), bytes: file.bytes })
-        .collect();
-    let reference = synced.reference(&me.person);
+) -> Result<Saved, SyncError> {
+    let snapshot =
+        sessions.export(synced.agent, &synced.agent_session).map_err(SyncError::Export)?;
+    let audience = me.audience(synced);
+    let reference = synced.reference(audience);
     let parent = copy.tip(&reference);
     let turns = synced.turns + 1;
-    let version = Version {
-        format: sync::FORMAT,
-        id: synced.version.clone(),
-        session: synced.session.clone(),
-        person: me.person.clone(),
-        computer: me.computer.clone(),
-        computer_name: me.computer_name.clone(),
-        from: synced.from.clone(),
-        agent: agent_name(synced.agent),
-        agent_session: synced.agent_session.clone(),
-        title: about.title.clone(),
-        branch: about.code.branch.clone(),
-        commit: about.code.commit.clone(),
-        pushed: about.code.pushed,
-        turns,
-        at: about.at,
-    };
+    let version = content::version(synced, me, about, turns);
+    let files = content::files(snapshot);
     let (commit, new_bytes) =
-        commit_version(copy, me, &reference, parent.as_deref(), &files, &version)?;
+        commit_version(copy, audience, &reference, parent.as_deref(), &files, &version)?;
     copy.queue(&reference)?;
     records
         .update(|sessions| {
@@ -131,25 +86,36 @@ pub(crate) fn save(
                 kept.code_not_pushed = about.code.commit.is_some() && !about.code.pushed;
             }
         })
-        .map_err(|err| format!("Could not keep what was synced: {err}"))?;
+        .map_err(SyncError::Records)?;
     Ok(Saved { commit, turns, new_bytes })
 }
 
-/// Commits `files` as `version` on `reference`, after `parent`; the
-/// commit, and the bytes of objects the copy didn't have.
+/// The title of the last sync of `synced`, if it had one.
+pub(crate) fn last_title(copy: &LocalCopy, me: &Me, synced: &Synced) -> Option<String> {
+    let audience = me.audience(synced);
+    let reference = synced.reference(audience);
+    let tip = copy.tip(&reference)?;
+    let message = copy.message(&tip).ok()?;
+    Version::open(&message, audience.sealing(), &reference).ok()?.title
+}
+
+/// Commits `files` as `version` on `reference`, after `parent`, sealed
+/// for `audience`; the commit, and the bytes of objects the copy didn't
+/// have.
 fn commit_version(
     copy: &LocalCopy,
-    me: &Me,
+    audience: &Audience,
     reference: &str,
     parent: Option<&str>,
     files: &[sync::File],
     version: &Version,
-) -> Result<(String, usize), String> {
+) -> Result<(String, usize), SyncError> {
     let before = match parent {
         Some(parent) => copy.files(parent)?,
         None => HashMap::new(),
     };
-    let packed = sync::pack(files, &me.sealing, reference, |path| before.contains_key(path));
+    let sealing = audience.sealing();
+    let packed = sync::pack(files, sealing, reference, |path| before.contains_key(path));
     let kept: HashSet<&str> = packed.objects.iter().map(|object| object.path.as_str()).collect();
     // The tree holds what the manifest names, nothing more.
     let remove: Vec<&str> = before
@@ -164,7 +130,7 @@ fn commit_version(
             .iter()
             .filter_map(|object| Some((object.path.as_str(), object.bytes.as_deref()?))),
     );
-    let message = version.seal(&me.sealing, reference);
+    let message = version.seal(sealing, reference);
     let commit = copy.commit(&NewCommit { reference, parent, message: &message, put, remove })?;
     Ok((commit, packed.new_bytes()))
 }
@@ -182,7 +148,11 @@ pub(crate) enum Outcome {
 }
 
 /// Pushes the versions waiting in the queue; how each went.
-pub(crate) fn push(copy: &LocalCopy, me: &Me, records: &Records) -> Result<Vec<Outcome>, String> {
+pub(crate) fn push(
+    copy: &LocalCopy,
+    me: &Me,
+    records: &Records,
+) -> Result<Vec<Outcome>, SyncError> {
     let mut outcomes = Vec::new();
     // A version split off is pushed in the next round.
     for _ in 0..2 {
@@ -226,9 +196,10 @@ fn split_off(
     me: &Me,
     records: &Records,
     reference: &str,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, SyncError> {
+    let audience = me.audience_of(reference).ok_or(SyncError::Gone)?;
     copy.fetch(&[reference])?;
-    let remote = copy.fetched(reference).ok_or("the remote has no such version")?;
+    let remote = copy.fetched(reference).ok_or(SyncError::Gone)?;
     let Some(here) = copy.tip(reference) else { return Ok(None) };
     if copy.is_ancestor(&here, &remote) {
         // Pushed meanwhile, by another floon of this computer.
@@ -238,21 +209,19 @@ fn split_off(
         return Ok(None);
     }
     let base = copy.common(&here, &remote);
-    let mine = Version::open(&copy.message(&here)?, &me.sealing, reference)
-        .map_err(|err| err.to_string())?;
+    let opened = |commit: &str| -> Result<Version, SyncError> {
+        Ok(Version::open(&copy.message(commit)?, audience.sealing(), reference)?)
+    };
+    let mine = opened(&here)?;
     let from = match &base {
-        Some(base) => {
-            let at = Version::open(&copy.message(base)?, &me.sealing, reference)
-                .map_err(|err| err.to_string())?;
-            Some(Point { version: mine.id.clone(), turn: at.turns })
-        }
+        Some(base) => Some(Point { version: mine.id.clone(), turn: opened(base)?.turns }),
         None => None,
     };
-    let files = restore(copy, me, reference, &here)?;
+    let files = restore(copy, audience, reference, &here)?;
     let id = sync::new_id();
-    let split = reference_of(&mine, me, &id);
+    let split = audience.reference(&mine.session, &id);
     let version = Version { id: id.clone(), from: from.clone(), ..mine };
-    commit_version(copy, me, &split, base.as_deref(), &files, &version)?;
+    commit_version(copy, audience, &split, base.as_deref(), &files, &version)?;
     copy.queue(&split)?;
     copy.unqueue(reference)?;
     copy.drop_to_fetched(reference)?;
@@ -265,11 +234,6 @@ fn split_off(
     Ok(Some(id))
 }
 
-/// The ref of version `id` of the session of `version`.
-fn reference_of(version: &Version, me: &Me, id: &str) -> String {
-    reference(&me.person, &version.session, id)
-}
-
 /// A version of this computer's person on the remote.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Listed {
@@ -278,25 +242,28 @@ pub(crate) struct Listed {
     pub version: Version,
 }
 
-/// This person's versions on the remote: their latest commits fetched,
-/// no content. Those not sealed with this person's key are left out.
-pub(crate) fn list(copy: &LocalCopy, me: &Me) -> Result<Vec<Listed>, String> {
-    let refs = copy.list(&format!("refs/floon/me/{}", me.person))?;
-    let stale: Vec<&str> = refs
-        .iter()
-        .filter(|found| copy.fetched(&found.name).as_deref() != Some(found.commit.as_str()))
-        .map(|found| found.name.as_str())
-        .collect();
-    copy.fetch(&stale)?;
-    let mut listed = Vec::with_capacity(refs.len());
-    for found in refs {
-        let message = copy.message(&found.commit)?;
-        match Version::open(&message, &me.sealing, &found.name) {
-            Ok(version) if reference_of(&version, me, &version.id) == found.name => {
-                listed.push(Listed { reference: found.name, commit: found.commit, version });
+/// This person's versions on the remote, of each of their audiences:
+/// their latest commits fetched, no content. Those not sealed for the
+/// audience they are kept under are left out.
+pub(crate) fn list(copy: &LocalCopy, me: &Me) -> Result<Vec<Listed>, SyncError> {
+    let mut listed = Vec::new();
+    for audience in me.audiences() {
+        let refs = copy.list(audience.prefix())?;
+        let stale: Vec<&str> = refs
+            .iter()
+            .filter(|found| copy.fetched(&found.name).as_deref() != Some(found.commit.as_str()))
+            .map(|found| found.name.as_str())
+            .collect();
+        copy.fetch(&stale)?;
+        for found in refs {
+            let message = copy.message(&found.commit)?;
+            match Version::open(&message, audience.sealing(), &found.name) {
+                Ok(version) if audience.reference(&version.session, &version.id) == found.name => {
+                    listed.push(Listed { reference: found.name, commit: found.commit, version });
+                }
+                Ok(_) => tracing::debug!(reference = %found.name, "a version under another name"),
+                Err(err) => tracing::debug!(reference = %found.name, %err, "a version not opened"),
             }
-            Ok(_) => tracing::debug!(reference = %found.name, "a version under another name"),
-            Err(err) => tracing::debug!(reference = %found.name, %err, "a version not opened"),
         }
     }
     Ok(listed)
@@ -314,33 +281,26 @@ pub(crate) fn take(
     listed: &Listed,
     folder: &Path,
     remote: &str,
-) -> Result<Synced, String> {
+) -> Result<Synced, SyncError> {
     let reference = listed.reference.as_str();
+    let audience = me.audience_of(reference).ok_or(SyncError::Gone)?;
     if copy.fetched(reference).as_deref() != Some(listed.commit.as_str()) {
         copy.fetch(&[reference])?;
     }
     if copy.fetched(reference).as_deref() != Some(listed.commit.as_str()) {
-        return Err("The session went on meanwhile: list it again.".into());
+        return Err(SyncError::WentOn);
     }
     if let Some(here) = copy.tip(reference)
         && !copy.is_ancestor(&here, &listed.commit)
     {
-        return Err("This computer's turns of this session aren't synced yet.".into());
+        return Err(SyncError::NotPushedYet);
     }
-    let agent = agent_kind(&listed.version.agent)
-        .ok_or_else(|| format!("An agent floon doesn't know: {}", listed.version.agent))?;
-    let files = restore(copy, me, reference, &listed.commit)?;
-    let mut saved = Vec::with_capacity(files.len());
-    for file in files {
-        let path = RelPath::new(&file.path).ok_or("A file of the session under an odd name.")?;
-        saved.push(SavedFile { path, bytes: file.bytes });
-    }
-    let snapshot = Snapshot { agent, id: listed.version.agent_session.clone(), files: saved };
-    sessions
-        .import(&snapshot, folder)
-        .map_err(|err| format!("Could not restore the session: {err}"))?;
-    copy.take_fetched(reference)?;
     let version = &listed.version;
+    let agent = content::agent(version)?;
+    let files = restore(copy, audience, reference, &listed.commit)?;
+    let snapshot = content::snapshot(agent, &version.agent_session, files)?;
+    sessions.import(&snapshot, folder).map_err(SyncError::Import)?;
+    copy.take_fetched(reference)?;
     let synced = Synced {
         agent,
         agent_session: version.agent_session.clone(),
@@ -350,7 +310,7 @@ pub(crate) fn take(
         remote: remote.to_owned(),
         base: Some(listed.commit.clone()),
         turns: version.turns,
-        on: true,
+        mode: SyncMode::Private,
         problem: None,
         code_not_pushed: !version.pushed,
     };
@@ -359,27 +319,27 @@ pub(crate) fn take(
             sessions.retain(|kept| !kept.is(agent, &synced.agent_session));
             sessions.push(synced.clone());
         })
-        .map_err(|err| format!("Could not keep what was synced: {err}"))?;
+        .map_err(SyncError::Records)?;
     Ok(synced)
 }
 
-/// The files of the sync `commit` of `reference`; what this copy
-/// doesn't have is downloaded first, in one request.
+/// The files of the sync `commit` of `reference`, sealed for `audience`;
+/// what this copy doesn't have is downloaded first, in one request.
 fn restore(
     copy: &LocalCopy,
-    me: &Me,
+    audience: &Audience,
     reference: &str,
     commit: &str,
-) -> Result<Vec<sync::File>, String> {
+) -> Result<Vec<sync::File>, SyncError> {
     let tree = copy.files(commit)?;
     let oids: Vec<&str> = tree.values().map(String::as_str).collect();
     let mut blobs = copy.read(&oids)?;
     let manifest =
-        tree.get(MANIFEST).and_then(|oid| blobs.remove(oid)).ok_or("The sync has no manifest.")?;
-    sync::unpack(&manifest, &me.sealing, reference, |path| {
+        tree.get(MANIFEST).and_then(|oid| blobs.remove(oid)).ok_or(SyncError::NoManifest)?;
+    let files = sync::unpack(&manifest, audience.sealing(), reference, |path| {
         tree.get(path).and_then(|oid| blobs.get(oid)).cloned()
-    })
-    .map_err(|err| err.to_string())
+    })?;
+    Ok(files)
 }
 
 /// The record of `synced`, among `sessions`.
@@ -394,26 +354,15 @@ fn update(
     me: &Me,
     reference: &str,
     change: impl FnOnce(&mut Synced),
-) -> Result<(), String> {
+) -> Result<(), SyncError> {
     records
         .update(|sessions| {
-            if let Some(synced) =
-                sessions.iter_mut().find(|synced| synced.reference(&me.person) == reference)
-            {
+            let found = sessions
+                .iter_mut()
+                .find(|synced| synced.reference(me.audience(synced)) == reference);
+            if let Some(synced) = found {
                 change(synced);
             }
         })
-        .map_err(|err| format!("Could not keep what was synced: {err}"))
-}
-
-/// How a version names an agent: as floon's protocol does.
-pub(crate) fn agent_name(agent: AgentKind) -> String {
-    serde_json::to_value(agent)
-        .ok()
-        .and_then(|name| name.as_str().map(str::to_owned))
-        .unwrap_or_default()
-}
-
-pub(crate) fn agent_kind(name: &str) -> Option<AgentKind> {
-    serde_json::from_value(serde_json::Value::String(name.to_owned())).ok()
+        .map_err(SyncError::Records)
 }

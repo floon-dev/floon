@@ -4,8 +4,21 @@
 //! `docs/sync.md`.
 //!
 //! All of it runs on one background worker, a job at a time, so syncing
-//! never holds up typing or the agent; the engine only decides when.
+//! never holds up typing or the agent. The [`Syncer`] here decides what
+//! runs when; [`jobs`] is what runs, and [`work`] the steps it takes.
+//! [`engine`] is the engine's side: commands, panes and interfaces.
+//!
+//! - [`audience`]: who can read a version; where it is kept, how sealed.
+//! - [`content`]: what a version holds, apart from where it is kept.
+//! - [`record`]: what this computer syncs, shared by its floons.
+//! - [`state`]: what interfaces are told.
 
+mod audience;
+mod content;
+mod engine;
+mod error;
+mod jobs;
+mod me;
 mod project;
 mod record;
 mod state;
@@ -20,22 +33,24 @@ use std::{
     collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
-use model::{AgentKind, ProjectId};
+use model::{AgentKind, ProjectId, SyncMode};
 use protocol::SyncState;
 use tokio::sync::mpsc::UnboundedReceiver;
 
+pub(crate) use self::{
+    engine::Continuing,
+    error::SyncError,
+    jobs::{Continued, Finished, Kept, Ticket},
+};
 use self::{
-    record::{Records, Synced},
-    work::{About, Agents, Listed, Me, Outcome, Sessions},
+    jobs::{Job, Report},
+    record::Synced,
+    work::{Agents, Listed, Sessions},
 };
-use crate::{
-    background::{Done, Worker},
-    clients::Route,
-    git::local_copy::{LocalCopy, copy_name},
-};
+use crate::background::{Done, Worker};
 
 /// Pushes to one remote at most this often, unless its sessions are
 /// idle, a pane closes, or floon quits.
@@ -46,6 +61,10 @@ const IDLE_FOR: Duration = Duration::from_secs(60);
 
 /// The remotes' versions are listed again this often.
 const LIST_EVERY: Duration = Duration::from_secs(300);
+
+/// A session of a project that syncs by default, which could not start
+/// to sync, is tried again after this long.
+const DEFAULT_AGAIN_AFTER: Duration = Duration::from_secs(300);
 
 /// How long floon waits for its last pushes when it quits.
 const PUSH_ON_QUIT: Duration = Duration::from_secs(15);
@@ -62,152 +81,40 @@ pub struct SyncOptions {
     pub computer_name: String,
 }
 
-/// What the worker keeps between jobs: who syncs, as read last.
-#[derive(Default)]
-pub(crate) struct Kept {
-    me: Option<Me>,
-    /// When the identity read was written: read again once it changed,
-    /// as when this computer was paired.
-    written: Option<SystemTime>,
-}
-
-/// Who asked to continue a version, and where its tab opens.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Continuing {
-    pub route: Route,
-    pub project: ProjectId,
-}
-
-/// What became of a continue the engine asked for.
-#[derive(Debug)]
-pub(crate) enum Continued {
-    /// The session is here now: it opens.
-    Ready {
-        continuing: Continuing,
-        agent: AgentKind,
-        agent_session: String,
-        folder: PathBuf,
-    },
-    Failed {
-        continuing: Continuing,
-        why: String,
-    },
-}
-
-/// A job of the worker.
-#[derive(Debug)]
-enum Job {
-    /// Starts syncing a session, to the remote of the checkout in `folder`.
-    On {
-        agent: AgentKind,
-        agent_session: String,
-        folder: PathBuf,
-    },
-    /// Stops syncing it after each turn; what was synced stays.
-    Off {
-        agent: AgentKind,
-        agent_session: String,
-    },
-    /// Saves a session as it is now; pushed at once if `urgent`.
-    Save {
-        agent: AgentKind,
-        agent_session: String,
-        folder: PathBuf,
-        title: Option<String>,
-        urgent: bool,
-    },
-    Push {
-        remote: String,
-    },
-    /// Lists the versions of the remote of the checkout in `folder`.
-    List {
-        folder: PathBuf,
-    },
-    Take {
-        listed: Box<Listed>,
-        folder: PathBuf,
-        remote: String,
-        continuing: Continuing,
-    },
-}
-
-impl Job {
-    /// The session it saves, if it saves one.
-    fn saves(&self) -> Option<(AgentKind, &str)> {
-        match self {
-            Self::Save { agent, agent_session, .. } => Some((*agent, agent_session)),
-            _ => None,
-        }
-    }
-
-    /// The remote it pushes to, if it pushes.
-    fn pushes(&self) -> Option<&str> {
-        match self {
-            Self::Push { remote } => Some(remote),
-            _ => None,
-        }
-    }
-
-    /// What the engine is told if it never finishes, as when it panicked.
-    fn unfinished(&self) -> Option<Continued> {
-        match self {
-            Self::Take { continuing, .. } => Some(Continued::Failed {
-                continuing: *continuing,
-                why: "Could not continue the session.".into(),
-            }),
-            _ => None,
-        }
-    }
-}
-
 /// What the worker is at: enough of its job to tell what syncs now.
 #[derive(Debug)]
 struct Running {
-    saves: Option<(AgentKind, String)>,
+    session: Option<(AgentKind, String)>,
+    saves: bool,
+    sets: bool,
     pushes: Option<String>,
-    unfinished: Option<Continued>,
+    /// The continue it carries out: failed, should it never finish.
+    ticket: Option<Ticket>,
 }
 
-/// A finished job: what it did, the records as they are now, and this
-/// computer's id, once read.
-pub(crate) struct Finished {
-    report: Result<Report, String>,
-    records: Vec<Synced>,
-    computer: Option<String>,
+impl Running {
+    fn of(job: &Job) -> Self {
+        Self {
+            session: job.session().map(|(agent, session)| (agent, session.to_owned())),
+            saves: job.saves().is_some(),
+            sets: job.sets().is_some(),
+            pushes: job.pushes().map(str::to_owned),
+            ticket: job.ticket(),
+        }
+    }
+
+    fn is(&self, agent: AgentKind, agent_session: &str) -> bool {
+        self.session.as_ref().is_some_and(|(a, s)| *a == agent && s == agent_session)
+    }
 }
 
+/// Why a session's sync failed, until it works.
 #[derive(Debug)]
-enum Report {
-    Changed,
-    Saved {
-        remote: String,
-        urgent: bool,
-    },
-    /// A save that failed: why, until one works.
-    NotSaved {
-        agent: AgentKind,
-        agent_session: String,
-        why: String,
-    },
-    Pushed {
-        remote: String,
-        outcomes: Vec<Outcome>,
-    },
-    /// A push that failed; tried again later.
-    NotPushed {
-        remote: String,
-        why: String,
-    },
-    Listed {
-        folder: PathBuf,
-        remote: String,
-        listed: Vec<Listed>,
-    },
-    /// The checkout in `folder` has no remote: nothing to list.
-    NoRemote {
-        folder: PathBuf,
-    },
-    Continued(Continued, Option<String>),
+struct Failure {
+    why: SyncError,
+    at: Instant,
+    /// Its sync could not even start: it has no record to tell it.
+    starting: bool,
 }
 
 /// When a remote's syncs go out.
@@ -230,8 +137,17 @@ impl Plan {
             && (self.urgent || since(self.last_save, IDLE_FOR) || since(self.last_push, PUSH_EVERY))
     }
 
+    fn saved(&mut self, now: Instant, urgent: bool) {
+        (self.waiting, self.last_save) = (true, Some(now));
+        self.urgent |= urgent;
+    }
+
     fn pushed(&mut self, now: Instant) {
         (self.waiting, self.urgent, self.last_push, self.failing) = (false, false, Some(now), None);
+    }
+
+    fn not_pushed(&mut self, now: Instant, why: String) {
+        (self.urgent, self.last_push, self.failing) = (false, Some(now), Some(why));
     }
 }
 
@@ -249,11 +165,12 @@ pub(crate) struct Syncer {
     listed: HashMap<String, Vec<Listed>>,
     /// The remote of each checkout listed.
     remotes: HashMap<PathBuf, String>,
-    /// Why a session's last save failed, until one works.
-    not_saved: HashMap<(AgentKind, String), String>,
+    /// Why a session's sync failed, until it works.
+    failed: HashMap<(AgentKind, String), Failure>,
     /// This computer's id, once the worker read it.
     computer: Option<String>,
     last_list: Option<Instant>,
+    last_ticket: u64,
 }
 
 impl Syncer {
@@ -272,7 +189,7 @@ impl Syncer {
         let (worker, finished) = Worker::new("sync", Kept::default());
         let loaded = options
             .as_ref()
-            .and_then(|options| records(options).load().inspect_err(warn).ok())
+            .and_then(|options| jobs::records(options).load().inspect_err(jobs::warn).ok())
             .unwrap_or_default();
         let syncer = Self {
             options: options.map(Arc::new),
@@ -284,25 +201,26 @@ impl Syncer {
             plans: HashMap::new(),
             listed: HashMap::new(),
             remotes: HashMap::new(),
-            not_saved: HashMap::new(),
+            failed: HashMap::new(),
             computer: None,
             last_list: None,
+            last_ticket: 0,
         };
         (syncer, finished)
     }
 
-    /// Starts or stops syncing the session `agent_session` of `agent`,
-    /// which runs in `folder`, titled `title`. Started, it syncs at once.
+    /// Sets how the session `agent_session` of `agent` syncs, which runs
+    /// in `folder`, titled `title`. Turned on, it syncs at once.
     pub(crate) fn set(
         &mut self,
         agent: AgentKind,
         agent_session: &str,
         folder: PathBuf,
         title: Option<String>,
-        on: bool,
+        mode: SyncMode,
     ) {
         let agent_session = agent_session.to_owned();
-        if on {
+        if mode.is_on() {
             let save = Job::Save {
                 agent,
                 agent_session: agent_session.clone(),
@@ -318,21 +236,27 @@ impl Syncer {
     }
 
     /// The session `agent_session` runs in a project whose sessions sync:
-    /// it syncs, unless it was set on its own before.
+    /// it syncs, unless it was set on its own before, or could not start
+    /// to sync a short while ago.
     pub(crate) fn sync_by_default(
         &mut self,
         agent: AgentKind,
         agent_session: &str,
         folder: &Path,
         title: Option<String>,
+        now: Instant,
     ) {
+        let key = (agent, agent_session.to_owned());
         let set = self.syncs(agent, agent_session).is_some()
-            || self.jobs.iter().any(|job| {
-                matches!(job, Job::On { agent: a, agent_session: s, .. } | Job::Off { agent: a, agent_session: s }
-                    if *a == agent && s == agent_session)
-            });
-        if !set && self.options.is_some() {
-            self.set(agent, agent_session, folder.to_owned(), title, true);
+            || self.jobs.iter().any(|job| job.sets() == Some((agent, agent_session)))
+            || self
+                .running
+                .as_ref()
+                .is_some_and(|running| running.sets && running.is(agent, agent_session));
+        let failed_lately =
+            self.failed.get(&key).is_some_and(|failure| now < failure.at + DEFAULT_AGAIN_AFTER);
+        if !set && !failed_lately && self.options.is_some() {
+            self.set(agent, agent_session, folder.to_owned(), title, SyncMode::Private);
         }
     }
 
@@ -344,7 +268,7 @@ impl Syncer {
         folder: PathBuf,
         title: Option<String>,
     ) {
-        if self.syncs(agent, agent_session).is_some_and(|synced| synced.on) {
+        if self.syncs(agent, agent_session).is_some_and(Synced::is_on) {
             let agent_session = agent_session.to_owned();
             self.push_job(Job::Save { agent, agent_session, folder, title, urgent: true });
         }
@@ -359,7 +283,7 @@ impl Syncer {
         folder: PathBuf,
         title: Option<String>,
     ) {
-        if self.syncs(agent, agent_session).is_some_and(|synced| synced.on) {
+        if self.syncs(agent, agent_session).is_some_and(Synced::is_on) {
             let agent_session = agent_session.to_owned();
             self.push_job(Job::Save { agent, agent_session, folder, title, urgent: false });
         }
@@ -387,29 +311,21 @@ impl Syncer {
         }
     }
 
-    /// Continues the version `version` of the project in `folder`, for
-    /// `continuing`; told in [`Syncer::finished`].
-    pub(crate) fn take(
-        &mut self,
-        version: &str,
-        folder: PathBuf,
-        continuing: Continuing,
-    ) -> Result<(), String> {
-        let remote =
-            self.remotes.get(&folder).ok_or("This project's sessions aren't listed yet.")?;
+    /// Continues the version `version` of the project in `folder`; told
+    /// in [`Syncer::finished`] with the ticket given.
+    pub(crate) fn take(&mut self, version: &str, folder: PathBuf) -> Result<Ticket, SyncError> {
+        let remote = self.remotes.get(&folder).ok_or(SyncError::NotListed)?;
         let listed = self
             .listed
             .get(remote)
             .and_then(|listed| listed.iter().find(|listed| listed.version.id == version))
-            .ok_or("This version isn't on the remote any more.")?;
-        let job = Job::Take {
-            listed: Box::new(listed.clone()),
-            folder,
-            remote: remote.clone(),
-            continuing,
-        };
+            .ok_or(SyncError::Gone)?;
+        self.last_ticket += 1;
+        let ticket = Ticket(self.last_ticket);
+        let job =
+            Job::Take { listed: Box::new(listed.clone()), folder, remote: remote.clone(), ticket };
         self.push_job(job);
-        Ok(())
+        Ok(ticket)
     }
 
     /// What syncs, and the versions to continue in `projects`, each with
@@ -453,27 +369,34 @@ impl Syncer {
         let running = self.running.take();
         let Some(finished) = self.worker.finish(done) else {
             self.run_next();
-            return running.and_then(|running| running.unfinished);
+            let ticket = running.and_then(|running| running.ticket)?;
+            return Some(Continued::Failed { ticket, why: SyncError::Unfinished });
         };
         self.synced = finished.records;
         if finished.computer.is_some() {
             self.computer = finished.computer;
         }
+        let session = running.and_then(|running| running.session);
         let mut continued = None;
         match finished.report {
-            Ok(Report::Changed) => {}
-            Ok(Report::Saved { remote, urgent }) => {
-                if let Some((agent, agent_session)) = running.and_then(|running| running.saves) {
-                    self.not_saved.remove(&(agent, agent_session));
+            Ok(Report::Set) => self.succeeded(session),
+            Ok(Report::NotOn(why)) => {
+                tracing::warn!(%why, "could not start to sync a session");
+                if let Some(key) = session {
+                    // What was to be saved can't be.
+                    self.jobs.retain(|job| job.saves() != Some((key.0, &key.1)));
+                    self.failed.insert(key, Failure { why, at: now, starting: true });
                 }
-                let plan = self.plans.entry(remote).or_default();
-                plan.waiting = true;
-                plan.urgent |= urgent;
-                plan.last_save = Some(now);
             }
-            Ok(Report::NotSaved { agent, agent_session, why }) => {
+            Ok(Report::Saved { remote, urgent }) => {
+                self.succeeded(session);
+                self.plans.entry(remote).or_default().saved(now, urgent);
+            }
+            Ok(Report::NotSaved(why)) => {
                 tracing::warn!(%why, "could not save a session for sync");
-                self.not_saved.insert((agent, agent_session), why);
+                if let Some(key) = session {
+                    self.failed.insert(key, Failure { why, at: now, starting: false });
+                }
             }
             Ok(Report::Pushed { remote, outcomes }) => {
                 for outcome in &outcomes {
@@ -483,8 +406,7 @@ impl Syncer {
             }
             Ok(Report::NotPushed { remote, why }) => {
                 tracing::warn!(%why, "could not push the sessions; trying again later");
-                let plan = self.plans.entry(remote).or_default();
-                (plan.urgent, plan.last_push, plan.failing) = (false, Some(now), Some(why));
+                self.plans.entry(remote).or_default().not_pushed(now, why.to_string());
             }
             Ok(Report::Listed { folder, remote, listed }) => {
                 self.remotes.insert(folder, remote.clone());
@@ -532,14 +454,21 @@ impl Syncer {
         }
     }
 
-    fn syncs(&self, agent: AgentKind, agent_session: &str) -> Option<&Synced> {
-        self.synced.iter().find(|synced| synced.is(agent, agent_session))
-    }
-
     /// Whether this computer has a sync key: made by its first sync, or
     /// given when it was paired. Without one, there is nothing to list.
-    fn has_identity(&self) -> bool {
+    pub(crate) fn has_identity(&self) -> bool {
         self.options.as_ref().is_some_and(|options| options.identity.exists())
+    }
+
+    /// A job about `session` went well: what failed of it before is over.
+    fn succeeded(&mut self, session: Option<(AgentKind, String)>) {
+        if let Some(key) = session {
+            self.failed.remove(&key);
+        }
+    }
+
+    fn syncs(&self, agent: AgentKind, agent_session: &str) -> Option<&Synced> {
+        self.synced.iter().find(|synced| synced.is(agent, agent_session))
     }
 
     /// Whether a push to `remote` runs or waits.
@@ -550,8 +479,9 @@ impl Syncer {
 
     /// Whether the session is being saved, or waits to be.
     fn saving(&self, agent: AgentKind, agent_session: &str) -> bool {
-        let running = self.running.as_ref().and_then(|running| running.saves.as_ref());
-        running.is_some_and(|(a, s)| *a == agent && s == agent_session)
+        self.running
+            .as_ref()
+            .is_some_and(|running| running.saves && running.is(agent, agent_session))
             || self.jobs.iter().any(|job| job.saves() == Some((agent, agent_session)))
     }
 
@@ -569,185 +499,8 @@ impl Syncer {
             return;
         }
         let Some(job) = self.jobs.pop_front() else { return };
-        self.running = Some(Running {
-            saves: job.saves().map(|(agent, session)| (agent, session.to_owned())),
-            pushes: job.pushes().map(str::to_owned),
-            unfinished: job.unfinished(),
-        });
+        self.running = Some(Running::of(&job));
         let sessions = Arc::clone(&self.sessions);
-        self.worker.start(move |kept| {
-            let records = records(&options);
-            let report = run(&options, kept, sessions.as_ref(), &records, job);
-            let records = records.load().inspect_err(warn).unwrap_or_default();
-            let computer = kept.me.as_ref().map(|me| me.computer.clone());
-            Finished { report, records, computer }
-        });
+        self.worker.start(move |kept| jobs::run(&options, kept, sessions.as_ref(), job));
     }
-}
-
-/// Runs `job`.
-fn run(
-    options: &SyncOptions,
-    kept: &mut Kept,
-    sessions: &dyn Sessions,
-    records: &Records,
-    job: Job,
-) -> Result<Report, String> {
-    match job {
-        Job::On { agent, agent_session, folder } => {
-            let remote = project::remote_url(&folder)
-                .ok_or("This project has no remote to sync its sessions to.")?;
-            records
-                .update(|sessions| {
-                    if let Some(synced) = sessions.iter_mut().find(|s| s.is(agent, &agent_session))
-                    {
-                        synced.on = true;
-                    } else {
-                        sessions.push(Synced {
-                            agent,
-                            agent_session,
-                            session: sync::new_id(),
-                            version: sync::new_id(),
-                            from: None,
-                            remote,
-                            base: None,
-                            turns: 0,
-                            on: true,
-                            problem: None,
-                            code_not_pushed: false,
-                        });
-                    }
-                })
-                .map_err(|err| err.to_string())?;
-            Ok(Report::Changed)
-        }
-        Job::Off { agent, agent_session } => {
-            records
-                .update(|sessions| {
-                    for synced in sessions.iter_mut().filter(|s| s.is(agent, &agent_session)) {
-                        synced.on = false;
-                    }
-                })
-                .map_err(|err| err.to_string())?;
-            Ok(Report::Changed)
-        }
-        Job::Save { agent, agent_session, folder, title, urgent } => {
-            let saved =
-                save(options, kept, sessions, records, (agent, &agent_session), &folder, title);
-            Ok(match saved {
-                Ok(remote) => Report::Saved { remote, urgent },
-                Err(why) => Report::NotSaved { agent, agent_session, why },
-            })
-        }
-        Job::Push { remote } => {
-            let me = me(options, kept)?;
-            let copy = copy(options, &remote)?;
-            Ok(match work::push(&copy, me, records) {
-                Ok(outcomes) => Report::Pushed { remote, outcomes },
-                Err(why) => Report::NotPushed { remote, why },
-            })
-        }
-        Job::List { folder } => {
-            let Some(remote) = project::remote_url(&folder) else {
-                return Ok(Report::NoRemote { folder });
-            };
-            let me = me(options, kept)?;
-            let listed = work::list(&copy(options, &remote)?, me)?;
-            Ok(Report::Listed { folder, remote, listed })
-        }
-        Job::Take { listed, folder, remote, continuing } => {
-            let taken = take(options, kept, sessions, records, &listed, &folder, &remote);
-            Ok(match taken {
-                Ok(synced) => Report::Continued(
-                    Continued::Ready {
-                        continuing,
-                        agent: synced.agent,
-                        agent_session: synced.agent_session,
-                        folder,
-                    },
-                    Some(remote),
-                ),
-                Err(why) => Report::Continued(Continued::Failed { continuing, why }, None),
-            })
-        }
-    }
-}
-
-/// Saves a session for sync; the remote it goes to.
-fn save(
-    options: &SyncOptions,
-    kept: &mut Kept,
-    sessions: &dyn Sessions,
-    records: &Records,
-    (agent, agent_session): (AgentKind, &str),
-    folder: &Path,
-    title: Option<String>,
-) -> Result<String, String> {
-    let synced = records
-        .load()
-        .map_err(|err| err.to_string())?
-        .into_iter()
-        .find(|synced| synced.is(agent, agent_session) && synced.on)
-        .ok_or("not synced")?;
-    let me = me(options, kept)?;
-    let copy = copy(options, &synced.remote)?;
-    // Without a title of its own, the last one stays.
-    let title = title.or_else(|| {
-        let tip = copy.tip(&synced.reference(&me.person))?;
-        let message = copy.message(&tip).ok()?;
-        sync::Version::open(&message, &me.sealing, &synced.reference(&me.person)).ok()?.title
-    });
-    let about = About { title, code: project::code(folder), at: now() };
-    let saved = work::save(&copy, me, sessions, records, &synced, &about)?;
-    tracing::debug!(turns = saved.turns, bytes = saved.new_bytes, "turn saved for sync");
-    Ok(synced.remote)
-}
-
-/// Continues `listed` in `folder`, after pushing this computer's turns:
-/// kept, in a version of their own if the remote's went on too.
-fn take(
-    options: &SyncOptions,
-    kept: &mut Kept,
-    sessions: &dyn Sessions,
-    records: &Records,
-    listed: &Listed,
-    folder: &Path,
-    remote: &str,
-) -> Result<Synced, String> {
-    let me = me(options, kept)?;
-    let copy = copy(options, remote)?;
-    work::push(&copy, me, records)?;
-    work::take(&copy, me, sessions, records, listed, folder, remote)
-}
-
-/// Who syncs here: read once, and again after it changed.
-fn me<'a>(options: &SyncOptions, kept: &'a mut Kept) -> Result<&'a Me, String> {
-    let written = std::fs::metadata(&options.identity).and_then(|meta| meta.modified()).ok();
-    if kept.me.is_none() || written != kept.written {
-        let identity = store::load_or_create_sync_identity(&options.identity)
-            .map_err(|err| format!("Could not read the sync key: {err}"))?;
-        let computer = store::load_or_create_computer_id(&options.folder.join("computer"))
-            .map_err(|err| format!("Could not read this computer's id: {err}"))?;
-        kept.me = Some(Me::new(&identity, computer, options.computer_name.clone()));
-        kept.written = std::fs::metadata(&options.identity).and_then(|meta| meta.modified()).ok();
-    }
-    Ok(kept.me.as_ref().expect("just read"))
-}
-
-fn records(options: &SyncOptions) -> Records {
-    Records::new(options.folder.join("sessions.json"))
-}
-
-fn copy(options: &SyncOptions, remote: &str) -> Result<LocalCopy, String> {
-    LocalCopy::open(&options.folder.join("copies").join(copy_name(remote)), remote)
-}
-
-fn now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs())
-}
-
-fn warn(err: &std::io::Error) {
-    tracing::warn!(%err, "could not read what this computer syncs");
 }

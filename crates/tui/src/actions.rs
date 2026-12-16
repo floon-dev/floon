@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use model::{Axis, PaneId, ProjectId, TabId, Target};
-use protocol::{Command, EntryKind, ViewCommand};
+use protocol::{Command, EntryKind, SyncMode, ViewCommand};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
@@ -213,13 +213,13 @@ pub enum PaneSync {
 /// What can be done about a pane's sync.
 #[must_use]
 pub fn sync_menu(pane: PaneId, sync: PaneSync) -> Vec<MenuEntry> {
-    let set = |on| Action::Command(Command::SetSync { pane, on });
+    let set = |mode| Action::Command(Command::SetSync { pane, mode });
     match sync {
         PaneSync::Unavailable => Vec::new(),
-        PaneSync::Off => vec![MenuEntry::new("Sync this session", set(true))],
+        PaneSync::Off => vec![MenuEntry::new("Sync this session", set(SyncMode::Private))],
         PaneSync::On => vec![
             MenuEntry::new("Sync now", Action::Command(Command::SyncNow { pane })),
-            MenuEntry::new("Stop syncing", set(false)),
+            MenuEntry::new("Stop syncing", set(SyncMode::Off)),
         ],
     }
 }

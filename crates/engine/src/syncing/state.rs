@@ -3,14 +3,10 @@
 
 use std::path::PathBuf;
 
-use model::{AgentKind, ProjectId};
+use model::{AgentKind, ProjectId, SyncMode};
 use protocol::{Newer, SessionSync, SyncProgress, SyncState, SyncedVersion};
 
-use super::{
-    Syncer,
-    record::Synced,
-    work::{self, Listed},
-};
+use super::{Syncer, record::Synced, work::Listed};
 
 /// What syncs, and the versions of `projects` to continue: those not
 /// open here, and of this computer's only those synced elsewhere since.
@@ -19,7 +15,23 @@ pub(super) fn build(
     projects: &[(ProjectId, PathBuf)],
     open: impl Fn(AgentKind, &str) -> bool,
 ) -> SyncState {
-    let sessions = syncer.synced.iter().map(|synced| session(syncer, synced)).collect();
+    // A session whose sync could not start has no record yet: it shows
+    // as asked, with why.
+    let starting = syncer
+        .failed
+        .iter()
+        .filter(|((agent, id), failure)| failure.starting && syncer.syncs(*agent, id).is_none())
+        .map(|((agent, id), failure)| SessionSync {
+            agent: *agent,
+            id: id.clone(),
+            mode: SyncMode::Private,
+            progress: SyncProgress::Synced,
+            problem: Some(failure.why.to_string()),
+            code_not_pushed: false,
+            newer: None,
+        });
+    let sessions =
+        syncer.synced.iter().map(|synced| session(syncer, synced)).chain(starting).collect();
     let projects = projects
         .iter()
         .filter_map(|(project, folder)| {
@@ -29,7 +41,7 @@ pub(super) fn build(
                 .get(remote)?
                 .iter()
                 .filter_map(|listed| {
-                    let agent = work::agent_kind(&listed.version.agent)?;
+                    let agent = AgentKind::from_id(&listed.version.agent)?;
                     let version = &listed.version;
                     if open(agent, &version.agent_session) {
                         return None;
@@ -61,7 +73,12 @@ pub(super) fn build(
             (!versions.is_empty()).then_some((*project, versions))
         })
         .collect();
-    SyncState { available: syncer.options.is_some(), sessions, projects }
+    SyncState {
+        available: syncer.options.is_some(),
+        has_key: syncer.has_identity(),
+        sessions,
+        projects,
+    }
 }
 
 /// How the session of `record` syncs.
@@ -78,11 +95,11 @@ fn session(syncer: &Syncer, record: &Synced) -> SessionSync {
         SyncProgress::Synced
     };
     let problem = syncer
-        .not_saved
+        .failed
         .get(&(record.agent, record.agent_session.clone()))
-        .or(record.problem.as_ref())
-        .or_else(|| plan.and_then(|plan| plan.failing.as_ref()))
-        .cloned();
+        .map(|failure| failure.why.to_string())
+        .or_else(|| record.problem.clone())
+        .or_else(|| plan.and_then(|plan| plan.failing.clone()));
     let newer = syncer
         .listed
         .get(&record.remote)
@@ -95,7 +112,7 @@ fn session(syncer: &Syncer, record: &Synced) -> SessionSync {
     SessionSync {
         agent: record.agent,
         id: record.agent_session.clone(),
-        on: record.on,
+        mode: record.mode,
         progress,
         problem,
         code_not_pushed: record.code_not_pushed,

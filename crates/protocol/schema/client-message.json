@@ -1135,14 +1135,14 @@
           ]
         },
         {
-          "description": "Makes sessions that start in a project sync, or not, unless one\nis set on its own ([`Command::SetSync`]). Added in revision 11.",
+          "description": "Sets how the agent sessions of a project sync, unless one is set\non its own ([`Command::SetSync`]). From floon's own interface\nonly. Added in revision 11.",
           "type": "object",
           "properties": {
+            "mode": {
+              "$ref": "#/$defs/SyncMode"
+            },
             "project": {
               "$ref": "#/$defs/ProjectId"
-            },
-            "sync": {
-              "type": "boolean"
             },
             "type": {
               "type": "string",
@@ -1152,15 +1152,15 @@
           "required": [
             "type",
             "project",
-            "sync"
+            "mode"
           ]
         },
         {
-          "description": "Syncs the agent session in `pane` after each turn, or stops; what\nwas synced stays. Turned on, it syncs at once. From floon's own\ninterface only, as are the other sync commands. Added in revision\n11.",
+          "description": "Sets how the agent session in `pane` syncs after each turn; off,\nwhat was synced stays. Turned on, it syncs at once. From floon's\nown interface only, as are the other sync commands. Added in\nrevision 11.",
           "type": "object",
           "properties": {
-            "on": {
-              "type": "boolean"
+            "mode": {
+              "$ref": "#/$defs/SyncMode"
             },
             "pane": {
               "$ref": "#/$defs/PaneId"
@@ -1173,7 +1173,7 @@
           "required": [
             "type",
             "pane",
-            "on"
+            "mode"
           ]
         },
         {
@@ -2380,6 +2380,21 @@
         "branch",
         "target",
         "carried"
+      ]
+    },
+    "SyncMode": {
+      "description": "Whether a session syncs, and to whom: off, or to the person's own\ncomputers. Team sync adds a mode of its own.",
+      "oneOf": [
+        {
+          "description": "It doesn't sync; what was synced stays.",
+          "type": "string",
+          "const": "off"
+        },
+        {
+          "description": "To the person's own computers, sealed with their sync key.",
+          "type": "string",
+          "const": "private"
+        }
       ]
     },
     "TabId": {

@@ -338,8 +338,10 @@ impl App {
         if settings.hideable != project.hideable {
             commands.push(Command::SetProjectHideable { project: id, hideable: settings.hideable });
         }
-        if settings.sync != project.sync {
-            commands.push(Command::SetProjectSync { project: id, sync: settings.sync });
+        let sync =
+            if settings.sync { protocol::SyncMode::Private } else { protocol::SyncMode::Off };
+        if sync != project.sync {
+            commands.push(Command::SetProjectSync { project: id, mode: sync });
         }
         if preview != project.preview {
             commands.push(Command::SetProjectPreview { project: id, preview });

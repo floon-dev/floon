@@ -37,7 +37,6 @@ mod processes;
 mod screenshots;
 mod search;
 mod sharing;
-mod sync_glue;
 mod syncing;
 mod terminals;
 mod wire;
@@ -51,8 +50,8 @@ use std::{
 
 use model::{PaneId, ProjectId, SessionRef, View, Workspace};
 use protocol::{
-    Activity, AgentActivity, AgentSessions, AgentState, Command, ErrorCode, Event, MOST_NAMED,
-    PaneInput, SyncState,
+    Activity, AgentActivity, AgentSessions, Command, ErrorCode, Event, MOST_NAMED, PaneInput,
+    SyncState,
 };
 use store::{Saved, StateError, StateStore};
 use term::{GhosttyEmulator, GridSize, SpawnSpec, TerminalEvent, TerminalSession};
@@ -184,6 +183,7 @@ pub fn start_with(
         sharing: Sharing::default(),
         syncer,
         sync_state: Arc::default(),
+        continuing: HashMap::new(),
         activity: Arc::default(),
         agent_sessions: Arc::default(),
         launches,
@@ -270,6 +270,8 @@ struct Engine {
     syncer: Syncer,
     /// What floon's own interfaces were told of syncing.
     sync_state: Arc<SyncState>,
+    /// The continues under way, by the ticket their syncer gave.
+    continuing: HashMap<syncing::Ticket, syncing::Continuing>,
     activity: Arc<Activity>,
     agent_sessions: Arc<AgentSessions>,
     /// Commands to type into new shells once they show their prompt.
@@ -800,32 +802,6 @@ impl Engine {
             self.tell_attention(&told);
             self.sync_turns(&before);
             self.publish_overviews();
-        }
-    }
-
-    /// Tells sync of the turns agents finished since `before`: a pane's
-    /// agent worked on a session and now doesn't, as it is done, asks
-    /// something, or ended. One that ended is as a pane closed: its
-    /// syncs go at once.
-    fn sync_turns(&mut self, before: &Activity) {
-        for (pane, was) in &before.panes {
-            let Some(AgentActivity { kind, session: Some(id), state, .. }) = &was.agent else {
-                continue;
-            };
-            let now = self.activity.pane(*pane).and_then(|pane| pane.agent.as_ref());
-            let same = now.filter(|now| now.kind == *kind && now.session.as_ref() == Some(id));
-            let finished = *state == AgentState::Working
-                && same.is_none_or(|now| now.state != AgentState::Working);
-            if finished && let Some((project, ..)) = self.workspace.find_pane(*pane) {
-                let title = self
-                    .agent_sessions
-                    .find(project.id, *kind, id)
-                    .map(|session| session.title.clone());
-                self.syncer.turn_finished(*kind, id, project.root.clone(), title);
-            }
-            if same.is_none() {
-                self.syncer.closed(*kind, id);
-            }
         }
     }
 

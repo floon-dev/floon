@@ -2738,8 +2738,8 @@
           "type": "string"
         },
         "sync": {
-          "description": "Whether its agent sessions sync, unless one is set on its own.\nAdded in revision 11.",
-          "type": "boolean"
+          "description": "How its agent sessions sync, unless one is set on its own. Added\nin revision 11.",
+          "$ref": "#/$defs/SyncMode"
         },
         "tabs": {
           "type": "array",
@@ -3754,6 +3754,10 @@
           "description": "The agent's id of the session.",
           "type": "string"
         },
+        "mode": {
+          "description": "How it syncs after each turn.",
+          "$ref": "#/$defs/SyncMode"
+        },
         "newer": {
           "description": "Another computer synced it since this one last had it.",
           "anyOf": [
@@ -3764,10 +3768,6 @@
               "type": "null"
             }
           ]
-        },
-        "on": {
-          "description": "Whether it syncs after each turn.",
-          "type": "boolean"
         },
         "problem": {
           "description": "Why its last sync failed, until one works.",
@@ -3783,7 +3783,7 @@
       "required": [
         "agent",
         "id",
-        "on",
+        "mode",
         "progress"
       ]
     },
@@ -4063,6 +4063,21 @@
         "carried"
       ]
     },
+    "SyncMode": {
+      "description": "Whether a session syncs, and to whom: off, or to the person's own\ncomputers. Team sync adds a mode of its own.",
+      "oneOf": [
+        {
+          "description": "It doesn't sync; what was synced stays.",
+          "type": "string",
+          "const": "off"
+        },
+        {
+          "description": "To the person's own computers, sealed with their sync key.",
+          "type": "string",
+          "const": "private"
+        }
+      ]
+    },
     "SyncProgress": {
       "description": "Where a session's sync is.",
       "oneOf": [
@@ -4091,6 +4106,10 @@
           "description": "Whether this floon syncs sessions at all.",
           "type": "boolean"
         },
+        "has_key": {
+          "description": "Whether this computer has a sync key: made by its first sync, or\ngiven when it was paired with another computer.",
+          "type": "boolean"
+        },
         "projects": {
           "description": "Each project's versions not open here, the latest first.",
           "type": "object",
@@ -4111,6 +4130,7 @@
       },
       "required": [
         "available",
+        "has_key",
         "sessions",
         "projects"
       ]

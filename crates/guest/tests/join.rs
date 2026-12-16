@@ -161,7 +161,7 @@ fn guest_in(folder: &std::path::Path) -> (GuestHandle, guest::Options) {
     let options = guest::Options {
         folder: folder.join("guest"),
         device: "ana-laptop".into(),
-        sync_identity: folder.join("sync/identity"),
+        keep_sync_key: guest::KeepSyncKey::new(|_| Ok(())),
     };
     (guest::start(options.clone()).unwrap(), options)
 }

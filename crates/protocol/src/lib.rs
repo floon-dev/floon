@@ -51,6 +51,7 @@ pub use git::{
     Operation, PushPlan, Refusal, Unpublished, UpdatePlan, Upstream, count,
 };
 pub use grant::Grant;
+pub use model::SyncMode;
 pub use overview::{Overview, Summary};
 pub use screen_update::{Line, Run, ScreenUpdate};
 pub use screenshot::{MAX_SCREENSHOTS, Screenshot};

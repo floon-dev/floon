@@ -66,7 +66,7 @@ impl ProjectSettings {
             folder: TextInput::new(folder),
             color: project.color,
             hideable: project.hideable,
-            sync: project.sync,
+            sync: project.sync.is_on(),
             web: preview.is_some_and(|preview| preview.enabled),
             address: TextInput::new(
                 &preview.map(|preview| preview.address.to_string()).unwrap_or_default(),

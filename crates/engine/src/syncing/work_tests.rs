@@ -9,12 +9,15 @@ use std::{
     sync::Mutex,
 };
 
-use model::AgentKind;
+use model::{AgentKind, SyncMode};
 
 use super::{
+    content::About,
+    error::SyncError,
+    me::Me,
     project::Code,
     record::{Records, Synced},
-    work::{self, About, Listed, Me, Outcome, Sessions},
+    work::{self, Listed, Outcome, Sessions},
 };
 use crate::{
     agents::{RelPath, SavedFile, Snapshot},
@@ -102,7 +105,7 @@ impl Computer {
             remote: self.url.clone(),
             base: None,
             turns: 0,
-            on: true,
+            mode: SyncMode::Private,
             problem: None,
             code_not_pushed: false,
         };
@@ -133,7 +136,7 @@ impl Computer {
         listed
     }
 
-    fn take(&self, listed: &Listed) -> Result<Synced, String> {
+    fn take(&self, listed: &Listed) -> Result<Synced, SyncError> {
         let folder = PathBuf::from("/project");
         work::take(&self.copy, &self.me, &self.agent, &self.records, listed, &folder, &self.url)
     }
@@ -277,7 +280,7 @@ fn a_computer_with_turns_not_synced_does_not_take_the_remotes() {
     laptop.agent.append(SESSION, "laptop\n");
     laptop.save();
     let err = laptop.take(&laptop.list()[0]).unwrap_err();
-    assert!(err.contains("aren't synced"), "{err}");
+    assert!(matches!(err, SyncError::NotPushedYet), "{err}");
     assert!(laptop.agent.read(SESSION)[0].1.ends_with(b"laptop\n"), "left as it was");
 }
 
@@ -306,9 +309,8 @@ fn versions_sealed_with_another_key_are_left_out() {
     laptop.push();
     // Under the same person, another key: e.g. a computer that made its
     // own before it was paired.
-    let mut stranger =
-        Computer::new(dir.path(), "stranger", &sync::Identity::generate(), &laptop.url);
-    stranger.me.person.clone_from(&laptop.me.person);
+    let other = sync::Identity { person: laptop.me.person.clone(), ..sync::Identity::generate() };
+    let stranger = Computer::new(dir.path(), "stranger", &other, &laptop.url);
     assert_eq!(stranger.list(), []);
     assert_eq!(laptop.list().len(), 1);
 }
@@ -351,7 +353,7 @@ fn real_sessions_come_back_byte_for_byte() {
             remote: laptop.url.clone(),
             base: None,
             turns: 0,
-            on: true,
+            mode: SyncMode::Private,
             problem: None,
             code_not_pushed: false,
         };

@@ -201,10 +201,14 @@ fn run(paths: &meta::Paths, config_path: std::path::PathBuf) -> miette::Result<(
             // And joins others' sessions, with one key for this computer.
             let guest = (window == 1)
                 .then(|| {
+                    // A pairing's sync key is kept where sync reads it.
+                    let identity = paths.data_dir().join("sync/identity");
                     let options = guest::Options {
                         folder: paths.data_dir().join("guest"),
                         device: remote::host_name(),
-                        sync_identity: paths.data_dir().join("sync/identity"),
+                        keep_sync_key: guest::KeepSyncKey::new(move |given| {
+                            store::save_sync_identity(&identity, given)
+                        }),
                     };
                     guest::start(options)
                         .inspect_err(|err| problems.push(format!("Cannot join sessions: {err}")))

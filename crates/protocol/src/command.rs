@@ -9,7 +9,7 @@ use model::{
 use screen::{GridSize, KeyInput, MouseInput, Scroll};
 use serde::{Deserialize, Serialize};
 
-use crate::{AskId, FileOp, GitRequest, InviteId, Launch};
+use crate::{AskId, FileOp, GitRequest, InviteId, Launch, SyncMode};
 
 /// Names a request of one client: the answers to it repeat it. Clients
 /// count their own; two clients may use the same.
@@ -313,19 +313,20 @@ pub enum Command {
     Leave {
         pane: PaneId,
     },
-    /// Makes sessions that start in a project sync, or not, unless one
-    /// is set on its own ([`Command::SetSync`]). Added in revision 11.
+    /// Sets how the agent sessions of a project sync, unless one is set
+    /// on its own ([`Command::SetSync`]). From floon's own interface
+    /// only. Added in revision 11.
     SetProjectSync {
         project: ProjectId,
-        sync: bool,
+        mode: SyncMode,
     },
-    /// Syncs the agent session in `pane` after each turn, or stops; what
-    /// was synced stays. Turned on, it syncs at once. From floon's own
-    /// interface only, as are the other sync commands. Added in revision
-    /// 11.
+    /// Sets how the agent session in `pane` syncs after each turn; off,
+    /// what was synced stays. Turned on, it syncs at once. From floon's
+    /// own interface only, as are the other sync commands. Added in
+    /// revision 11.
     SetSync {
         pane: PaneId,
-        on: bool,
+        mode: SyncMode,
     },
     /// Syncs the agent session in `pane` now, and pushes it at once.
     /// Added in revision 11.
@@ -430,8 +431,8 @@ impl Command {
     /// Whether a client in another process may send it: not stopping
     /// floon, nor choosing which of the computer's folders it watches for
     /// screenshots, which only floon's own interface does, nor what
-    /// floon's own services tell the engine of invites. Sync is floon's
-    /// own interface's, until the app shows it.
+    /// floon's own services tell the engine of invites. Sync, a
+    /// project's default too, is set in floon's own interface only.
     #[must_use]
     pub fn allowed_remotely(&self) -> bool {
         !matches!(
@@ -440,6 +441,7 @@ impl Command {
                 | Self::WatchScreenshots { .. }
                 | Self::InviteLink { .. }
                 | Self::AskToJoin { .. }
+                | Self::SetProjectSync { .. }
         ) && !self.is_sync()
     }
 
