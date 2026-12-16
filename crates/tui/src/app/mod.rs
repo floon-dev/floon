@@ -156,6 +156,8 @@ enum Drag {
         list: CommitsList,
         grab: u16,
     },
+    /// Moving the line between the diff viewer's files and diff.
+    DiffSplit,
     /// Moving a scrollbar thumb of the diff viewer.
     DiffScrollbar {
         pane: DiffPane,
@@ -291,6 +293,9 @@ struct App {
     popped_up: Option<Instant>,
     /// The diff viewer, when open; over the push dialog.
     diff: Option<DiffViewer>,
+    /// The width of the diff viewer's files the user chose, for the
+    /// next one opened.
+    diff_files_width: Option<u16>,
     /// The whole screen as last drawn.
     screen: Rect,
     selection: Option<Selection>,
@@ -382,6 +387,7 @@ impl App {
             waiting_pushes: std::collections::VecDeque::new(),
             popped_up: None,
             diff: None,
+            diff_files_width: None,
             screen: Rect::default(),
             selection: None,
             project_list: ProjectList::default(),
@@ -720,6 +726,7 @@ impl App {
         if let Some(folders) = watch {
             self.engine.send(Command::WatchFolders { folders });
         }
+        self.tools.changes.set_by_folder(self.view.changes_by_folder());
         self.tools.changes.rebuild(&self.tools.files.changes);
         self.send_file_query();
     }

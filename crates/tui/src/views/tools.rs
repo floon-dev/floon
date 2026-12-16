@@ -141,11 +141,18 @@ pub fn render(
                     Button::new(icons.expand_all, Hit::ExpandChanges(true), ctx)
                 };
                 button.draw(buf, buttons_before(before_hide, 1), panel.card.y, ctx, hits);
+                // Grouping by folder: lit while on.
+                let by_folder = views.changes.by_folder();
+                let mut button = Button::new(icons.folders, Hit::GroupChanges(!by_folder), ctx);
+                if by_folder {
+                    button = button.idle(Style::new().fg(ctx.theme.accent));
+                }
+                button.draw(buf, buttons_before(before_hide, 2), panel.card.y, ctx, hits);
             }
             if history {
                 let button =
                     Button::new(ctx.theme.icons.history, Hit::GitButton(GitButton::History), ctx);
-                button.draw(buf, buttons_before(before_hide, 2), panel.card.y, ctx, hits);
+                button.draw(buf, buttons_before(before_hide, 3), panel.card.y, ctx, hits);
             }
             changes::render(&mut views.changes, panel.inner, track, buf, ctx, hits);
         }

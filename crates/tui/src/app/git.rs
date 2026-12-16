@@ -12,8 +12,8 @@ use std::{path::Path, time::Instant};
 
 use crossterm::event::KeyEvent;
 use protocol::{
-    BranchPlace, Command, DeletePlan, DiffSource, GitAction, GitReply, GitRequest, History,
-    PushPlan, Refusal, SwitchPlan, UpdatePlan, count,
+    BranchPlace, Command, DeletePlan, DiffSource, FileStatus, GitAction, GitReply, GitRequest,
+    History, PushPlan, Refusal, SwitchPlan, UpdatePlan, ViewCommand, count,
 };
 
 use super::App;
@@ -394,8 +394,27 @@ impl App {
             return;
         }
         let title = format!("{} changed", count(entries.len(), "file"));
-        self.diff = Some(DiffViewer::new(title, entries, start));
+        self.open_diff(title, entries, start);
+    }
+
+    /// Opens the diff viewer of `entries` at the one at `start`, its files
+    /// listed as in the git panel.
+    fn open_diff(&mut self, title: String, entries: Vec<(DiffSource, FileStatus)>, start: usize) {
+        let mut viewer = DiffViewer::new(title, entries, start);
+        viewer.set_by_folder(self.view.changes_by_folder());
+        viewer.set_files_width(self.diff_files_width);
+        self.diff = Some(viewer);
         self.request_diff();
+    }
+
+    /// Lists changed files in their folders, or plainly, in the git panel
+    /// and the diff viewer; the view keeps it for the next start.
+    pub(super) fn group_changes_by_folder(&mut self, by_folder: bool) {
+        self.tools.changes.set_by_folder(by_folder);
+        if let Some(viewer) = &mut self.diff {
+            viewer.set_by_folder(by_folder);
+        }
+        self.engine.send(ViewCommand::GroupChangesByFolder { by_folder }.into());
     }
 
     /// Asks for the diff the viewer shows, if it lacks it.
@@ -438,6 +457,7 @@ impl App {
         match outcome {
             DiffOutcome::None => self.request_diff(),
             DiffOutcome::Close => self.diff = None,
+            DiffOutcome::GroupByFolder(by_folder) => self.group_changes_by_folder(by_folder),
             DiffOutcome::Open(file) => {
                 self.diff = None;
                 let cwd = self.tools.files.root_containing(&file).map(Path::to_owned);
@@ -492,8 +512,7 @@ impl App {
                 if let Some((title, entries, start)) =
                     self.commits.as_ref().and_then(CommitsDialog::diff_files)
                 {
-                    self.diff = Some(DiffViewer::new(title, entries, start));
-                    self.request_diff();
+                    self.open_diff(title, entries, start);
                 }
             }
         }

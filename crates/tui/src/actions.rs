@@ -247,13 +247,15 @@ pub fn pane_menu(pane: PaneId, has_selection: bool, sync: PaneSync) -> Vec<MenuE
 #[derive(Debug, Clone, Copy)]
 pub struct FileEntry<'a> {
     pub path: &'a Path,
-    pub folder: bool,
+    pub kind: EntryKind,
     /// One of the folders at the top, where terminals are: it is not
     /// renamed or deleted from here.
     pub root: bool,
     /// A file of text, for the editor; else it opens in the app the
     /// system chose for it.
     pub text: bool,
+    /// A file git lists as changed: its diff can be shown.
+    pub changed: bool,
 }
 
 /// Shortcuts of the file browser, shown in its menu.
@@ -274,7 +276,8 @@ pub fn file_menu(
     root: Option<&Path>,
     project: Option<ProjectId>,
 ) -> Vec<MenuEntry> {
-    let FileEntry { path, folder, .. } = entry;
+    let FileEntry { path, kind, .. } = entry;
+    let folder = kind == EntryKind::Folder;
     let mut entries = Vec::new();
     if folder {
         if let Some(project) = project {
@@ -288,6 +291,9 @@ pub fn file_menu(
         entries.push(MenuEntry::new("Open in split", edit(true)));
     } else {
         entries.push(MenuEntry::new("Open", Action::OpenWithSystem(path.to_owned())));
+    }
+    if entry.changed && !folder {
+        entries.push(MenuEntry::new("Show diff", Action::ShowChanges(path.to_owned())));
     }
     let parent = if folder { Some(path) } else { path.parent() };
     if let Some(parent) = parent {
@@ -355,4 +361,27 @@ fn path_entries(path: &Path) -> Vec<MenuEntry> {
         MenuEntry::new("Insert path", Action::InsertPath(path.to_owned())),
         MenuEntry::new("Copy path", Action::CopyText(path.to_string_lossy().into_owned())),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn labels(entries: &[MenuEntry]) -> Vec<&str> {
+        entries.iter().map(|entry| entry.label.as_str()).collect()
+    }
+
+    #[test]
+    fn a_changed_file_shows_its_diff_from_the_files() {
+        let path = Path::new("/p/src/main.rs");
+        let file =
+            |changed| FileEntry { path, kind: EntryKind::File, root: false, text: true, changed };
+        let changed = file_menu(file(true), None, None);
+        assert_eq!(labels(&changed)[..3], ["Open", "Open in split", "Show diff"]);
+        assert!(matches!(&changed[2].action, Action::ShowChanges(shown) if shown == path));
+        assert!(!labels(&file_menu(file(false), None, None)).contains(&"Show diff"));
+        let folder =
+            FileEntry { path, kind: EntryKind::Folder, root: false, text: true, changed: true };
+        assert!(!labels(&file_menu(folder, None, None)).contains(&"Show diff"));
+    }
 }

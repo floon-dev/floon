@@ -4441,6 +4441,10 @@
           },
           "default": {}
         },
+        "changes_by_folder": {
+          "description": "Whether the git panel lists changed files in their folders.",
+          "type": "boolean"
+        },
         "collapsed": {
           "description": "Projects whose tabs are hidden in the projects panel.",
           "type": "array",

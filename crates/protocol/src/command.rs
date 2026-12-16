@@ -409,6 +409,11 @@ pub enum ViewCommand {
     SetHiding {
         hiding: bool,
     },
+    /// Lists the git panel's changed files in their folders, or plainly.
+    /// Added in revision 11.
+    GroupChangesByFolder {
+        by_folder: bool,
+    },
 }
 
 /// Folders, roots or panes a request names at most: more than any screen
@@ -564,7 +569,8 @@ impl ViewCommand {
             | Self::SelectTool { .. }
             | Self::SetFolderExpanded { .. }
             | Self::ResetFolders
-            | Self::SetHiding { .. } => None,
+            | Self::SetHiding { .. }
+            | Self::GroupChangesByFolder { .. } => None,
         }
     }
 }

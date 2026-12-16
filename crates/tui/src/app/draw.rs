@@ -65,6 +65,7 @@ impl App {
                 .position(|d| d.tab == divider.tab && d.path == divider.path)
                 .map(Hit::Divider),
             Some(Drag::Panel(panel)) => Some(Hit::PanelEdge(panel.kind)),
+            Some(Drag::DiffSplit) => Some(Hit::DiffSplit),
             Some(Drag::Tab { tab, moved: true, .. }) => Some(Hit::Tab(*tab)),
             Some(Drag::SidebarTab { tab, moved: true, .. }) => Some(Hit::SidebarTab(*tab)),
             Some(Drag::Project { project, moved: true, .. }) => Some(Hit::Project(*project)),

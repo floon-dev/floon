@@ -212,6 +212,12 @@ pub enum Hit {
     CommitsScrollbar(CommitsList),
     /// Index into the files of the diff viewer.
     DiffFile(usize),
+    /// A group or folder of the diff viewer's files, by row: folds or
+    /// unfolds.
+    DiffFolder(usize),
+    /// The line between the diff viewer's files and diff: dragged, it
+    /// resizes them.
+    DiffSplit,
     /// Closes the diff viewer.
     DiffClose,
     /// Opens unchanged lines folded in the diff viewer, by the first's
@@ -221,6 +227,8 @@ pub enum Hit {
     DiffScrollbar(DiffPane),
     /// Unfolds (`true`) or folds every group of the git panel.
     ExpandChanges(bool),
+    /// Lists the git panel's files in their folders (`true`), or plainly.
+    GroupChanges(bool),
     /// Folds every folder of the file browser.
     ResetFolders,
     /// The file browser's scrollbar.
@@ -354,6 +362,7 @@ pub enum ShareHit {
 impl Hit {
     /// Short explanation shown as a tooltip while hovering.
     #[must_use]
+    #[expect(clippy::too_many_lines, reason = "a table: one line per hint")]
     pub fn hint(self) -> Option<&'static str> {
         Some(match self {
             Self::PaneButton(_, PaneButton::Share) => "Share this session",
@@ -361,7 +370,7 @@ impl Hit {
             Self::PaneButton(_, PaneButton::Close) => "Close terminal",
             Self::PaneHeader(_) => "Double-click to rename",
             Self::PaneNewer(_) => "Close this terminal, then continue the newer one from the project's sessions",
-            Self::Divider(_) | Self::PanelEdge(_) => "Drag to resize",
+            Self::Divider(_) | Self::PanelEdge(_) | Self::DiffSplit => "Drag to resize",
             Self::Scrollbar(_)
             | Self::ToolScrollbar
             | Self::DiffScrollbar(_)
@@ -373,8 +382,10 @@ impl Hit {
             Self::ExpandProjects(true) => "Expand all projects",
             Self::ExpandProjects(false) => "Collapse all projects",
             Self::ShowHidden => "Show hidden projects",
-            Self::ExpandChanges(true) => "Expand all groups",
-            Self::ExpandChanges(false) => "Collapse all groups",
+            Self::ExpandChanges(true) => "Expand all",
+            Self::ExpandChanges(false) => "Collapse all",
+            Self::GroupChanges(true) => "Group by folder",
+            Self::GroupChanges(false) => "Stop grouping by folder",
             Self::Sessions(_) => "Start or continue an agent session",
             // The app names the folder.
             Self::Project(_) => "The project's folder",
@@ -433,6 +444,7 @@ impl Hit {
             | Self::FileRow(_)
             | Self::FileMatch(_)
             | Self::ChangeRow(_)
+            | Self::DiffFolder(_)
             | Self::PaneBody(_)
             | Self::MenuItem(_)
             | Self::PickerRow(_)

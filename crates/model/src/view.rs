@@ -120,6 +120,9 @@ pub struct View {
     /// Whether the projects marked [`Project::hideable`] are hidden.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     hiding: bool,
+    /// Whether the git panel lists changed files in their folders.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    changes_by_folder: bool,
 }
 
 impl Default for View {
@@ -135,6 +138,7 @@ impl Default for View {
             tool: Tool::default(),
             folders: BTreeMap::new(),
             hiding: false,
+            changes_by_folder: false,
         }
     }
 }
@@ -304,6 +308,16 @@ impl View {
     /// Hides the projects marked [`Project::hideable`], or shows them.
     pub fn set_hiding(&mut self, hiding: bool) {
         self.hiding = hiding;
+    }
+
+    /// Whether the git panel lists changed files in their folders.
+    #[must_use]
+    pub fn changes_by_folder(&self) -> bool {
+        self.changes_by_folder
+    }
+
+    pub fn set_changes_by_folder(&mut self, by_folder: bool) {
+        self.changes_by_folder = by_folder;
     }
 
     /// Shows `project`, and with it the hidden projects if it is one.

@@ -2,18 +2,18 @@
 //! folders, like editors' commit panel. On top the branch, how it stands
 //! against its upstream and the buttons to update and push; then the
 //! groups of changed files (merge conflicts, changes, unversioned files),
-//! each file ticked to go into the next commit; below, the commit message
-//! and the buttons to commit.
+//! listed plainly or in their folders, each file ticked to go into the
+//! next commit; below, the commit message and the buttons to commit.
 
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::BTreeMap,
     path::{Path, PathBuf},
 };
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use protocol::{
-    ChangeGroup, ChangeList, ChangeRow, ChangeRowKind, Changes, Check, EntryKind, FileStatus,
-    GitAction, GitRequest, GitStatus, Inclusion, RowKey, change_place,
+    ChangeList, ChangeRow, ChangeRowKind, Changes, Check, EntryKind, FileStatus, Folds, GitAction,
+    GitRequest, GitStatus, Inclusion, RowKey, change_place,
 };
 use ratatui::{
     buffer::Buffer,
@@ -46,8 +46,10 @@ pub struct ChangesView {
     /// The changes received, of the repositories shown.
     changes: Changes,
     pub list: ChangeList,
-    /// Groups folded by the user, by repository.
-    collapsed: HashSet<(PathBuf, ChangeGroup)>,
+    /// Groups and folders folded by the user.
+    folds: Folds,
+    /// Whether files are listed in their folders.
+    by_folder: bool,
     /// Which files go into the next commit.
     pub inclusion: Inclusion,
     pub selected: Option<RowKey>,
@@ -96,13 +98,27 @@ impl ChangesView {
         self.refresh();
     }
 
+    /// Lists files in their folders, or plainly.
+    pub fn set_by_folder(&mut self, by_folder: bool) {
+        if self.by_folder != by_folder {
+            self.by_folder = by_folder;
+            self.refresh();
+        }
+    }
+
+    #[must_use]
+    pub fn by_folder(&self) -> bool {
+        self.by_folder
+    }
+
     fn refresh(&mut self) {
         let before = self.selected_index();
-        let collapsed = &self.collapsed;
+        let folds = &self.folds;
         self.list = ChangeList::build(
             &self.changes,
-            |repository, group| collapsed.contains(&(repository.to_owned(), group)),
+            |key| folds.contains(key),
             &self.inclusion,
+            self.by_folder,
         );
         if self.selected_index().is_none() {
             self.selected = None;
@@ -184,36 +200,22 @@ impl ChangesView {
         self.select(target);
     }
 
-    /// Folds or unfolds a group.
-    fn fold(&mut self, repository: &Path, group: ChangeGroup, expanded: bool) {
-        let key = (repository.to_owned(), group);
-        if expanded {
-            self.collapsed.remove(&key);
-        } else {
-            self.collapsed.insert(key);
-        }
+    /// Folds or unfolds a group or folder.
+    fn fold(&mut self, key: RowKey, expanded: bool) {
+        self.folds.set(key, expanded);
         self.refresh();
     }
 
-    /// Whether any group is unfolded.
+    /// Whether any group or folder is unfolded.
     #[must_use]
     pub fn any_expanded(&self) -> bool {
-        self.list
-            .rows
-            .iter()
-            .any(|row| matches!(row.kind, ChangeRowKind::Group { expanded: true, .. }))
+        self.list.any_expanded()
     }
 
-    /// Unfolds or folds every group.
+    /// Unfolds or folds every group and folder.
     pub fn set_all_expanded(&mut self, expanded: bool) {
-        self.collapsed.clear();
-        if !expanded {
-            let groups = self.list.rows.iter().filter_map(|row| match row.kind {
-                ChangeRowKind::Group { group, .. } => Some((row.repository.clone(), group)),
-                _ => None,
-            });
-            self.collapsed.extend(groups.collect::<Vec<_>>());
-        }
+        let all = ChangeList::build(&self.changes, |_| false, &self.inclusion, self.by_folder);
+        self.folds.set_all(&all, expanded);
         self.refresh();
     }
 
@@ -228,6 +230,15 @@ impl ChangesView {
             ChangeRowKind::Group { group, check, .. } if check != Check::Disabled => {
                 let tick = check != Check::All;
                 for (path, _) in ChangeList::group_files(&self.changes, &row.repository, group) {
+                    self.inclusion.set(&path, tick);
+                }
+            }
+            ChangeRowKind::Folder { group, path: folder, check, .. }
+                if check != Check::Disabled =>
+            {
+                let tick = check != Check::All;
+                let files = ChangeList::group_files(&self.changes, &row.repository, group);
+                for (path, _) in files.into_iter().filter(|(path, _)| path.starts_with(&folder)) {
                     self.inclusion.set(&path, tick);
                 }
             }
@@ -272,7 +283,7 @@ impl ChangesView {
     /// what the diff viewer steps through.
     #[must_use]
     pub fn files(&self) -> Vec<(PathBuf, PathBuf, FileStatus)> {
-        let list = ChangeList::build(&self.changes, |_, _| false, &self.inclusion);
+        let list = ChangeList::build(&self.changes, |_| false, &self.inclusion, self.by_folder);
         list.rows
             .into_iter()
             .filter_map(|row| match row.kind {
@@ -282,16 +293,16 @@ impl ChangesView {
             .collect()
     }
 
-    /// What opening `row` does: a file shows its changes; a group folds
-    /// or unfolds.
+    /// What opening `row` does: a file shows its changes; a group or
+    /// folder folds or unfolds.
     fn activate(&mut self, row: &ChangeRow) -> ChangeOutcome {
-        match &row.kind {
-            ChangeRowKind::File { path, .. } => ChangeOutcome::Diff(path.clone()),
-            ChangeRowKind::Group { group, expanded, .. } => {
-                self.fold(&row.repository, *group, !expanded);
+        match (&row.kind, row.expanded()) {
+            (ChangeRowKind::File { path, .. }, _) => ChangeOutcome::Diff(path.clone()),
+            (_, Some(expanded)) => {
+                self.fold(row.key(), !expanded);
                 ChangeOutcome::None
             }
-            ChangeRowKind::Repository { .. } => ChangeOutcome::None,
+            _ => ChangeOutcome::None,
         }
     }
 
@@ -304,7 +315,7 @@ impl ChangesView {
         let Some(row) = self.list.rows.get(index).cloned() else { return ChangeOutcome::None };
         self.select(index);
         match row.kind {
-            ChangeRowKind::Group { .. } => self.activate(&row),
+            ChangeRowKind::Group { .. } | ChangeRowKind::Folder { .. } => self.activate(&row),
             ChangeRowKind::File { .. } if double => self.activate(&row),
             _ => ChangeOutcome::None,
         }
@@ -370,16 +381,11 @@ impl ChangesView {
             (KeyCode::Enter, Some(row)) => return Some(self.activate(row)),
             (KeyCode::Left | KeyCode::Right, Some(row)) => {
                 let unfold = key.code == KeyCode::Right;
-                match row.kind {
-                    ChangeRowKind::Group { group, expanded, .. } if expanded != unfold => {
-                        self.fold(&row.repository, group, unfold);
-                    }
-                    // Left from a file goes up to its group.
-                    ChangeRowKind::File { status, .. } if !unfold => {
-                        let group = RowKey::Group(row.repository.clone(), ChangeGroup::of(status));
-                        if let Some(index) = self.list.position(&group) {
-                            self.select(index);
-                        }
+                match (row.expanded(), &row.kind) {
+                    (Some(expanded), _) if expanded != unfold => self.fold(row.key(), unfold),
+                    // Left from a file or folded folder goes up to where it is.
+                    (_, ChangeRowKind::File { .. } | ChangeRowKind::Folder { .. }) if !unfold => {
+                        self.select_parent();
                     }
                     _ => {}
                 }
@@ -387,6 +393,16 @@ impl ChangesView {
             _ => return None,
         }
         Some(ChangeOutcome::None)
+    }
+
+    /// Selects the group or folder the selected row is in.
+    fn select_parent(&mut self) {
+        let Some(index) = self.selected_index() else { return };
+        let level = self.list.rows[index].level();
+        let parent = self.list.rows[..index].iter().rposition(|row| row.level() < level);
+        if let Some(parent) = parent {
+            self.select(parent);
+        }
     }
 
     /// Keys while the commit message has them: they edit it; Alt+Enter
@@ -618,26 +634,36 @@ fn draw_row(
             let x = draw_check(*check, x + INDENT, line, index, buf, ctx, hits);
             let bold = Style::new().add_modifier(Modifier::BOLD);
             let name = put(buf, x, line.y, group.name(), bold, right);
-            let count = if *files == 1 { "1 file".to_owned() } else { format!("{files} files") };
-            put(buf, name.right() + 1, line.y, &count, ctx.theme.muted, right);
+            put(buf, name.right() + 1, line.y, &count_files(*files), ctx.theme.muted, right);
         }
-        ChangeRowKind::File { path, status, included } => {
+        ChangeRowKind::Folder { name, files, expanded, check, depth, .. } => {
+            // Where a file beside it has its box, the arrow, then the box.
+            let x = (x + indent).saturating_add(levels(1 + depth));
+            let arrow =
+                if *expanded { ctx.theme.icons.expanded } else { ctx.theme.icons.collapsed };
+            put(buf, x, line.y, arrow, ctx.theme.muted, right);
+            let x = draw_check(*check, x + INDENT, line, index, buf, ctx, hits);
+            let x = file_icons::draw(name, EntryKind::Folder, x, line.y, right, buf, ctx);
+            let drawn = put(buf, x, line.y, name, Style::new(), right);
+            put(buf, drawn.right() + 1, line.y, &count_files(*files), ctx.theme.muted, right);
+        }
+        ChangeRowKind::File { path, status, included, depth } => {
             let check = match (status, included) {
                 (FileStatus::Conflicted, _) => Check::Disabled,
                 (_, true) => Check::All,
                 (_, false) => Check::None,
             };
-            // A level in from the group: the box under the group's name.
-            let mut x = draw_check(check, x + indent + 2 * INDENT, line, index, buf, ctx, hits);
+            // A level in from the group or folder: the box under its name.
+            let x = (x + indent).saturating_add(levels(2 + depth));
+            let x = draw_check(check, x, line, index, buf, ctx, hits);
             let name = path.file_name().unwrap_or_default().to_string_lossy();
-            if ctx.theme.icons.file_kinds {
-                let (glyph, tint) = file_icons::icon(&name, EntryKind::File, false);
-                put(buf, x, line.y, glyph, tint.style(&ctx.theme), right);
-                x += 2;
-            }
+            let x = file_icons::draw(&name, EntryKind::File, x, line.y, right, buf, ctx);
             let drawn = put(buf, x, line.y, &name, status_style(*status, ctx), right);
-            let place = change_place(&row.repository, path);
-            put(buf, drawn.right() + 2, line.y, &place, ctx.theme.muted, right);
+            // In folders, where it is shows already.
+            if !view.by_folder {
+                let place = change_place(&row.repository, path);
+                put(buf, drawn.right() + 2, line.y, &place, ctx.theme.muted, right);
+            }
         }
     }
 }
@@ -667,6 +693,15 @@ fn draw_check(
     x + 2
 }
 
+fn count_files(files: usize) -> String {
+    if files == 1 { "1 file".to_owned() } else { format!("{files} files") }
+}
+
+/// The columns `count` levels are indented by.
+fn levels(count: usize) -> u16 {
+    u16::try_from(count).unwrap_or(u16::MAX).saturating_mul(INDENT)
+}
+
 fn folder_name(path: &Path) -> String {
     path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
 }
@@ -674,6 +709,8 @@ fn folder_name(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+
+    use protocol::ChangeGroup;
 
     use super::*;
     use std::collections::HashMap;
@@ -757,6 +794,41 @@ mod tests {
         assert_eq!(view.list.rows.len(), 2);
         view.set_all_expanded(true);
         assert_eq!(view.list.rows.len(), 5);
+    }
+
+    #[test]
+    fn by_folder_a_folder_ticks_folds_and_is_where_left_goes() {
+        let files = HashMap::from([
+            (PathBuf::from("/r/src/a.rs"), FileStatus::Modified),
+            (PathBuf::from("/r/src/b.rs"), FileStatus::Modified),
+            (PathBuf::from("/r/top.rs"), FileStatus::Modified),
+        ]);
+        let status = Arc::new(GitStatus { files, ..GitStatus::default() });
+        let mut view = ChangesView::default();
+        view.rebuild(&Changes::from([(PathBuf::from("/r"), status)]));
+        view.set_by_folder(true);
+        // Changes, src, a.rs, b.rs, top.rs
+        assert_eq!(view.list.rows.len(), 5);
+        view.select(1);
+        view.key(key(KeyCode::Char(' ')));
+        assert_eq!(view.ticked(), 1);
+        // Left from a file goes up to its folder, then folds it.
+        view.select(3);
+        view.key(key(KeyCode::Left));
+        assert_eq!(view.selected_index(), Some(1));
+        view.key(key(KeyCode::Left));
+        assert_eq!(view.list.rows.len(), 3);
+        // The diff steps through every file, in the order shown.
+        let order: Vec<PathBuf> = view.files().into_iter().map(|(_, path, _)| path).collect();
+        assert_eq!(order, [PathBuf::from("/r/src/a.rs"), "/r/src/b.rs".into(), "/r/top.rs".into()]);
+        // Collapsing all folds the folders too.
+        view.set_all_expanded(false);
+        view.set_all_expanded(true);
+        assert_eq!(view.list.rows.len(), 5);
+        view.set_all_expanded(false);
+        view.select(0);
+        view.key(key(KeyCode::Right));
+        assert_eq!(view.list.rows.len(), 3);
     }
 
     #[test]

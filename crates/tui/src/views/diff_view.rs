@@ -1,7 +1,8 @@
 //! The diff viewer: the changes of a set of files, one at a time, over the
-//! whole screen. The files are listed on the left; the selected one's
-//! lines show on the right (see `diff_lines`), where keys jump from change
-//! to change and on to the next file.
+//! whole screen. The files are listed on the left, in groups and, as in
+//! the git panel, plainly or in their folders; the selected one's lines
+//! show on the right (see `diff_lines`), where keys jump from change to
+//! change and on to the next file.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -10,7 +11,10 @@ use std::{
 };
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use protocol::{ChangeGroup, DiffSource, FileDiff, FileStatus, GitRequest, change_place};
+use protocol::{
+    ChangeGroup, ChangeList, ChangeRowKind, Changes, DiffSource, EntryKind, FileDiff, FileStatus,
+    Folds, GitRequest, GitStatus, Inclusion, change_place,
+};
 use ratatui::{
     buffer::Buffer,
     layout::{Position, Rect},
@@ -18,11 +22,12 @@ use ratatui::{
 };
 
 use super::{
-    ViewContext,
+    Button, ViewContext, buttons_before,
     diff_lines::{DiffLines, Jump},
+    file_icons,
     files::status_style,
     fill_rounded, floating_card,
-    lines::rule,
+    lines::{self, rule},
     list_scrollbar, panel_title, put, text_width, truncate,
 };
 use crate::{
@@ -38,6 +43,18 @@ pub struct DiffViewer {
     title: String,
     /// The files, and how each changed.
     entries: Vec<(DiffSource, FileStatus)>,
+    /// The files as git reports them, to list them like the git panel.
+    changes: Changes,
+    /// The entry of each file, by path.
+    index: HashMap<PathBuf, usize>,
+    /// Whether files are listed in their folders.
+    by_folder: bool,
+    folds: Folds,
+    /// The list of files, as shown.
+    list: ChangeList,
+    /// The entries in the order they are listed with nothing folded:
+    /// the order to step through them in.
+    order: Vec<usize>,
     selected: usize,
     diffs: HashMap<DiffSource, Received>,
     /// Diffs asked for and not received yet.
@@ -51,7 +68,16 @@ pub struct DiffViewer {
     /// Column of the line between the files and the diff in the last
     /// frame; 0 without the files.
     split: u16,
+    /// Where the viewer began in the last frame, to resize from.
+    left: u16,
+    /// The width of the files' side, once the user dragged the line.
+    files_width: Option<u16>,
 }
+
+/// The narrowest the files' side and the diff's get by dragging the line
+/// between them.
+const NARROWEST_FILES: u16 = 20;
+const NARROWEST_DIFF: u16 = 40;
 
 /// Columns a key scrolls the lines sideways.
 const SIDEWAYS: isize = 8;
@@ -62,16 +88,6 @@ fn along(pane: DiffPane, at: Position) -> u16 {
     if pane == DiffPane::Columns { at.x } else { at.y }
 }
 
-/// A row of the list of files: a group's heading, while the files fall in
-/// several groups, or the file at an index.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FileRow {
-    /// Space between groups.
-    Gap,
-    Group(ChangeGroup, usize),
-    File(usize),
-}
-
 /// What a key or click in the viewer asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DiffOutcome {
@@ -79,6 +95,9 @@ pub enum DiffOutcome {
     Close,
     /// Opens a file in the editor.
     Open(PathBuf),
+    /// Lists changed files in their folders, or plainly, here and in the
+    /// git panel.
+    GroupByFolder(bool),
 }
 
 impl DiffViewer {
@@ -90,17 +109,83 @@ impl DiffViewer {
         files.reveal();
         let mut lines = DiffLines::default();
         lines.arrive(false);
-        Self {
+        let mut repositories: HashMap<PathBuf, GitStatus> = HashMap::new();
+        for (source, status) in &entries {
+            let repository = repositories.entry(source.repository().to_owned()).or_default();
+            repository.files.insert(source.path().to_owned(), *status);
+        }
+        let changes = repositories.into_iter().map(|(path, status)| (path, Arc::new(status)));
+        let index = entries.iter().enumerate();
+        let index = index.map(|(index, (source, _))| (source.path().to_owned(), index)).collect();
+        let mut viewer = Self {
             title,
             selected: start.min(entries.len().saturating_sub(1)),
             entries,
+            changes: changes.collect(),
+            index,
+            by_folder: false,
+            folds: Folds::default(),
+            list: ChangeList::default(),
+            order: Vec::new(),
             diffs: HashMap::new(),
             asked: HashSet::new(),
             outdated: HashSet::new(),
             lines,
             files,
             split: 0,
+            left: 0,
+            files_width: None,
+        };
+        viewer.refresh();
+        viewer
+    }
+
+    /// The width of the files' side the user chose, if they did.
+    #[must_use]
+    pub fn files_width(&self) -> Option<u16> {
+        self.files_width
+    }
+
+    pub fn set_files_width(&mut self, width: Option<u16>) {
+        self.files_width = width;
+    }
+
+    /// The line between the files and the diff dragged to `column`.
+    pub fn resize_files(&mut self, column: u16) {
+        self.files_width = Some(column.saturating_sub(self.left));
+    }
+
+    /// Lists files in their folders, or plainly.
+    pub fn set_by_folder(&mut self, by_folder: bool) {
+        if self.by_folder != by_folder {
+            self.by_folder = by_folder;
+            self.refresh();
+            self.files.reveal();
         }
+    }
+
+    fn build(&self, folds: &Folds) -> ChangeList {
+        let none = Inclusion::default();
+        ChangeList::build(&self.changes, |key| folds.contains(key), &none, self.by_folder)
+    }
+
+    /// Lists the files again, as folded and grouped now.
+    fn refresh(&mut self) {
+        self.list = self.build(&self.folds);
+        let all = self.build(&Folds::default());
+        self.order = all.rows.iter().filter_map(|row| self.entry(row.file()?)).collect();
+    }
+
+    fn entry(&self, path: &Path) -> Option<usize> {
+        self.index.get(path).copied()
+    }
+
+    /// Unfolds or folds every group and folder.
+    fn set_all_expanded(&mut self, expanded: bool) {
+        let all = self.build(&Folds::default());
+        self.folds.set_all(&all, expanded);
+        self.refresh();
+        self.files.reveal();
     }
 
     fn source(&self) -> Option<&DiffSource> {
@@ -143,26 +228,45 @@ impl DiffViewer {
         self.select_at(index, false);
     }
 
-    /// Shows the file at `index`, at its first change or its `last`.
+    /// Shows the file at `index`, at its first change or its `last`,
+    /// unfolding what it is in.
     fn select_at(&mut self, index: usize, last: bool) {
-        if index < self.entries.len() && index != self.selected {
+        if let Some((source, status)) = self.entries.get(index)
+            && index != self.selected
+        {
             self.selected = index;
             self.lines.arrive(last);
+            let group = ChangeGroup::of(*status);
+            self.folds.reveal(source.repository(), group, source.path());
+            self.refresh();
         }
         self.files.reveal();
     }
 
+    /// The file `step` after the selected one, in the order listed.
+    fn stepped(&self, step: isize) -> Option<usize> {
+        let at = self.order.iter().position(|index| *index == self.selected)?;
+        self.order.get(at.checked_add_signed(step)?).copied()
+    }
+
+    /// Shows the file `step` after the selected one, if there is one.
+    fn step(&mut self, step: isize, last: bool) {
+        if let Some(index) = self.stepped(step) {
+            self.select_at(index, last);
+        }
+    }
+
     /// Jumps to the next change, or the first of the next file.
     fn next_change(&mut self) {
-        if self.lines.next_change() == Jump::Beyond && self.selected + 1 < self.entries.len() {
-            self.select_at(self.selected + 1, false);
+        if self.lines.next_change() == Jump::Beyond {
+            self.step(1, false);
         }
     }
 
     /// Jumps to the previous change, or the last of the file before.
     fn previous_change(&mut self) {
-        if self.lines.previous_change() == Jump::Beyond && self.selected > 0 {
-            self.select_at(self.selected - 1, true);
+        if self.lines.previous_change() == Jump::Beyond {
+            self.step(-1, true);
         }
     }
 
@@ -175,27 +279,6 @@ impl DiffViewer {
             }
             _ => None,
         }
-    }
-
-    /// The rows of the list of files, headed by their groups when there
-    /// are several, e.g. changes and unversioned files.
-    fn rows(&self) -> Vec<FileRow> {
-        let group = |index: usize| ChangeGroup::of(self.entries[index].1);
-        let several = (1..self.entries.len()).any(|index| group(index) != group(0));
-        let mut rows = Vec::with_capacity(self.entries.len() + 3);
-        for index in 0..self.entries.len() {
-            if several && (index == 0 || group(index) != group(index - 1)) {
-                let files = (index..self.entries.len())
-                    .take_while(|other| group(*other) == group(index))
-                    .count();
-                if index > 0 {
-                    rows.push(FileRow::Gap);
-                }
-                rows.push(FileRow::Group(group(index), files));
-            }
-            rows.push(FileRow::File(index));
-        }
-        rows
     }
 
     pub fn scroll_by(&mut self, delta: isize) {
@@ -220,7 +303,7 @@ impl DiffViewer {
     fn pane(&mut self, pane: DiffPane) -> (&mut ListScroll, usize) {
         match pane {
             DiffPane::Files => {
-                let total = self.rows().len();
+                let total = self.list.rows.len();
                 (&mut self.files, total)
             }
             DiffPane::Lines => {
@@ -279,10 +362,8 @@ impl DiffViewer {
                 self.lines.scrolled();
             }
             KeyCode::End | KeyCode::Char('G') => self.scroll_by(isize::MAX / 2),
-            KeyCode::Left | KeyCode::Char('p') | KeyCode::BackTab => {
-                self.select(self.selected.saturating_sub(1));
-            }
-            KeyCode::Right | KeyCode::Char('n') | KeyCode::Tab => self.select(self.selected + 1),
+            KeyCode::Left | KeyCode::Char('p') | KeyCode::BackTab => self.step(-1, false),
+            KeyCode::Right | KeyCode::Char('n') | KeyCode::Tab => self.step(1, false),
             _ => {}
         }
         DiffOutcome::None
@@ -296,6 +377,19 @@ impl DiffViewer {
                 if double {
                     return self.openable().map_or(DiffOutcome::None, DiffOutcome::Open);
                 }
+            }
+            Hit::DiffFolder(row) => {
+                if let Some(row) = self.list.rows.get(row)
+                    && let Some(expanded) = row.expanded()
+                {
+                    self.folds.set(row.key(), !expanded);
+                    self.refresh();
+                }
+            }
+            Hit::ExpandChanges(expanded) => self.set_all_expanded(expanded),
+            Hit::GroupChanges(by_folder) => {
+                self.set_by_folder(by_folder);
+                return DiffOutcome::GroupByFolder(by_folder);
             }
             Hit::DiffClose => return DiffOutcome::Close,
             Hit::DiffFold(first, how) => self.lines.unfold(first, how),
@@ -360,15 +454,26 @@ pub fn render(
     rule(buf, Position::new(left, footer - 1), Position::new(right, footer - 1), ctx.theme.border);
 
     viewer.split = 0;
+    viewer.left = left;
     let mut diff = content;
     if viewer.entries.len() > 1 && area.width >= 70 {
-        let width = (area.width / 4).clamp(26, 56);
+        let widest = area.width.saturating_sub(NARROWEST_DIFF).max(NARROWEST_FILES);
+        let width = viewer
+            .files_width
+            .unwrap_or_else(|| (area.width / 4).clamp(26, 56))
+            .clamp(NARROWEST_FILES, widest);
         let split = left + width;
         rule(buf, Position::new(split, top), Position::new(split, footer - 1), ctx.theme.border);
+        // The line between them, dragged to resize, lit while it can be.
+        let line = Rect::new(split, header, 1, footer - header - 1);
+        if ctx.hovered(Hit::DiffSplit) {
+            lines::tint(buf, line, ctx.theme.border_active);
+        }
+        hits.add(line, Hit::DiffSplit);
         viewer.split = split;
         let files = Rect { width: split - content.x, ..content };
         let heading = Rect { y: header, height: 1, ..files };
-        render_files_header(viewer, heading, buf, ctx);
+        render_files_header(viewer, heading, buf, ctx, hits);
         render_files(viewer, files, buf, ctx, hits);
         diff = Rect { x: split + 1, width: right - split - 1, ..content };
     }
@@ -376,11 +481,32 @@ pub fn render(
     render_footer(viewer, Rect::new(left + 2, footer, right - left - 3, 1), buf, ctx);
 }
 
-fn render_files_header(viewer: &DiffViewer, area: Rect, buf: &mut Buffer, ctx: &ViewContext<'_>) {
+/// "Files" with their count, and the buttons to fold and to group them.
+fn render_files_header(
+    viewer: &DiffViewer,
+    area: Rect,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
     let right = area.right().saturating_sub(1);
-    put(buf, area.x + 1, area.y, "Files", ctx.theme.heading, right);
+    let name = put(buf, area.x + 1, area.y, "Files", ctx.theme.heading, right);
     let count = viewer.entries.len().to_string();
-    put(buf, right.saturating_sub(text_width(&count)), area.y, &count, ctx.theme.muted, right);
+    put(buf, name.right() + 1, area.y, &count, ctx.theme.muted, right);
+    let icons = ctx.theme.icons;
+    let fold = if viewer.list.any_expanded() {
+        Button::new(icons.collapse_all, Hit::ExpandChanges(false), ctx)
+    } else {
+        Button::new(icons.expand_all, Hit::ExpandChanges(true), ctx)
+    };
+    let mut group = Button::new(icons.folders, Hit::GroupChanges(!viewer.by_folder), ctx);
+    if viewer.by_folder {
+        group = group.idle(Style::new().fg(ctx.theme.accent));
+    }
+    // The last button's padding stays off the line beside the files.
+    let end = area.right().saturating_sub(1);
+    fold.draw(buf, buttons_before(end, 1), area.y, ctx, hits);
+    group.draw(buf, buttons_before(end, 2), area.y, ctx, hits);
 }
 
 fn render_files(
@@ -390,26 +516,63 @@ fn render_files(
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
 ) {
-    // The scrollbar runs on the line to the right of the list.
-    let track = Rect { x: area.right(), width: 1, ..area };
-    let rows = viewer.rows();
-    let selected = rows.iter().position(|row| *row == FileRow::File(viewer.selected));
-    let first = viewer.files.layout(area.height, track, rows.len(), selected);
+    // The scrollbar runs in the list's last column: the line beside it
+    // resizes.
+    let track = Rect { x: area.right().saturating_sub(1), width: 1, ..area };
+    let area = Rect { width: area.width.saturating_sub(1), ..area };
+    let total = viewer.list.rows.len();
+    let selected =
+        viewer.list.rows.iter().position(|row| {
+            row.file().and_then(|path| viewer.entry(path)) == Some(viewer.selected)
+        });
+    let first = viewer.files.layout(area.height, track, total, selected);
     let outside = ctx.theme.surface_color();
-    for (y, row) in (area.y..area.bottom()).zip(rows.iter().skip(first)) {
+    let several = viewer.list.repositories.len() > 1;
+    // Each level in by two columns, under the name of the row above.
+    let base = area.x + 1 + if several { 2 } else { 0 };
+    let indent = |levels: usize| base.saturating_add(u16::try_from(levels * 2).unwrap_or(u16::MAX));
+    for (y, (row_index, row)) in
+        (area.y..area.bottom()).zip(viewer.list.rows.iter().enumerate().skip(first))
+    {
         let line = Rect::new(area.x, y, area.width, 1);
         let right = line.right().saturating_sub(1);
-        let index = match *row {
-            FileRow::Group(group, files) => {
-                let name = put(buf, line.x + 1, y, group.name(), ctx.theme.heading, right);
-                let files = files.to_string();
-                put(buf, name.right() + 1, y, &files, ctx.theme.muted, right);
+        let arrow = |expanded: bool| {
+            if expanded { ctx.theme.icons.expanded } else { ctx.theme.icons.collapsed }
+        };
+        let (path, status, depth) = match &row.kind {
+            ChangeRowKind::Repository { .. } => {
+                let name = row.repository.file_name().unwrap_or_default().to_string_lossy();
+                put(buf, line.x + 1, y, &name, ctx.theme.heading, right);
                 continue;
             }
-            FileRow::Gap => continue,
-            FileRow::File(index) => index,
+            ChangeRowKind::Group { group, files, expanded, .. } => {
+                let hit = Hit::DiffFolder(row_index);
+                if ctx.hovered(hit) {
+                    fill_rounded(buf, line, ctx.theme.hover, outside);
+                }
+                hits.add(line, hit);
+                put(buf, indent(0), y, arrow(*expanded), ctx.theme.muted, right);
+                let name = put(buf, indent(1), y, group.name(), ctx.theme.heading, right);
+                put(buf, name.right() + 1, y, &files.to_string(), ctx.theme.muted, right);
+                continue;
+            }
+            ChangeRowKind::Folder { name, files, expanded, depth, .. } => {
+                let hit = Hit::DiffFolder(row_index);
+                if ctx.hovered(hit) {
+                    fill_rounded(buf, line, ctx.theme.hover, outside);
+                }
+                hits.add(line, hit);
+                let x = indent(1 + depth);
+                put(buf, x, y, arrow(*expanded), ctx.theme.muted, right);
+                let x = file_icons::draw(name, EntryKind::Folder, x + 2, y, right, buf, ctx);
+                let name = truncate(name, usize::from(right.saturating_sub(x)));
+                let drawn = put(buf, x, y, &name, Style::new(), right);
+                put(buf, drawn.right() + 1, y, &files.to_string(), ctx.theme.muted, right);
+                continue;
+            }
+            ChangeRowKind::File { path, status, depth, .. } => (path, status, *depth),
         };
-        let (source, status) = &viewer.entries[index];
+        let Some(index) = viewer.entry(path) else { continue };
         let hit = Hit::DiffFile(index);
         let selected = index == viewer.selected;
         if selected {
@@ -418,25 +581,25 @@ fn render_files(
             fill_rounded(buf, line, ctx.theme.hover, outside);
         }
         hits.add(line, hit);
-        let path = source.path();
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let style = match (selected, status) {
             (true, _) => Style::new().add_modifier(Modifier::BOLD),
             (false, status) => status_style(*status, ctx),
         };
         // Long names and places end in an ellipsis rather than cut off.
-        let x = line.x + 1;
+        // Past the arrow a folder beside it has, as in the file browser.
+        let x = file_icons::draw(&name, EntryKind::File, indent(2 + depth), y, right, buf, ctx);
         let name = truncate(&name, usize::from(right.saturating_sub(x)));
         let drawn = put(buf, x, y, &name, style, right);
         let x = drawn.right() + 1;
-        if x + 3 < right {
-            let place = change_place(source.repository(), path);
+        // In folders, where it is shows already.
+        if !viewer.by_folder && x + 3 < right {
+            let place = change_place(&row.repository, path);
             let place = truncate(&place, usize::from(right - x));
             let place_style = if selected { Style::new() } else { ctx.theme.muted };
             put(buf, x, y, &place, place_style, right);
         }
     }
-    let total = rows.len();
     list_scrollbar(&viewer.files, total, Hit::DiffScrollbar(DiffPane::Files), buf, ctx, hits);
 }
 
@@ -560,6 +723,42 @@ mod tests {
 
     fn source(path: &str) -> DiffSource {
         DiffSource::WorkTree { repository: "/r".into(), path: PathBuf::from(path) }
+    }
+
+    #[test]
+    fn by_folder_files_step_in_the_order_listed_and_unfold_on_the_way() {
+        let entries = vec![
+            (source("/r/z.rs"), FileStatus::Modified),
+            (source("/r/src/b.rs"), FileStatus::Modified),
+            (source("/r/src/a.rs"), FileStatus::Modified),
+        ];
+        let mut viewer = DiffViewer::new("Changes".into(), entries, 0);
+        let step = |viewer: &mut DiffViewer| {
+            viewer.key(KeyEvent::from(KeyCode::Right));
+            viewer.entries[viewer.selected].0.path().to_owned()
+        };
+        // Plainly, by name: a.rs, b.rs, z.rs.
+        assert_eq!(viewer.stepped(-1), Some(1));
+        viewer.set_by_folder(true);
+        // In folders: src/a.rs, src/b.rs, then z.rs.
+        assert_eq!(viewer.stepped(1), None);
+        viewer.set_all_expanded(false);
+        assert_eq!(viewer.list.rows.len(), 1);
+        viewer.click(Hit::ExpandChanges(true), false);
+        assert_eq!(viewer.list.rows.len(), 5);
+        // Folded, a folder unfolds when a step goes into it.
+        let src =
+            viewer.list.rows.iter().position(|row| row.expanded().is_some() && row.level() == 2);
+        viewer.click(Hit::DiffFolder(src.unwrap()), false);
+        assert_eq!(viewer.list.rows.len(), 3);
+        viewer.select(2);
+        assert_eq!(step(&mut viewer), PathBuf::from("/r/src/b.rs"));
+        assert_eq!(viewer.list.rows.len(), 5);
+        assert_eq!(step(&mut viewer), PathBuf::from("/r/z.rs"));
+        assert_eq!(
+            viewer.click(Hit::GroupChanges(false), false),
+            DiffOutcome::GroupByFolder(false)
+        );
     }
 
     #[test]

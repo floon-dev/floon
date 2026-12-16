@@ -175,6 +175,25 @@ fn language(extension: &str) -> Option<ProjectColor> {
     })
 }
 
+/// Draws the icon of what `name` is at `x`, as the file browser shows it,
+/// where the icon font has one; returns where the name goes.
+pub fn draw(
+    name: &str,
+    kind: EntryKind,
+    x: u16,
+    y: u16,
+    right: u16,
+    buf: &mut ratatui::buffer::Buffer,
+    ctx: &super::ViewContext<'_>,
+) -> u16 {
+    if !ctx.theme.icons.file_kinds {
+        return x;
+    }
+    let (glyph, tint) = icon(name, kind, false);
+    super::put(buf, x, y, glyph, tint.style(&ctx.theme), right);
+    x + 2
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -2729,6 +2729,23 @@
             "action",
             "hiding"
           ]
+        },
+        {
+          "description": "Lists the git panel's changed files in their folders, or plainly.\nAdded in revision 11.",
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "group_changes_by_folder"
+            },
+            "by_folder": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "action",
+            "by_folder"
+          ]
         }
       ]
     }

@@ -126,6 +126,10 @@ fn apply_view(
             view.set_hiding(hiding);
             Ok(())
         }
+        ViewCommand::GroupChangesByFolder { by_folder } => {
+            view.set_changes_by_folder(by_folder);
+            Ok(())
+        }
     }
 }
 

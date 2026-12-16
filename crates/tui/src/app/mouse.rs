@@ -220,6 +220,10 @@ impl App {
                     .map(|grab| Drag::DiffScrollbar { pane, grab });
                 return false;
             }
+            if hit == Some(Hit::DiffSplit) {
+                self.drag = Some(Drag::DiffSplit);
+                return false;
+            }
             let double = self.double_click(hit);
             self.on_diff_press(hit, double);
             return false;
@@ -452,7 +456,8 @@ impl App {
             | Hit::CommitMessage
             | Hit::GitButton(_)
             | Hit::GitCount(..)
-            | Hit::ExpandChanges(_) => {
+            | Hit::ExpandChanges(_)
+            | Hit::GroupChanges(_) => {
                 self.on_tools_press(hit, double);
                 return false;
             }
@@ -474,6 +479,8 @@ impl App {
             | Hit::CommitsScrollbar(_)
             | Hit::CommitsButton(_)
             | Hit::DiffFile(_)
+            | Hit::DiffFolder(_)
+            | Hit::DiffSplit
             | Hit::DiffClose
             | Hit::DiffFold(..)
             | Hit::DiffScrollbar(_)
@@ -497,6 +504,7 @@ impl App {
             Hit::GitCount(GitCount::Behind, index) => self.show_incoming(index),
             Hit::GitCount(GitCount::Ahead, index) => self.show_outgoing(index),
             Hit::ExpandChanges(expanded) => self.tools.changes.set_all_expanded(expanded),
+            Hit::GroupChanges(by_folder) => self.group_changes_by_folder(by_folder),
             _ => self.on_changes_press(hit, double),
         }
     }
@@ -518,6 +526,7 @@ impl App {
                 | Hit::GitCount(..)
                 | Hit::Branch(_)
                 | Hit::ExpandChanges(_)
+                | Hit::GroupChanges(_)
                 | Hit::ToolScrollbar
                 | Hit::ResetFolders
                 | Hit::Tool(_)
@@ -686,6 +695,12 @@ impl App {
             Some(Drag::DiffScrollbar { pane, grab }) => {
                 if let Some(viewer) = &mut self.diff {
                     viewer.drag(pane, Position::new(mouse.column, mouse.row), grab);
+                }
+            }
+            Some(Drag::DiffSplit) => {
+                if let Some(viewer) = &mut self.diff {
+                    viewer.resize_files(mouse.column);
+                    self.diff_files_width = viewer.files_width();
                 }
             }
             Some(Drag::Tab { tab, from, moved }) => self.drag_tab(tab, from, moved, mouse.column),
@@ -908,6 +923,7 @@ impl App {
         let pointer = match (&self.drag, self.hover) {
             (Some(Drag::Divider { divider, .. }), _) => axis(divider.axis),
             (Some(Drag::Panel(panel)), _) => side(panel.side),
+            (Some(Drag::DiffSplit), _) | (None, Some(Hit::DiffSplit)) => Pointer::ResizeColumns,
             (Some(Drag::Select), _) => Pointer::Text,
             (
                 Some(
@@ -1004,9 +1020,10 @@ impl App {
                 };
                 let entry = actions::FileEntry {
                     path: &row.path,
-                    folder: row.is_folder(),
+                    kind: if row.is_folder() { EntryKind::Folder } else { EntryKind::File },
                     root: matches!(row.kind, RowKind::Root { .. }),
                     text: row.is_folder() || engine::is_text(&row.path),
+                    changed: self.tools.files.has_diff(&row.path),
                 };
                 let root = self.tools.files.root_of(index);
                 let project = self.snapshot().active_project().map(|p| p.id);
@@ -1018,9 +1035,10 @@ impl App {
                 let Some(found) = self.tools.files.search.current() else { return };
                 let entry = actions::FileEntry {
                     path: &found.path,
-                    folder: found.kind == EntryKind::Folder,
+                    kind: found.kind,
                     root: false,
                     text: found.kind == EntryKind::Folder || engine::is_text(&found.path),
+                    changed: self.tools.files.has_diff(&found.path),
                 };
                 let project = self.snapshot().active_project().map(|p| p.id);
                 actions::file_menu(entry, Some(&found.root), project)

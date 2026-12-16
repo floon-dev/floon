@@ -427,6 +427,8 @@ pub struct Icons {
     /// Expands or collapses every project.
     pub expand_all: &'static str,
     pub collapse_all: &'static str,
+    /// Lists files in their folders.
+    pub folders: &'static str,
     /// Whether project badges are letter tiles of the icon font.
     pub letter_tiles: bool,
     /// Whether the file browser shows what kind each entry is, with the
@@ -457,6 +459,7 @@ impl Icons {
         search: "⌕",
         expand_all: "⌄",
         collapse_all: "⌃",
+        folders: "▤",
         letter_tiles: false,
         file_kinds: false,
     };
@@ -484,6 +487,7 @@ impl Icons {
         search: "\u{f422}",         // oct-search
         expand_all: "\u{f42d}",     // oct-unfold
         collapse_all: "\u{f48c}",   // oct-fold
+        folders: "\u{f413}",        // oct-file_directory
         letter_tiles: true,
         file_kinds: true,
     };
@@ -543,6 +547,7 @@ mod tests {
             search,
             expand_all,
             collapse_all,
+            folders,
             letter_tiles: _,
             file_kinds: _,
         } = Icons::OCTICONS;
@@ -567,6 +572,7 @@ mod tests {
             search,
             expand_all,
             collapse_all,
+            folders,
         ];
         for icon in icons.iter().flat_map(|icon| icon.chars()) {
             assert!(

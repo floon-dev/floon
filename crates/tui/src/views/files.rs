@@ -296,6 +296,14 @@ impl FileBrowser {
         if row.is_some_and(TreeRow::is_folder) { EntryKind::Folder } else { EntryKind::File }
     }
 
+    /// Whether git lists the file at `path` as changed, so that its
+    /// diff can be shown: not a file of an untracked folder, which git
+    /// lists as the folder.
+    #[must_use]
+    pub fn has_diff(&self, path: &Path) -> bool {
+        self.changes.values().any(|status| status.files.contains_key(path))
+    }
+
     /// The root folder the row at `index` is in.
     #[must_use]
     pub fn root_of(&self, index: usize) -> Option<&Path> {

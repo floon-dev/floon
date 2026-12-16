@@ -34,7 +34,8 @@ pub use branches::{
     Branch, BranchPlace, Branches, DeletePlan, Direction, History, SwitchPlan, branch_name_problem,
 };
 pub use changes::{
-    ChangeGroup, ChangeList, ChangeRow, ChangeRowKind, Check, Inclusion, RowKey, change_place,
+    ChangeGroup, ChangeList, ChangeRow, ChangeRowKind, Check, Folds, Inclusion, RowKey,
+    change_place,
 };
 pub use command::{Attachment, Command, MOST_NAMED, PaneInput, RequestId, ViewCommand};
 pub use conversation::{
