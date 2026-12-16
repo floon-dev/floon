@@ -41,6 +41,8 @@ impl App {
         let hit = self.hover?;
         let says = match hit {
             Hit::PickerRow(index) => self.picker_hint(index).is_some(),
+            // Said by what it shows.
+            Hit::PaneButton(_, crate::hit::PaneButton::Sync) => self.hover_text().is_some(),
             _ => hit.hint().is_some(),
         };
         says.then_some(())?;
@@ -76,6 +78,7 @@ impl App {
             || self.phone.is_some()
             || self.share.is_some()
             || self.join_shown()
+            || self.pairing_shown()
             || self.menu.is_some()
             || self.picker.is_some()
             || self.commits.is_some()
@@ -105,6 +108,7 @@ impl App {
             sharing: &self.sharing,
             guest: &self.guest.state,
             visiting: self.guest.visiting.map(|visit| visit.pane),
+            sync: &self.sync,
         }
     }
 
@@ -168,6 +172,15 @@ impl App {
                     } else {
                         Cow::Owned(format!("{text} · {}", crate::keys::label(key)))
                     })
+                }
+                Hit::Sessions(project)
+                    if self.sync.versions(project).iter().any(|version| version.newer) =>
+                {
+                    Some(Cow::Borrowed("Sessions went on on another computer: continue them here"))
+                }
+                Hit::PaneButton(pane, crate::hit::PaneButton::Sync) => {
+                    views::sync::pane_sync(&self.snapshot(), &self.sync, pane)
+                        .map(|session| Cow::Owned(views::sync::status(session)))
                 }
                 Hit::ShowHidden => {
                     let key = &self.options.config.keys.hide_projects;
@@ -345,6 +358,13 @@ impl App {
                     self.guest.state.joining.as_ref().filter(|_| self.guest.joining)
                 {
                     shown.join = Some(views::join::render(joining, screen, buf, &ctx, &mut hits));
+                    cursor = None;
+                }
+                if let Some(pairing) =
+                    self.guest.state.pairing.as_ref().filter(|_| self.guest.pairing)
+                {
+                    let area = views::join::render_pairing(pairing, screen, buf, &ctx, &mut hits);
+                    shown.join = Some(area);
                     cursor = None;
                 }
                 if let Some(dialog) = &self.dialog {

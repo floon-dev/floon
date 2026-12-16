@@ -21,6 +21,8 @@ pub enum Action {
     ChangeFolder(ProjectId),
     /// Open the session picker of a project.
     OpenSessions(ProjectId),
+    /// Pair this computer through the pairing link of another floon.
+    Pair(String),
     CopySelection,
     Paste(PaneId),
     /// Close after confirmation if programs are running.
@@ -85,6 +87,7 @@ impl Action {
             | Self::PasteScreenshot { pane: Some(pane), .. } => Some(Target::Pane(*pane)),
             Self::CloseTab(tab) => Some(Target::Tab(*tab)),
             Self::NewProject
+            | Self::Pair(_)
             | Self::CopySelection
             | Self::Edit { .. }
             | Self::InsertPath(_)
@@ -198,18 +201,45 @@ pub fn split_menu(pane: PaneId) -> Vec<MenuEntry> {
     ]
 }
 
+/// Whether the agent session in a pane syncs, for its menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaneSync {
+    /// No agent session runs there, or floon doesn't sync.
+    Unavailable,
+    Off,
+    On,
+}
+
+/// What can be done about a pane's sync.
 #[must_use]
-pub fn pane_menu(pane: PaneId, has_selection: bool) -> Vec<MenuEntry> {
+pub fn sync_menu(pane: PaneId, sync: PaneSync) -> Vec<MenuEntry> {
+    let set = |on| Action::Command(Command::SetSync { pane, on });
+    match sync {
+        PaneSync::Unavailable => Vec::new(),
+        PaneSync::Off => vec![MenuEntry::new("Sync this session", set(true))],
+        PaneSync::On => vec![
+            MenuEntry::new("Sync now", Action::Command(Command::SyncNow { pane })),
+            MenuEntry::new("Stop syncing", set(false)),
+        ],
+    }
+}
+
+#[must_use]
+pub fn pane_menu(pane: PaneId, has_selection: bool, sync: PaneSync) -> Vec<MenuEntry> {
     let mut entries = Vec::new();
     if has_selection {
         entries.push(MenuEntry::new("Copy", Action::CopySelection));
     }
     entries.push(MenuEntry::new("Paste", Action::Paste(pane)));
     entries.extend(split_menu(pane));
-    entries.extend([
-        MenuEntry::new("Rename…", Action::Rename(Target::Pane(pane))),
-        MenuEntry::danger("Close terminal", Action::ClosePane(pane)),
-    ]);
+    let mut synced = sync_menu(pane, sync);
+    if let Some(first) = synced.first_mut() {
+        first.divided = true;
+    }
+    entries.extend(synced);
+    let rename = MenuEntry::new("Rename…", Action::Rename(Target::Pane(pane)));
+    entries.push(if sync == PaneSync::Unavailable { rename } else { rename.divided() });
+    entries.push(MenuEntry::danger("Close terminal", Action::ClosePane(pane)));
     entries
 }
 

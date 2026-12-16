@@ -35,6 +35,8 @@ pub struct ViewContext<'a> {
     pub guest: &'a guest::GuestState,
     /// The session shared with the user that shows, if one does.
     pub visiting: Option<model::PaneId>,
+    /// What syncs, and the versions synced elsewhere.
+    pub sync: &'a protocol::SyncState,
 }
 
 /// Seconds since the Unix epoch.

@@ -183,3 +183,64 @@ async fn a_link_to_join_a_session_does_not_pair() {
     let paired = pair(&laptop(&relay), link, hello(), |_| {}).await;
     assert!(matches!(paired, Err(End::Lost(_))), "{paired:?}");
 }
+
+/// As the interface pairs: through the guest's side, which keeps the
+/// sync key it is given in its place.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_guest_side_pairs_and_keeps_the_sync_key() {
+    let relay = relay().await;
+    let owner = Owner::start(&relay);
+    let link = owner.invite().await;
+    let dir = tempfile::tempdir().unwrap();
+    let identity = dir.path().join("sync/identity");
+    let options = guest::Options {
+        folder: dir.path().join("guest"),
+        device: "laptop".into(),
+        sync_identity: identity.clone(),
+    };
+    let guest = guest::start(options).unwrap();
+    let pairing = |state: &guest::GuestState| state.pairing.clone();
+    let mut state = guest.state();
+
+    guest.pair("https://floon.dev/join#nonsense".into());
+    let shown =
+        guest_until(&mut state, |s| pairing(s).filter(|p| *p != guest::Pairing::Connecting)).await;
+    assert!(matches!(shown, guest::Pairing::Failed(_)));
+
+    guest.pair(link);
+    let code = guest_until(&mut state, |s| match pairing(s)? {
+        guest::Pairing::Asking { code } => Some(code),
+        _ => None,
+    })
+    .await;
+    let asked = owner.asked().await;
+    assert_eq!(asked.code, code);
+    assert!(asked.syncs);
+    owner.remote.decide(true);
+    let paired = guest_until(&mut state, |s| match pairing(s)? {
+        guest::Pairing::Paired { floon } => Some(floon),
+        _ => None,
+    })
+    .await;
+    assert_eq!(paired, "desktop");
+    let kept = store::load_sync_identity(&identity).unwrap().expect("kept here");
+    assert_eq!(Some(kept), store::load_sync_identity(&owner.identity).unwrap());
+    guest.close_pairing();
+    guest_until(&mut state, |s| s.pairing.is_none().then_some(())).await;
+}
+
+async fn guest_until<T>(
+    state: &mut watch::Receiver<Arc<guest::GuestState>>,
+    pick: impl Fn(&guest::GuestState) -> Option<T>,
+) -> T {
+    timeout(WAIT, async {
+        loop {
+            if let Some(found) = pick(&state.borrow_and_update()) {
+                return found;
+            }
+            state.changed().await.unwrap();
+        }
+    })
+    .await
+    .expect("the expected state")
+}

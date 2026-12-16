@@ -26,6 +26,7 @@ pub(crate) fn apply(
         Command::SetProjectHideable { project, hideable } => {
             workspace.set_project_hideable(project, hideable)?;
         }
+        Command::SetProjectSync { project, sync } => workspace.set_project_sync(project, sync)?,
         Command::SetProjectPreview { project, preview } => {
             workspace.set_project_preview(project, preview)?;
         }
@@ -78,6 +79,10 @@ pub(crate) fn apply(
         | Command::AskToWrite { .. }
         | Command::GiveBackWriting { .. }
         | Command::Leave { .. }
+        | Command::SetSync { .. }
+        | Command::SyncNow { .. }
+        | Command::ListSynced
+        | Command::ContinueSynced { .. }
         | Command::Shutdown => {}
     }
     Ok(())

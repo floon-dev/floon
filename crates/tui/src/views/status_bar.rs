@@ -63,14 +63,14 @@ pub fn render(
         let style = Style::new().fg(ctx.theme.accent).add_modifier(Modifier::BOLD);
         put(buf, x, area.y, &count, style, x + text_width(&count));
     }
-    // The phone, with a dot while one is connected.
-    let label = if phone_connected { "Phone ●" } else { "Phone" };
+    // The devices paired, with a dot while one is connected.
+    let label = if phone_connected { "Devices ●" } else { "Devices" };
     let hit = Hit::Shell(ShellButton::Phone);
     let button = Button::new(label, hit, ctx);
     let phone_x = screenshots_x.saturating_sub(button.width() + 2);
     button.draw(buf, phone_x, area.y, ctx, hits);
     if phone_connected && !ctx.hovered(hit) {
-        let x = phone_x + 1 + text_width("Phone ");
+        let x = phone_x + 1 + text_width("Devices ");
         put(buf, x, area.y, "●", Style::new().fg(ctx.theme.accent), x + 1);
     }
     // Joining a session someone shares.

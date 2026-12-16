@@ -9,6 +9,7 @@ mod mouse;
 mod perform;
 mod phone;
 mod share;
+mod sync;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -22,7 +23,7 @@ use engine::ScreenSource;
 use engine::{Connection, Started};
 use futures::StreamExt;
 use model::{PaneId, PanelKind, PersonId, ProjectId, TabId, View, Workspace};
-use protocol::{Activity, AgentSessions, Command, Event, PaneInput};
+use protocol::{Activity, AgentSessions, Command, Event, PaneInput, SyncState};
 use ratatui::layout::{Position, Rect};
 use screen::{CursorShape, GridSize, MouseButton};
 use store::Config;
@@ -216,6 +217,8 @@ struct App {
     activity: Arc<Activity>,
     /// Saved agent sessions, which can be continued.
     agent_sessions: Arc<AgentSessions>,
+    /// What syncs, and the versions synced elsewhere to continue here.
+    sync: Arc<SyncState>,
     options: Options,
     quit_key: Option<KeyBinding>,
     /// Goes back to the tab shown before; opens the tab switcher.
@@ -339,6 +342,7 @@ impl App {
             view: Arc::default(),
             activity: Arc::default(),
             agent_sessions: Arc::default(),
+            sync: Arc::default(),
             options,
             quit_key,
             switch_key,
@@ -624,6 +628,7 @@ impl App {
             }
             Event::Error { message, .. } => self.toast(message, ToastKind::Error),
             Event::Sharing { invites, asks, presence } => self.on_sharing(invites, asks, presence),
+            Event::Sync { sync } => self.on_sync(sync),
             Event::Joined { ask, person } => {
                 self.on_joined(ask, person);
                 return true;
@@ -838,6 +843,7 @@ impl App {
         } else if self.phone.is_some()
             || self.share.is_some()
             || self.join_shown()
+            || self.pairing_shown()
             || self.diff.is_some()
             || self.commits.is_some()
         {

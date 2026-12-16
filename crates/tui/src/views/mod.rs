@@ -33,6 +33,7 @@ pub mod share;
 pub mod shortcuts;
 pub mod sidebar;
 pub mod status_bar;
+pub mod sync;
 pub mod tab_switcher;
 pub mod text;
 pub mod toast;

@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Activity, AgentSessions, Ask, AskId, ConversationUpdate, Entry, Folder, Found, GitAction,
-    GitReply, GitStatus, Invite, Overview, Presence, RequestId, Screenshot, SharedSession, Unshare,
+    GitReply, GitStatus, Invite, Overview, Presence, RequestId, Screenshot, SharedSession,
+    SyncState, Unshare,
 };
 
 /// A notification from the engine.
@@ -110,6 +111,9 @@ pub enum Event {
     Shared { sessions: Arc<Vec<SharedSession>> },
     /// The receiver, a guest, is no longer in `pane`. Added in revision 10.
     Unshared { pane: PaneId, why: Unshare },
+    /// What syncs, and the versions to continue; to floon's own
+    /// interface, first and after every change. Added in revision 11.
+    Sync { sync: Arc<SyncState> },
     /// All terminals are stopped and the workspace and view are saved.
     ShutdownComplete,
 }

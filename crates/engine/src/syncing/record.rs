@@ -33,6 +33,9 @@ pub(crate) struct Synced {
     /// Why its last sync failed, until one works.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
+    /// Its code was not on a remote at its last sync.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub code_not_pushed: bool,
 }
 
 impl Synced {
@@ -119,6 +122,7 @@ mod tests {
             turns: 0,
             on: true,
             problem: None,
+            code_not_pushed: false,
         }
     }
 

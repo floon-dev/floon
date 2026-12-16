@@ -127,7 +127,14 @@ fn header(
     hits.add(row, Hit::PaneHeader(area.pane));
 
     // Buttons on the right; the last icon ends where the terminal text does.
-    let buttons = [PaneButton::Share, PaneButton::Split, PaneButton::Close];
+    // A session that syncs shows how first.
+    let sync = super::sync::pane_sync(&ctx.state, ctx.sync, area.pane);
+    let syncs = sync.is_some_and(super::sync::shown);
+    let buttons: &[PaneButton] = if syncs {
+        &[PaneButton::Sync, PaneButton::Share, PaneButton::Split, PaneButton::Close]
+    } else {
+        &[PaneButton::Share, PaneButton::Split, PaneButton::Close]
+    };
     let buttons_width = u16::try_from(buttons.len()).unwrap_or(0) * ICON_BUTTON;
     let start = row.right().saturating_sub(buttons_width);
     // Too narrow for the buttons: the title gets their room.
@@ -135,7 +142,7 @@ fn header(
     if start > row.x + 8 {
         title_end = start.saturating_sub(1);
         let mut x = start;
-        for kind in buttons {
+        for &kind in buttons {
             let hit = Hit::PaneButton(area.pane, kind);
             x = Button::icon(hit, ctx).draw(buf, x, row.y, ctx, hits).right();
         }
@@ -149,6 +156,19 @@ fn header(
             title_end -= width;
             let shown = pill(buf, title_end, row.y, &text, ctx.theme.tint(color), row.right());
             hits.add(shown, Hit::PaneButton(area.pane, PaneButton::Share));
+            title_end = title_end.saturating_sub(1);
+        }
+    }
+
+    // Its session went on on another computer: a pill, which says more
+    // when hovered.
+    if let Some(text) = sync.and_then(super::sync::newer) {
+        let width = pill_width(&text);
+        if title_end >= row.x + width + TITLE_KEPT {
+            title_end -= width;
+            let shown =
+                pill(buf, title_end, row.y, &text, ctx.theme.tint(ctx.theme.accent), row.right());
+            hits.add(shown, Hit::PaneNewer(area.pane));
             title_end = title_end.saturating_sub(1);
         }
     }

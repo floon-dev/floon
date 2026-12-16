@@ -65,9 +65,11 @@ impl Engine {
         };
         // A session continues in its own folder, which may be below the root.
         let cwd = match launch {
-            Launch::Resume { agent, id } => {
-                self.agent_sessions.find(project, *agent, id).map(|session| session.cwd.clone())
-            }
+            Launch::Resume { agent, id } => self
+                .agent_sessions
+                .find(project, *agent, id)
+                .map(|session| session.cwd.clone())
+                .or(cwd),
             Launch::Agent { .. } | Launch::Edit { .. } => cwd,
         };
         let added = workspace

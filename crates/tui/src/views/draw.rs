@@ -79,9 +79,28 @@ impl<'a> Button<'a> {
                 (icons.close, ctx.theme.danger)
             }
             Hit::PaneButton(_, PaneButton::Share) => (icons.share, ctx.theme.accent),
+            Hit::PaneButton(pane, PaneButton::Sync) => {
+                let failed = super::sync::pane_sync(&ctx.state, ctx.sync, pane)
+                    .is_some_and(|session| session.problem.is_some());
+                (if failed { icons.alert } else { icons.sync }, ctx.theme.accent)
+            }
             _ => (icons.split, ctx.theme.accent),
         };
         let idle = match hit {
+            Hit::PaneButton(pane, PaneButton::Sync) => {
+                match super::sync::pane_sync(&ctx.state, ctx.sync, pane) {
+                    Some(session) if session.problem.is_some() => {
+                        Style::new().fg(ctx.theme.attention)
+                    }
+                    Some(session)
+                        if session.newer.is_some()
+                            || session.progress == protocol::SyncProgress::Syncing =>
+                    {
+                        Style::new().fg(ctx.theme.accent)
+                    }
+                    _ => ctx.theme.muted,
+                }
+            }
             Hit::PaneButton(pane, PaneButton::Share) if ctx.sharing.asks(pane).next().is_some() => {
                 Style::new().fg(ctx.theme.attention)
             }

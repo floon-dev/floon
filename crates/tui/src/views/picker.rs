@@ -6,7 +6,7 @@
 use std::{iter, path::PathBuf};
 
 use model::ProjectId;
-use protocol::{AgentSession, Branch, BranchPlace, Branches, Command, GitRequest};
+use protocol::{AgentSession, Branch, BranchPlace, Branches, Command, GitRequest, SyncedVersion};
 use ratatui::{
     buffer::Buffer,
     layout::{Margin, Position, Rect},
@@ -56,6 +56,9 @@ pub struct BranchChoice {
 #[derive(Debug, Clone, Copy)]
 pub enum Entry<'a> {
     NewTab(NewTab<'a>),
+    /// A version synced to the project's remote, from another computer
+    /// or newer there: continued after the Continue dialog.
+    Synced(&'a SyncedVersion),
     Branch(BranchPlace, &'a Branch),
     /// Makes a branch: named like the search, where one is typed.
     NewBranch(&'a str),
@@ -68,6 +71,7 @@ impl Entry<'_> {
     pub fn hint(&self) -> Option<&'static str> {
         match self {
             Self::Branch(BranchPlace::Current, _) | Self::NewTab(_) | Self::NewBranch(_) => None,
+            Self::Synced(_) => Some("Continue it here"),
             Self::Branch(_, branch) if branch.remote.is_some() => {
                 Some("Check out as a local branch")
             }
@@ -117,8 +121,8 @@ impl Picker {
     }
 
     /// The rows for the current search. For a new tab: a terminal and new
-    /// sessions first (while not searching), then the saved sessions that
-    /// match. For branches: a new one first (while not searching), the
+    /// sessions first (while not searching), then the versions synced
+    /// elsewhere and the saved sessions that match. For branches: a new one first (while not searching), the
     /// current, recent, local and remote ones that match, and a new one
     /// named like the search, unless a branch has that name.
     #[must_use]
@@ -128,8 +132,10 @@ impl Picker {
             Choice::NewTab(project) => {
                 let starts =
                     if query.trim().is_empty() { NewTab::starts(&ctx.state) } else { Vec::new() };
+                let synced = synced(ctx.sync.versions(*project), query).map(Entry::Synced);
                 let found = ctx.state.search(*project, query).map(NewTab::Resume);
-                starts.into_iter().chain(found).map(Entry::NewTab).collect()
+                let starts = starts.into_iter().map(Entry::NewTab);
+                starts.chain(synced).chain(found.map(Entry::NewTab)).collect()
             }
             Choice::Branch(choice) => {
                 choice.branches.as_ref().map_or_else(Vec::new, |b| branch_entries(b, query))
@@ -142,6 +148,18 @@ impl Picker {
     pub fn branch_at(&self, index: usize, ctx: &ViewContext<'_>) -> Option<(BranchPlace, Branch)> {
         match self.entries(ctx).get(index)? {
             Entry::Branch(place, branch) => Some((*place, (*branch).clone())),
+            _ => None,
+        }
+    }
+
+    /// The synced version at `index`, if one is there, with the project
+    /// it goes to.
+    #[must_use]
+    pub fn synced_at(&self, index: usize, ctx: &ViewContext<'_>) -> Option<(ProjectId, String)> {
+        match (self.entries(ctx).get(index)?, &self.of) {
+            (Entry::Synced(version), Choice::NewTab(project)) => {
+                Some((*project, version.version.clone()))
+            }
             _ => None,
         }
     }
@@ -341,7 +359,9 @@ pub fn render(
         return Some(cursor);
     }
     let columns = match &picker.of {
-        Choice::NewTab(project) => Columns::of(ctx.state.sessions.of(*project)),
+        Choice::NewTab(project) => {
+            Columns::of(ctx.state.sessions.of(*project), ctx.sync.versions(*project))
+        }
         Choice::Branch(_) => Columns { agent: 0, branch: 0 },
     };
     let outside = ctx.theme.surface_color();
@@ -356,6 +376,7 @@ pub fn render(
             Entry::NewTab(NewTab::Resume(session)) => {
                 session_row(row, session, columns, buf, ctx);
             }
+            Entry::Synced(version) => synced_row(row, version, columns, buf, ctx),
             Entry::NewTab(entry) => {
                 let (icon, label) = entry.label(ctx.theme.icons);
                 let style = Style::new().fg(ctx.theme.accent);
@@ -401,6 +422,26 @@ pub fn render(
     Some(cursor)
 }
 
+/// The versions among `versions` that match `query`, by their title,
+/// computer, branch and agent.
+fn synced<'a>(
+    versions: &'a [SyncedVersion],
+    query: &str,
+) -> impl Iterator<Item = &'a SyncedVersion> + use<'a> {
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    versions.iter().filter(move |version| {
+        let text = format!(
+            "{} {} {} {}",
+            super::sync::title(version),
+            version.computer,
+            version.branch.as_deref().unwrap_or_default(),
+            version.agent.name()
+        )
+        .to_lowercase();
+        words.iter().all(|word| text.contains(word.as_str()))
+    })
+}
+
 /// The rows of the branches matching `query`: making a new one first
 /// while not searching; else last, named like the search, unless a local
 /// branch has that name.
@@ -422,7 +463,9 @@ fn branch_entries<'a>(branches: &'a Branches, query: &'a str) -> Vec<Entry<'a>> 
 fn footer(picker: &Picker, entries: &[Entry<'_>], rows: usize) -> String {
     let (counted, one, many) = match &picker.of {
         Choice::NewTab(_) => {
-            let sessions = entries.iter().filter(|e| matches!(e, Entry::NewTab(NewTab::Resume(_))));
+            let sessions = entries
+                .iter()
+                .filter(|e| matches!(e, Entry::NewTab(NewTab::Resume(_)) | Entry::Synced(_)));
             (sessions.count(), "session", "sessions")
         }
         Choice::Branch(_) => {
@@ -477,12 +520,17 @@ struct Columns {
 }
 
 impl Columns {
-    fn of(sessions: &[AgentSession]) -> Self {
-        let mixed = sessions.iter().any(|s| Some(s.agent) != sessions.first().map(|f| f.agent));
-        let agent = sessions.iter().map(|s| text_width(s.agent.name())).max().filter(|_| mixed);
-        let branch = sessions
-            .iter()
-            .filter_map(|s| s.branch.as_deref())
+    /// Of the rows of `sessions` and of the `synced` versions.
+    fn of(sessions: &[AgentSession], synced: &[SyncedVersion]) -> Self {
+        let rows = || {
+            let saved = sessions.iter().map(|s| (s.agent, s.branch.as_deref()));
+            saved.chain(synced.iter().map(|v| (v.agent, v.branch.as_deref())))
+        };
+        let first = rows().next().map(|(agent, _)| agent);
+        let mixed = rows().any(|(agent, _)| Some(agent) != first);
+        let agent = rows().map(|(agent, _)| text_width(agent.name())).max().filter(|_| mixed);
+        let branch = rows()
+            .filter_map(|(_, branch)| branch)
             .map(|branch| text_width(&truncate(branch, BRANCH_WIDTH)) + 2)
             .max();
         Self { agent: agent.unwrap_or(0), branch: branch.unwrap_or(0) }
@@ -522,6 +570,45 @@ fn session_row(
     text.label(buf, &session.title, Style::new());
 }
 
+/// A version synced elsewhere, laid out like a saved session: the sync
+/// icon and its title; when, and where it was synced, its branch and
+/// agent in the columns. `newer` where it went on elsewhere.
+fn synced_row(
+    row: Rect,
+    version: &SyncedVersion,
+    columns: Columns,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+) {
+    let accent = Style::new().fg(ctx.theme.accent);
+    put(buf, row.x + 2, row.y, ctx.theme.icons.sync, accent, row.right());
+    let mut text = Row::new(row, row.x + 5, row.right().saturating_sub(2)).min_label(MIN_TITLE);
+    let muted = ctx.theme.muted;
+    if version.newer {
+        text.column(buf, WHEN_WIDTH, "newer", accent, Align::Right);
+    } else {
+        text.column(buf, WHEN_WIDTH, &ago(ctx.now, version.at), muted, Align::Right);
+    }
+    text.column(
+        buf,
+        SIZE_WIDTH,
+        &truncate(&version.computer, usize::from(SIZE_WIDTH)),
+        muted,
+        Align::Right,
+    );
+    if columns.branch > 0 {
+        let branch = version
+            .branch
+            .as_deref()
+            .map(|branch| ctx.branch_label(&truncate(branch, BRANCH_WIDTH)));
+        text.column(buf, columns.branch, &branch.unwrap_or_default(), muted, Align::Left);
+    }
+    if columns.agent > 0 {
+        text.column(buf, columns.agent, version.agent.name(), muted, Align::Left);
+    }
+    text.label(buf, super::sync::title(version), Style::new());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -540,7 +627,7 @@ mod tests {
                 .map(|entry| match entry {
                     Entry::NewBranch(name) => format!("new {name}"),
                     Entry::Branch(_, branch) => branch.name.clone(),
-                    Entry::NewTab(_) => unreachable!(),
+                    Entry::NewTab(_) | Entry::Synced(_) => unreachable!(),
                 })
                 .collect()
         };

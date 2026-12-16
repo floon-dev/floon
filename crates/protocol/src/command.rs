@@ -313,6 +313,34 @@ pub enum Command {
     Leave {
         pane: PaneId,
     },
+    /// Makes sessions that start in a project sync, or not, unless one
+    /// is set on its own ([`Command::SetSync`]). Added in revision 11.
+    SetProjectSync {
+        project: ProjectId,
+        sync: bool,
+    },
+    /// Syncs the agent session in `pane` after each turn, or stops; what
+    /// was synced stays. Turned on, it syncs at once. From floon's own
+    /// interface only, as are the other sync commands. Added in revision
+    /// 11.
+    SetSync {
+        pane: PaneId,
+        on: bool,
+    },
+    /// Syncs the agent session in `pane` now, and pushes it at once.
+    /// Added in revision 11.
+    SyncNow {
+        pane: PaneId,
+    },
+    /// Lists the versions on the projects' remotes again, now. Added in
+    /// revision 11.
+    ListSynced,
+    /// Continues `version` of the project's sessions here: brings it up to
+    /// date and opens it in a new tab. Added in revision 11.
+    ContinueSynced {
+        project: ProjectId,
+        version: String,
+    },
     /// Save the workspace and stop all terminals.
     Shutdown,
 }
@@ -402,7 +430,8 @@ impl Command {
     /// Whether a client in another process may send it: not stopping
     /// floon, nor choosing which of the computer's folders it watches for
     /// screenshots, which only floon's own interface does, nor what
-    /// floon's own services tell the engine of invites.
+    /// floon's own services tell the engine of invites. Sync is floon's
+    /// own interface's, until the app shows it.
     #[must_use]
     pub fn allowed_remotely(&self) -> bool {
         !matches!(
@@ -411,6 +440,18 @@ impl Command {
                 | Self::WatchScreenshots { .. }
                 | Self::InviteLink { .. }
                 | Self::AskToJoin { .. }
+        ) && !self.is_sync()
+    }
+
+    /// Whether it is about syncing sessions.
+    #[must_use]
+    pub fn is_sync(&self) -> bool {
+        matches!(
+            self,
+            Self::SetSync { .. }
+                | Self::SyncNow { .. }
+                | Self::ListSynced
+                | Self::ContinueSynced { .. }
         )
     }
 
@@ -456,6 +497,8 @@ impl Command {
             | Self::SetProjectPreview { project, .. }
             | Self::AllowPreviewOrigin { project, .. }
             | Self::SetProjectRoot { project, .. }
+            | Self::SetProjectSync { project, .. }
+            | Self::ContinueSynced { project, .. }
             | Self::MoveProject { project, .. }
             | Self::CreateTab { project, .. } => Some(Target::Project(*project)),
             Self::CloseTab { tab } | Self::MoveTab { tab, .. } | Self::ResizeSplit { tab, .. } => {
@@ -467,6 +510,8 @@ impl Command {
             | Self::Prompt { pane, .. }
             | Self::Answer { pane, .. }
             | Self::Interrupt { pane }
+            | Self::SetSync { pane, .. }
+            | Self::SyncNow { pane }
             | Self::Share { pane }
             | Self::GiveWriting { pane, .. }
             | Self::TakeWriting { pane }
@@ -496,6 +541,7 @@ impl Command {
             | Self::AskToJoin { .. }
             | Self::Allow { .. }
             | Self::Deny { .. }
+            | Self::ListSynced
             | Self::Shutdown => None,
         }
     }

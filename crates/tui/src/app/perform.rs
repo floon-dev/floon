@@ -105,7 +105,14 @@ impl App {
                 }
             }
             Action::ProjectSettings(project) => self.open_project_settings(project),
-            Action::OpenSessions(project) => self.picker = Some(Picker::new_tab(project)),
+            Action::OpenSessions(project) => {
+                self.picker = Some(Picker::new_tab(project));
+                // Synced elsewhere since they were last listed: listed again.
+                if self.sync.available {
+                    self.engine.send(Command::ListSynced);
+                }
+            }
+            Action::Pair(link) => self.start_pairing(link),
             Action::CopySelection => self.perform_copy(),
             Action::Paste(pane) => match self.clipboard.paste() {
                 Some(text) => {
@@ -275,6 +282,7 @@ impl App {
             }
             OnConfirm::Perform(action) => return self.perform(action.clone()),
             OnConfirm::JoinLink => self.join_link(&value),
+            OnConfirm::PairLink => self.pair_link(&value),
             OnConfirm::JoinAs(link) if value.is_empty() => Some("Enter your name".to_owned()),
             OnConfirm::JoinAs(link) => {
                 self.join_as(link, &value);
@@ -329,6 +337,9 @@ impl App {
         }
         if settings.hideable != project.hideable {
             commands.push(Command::SetProjectHideable { project: id, hideable: settings.hideable });
+        }
+        if settings.sync != project.sync {
+            commands.push(Command::SetProjectSync { project: id, sync: settings.sync });
         }
         if preview != project.preview {
             commands.push(Command::SetProjectPreview { project: id, preview });

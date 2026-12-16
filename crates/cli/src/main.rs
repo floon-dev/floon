@@ -204,6 +204,7 @@ fn run(paths: &meta::Paths, config_path: std::path::PathBuf) -> miette::Result<(
                     let options = guest::Options {
                         folder: paths.data_dir().join("guest"),
                         device: remote::host_name(),
+                        sync_identity: paths.data_dir().join("sync/identity"),
                     };
                     guest::start(options)
                         .inspect_err(|err| problems.push(format!("Cannot join sessions: {err}")))

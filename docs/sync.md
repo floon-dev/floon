@@ -110,7 +110,7 @@ account. The sections below describe all three; those parts are marked
 | `sync` (new crate) | The format: pieces, images, compression, encryption, redaction, manifests. No git, no IO beyond what it is given; tested on its own |
 | `engine/src/git` | floon's bare repository per remote: write objects, push, fetch, list refs, without prompts |
 | `remote`, `guest` | Hand off: send a version over a share's link |
-| `tui` | Sync in the pane menu and header, *Synced* in the sidebar, the Continue dialog |
+| `tui` | Sync in the pane menu and header, synced versions in the project's sessions, the Continue dialog, *Devices* |
 | `floon-mobile` | Later: see synced versions, start a continue on a computer |
 
 ## The agents
@@ -147,6 +147,15 @@ session by where floon puts it, and the new turn tells the agent its
 folder. Rewriting would have to match whole paths inside JSON escapes
 (`…/plain\n` is a path end), which the tests showed is easy to get
 wrong.
+
+Interactively, two agents keep the folder recorded in the session
+when it exists (tested on one machine, where it does): Codex asks
+whether to use the session's folder or the current one (*Use current
+directory* is right; its `resume_cwd` setting can't be given on the
+command line), and Antigravity runs its commands in the recorded
+folder. Computers with the project at the same path are not affected.
+Open: how both behave when the recorded folder is missing, on two real
+computers.
 
 ### Tested
 
@@ -235,7 +244,7 @@ only `refs/floon/*`. It never touches the project's folder or its
 
 - Listing uses `git ls-remote <remote> refs/floon/…`, with the prefix,
   so the host sends only these refs. Never while typing; on opening a
-  project, every few minutes, and on opening *Synced*.
+  project, every few minutes, and on opening the project's sessions.
 - Fetching takes the commits and trees of changed refs; their blobs
   come when a version is continued, the missing ones in one request
   (`fetch --stdin` with their ids). A partial clone
@@ -399,15 +408,18 @@ Before a team push, floon prepares the version:
 
 ## Continuing
 
-1. In the sidebar, under the project, *Synced* lists the versions not
-   open here: title, who, when, and *newer* where it is.
+1. The project's sessions (its sessions button in the sidebar, and the
+   new-tab picker) list the synced versions not open here, above the
+   saved ones: title, computer, when, and *newer* where it is. The
+   button counts them, and lights up while one is newer. This
+   computer's own versions show only once newer elsewhere.
 2. Choosing one opens *Continue*:
-   - It shows the version's branch and commit, and this checkout's. If
-     they differ: *This session was on `feature/x` at `a1b2c3`. You're
-     on `main`.* With *Check out `feature/x`*, offered only when the
-     checkout has no uncommitted changes.
-   - If the commit isn't on the remote: *These changes weren't pushed.
-     The code here may be behind.*
+   - It shows the version's agent, computer and when. If its branch
+     differs from this checkout's: *It was on `feature/x`. You're on
+     `main`. Switch branches first for its code.* floon does not check
+     out for you: the checkout stays the user's.
+   - If the commit isn't on the remote: *Its code wasn't pushed. The
+     code here may be behind.*
 3. *Continue* downloads what is missing, restores the files through the
    agent's import, and opens a pane with the agent resumed. A version
    continued here before only gets what is new.
@@ -461,13 +473,22 @@ taken as the last turn):
 
 ## The interfaces
 
-- **Pane menu**: *Sync* on or off, and *Sync now*; once Team comes,
-  *Sync: Off · Private · Team*. The project's settings set the default.
-- **Pane header**: a small mark while syncing, a warning mark when a
-  sync failed (hover: why, and *Retry*), the *not pushed* note.
-- **Sidebar**: *Synced* under each project, as above.
-- **Settings**: *Pair a device*, one dialog for phones and computers.
-  On the other computer, floon takes the link pasted.
+- **Pane menu**: *Sync this session*, or *Sync now* and *Stop
+  syncing*; once Team comes, *Sync: Off · Private · Team*.
+- **Project settings**: *Sync agent sessions*, the project's default.
+  A session turned off on its own stays off.
+- **Pane header** (the tab, for a tab's only pane): a sync button once
+  a session syncs, lit while syncing or newer elsewhere, a warning
+  mark when a sync failed. Hover says why; a click retries. A failed
+  one shows the *not pushed* note. *Newer on …* when the session went
+  on on another computer: close it, then continue the newer one.
+- **Sessions**: synced versions in the project's sessions, as above.
+- **Devices** (the status bar): one dialog for phones and computers.
+  *Pair a device* shows the code and link; *Paste a link…* takes the
+  link of another computer's floon, as does *Join* when given one.
+  Both show the same code to compare.
+- Sync is part of floon's own interface only: the commands are refused
+  from phones and guests, and its events go only to local clients.
 
 ## Security
 
@@ -533,9 +554,15 @@ Each step is tested on its own before the next.
    sessions of all four agents, restored byte for byte. Turning sync on
    comes with the pane menu in step 6.
 6. **Protocol and interface** (`model`, `protocol`, `tui`): the pane
-   menu, the header, *Synced*, the Continue dialog, *Pair a device* for
-   phones and computers, and pasting its link on the other computer. Then tested on two
-   computers.
+   menu, the header, synced versions in the project's sessions, the
+   Continue dialog, the project's default, and *Devices* for phones and
+   computers, with pasting its link on the other computer. Protocol
+   revision 11. Tested with two floons on one machine and a local
+   remote, with all four agents: synced, continued on the other, went
+   on there, shown *newer* back on the first and continued again; each
+   remembered the other's turns. Two computers going on at once were
+   kept apart, as above. Open: Codex and Antigravity keep the folder
+   recorded in the session (see *The agents*).
 
 ### Seams for later
 

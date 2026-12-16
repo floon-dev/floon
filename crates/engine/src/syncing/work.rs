@@ -128,6 +128,7 @@ pub(crate) fn save(
             if let Some(kept) = find(sessions, synced) {
                 kept.turns = turns;
                 kept.problem = None;
+                kept.code_not_pushed = about.code.commit.is_some() && !about.code.pushed;
             }
         })
         .map_err(|err| format!("Could not keep what was synced: {err}"))?;
@@ -351,6 +352,7 @@ pub(crate) fn take(
         turns: version.turns,
         on: true,
         problem: None,
+        code_not_pushed: !version.pushed,
     };
     records
         .update(|sessions| {
@@ -412,6 +414,6 @@ pub(crate) fn agent_name(agent: AgentKind) -> String {
         .unwrap_or_default()
 }
 
-fn agent_kind(name: &str) -> Option<AgentKind> {
+pub(crate) fn agent_kind(name: &str) -> Option<AgentKind> {
     serde_json::from_value(serde_json::Value::String(name.to_owned())).ok()
 }

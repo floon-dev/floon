@@ -104,6 +104,7 @@ impl Computer {
             turns: 0,
             on: true,
             problem: None,
+            code_not_pushed: false,
         };
         self.records.update(|sessions| sessions.push(synced)).unwrap();
     }
@@ -352,6 +353,7 @@ fn real_sessions_come_back_byte_for_byte() {
             turns: 0,
             on: true,
             problem: None,
+            code_not_pushed: false,
         };
         laptop.records.update(|sessions| sessions.push(synced.clone())).unwrap();
         let started = std::time::Instant::now();

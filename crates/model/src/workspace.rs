@@ -191,6 +191,10 @@ pub struct Project {
     /// Its web app, for devices to open. Added in revision 6.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<Preview>,
+    /// Whether its agent sessions sync, unless one is set on its own.
+    /// Added in revision 11.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sync: bool,
 }
 
 impl Project {
@@ -271,6 +275,7 @@ impl Workspace {
             tabs: vec![tab],
             hideable: false,
             preview: None,
+            sync: false,
         };
         let id = project.id;
         self.projects.push(project);
@@ -292,6 +297,13 @@ impl Workspace {
     /// projects.
     pub fn set_project_hideable(&mut self, id: ProjectId, hideable: bool) -> Result<()> {
         self.project_mut(id)?.hideable = hideable;
+        Ok(())
+    }
+
+    /// Makes the project's agent sessions sync, or not, unless one is set
+    /// on its own.
+    pub fn set_project_sync(&mut self, id: ProjectId, sync: bool) -> Result<()> {
+        self.project_mut(id)?.sync = sync;
         Ok(())
     }
 

@@ -37,6 +37,7 @@ mod processes;
 mod screenshots;
 mod search;
 mod sharing;
+mod sync_glue;
 mod syncing;
 mod terminals;
 mod wire;
@@ -51,7 +52,7 @@ use std::{
 use model::{PaneId, ProjectId, SessionRef, View, Workspace};
 use protocol::{
     Activity, AgentActivity, AgentSessions, AgentState, Command, ErrorCode, Event, MOST_NAMED,
-    PaneInput,
+    PaneInput, SyncState,
 };
 use store::{Saved, StateError, StateStore};
 use term::{GhosttyEmulator, GridSize, SpawnSpec, TerminalEvent, TerminalSession};
@@ -182,6 +183,7 @@ pub fn start_with(
         conversations,
         sharing: Sharing::default(),
         syncer,
+        sync_state: Arc::default(),
         activity: Arc::default(),
         agent_sessions: Arc::default(),
         launches,
@@ -266,6 +268,8 @@ struct Engine {
     sharing: Sharing,
     /// Agent sessions synced to the projects' remotes.
     syncer: Syncer,
+    /// What floon's own interfaces were told of syncing.
+    sync_state: Arc<SyncState>,
     activity: Arc<Activity>,
     agent_sessions: Arc<AgentSessions>,
     /// Commands to type into new shells once they show their prompt.
@@ -345,7 +349,12 @@ impl Engine {
                 Some(index) = channels.indexed.recv() => self.search.indexed(index, self.clients.outbox()),
                 Some(finished) = channels.git_finished.recv() => self.on_git_finished(finished),
                 Some(done) = channels.conversations_read.recv() => self.on_conversations_read(done),
-                Some(done) = channels.sync_jobs.recv() => self.syncer.finished(done, Instant::now()),
+                Some(done) = channels.sync_jobs.recv() => {
+                    if let Some(continued) = self.syncer.finished(done, Instant::now()) {
+                        self.on_continued(continued);
+                    }
+                    self.publish_sync();
+                }
                 Some(path) = channels.screenshot_changes.recv() => {
                     let list = self.screenshots.changed(path, Instant::now());
                     self.publish_screenshots(list);
@@ -404,7 +413,7 @@ impl Engine {
             self.observe();
             self.save();
             self.fetch_in_background();
-            self.syncer.tick(Instant::now());
+            self.sync_tick();
         }
         if self.ticks.is_multiple_of(OBSERVE_EVERY * SCAN_EVERY) {
             self.scan();
@@ -500,6 +509,7 @@ impl Engine {
                 self.publish_screenshots(list);
             }
             command if command.is_sharing() => self.share_command(route, command),
+            command if command.is_sync() => self.sync_command(route, command),
             command => {
                 let (mut workspace, mut view) = self.model(route.client);
                 match commands::apply(&mut workspace, &mut view, command) {

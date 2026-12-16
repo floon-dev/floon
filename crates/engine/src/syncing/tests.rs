@@ -7,14 +7,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-use model::AgentKind;
+use model::{AgentKind, ProjectId};
+use protocol::{RequestId, SyncProgress};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::{
-    Finished, IDLE_FOR, Kept, PUSH_EVERY, Plan, SyncOptions, Syncer,
+    Continued, Continuing, Finished, IDLE_FOR, Kept, PUSH_EVERY, Plan, SyncOptions, Syncer,
     work_tests::{Agent, SESSION},
 };
-use crate::background::Done;
+use crate::{
+    background::Done,
+    clients::{ClientId, Route},
+};
 
 fn git(dir: &Path, args: &[&str]) {
     let status = std::process::Command::new("git")
@@ -51,21 +55,29 @@ impl Computer {
         Self { syncer, finished, agent, checkout }
     }
 
-    /// Lets the worker do all it was asked.
-    async fn settle(&mut self) {
+    /// Lets the worker do all it was asked; what became of continues.
+    async fn settle(&mut self) -> Vec<Continued> {
         tokio::time::timeout(Duration::from_secs(20), async {
+            let mut continued = Vec::new();
             while self.syncer.worker.busy() || !self.syncer.jobs.is_empty() {
                 let done = self.finished.recv().await.unwrap();
-                self.syncer.finished(done, Instant::now());
+                continued.extend(self.syncer.finished(done, Instant::now()));
             }
+            continued
         })
         .await
-        .expect("the sync jobs finished");
+        .expect("the sync jobs finished")
     }
 
     fn remote(&self) -> String {
         super::project::remote_url(&self.checkout).unwrap()
     }
+}
+
+/// Where a continue's tab would open.
+fn continuing() -> Continuing {
+    let route = Route { client: ClientId(1), request: RequestId(1) };
+    Continuing { route, project: ProjectId::new() }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -76,6 +88,7 @@ async fn a_turn_on_the_laptop_is_continued_on_the_desktop() {
     let identity = sync::Identity::generate();
     let mut laptop = Computer::new(dir.path(), "laptop", &identity, &remote);
     let mut desktop = Computer::new(dir.path(), "desktop", &identity, &remote);
+    let none_open = |_: AgentKind, _: &str| false;
 
     // Not synced until turned on.
     laptop.agent.write(SESSION, &[("session.jsonl", b"{\"turn\":1}\n")]);
@@ -84,59 +97,131 @@ async fn a_turn_on_the_laptop_is_continued_on_the_desktop() {
     laptop.settle().await;
     assert!(laptop.syncer.plans.is_empty());
 
-    laptop.syncer.set(AgentKind::ClaudeCode, SESSION, checkout.clone(), true);
+    // Turned on, it syncs at once.
+    laptop.syncer.set(AgentKind::ClaudeCode, SESSION, checkout.clone(), None, true);
+    let state = laptop.syncer.state(&[], none_open);
+    assert_eq!(state.sessions.len(), 0, "not on until its job ran");
     laptop.settle().await;
+    let remote_url = laptop.remote();
+    assert!(laptop.syncer.plans[&remote_url].urgent);
+    let state = laptop.syncer.state(&[], none_open);
+    assert_eq!(state.sessions[0].progress, SyncProgress::Waiting);
+    laptop.syncer.tick(Instant::now(), []);
+    assert_eq!(laptop.syncer.state(&[], none_open).sessions[0].progress, SyncProgress::Syncing);
+    laptop.settle().await;
+    assert_eq!(laptop.syncer.state(&[], none_open).sessions[0].progress, SyncProgress::Synced);
+
     let title = Some("Fix the login".to_owned());
     laptop.syncer.turn_finished(AgentKind::ClaudeCode, SESSION, checkout.clone(), title);
     laptop.settle().await;
-    let remote_url = laptop.remote();
     assert!(laptop.syncer.plans[&remote_url].waiting);
-
-    // The first push goes at once.
-    laptop.syncer.tick(Instant::now());
+    assert!(!laptop.syncer.plans[&remote_url].due(Instant::now()), "pushed a moment ago");
+    laptop.syncer.sync_now(AgentKind::ClaudeCode, SESSION, checkout.clone(), None);
     laptop.settle().await;
-    assert!(!laptop.syncer.plans[&remote_url].waiting);
+    laptop.syncer.tick(Instant::now(), []);
+    laptop.settle().await;
+    assert!(!laptop.syncer.plans[&remote_url].waiting, "Sync now pushes at once");
     assert!(laptop.syncer.synced[0].base.is_some());
 
-    // The desktop lists it and continues it.
+    // Its own version is not offered on the laptop.
+    let project = ProjectId::new();
+    let projects = [(project, checkout.clone())];
+    laptop.syncer.list([checkout.clone()]);
+    laptop.settle().await;
+    assert_eq!(laptop.syncer.state(&projects, none_open).versions(project), []);
+
+    // The desktop lists it and continues it, with the title it was given.
     let folder = desktop.checkout.clone();
-    desktop.syncer.list(folder.clone());
+    let on_desktop = [(project, folder.clone())];
+    desktop.syncer.list([folder.clone()]);
     desktop.settle().await;
-    let versions = desktop.syncer.versions(&desktop.remote());
+    let state = desktop.syncer.state(&on_desktop, none_open);
+    let versions = state.versions(project);
     assert_eq!(versions.len(), 1);
-    let listed = versions[0].0.clone();
-    assert_eq!(listed.version.title.as_deref(), Some("Fix the login"));
-    assert_eq!(listed.version.computer_name, "laptop");
-    desktop.syncer.take(listed, folder.clone());
-    desktop.settle().await;
+    assert_eq!(versions[0].title.as_deref(), Some("Fix the login"));
+    assert_eq!((versions[0].computer.as_str(), versions[0].turns), ("laptop", 3));
+    assert!(!versions[0].newer);
+    // Open there already, it isn't offered.
+    let open = desktop.syncer.state(&on_desktop, |_, id| id == SESSION);
+    assert_eq!(open.versions(project), []);
+    desktop.syncer.take(&versions[0].version, folder.clone(), continuing()).unwrap();
+    let continued = desktop.settle().await;
+    assert!(
+        matches!(&continued[..], [Continued::Ready { agent_session, .. }] if agent_session == SESSION)
+    );
     assert_eq!(desktop.agent.read(SESSION), laptop.agent.read(SESSION));
     assert!(desktop.syncer.synced[0].on);
+    assert_eq!(desktop.syncer.state(&on_desktop, none_open).versions(project), []);
 
     // It goes on there; the laptop sees it newer.
     desktop.agent.append(SESSION, "{\"turn\":2}\n");
     desktop.syncer.turn_finished(AgentKind::ClaudeCode, SESSION, folder, None);
     desktop.settle().await;
     desktop.syncer.closed(AgentKind::ClaudeCode, SESSION);
-    desktop.syncer.tick(Instant::now());
+    desktop.syncer.tick(Instant::now(), []);
     desktop.settle().await;
-    laptop.syncer.list(checkout);
+    laptop.syncer.list([checkout]);
     laptop.settle().await;
-    let versions = laptop.syncer.versions(&remote_url);
-    assert_eq!((versions.len(), versions[0].1), (1, true), "newer on the desktop");
-    assert_eq!(versions[0].0.version.computer_name, "desktop");
+    let state = laptop.syncer.state(&projects, none_open);
+    let versions = state.versions(project);
+    assert_eq!((versions.len(), versions[0].newer), (1, true), "newer on the desktop");
+    assert_eq!(versions[0].computer, "desktop");
+    let newer = state.session(AgentKind::ClaudeCode, SESSION).unwrap().newer.as_ref().unwrap();
+    assert_eq!(newer.computer, "desktop");
+    // A version gone from the remote can't be continued.
+    let gone = laptop.syncer.take("0".repeat(32).as_str(), PathBuf::from("/nowhere"), continuing());
+    assert!(gone.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_save_is_told_until_one_works() {
+    let dir = tempfile::tempdir().unwrap();
+    let remote = dir.path().join("remote.git");
+    git(dir.path(), &["init", "--quiet", "--bare", "-b", "main", remote.to_str().unwrap()]);
+    let mut laptop = Computer::new(dir.path(), "laptop", &sync::Identity::generate(), &remote);
+    let checkout = laptop.checkout.clone();
+    // The agent has no such session.
+    laptop.syncer.set(AgentKind::Codex, SESSION, checkout.clone(), None, true);
+    laptop.settle().await;
+    let state = laptop.syncer.state(&[], |_, _| false);
+    assert!(state.sessions[0].problem.as_deref().unwrap().contains("Could not read the session"));
+    laptop.agent.write(SESSION, &[("rollout.jsonl", b"{}\n")]);
+    laptop.syncer.sync_now(AgentKind::Codex, SESSION, checkout, None);
+    laptop.settle().await;
+    assert_eq!(laptop.syncer.state(&[], |_, _| false).sessions[0].problem, None);
+}
+
+/// A project's sessions sync by default, unless one was set on its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn sessions_sync_by_default_unless_set_on_their_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let remote = dir.path().join("remote.git");
+    git(dir.path(), &["init", "--quiet", "--bare", "-b", "main", remote.to_str().unwrap()]);
+    let mut laptop = Computer::new(dir.path(), "laptop", &sync::Identity::generate(), &remote);
+    let checkout = laptop.checkout.clone();
+    laptop.agent.write(SESSION, &[("session.jsonl", b"{}\n")]);
+    laptop.syncer.sync_by_default(AgentKind::ClaudeCode, SESSION, &checkout, None);
+    laptop.syncer.sync_by_default(AgentKind::ClaudeCode, SESSION, &checkout, None);
+    laptop.settle().await;
+    assert_eq!(laptop.syncer.synced.len(), 1);
+    assert!(laptop.syncer.synced[0].on);
+    laptop.syncer.set(AgentKind::ClaudeCode, SESSION, checkout.clone(), None, false);
+    laptop.syncer.sync_by_default(AgentKind::ClaudeCode, SESSION, &checkout, None);
+    laptop.settle().await;
+    assert!(!laptop.syncer.synced[0].on, "turned off stays off");
 }
 
 #[test]
 fn pushes_wait_for_a_quiet_minute_or_two_since_the_last() {
     let start = Instant::now();
     let plan =
-        Plan { waiting: true, last_save: Some(start), last_push: Some(start), urgent: false };
+        Plan { waiting: true, last_save: Some(start), last_push: Some(start), ..Plan::default() };
     assert!(!plan.due(start + Duration::from_secs(30)));
     assert!(plan.due(start + IDLE_FOR));
-    let busy = Plan { last_save: Some(start + Duration::from_secs(110)), ..plan };
+    let busy = Plan { last_save: Some(start + Duration::from_secs(110)), ..plan.clone() };
     assert!(!busy.due(start + Duration::from_secs(115)));
     assert!(busy.due(start + PUSH_EVERY));
-    assert!(Plan { urgent: true, ..busy }.due(start + Duration::from_secs(111)));
+    assert!(Plan { urgent: true, ..busy.clone() }.due(start + Duration::from_secs(111)));
     assert!(!Plan { waiting: false, ..plan }.due(start + PUSH_EVERY));
     // The first goes at once.
     assert!(Plan { last_push: None, ..busy }.due(start + Duration::from_secs(111)));

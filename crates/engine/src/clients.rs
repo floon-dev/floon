@@ -23,7 +23,7 @@ use crate::{Engine, attention};
 
 /// Names a connected client, for as long as it is connected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ClientId(u64);
+pub struct ClientId(pub(crate) u64);
 
 /// Where a client runs, which decides what it may ask for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -416,6 +416,7 @@ impl Engine {
         }
         self.clients.to(client, Event::GitBusy { busy: self.git_work.busy() });
         self.tell_sharing(client);
+        self.tell_sync(client);
         self.publish_overviews();
     }
 

@@ -35,7 +35,7 @@ pub fn lines(keys: &KeyConfig) -> Vec<String> {
         configured(&keys.toggle_sides, "Show or hide both side panels"),
         configured(&keys.hide_projects, "Hide or show the projects marked to hide"),
         configured(&keys.screenshots, "Show or hide screenshots to paste"),
-        configured(&keys.phone, "Pair a phone, or see the phones paired"),
+        configured(&keys.phone, "Pair a phone or computer, or see those paired"),
         configured(&keys.quit, "Quit floon"),
     ];
     let files = [

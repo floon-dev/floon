@@ -1135,6 +1135,99 @@
           ]
         },
         {
+          "description": "Makes sessions that start in a project sync, or not, unless one\nis set on its own ([`Command::SetSync`]). Added in revision 11.",
+          "type": "object",
+          "properties": {
+            "project": {
+              "$ref": "#/$defs/ProjectId"
+            },
+            "sync": {
+              "type": "boolean"
+            },
+            "type": {
+              "type": "string",
+              "const": "set_project_sync"
+            }
+          },
+          "required": [
+            "type",
+            "project",
+            "sync"
+          ]
+        },
+        {
+          "description": "Syncs the agent session in `pane` after each turn, or stops; what\nwas synced stays. Turned on, it syncs at once. From floon's own\ninterface only, as are the other sync commands. Added in revision\n11.",
+          "type": "object",
+          "properties": {
+            "on": {
+              "type": "boolean"
+            },
+            "pane": {
+              "$ref": "#/$defs/PaneId"
+            },
+            "type": {
+              "type": "string",
+              "const": "set_sync"
+            }
+          },
+          "required": [
+            "type",
+            "pane",
+            "on"
+          ]
+        },
+        {
+          "description": "Syncs the agent session in `pane` now, and pushes it at once.\nAdded in revision 11.",
+          "type": "object",
+          "properties": {
+            "pane": {
+              "$ref": "#/$defs/PaneId"
+            },
+            "type": {
+              "type": "string",
+              "const": "sync_now"
+            }
+          },
+          "required": [
+            "type",
+            "pane"
+          ]
+        },
+        {
+          "description": "Lists the versions on the projects' remotes again, now. Added in\nrevision 11.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "list_synced"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "Continues `version` of the project's sessions here: brings it up to\ndate and opens it in a new tab. Added in revision 11.",
+          "type": "object",
+          "properties": {
+            "project": {
+              "$ref": "#/$defs/ProjectId"
+            },
+            "type": {
+              "type": "string",
+              "const": "continue_synced"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "project",
+            "version"
+          ]
+        },
+        {
           "description": "Save the workspace and stop all terminals.",
           "type": "object",
           "properties": {

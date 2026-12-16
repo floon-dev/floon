@@ -1,5 +1,6 @@
-//! The phone dialog: pairing a phone with the code it scans, allowing it
-//! once it asks, and the phones paired, to disconnect or remove.
+//! The Devices dialog: pairing a phone with the code it scans, or a
+//! computer with the link pasted there; allowing it once it asks; and
+//! the devices paired, to disconnect or remove.
 
 use std::{sync::Arc, time::Duration};
 
@@ -97,7 +98,7 @@ pub fn render(
     let area = centered(screen, width.min(screen.width), height.min(screen.height));
     let inner = area.inner(Margin::new(PAD.0, PAD.1));
     let bold = Style::new().add_modifier(Modifier::BOLD);
-    floating_card(buf, area, ("Phone", inner.x, bold), ctx.theme.float_border, ctx.theme.surface);
+    floating_card(buf, area, ("Devices", inner.x, bold), ctx.theme.float_border, ctx.theme.surface);
     hits.add(area, Hit::Overlay);
     let buttons = match shown {
         Stage::Asking(asking) => render_asking(asking, inner, buf, ctx),
@@ -128,13 +129,16 @@ fn render_asking(
     let asks = format!("{}{platform} wants access", asking.name);
     put(buf, inner.x, y, &asks, bold, right);
     y += 2;
-    let shows = "Code on the phone  ";
+    let (shows, can) = if asking.syncs {
+        ("Code on that computer  ", "It can then continue your sessions, and use your agents.")
+    } else {
+        ("Code on the phone  ", "The phone can then do all you can with your agents.")
+    };
     put(buf, inner.x, y, shows, Style::new(), right);
     let code = Style::new().fg(ctx.theme.accent).add_modifier(Modifier::BOLD);
     put(buf, inner.x + text_width(shows), y, &asking.code, code, right);
     y += 2;
-    for line in ["Allow only if it matches.", "The phone can then do all you can with your agents."]
-    {
+    for line in ["Allow only if it matches.", can] {
         put(buf, inner.x, y, line, ctx.theme.muted, right);
         y += 1;
     }
@@ -197,7 +201,10 @@ fn render_invite(
 }
 
 /// Rows the steps beside the code take.
-const STEPS_ROWS: u16 = 8;
+const STEPS_ROWS: u16 = 10;
+
+/// Where the steps say how long the code holds.
+const TIME_ROW: u16 = TIME_LEFT_ROW + 3;
 
 /// How to pair, and how long the code holds.
 fn render_steps(
@@ -211,7 +218,7 @@ fn render_steps(
     let (x, right) = (area.x, area.right());
     let bold = Style::new().add_modifier(Modifier::BOLD);
     let number = Style::new().fg(ctx.theme.accent).add_modifier(Modifier::BOLD);
-    put(buf, x, area.y, "Pair a phone", bold, right);
+    put(buf, x, area.y, "Pair a device", bold, right);
     let steps: [&[(&str, Style)]; 3] = [
         &[("In the floon app, open ", Style::new()), ("Settings", bold)],
         &[
@@ -229,7 +236,13 @@ fn render_steps(
             at = put(buf, at, row, text, *style, right).right();
         }
     }
-    let status = area.y + TIME_LEFT_ROW;
+    // A computer takes the link instead.
+    for (row, line) in
+        (area.y + 6..).zip(["Or copy the link, and paste it in", "floon on your other computer."])
+    {
+        put(buf, x, row, line, ctx.theme.muted, right);
+    }
+    let status = area.y + TIME_ROW;
     if state != RelayState::Connected {
         put(buf, x, status, &format!("Connecting to {}…", host(relay)), ctx.theme.muted, right);
         return;
@@ -250,7 +263,8 @@ fn render_phones(
 ) -> Vec<DialogButton> {
     let right = inner.right();
     let mut y = inner.y;
-    put(buf, inner.x, y, "Your agents, on your phone.", Style::new(), right);
+    let intro = "Your agents on your phones, your sessions on your computers.";
+    put(buf, inner.x, y, intro, Style::new(), right);
     y += 2;
     let paired = if remote.devices.is_empty() {
         "PAIRED".to_owned()
@@ -260,7 +274,7 @@ fn render_phones(
     put(buf, inner.x, y, &paired, ctx.theme.muted.add_modifier(Modifier::BOLD), right);
     y += 1;
     if remote.devices.is_empty() {
-        put(buf, inner.x + 1, y, "No phones yet", ctx.theme.muted, right);
+        put(buf, inner.x + 1, y, "Nothing paired yet", ctx.theme.muted, right);
         y += 1;
     }
     for (index, device) in remote.devices.iter().enumerate() {
@@ -288,5 +302,9 @@ fn render_phones(
     }
     let (status, style) = relay_status(remote.problem.as_deref(), remote.relay, relay, ctx);
     put(buf, inner.x, y + 1, &truncate(&status, usize::from(inner.width)), style, right);
-    vec![(PhoneHit::Close, "Close", false), (PhoneHit::Pair, "Pair a phone", true)]
+    vec![
+        (PhoneHit::Close, "Close", false),
+        (PhoneHit::PasteLink, "Paste a link…", false),
+        (PhoneHit::Pair, "Pair a device", true),
+    ]
 }

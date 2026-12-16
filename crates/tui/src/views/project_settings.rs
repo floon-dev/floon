@@ -1,6 +1,6 @@
 //! A project's settings, in one dialog: its name, folder and color,
-//! whether the shortcut that hides projects hides it, and its web app,
-//! which phones open.
+//! whether the shortcut that hides projects hides it, whether its agent
+//! sessions sync, and its web app, which phones open.
 
 use crossterm::event::{KeyCode, KeyEvent};
 use model::{AddressError, Origin, Preview, Project, ProjectColor, ProjectId};
@@ -24,10 +24,10 @@ const SWATCHES: usize = 8;
 const SWATCH_SLOT: u16 = 4;
 
 /// Rows the settings take: name, folder and its note, the two rows of
-/// colors, the switch and its note, the web app's switch and its note, its
-/// address and its note, further servers and their two notes, with blank
-/// rows between.
-pub const ROWS: u16 = 21;
+/// colors, the hiding and sync switches with their notes, the web app's
+/// switch and its note, its address and its note, further servers and
+/// their two notes, with blank rows between.
+pub const ROWS: u16 = 24;
 
 /// Columns the settings need.
 pub const WIDTH: u16 = 56;
@@ -40,6 +40,8 @@ pub struct ProjectSettings {
     pub folder: TextInput,
     pub color: ProjectColor,
     pub hideable: bool,
+    /// Whether its agent sessions sync, unless set on their own.
+    pub sync: bool,
     /// Whether phones open the web app; off, its addresses are kept.
     pub web: bool,
     pub address: TextInput,
@@ -64,6 +66,7 @@ impl ProjectSettings {
             folder: TextInput::new(folder),
             color: project.color,
             hideable: project.hideable,
+            sync: project.sync,
             web: preview.is_some_and(|preview| preview.enabled),
             address: TextInput::new(
                 &preview.map(|preview| preview.address.to_string()).unwrap_or_default(),
@@ -83,6 +86,7 @@ impl ProjectSettings {
             (KeyCode::Left, SettingsField::Color) => self.shift_color(-1),
             (KeyCode::Right, SettingsField::Color) => self.shift_color(1),
             (KeyCode::Char(' '), SettingsField::Hide) => self.hideable = !self.hideable,
+            (KeyCode::Char(' '), SettingsField::Sync) => self.sync = !self.sync,
             (KeyCode::Char(' '), SettingsField::Web) => self.web = !self.web,
             (_, field) => return self.input_mut(field).is_some_and(|input| input.handle_key(key)),
         }
@@ -96,6 +100,7 @@ impl ProjectSettings {
                 self.focus = field;
                 match field {
                     SettingsField::Hide => self.hideable = !self.hideable,
+                    SettingsField::Sync => self.sync = !self.sync,
                     SettingsField::Web => self.web = !self.web,
                     _ => {}
                 }
@@ -124,7 +129,10 @@ impl ProjectSettings {
             SettingsField::Folder => Some(&mut self.folder),
             SettingsField::Address => Some(&mut self.address),
             SettingsField::Also => Some(&mut self.also),
-            SettingsField::Color | SettingsField::Hide | SettingsField::Web => None,
+            SettingsField::Color
+            | SettingsField::Hide
+            | SettingsField::Sync
+            | SettingsField::Web => None,
         }
     }
 
@@ -218,7 +226,13 @@ impl ProjectSettings {
         let quiet = "Hidden, it keeps running but stays quiet.";
         put(buf, field_x, hide + 1, quiet, note, right);
 
-        let web = area.y + 12;
+        let sync = area.y + 12;
+        let what = "Sync agent sessions";
+        self.switch(buf, area, sync, SettingsField::Sync, self.sync, what, ctx, hits);
+        let how = "Encrypted, through the project's git remote.";
+        put(buf, field_x, sync + 1, how, note, right);
+
+        let web = area.y + 15;
         let open = "Open it on your phones";
         self.switch(buf, area, web, SettingsField::Web, self.web, open, ctx, hits);
         let through = "Guests too, once you share it with them.";
@@ -302,6 +316,9 @@ mod tests {
         press(&mut settings, KeyCode::Down);
         press(&mut settings, KeyCode::Char(' '));
         assert!(settings.hideable);
+        press(&mut settings, KeyCode::Down);
+        press(&mut settings, KeyCode::Char(' '));
+        assert!(settings.sync);
         press(&mut settings, KeyCode::Down);
         press(&mut settings, KeyCode::Char(' '));
         assert!(settings.web);

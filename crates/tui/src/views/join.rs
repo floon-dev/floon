@@ -1,7 +1,8 @@
-//! Joining a session: while the owner's floon is reached, while the owner
-//! decides, with the code both screens show, and why it did not work.
+//! Joining a session, or pairing with another floon: while the other
+//! floon is reached, while its owner decides, with the code both screens
+//! show, and how it ended.
 
-use guest::Joining;
+use guest::{Joining, Pairing};
 use ratatui::{
     buffer::Buffer,
     layout::{Margin, Rect},
@@ -23,6 +24,15 @@ enum Line {
     Blank,
 }
 
+/// What the dialog shows: the card's name, a title, lines, and the
+/// button's label and what it does.
+struct Shown {
+    card: &'static str,
+    title: String,
+    lines: Vec<Line>,
+    button: (&'static str, Hit),
+}
+
 /// Draws the dialog of the join under way; returns its area.
 pub fn render(
     joining: &Joining,
@@ -31,8 +41,7 @@ pub fn render(
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
 ) -> Rect {
-    let width = WIDTH.min(screen.width);
-    let wrap_at = usize::from(width.saturating_sub(2 * PAD.0));
+    let wrap_at = wrap_width(screen);
     let (title, lines, button) = match joining {
         Joining::Connecting => ("Connecting…", Vec::new(), "Cancel"),
         Joining::Asking { code } => (
@@ -44,13 +53,65 @@ pub fn render(
             ],
             "Cancel",
         ),
-        Joining::Failed(why) => {
-            let lines = wrap(why, wrap_at).into_iter().map(Line::Text).collect();
-            ("Could not join", lines, "Close")
-        }
+        Joining::Failed(why) => ("Could not join", text(why, wrap_at), "Close"),
     };
+    let shown =
+        Shown { card: "Join", title: title.into(), lines, button: (button, Hit::JoinClose) };
+    draw(&shown, screen, buf, ctx, hits)
+}
+
+/// Draws the dialog of pairing with another floon; returns its area.
+pub fn render_pairing(
+    pairing: &Pairing,
+    screen: Rect,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) -> Rect {
+    let wrap_at = wrap_width(screen);
+    let (title, lines, button) = match pairing {
+        Pairing::Connecting => ("Connecting…".to_owned(), Vec::new(), "Cancel"),
+        Pairing::Asking { code } => (
+            "Allow it on your other computer".to_owned(),
+            vec![
+                Line::Code(code.clone()),
+                Line::Blank,
+                Line::Text("It shows the same code.".into()),
+            ],
+            "Cancel",
+        ),
+        Pairing::Paired { floon } => (
+            format!("Paired with {floon}"),
+            text(
+                "Sessions synced there can be continued here, from a project's sessions.",
+                wrap_at,
+            ),
+            "Close",
+        ),
+        Pairing::Failed(why) => ("Could not pair".to_owned(), text(why, wrap_at), "Close"),
+    };
+    let shown = Shown { card: "Pair", title, lines, button: (button, Hit::PairClose) };
+    draw(&shown, screen, buf, ctx, hits)
+}
+
+fn wrap_width(screen: Rect) -> usize {
+    usize::from(WIDTH.min(screen.width).saturating_sub(2 * PAD.0))
+}
+
+fn text(text: &str, width: usize) -> Vec<Line> {
+    wrap(text, width).into_iter().map(Line::Text).collect()
+}
+
+fn draw(
+    shown: &Shown,
+    screen: Rect,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) -> Rect {
+    let width = WIDTH.min(screen.width);
     // The title; a blank row and the lines; a blank row and the button.
-    let body = u16::try_from(lines.len()).unwrap_or(u16::MAX);
+    let body = u16::try_from(shown.lines.len()).unwrap_or(u16::MAX);
     let content = 1 + if body > 0 { body + 1 } else { 0 } + 2;
     let height = (content + 2 * PAD.1).min(screen.height);
 
@@ -58,11 +119,12 @@ pub fn render(
     let area = centered(screen, width, height);
     let inner = area.inner(Margin::new(PAD.0, PAD.1));
     let bold = Style::new().add_modifier(Modifier::BOLD);
-    floating_card(buf, area, ("Join", inner.x, bold), ctx.theme.float_border, ctx.theme.surface);
+    let card = (shown.card, inner.x, bold);
+    floating_card(buf, area, card, ctx.theme.float_border, ctx.theme.surface);
     hits.add(area, Hit::Overlay);
     let right = inner.right();
-    put(buf, inner.x, inner.y, title, bold, right);
-    for (row, line) in (inner.y + 2..inner.bottom()).zip(&lines) {
+    put(buf, inner.x, inner.y, &shown.title, bold, right);
+    for (row, line) in (inner.y + 2..inner.bottom()).zip(&shown.lines) {
         match line {
             Line::Text(text) => {
                 put(buf, inner.x, row, text, ctx.theme.muted, right);
@@ -76,6 +138,7 @@ pub fn render(
             Line::Blank => {}
         }
     }
-    dialog_buttons(&[(Hit::JoinClose, button, false)], inner, buf, ctx, hits);
+    let (label, hit) = shown.button;
+    dialog_buttons(&[(hit, label, false)], inner, buf, ctx, hits);
     area
 }

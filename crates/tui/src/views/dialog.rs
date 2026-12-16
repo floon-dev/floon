@@ -80,6 +80,8 @@ pub enum OnConfirm {
     Perform(Action),
     /// Joins the session of the link typed.
     JoinLink,
+    /// Pairs through the link typed.
+    PairLink,
     /// Joins the session of `link`, by the name typed.
     JoinAs(String),
     /// Nothing: the dialog only tells something.
@@ -187,6 +189,13 @@ impl Dialog {
         Self { danger: false, ..Self::confirm(title, lines, confirm_label, action) }
     }
 
+    /// Offers to do something safe, saying what in `lines`, which wrap.
+    #[must_use]
+    pub fn offer(title: &str, lines: &[String], confirm_label: &str, action: Action) -> Self {
+        let lines = lines.iter().flat_map(|line| wrap(line, NOTICE_WIDTH)).collect();
+        Self::ask(title, lines, confirm_label, action)
+    }
+
     /// Tells something, e.g. why an operation is not carried out; only
     /// closes. Long lines wrap.
     /// Asks for the link of a session to join.
@@ -202,6 +211,21 @@ impl Dialog {
             danger: false,
             offset: Offset::default(),
             on_confirm: OnConfirm::JoinLink,
+        }
+    }
+
+    /// Asks for the pairing link of another floon.
+    #[must_use]
+    pub fn pair_link() -> Self {
+        Self {
+            title: "Pair with a floon".into(),
+            lines: vec![
+                "On your other computer, open Devices and choose Pair a device.".into(),
+                "Copy its link, and paste it here:".into(),
+            ],
+            confirm_label: "Pair".into(),
+            on_confirm: OnConfirm::PairLink,
+            ..Self::join_link()
         }
     }
 
@@ -359,6 +383,7 @@ impl Dialog {
             | OnConfirm::RenameEntry(_)
             | OnConfirm::NewBranch { .. }
             | OnConfirm::JoinLink
+            | OnConfirm::PairLink
             | OnConfirm::JoinAs(_)
             | OnConfirm::Close => None,
             OnConfirm::Perform(action) => action.target(),

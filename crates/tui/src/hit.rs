@@ -9,6 +9,9 @@ use ratatui::layout::{Position, Rect};
 /// Buttons in a pane header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PaneButton {
+    /// How the session syncs; opens its sync menu, or tries a failed sync
+    /// again.
+    Sync,
     /// Opens the session's Share dialog: its link, and who is in it.
     Share,
     /// Opens the menu with the ways to split.
@@ -112,6 +115,8 @@ pub enum Hit {
     PaneBody(PaneId),
     PaneHeader(PaneId),
     PaneButton(PaneId, PaneButton),
+    /// Says the pane's session went on on another computer.
+    PaneNewer(PaneId),
     Scrollbar(PaneId),
     /// Index into the frame's dividers.
     Divider(usize),
@@ -163,6 +168,8 @@ pub enum Hit {
     Visiting(VisitButton),
     /// Cancels or closes the join under way.
     JoinClose,
+    /// Closes pairing with another floon, or stops it.
+    PairClose,
     /// The tab of a tool in the tools panel.
     Tool(Tool),
     /// Index into the file browser's rows.
@@ -233,6 +240,8 @@ pub enum SettingsField {
     Folder,
     Color,
     Hide,
+    /// Whether the project's agent sessions sync.
+    Sync,
     /// Whether phones open the project's web app.
     Web,
     /// Where its web app runs.
@@ -242,8 +251,16 @@ pub enum SettingsField {
 }
 
 impl SettingsField {
-    const ALL: [Self; 7] =
-        [Self::Name, Self::Folder, Self::Color, Self::Hide, Self::Web, Self::Address, Self::Also];
+    const ALL: [Self; 8] = [
+        Self::Name,
+        Self::Folder,
+        Self::Color,
+        Self::Hide,
+        Self::Sync,
+        Self::Web,
+        Self::Address,
+        Self::Also,
+    ];
 
     #[must_use]
     pub fn next(self) -> Self {
@@ -264,6 +281,7 @@ impl SettingsField {
             Self::Folder => "Folder",
             Self::Color => "Color",
             Self::Hide => "Hiding",
+            Self::Sync => "Sync",
             Self::Web => "Web app",
             Self::Address => "Address",
             Self::Also => "Servers",
@@ -281,8 +299,10 @@ pub enum DialogButton {
 /// The elements of the phone dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PhoneHit {
-    /// Shows a code to pair a phone with.
+    /// Shows a code to pair a phone or computer with.
     Pair,
+    /// Asks for the link of another floon, to pair this computer with.
+    PasteLink,
     StopPairing,
     /// Copies the link the code holds, to open on a phone without a camera.
     CopyLink,
@@ -340,6 +360,7 @@ impl Hit {
             Self::PaneButton(_, PaneButton::Split) => "Split terminal",
             Self::PaneButton(_, PaneButton::Close) => "Close terminal",
             Self::PaneHeader(_) => "Double-click to rename",
+            Self::PaneNewer(_) => "Close this terminal, then continue the newer one from the project's sessions",
             Self::Divider(_) | Self::PanelEdge(_) => "Drag to resize",
             Self::Scrollbar(_)
             | Self::ToolScrollbar
@@ -389,7 +410,8 @@ impl Hit {
             Self::Shell(ShellButton::TabList) => "All tabs",
             Self::Shell(ShellButton::Shortcuts) => "Keyboard shortcuts",
             Self::Shell(ShellButton::Screenshots) => "Show or hide screenshots",
-            Self::Shell(ShellButton::Phone) => "Agents on your phone",
+            Self::Shell(ShellButton::Phone) => "Your phones and computers",
+
             Self::Shell(ShellButton::Join) => "Join a session shared with you",
             Self::Visiting(VisitButton::WebApp) => "Open their web app in your browser",
             Self::Visiting(VisitButton::AskToWrite) => "Ask the owner to let you write",
@@ -431,9 +453,12 @@ impl Hit {
             | Self::Share(_)
             | Self::Visit(_)
             | Self::JoinClose
+            | Self::PairClose
             // Labelled where they are.
             | Self::SettingsField(_)
-            | Self::SettingsColor(_) => return None,
+            | Self::SettingsColor(_)
+            // Said by what it shows: see the app's tooltips.
+            | Self::PaneButton(_, PaneButton::Sync) => return None,
         })
     }
 }

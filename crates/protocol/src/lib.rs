@@ -25,6 +25,7 @@ mod search;
 mod sharing;
 pub mod shell;
 mod snapshot;
+mod syncing;
 pub mod wire;
 
 pub use activity::{Activity, AgentActivity, AgentState, PaneActivity, Question, QuestionPart};
@@ -59,3 +60,4 @@ pub use sharing::{
     SharedSession, SharedWebApp, Unshare,
 };
 pub use snapshot::{Snapshot, Status};
+pub use syncing::{Newer, SessionSync, SyncProgress, SyncState, SyncedVersion};

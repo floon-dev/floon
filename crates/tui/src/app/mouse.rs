@@ -205,6 +205,12 @@ impl App {
             }
             return false;
         }
+        if self.pairing_shown() {
+            if matches!(hit, Some(Hit::PairClose | Hit::Backdrop)) {
+                self.close_pairing();
+            }
+            return false;
+        }
         if self.diff.is_some() {
             if let Some(Hit::DiffScrollbar(pane)) = hit
                 && let Some(viewer) = &mut self.diff
@@ -325,13 +331,19 @@ impl App {
                 return false;
             }
             Hit::PaneHeader(pane) if double => Action::Rename(Target::Pane(pane)),
-            Hit::PaneHeader(pane) => Action::Command(ViewCommand::FocusPane { pane }.into()),
+            Hit::PaneHeader(pane) | Hit::PaneNewer(pane) => {
+                Action::Command(ViewCommand::FocusPane { pane }.into())
+            }
             Hit::Inbox(pane) => Action::Command(ViewCommand::RevealPane { pane }.into()),
             Hit::PaneButton(pane, PaneButton::Split) => {
                 self.open_menu_below(hit, 0, actions::split_menu(pane));
                 return false;
             }
             Hit::PaneButton(pane, PaneButton::Close) => Action::ClosePane(pane),
+            Hit::PaneButton(pane, PaneButton::Sync) => {
+                self.on_sync_button(pane);
+                return false;
+            }
             Hit::PaneButton(pane, PaneButton::Share) => {
                 self.open_share(pane);
                 return false;
@@ -467,7 +479,8 @@ impl App {
             | Hit::DiffScrollbar(_)
             | Hit::Phone(_)
             | Hit::Share(_)
-            | Hit::JoinClose => {
+            | Hit::JoinClose
+            | Hit::PairClose => {
                 return false;
             }
         };
@@ -976,7 +989,7 @@ impl App {
             | Hit::Scrollbar(pane)
             | Hit::Inbox(pane) => {
                 let has_selection = self.selection.is_some_and(|s| s.pane == pane && !s.is_empty());
-                actions::pane_menu(pane, has_selection)
+                actions::pane_menu(pane, has_selection, self.pane_sync(pane))
             }
             Hit::Screenshot(index) => match self.shelf.get(index) {
                 Some(shot) => actions::screenshot_menu(&shot.path),

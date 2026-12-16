@@ -53,6 +53,12 @@ impl App {
             }
             return false;
         }
+        if self.pairing_shown() {
+            if matches!(key.code, KeyCode::Esc | KeyCode::Enter) {
+                self.close_pairing();
+            }
+            return false;
+        }
         if self.diff.is_some() {
             self.on_diff_key(key);
             return false;
@@ -415,6 +421,11 @@ impl App {
     /// first.
     pub(super) fn choose_in_picker(&mut self, index: usize) {
         let Some(picker) = &self.picker else { return };
+        if let Some((project, version)) = picker.synced_at(index, &self.view_context()) {
+            self.picker = None;
+            self.open_continue(project, &version);
+            return;
+        }
         if let Some(dialog) = picker.new_branch_dialog(index, &self.view_context()) {
             self.picker = None;
             self.dialog = Some(dialog);

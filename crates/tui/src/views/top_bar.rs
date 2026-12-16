@@ -170,7 +170,7 @@ fn cell<'a>(index: usize, tab: &'a Tab, size: usize, ctx: &ViewContext<'_>) -> T
     let marker = (status != Status::Idle).then(|| ctx.status_symbol(status));
     let marker_width = if marker.is_some() { 2 } else { 0 };
     // Side, marker, label, padded buttons, side.
-    let buttons = u16::try_from(tab_buttons(tab).len()).unwrap_or(0) * ICON_BUTTON;
+    let buttons = u16::try_from(tab_buttons(tab, ctx).len()).unwrap_or(0) * ICON_BUTTON;
     let width = (TAB_SIDE + marker_width + label_width + buttons + TAB_SIDE).max(TAB_MIN_WIDTH);
     TabCell { tab, label, marker, status, width }
 }
@@ -210,18 +210,23 @@ fn agents(
     right + 1
 }
 
-/// The buttons of a tab, left to right: share and split while it has one
-/// pane (whose header would hold them otherwise, but the only pane has
-/// none), and close.
-fn tab_buttons(tab: &Tab) -> Vec<Hit> {
+/// The buttons of a tab, left to right: its session's sync where it
+/// syncs, share and split while it has one pane (whose header would hold
+/// them otherwise, but the only pane has none), and close.
+fn tab_buttons(tab: &Tab, ctx: &ViewContext<'_>) -> Vec<Hit> {
     let close = Hit::CloseTab(tab.id);
     if tab.panes.len() == 1 {
         let pane = tab.first_pane();
-        vec![
-            Hit::PaneButton(pane, PaneButton::Share),
-            Hit::PaneButton(pane, PaneButton::Split),
-            close,
-        ]
+        let syncs =
+            super::sync::pane_sync(&ctx.state, ctx.sync, pane).is_some_and(super::sync::shown);
+        let sync = syncs.then_some(Hit::PaneButton(pane, PaneButton::Sync));
+        sync.into_iter()
+            .chain([
+                Hit::PaneButton(pane, PaneButton::Share),
+                Hit::PaneButton(pane, PaneButton::Split),
+                close,
+            ])
+            .collect()
     } else {
         vec![close]
     }
@@ -287,7 +292,7 @@ fn draw_tab(
     let project = ctx.state.active_project();
     let active = project.is_some_and(|p| ctx.state.view.is_active_tab(p, tab.id));
     let hit = Hit::Tab(tab.id);
-    let buttons = tab_buttons(tab);
+    let buttons = tab_buttons(tab, ctx);
     let tab_area = Rect::new(x, y, cell.width, 1);
     let hovered = ctx.hovered(hit) || buttons.iter().any(|button| ctx.hovered(*button));
     // A pill: the active tab on the terminal's background, which it joins;

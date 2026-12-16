@@ -1635,6 +1635,23 @@
           ]
         },
         {
+          "description": "What syncs, and the versions to continue; to floon's own\ninterface, first and after every change. Added in revision 11.",
+          "type": "object",
+          "properties": {
+            "sync": {
+              "$ref": "#/$defs/SyncState"
+            },
+            "type": {
+              "type": "string",
+              "const": "sync"
+            }
+          },
+          "required": [
+            "type",
+            "sync"
+          ]
+        },
+        {
           "description": "All terminals are stopped and the workspace and view are saved.",
           "type": "object",
           "properties": {
@@ -2394,6 +2411,26 @@
         "removed"
       ]
     },
+    "Newer": {
+      "description": "A later sync from another computer.",
+      "type": "object",
+      "properties": {
+        "at": {
+          "description": "When, in seconds since the Unix epoch.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "computer": {
+          "description": "That computer's name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "computer",
+        "at"
+      ]
+    },
     "Note": {
       "description": "What happened in a conversation besides what was said.",
       "oneOf": [
@@ -2699,6 +2736,10 @@
         },
         "root": {
           "type": "string"
+        },
+        "sync": {
+          "description": "Whether its agent sessions sync, unless one is set on its own.\nAdded in revision 11.",
+          "type": "boolean"
         },
         "tabs": {
           "type": "array",
@@ -3698,6 +3739,54 @@
         "id"
       ]
     },
+    "SessionSync": {
+      "description": "A session this computer syncs, or synced.",
+      "type": "object",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentKind"
+        },
+        "code_not_pushed": {
+          "description": "Its code was not on the remote at its last sync: other computers\ndon't have it.",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "The agent's id of the session.",
+          "type": "string"
+        },
+        "newer": {
+          "description": "Another computer synced it since this one last had it.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Newer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "on": {
+          "description": "Whether it syncs after each turn.",
+          "type": "boolean"
+        },
+        "problem": {
+          "description": "Why its last sync failed, until one works.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "progress": {
+          "$ref": "#/$defs/SyncProgress"
+        }
+      },
+      "required": [
+        "agent",
+        "id",
+        "on",
+        "progress"
+      ]
+    },
     "Share": {
       "description": "The people in a pane besides its owner.",
       "type": "object",
@@ -3972,6 +4061,127 @@
         "branch",
         "target",
         "carried"
+      ]
+    },
+    "SyncProgress": {
+      "description": "Where a session's sync is.",
+      "oneOf": [
+        {
+          "description": "The remote has all of it.",
+          "type": "string",
+          "const": "synced"
+        },
+        {
+          "description": "Saved here; it goes out with the next push.",
+          "type": "string",
+          "const": "waiting"
+        },
+        {
+          "description": "Being saved or pushed now.",
+          "type": "string",
+          "const": "syncing"
+        }
+      ]
+    },
+    "SyncState": {
+      "description": "What syncs: sent to floon's own interface first and after every\nchange, in [`Event::Sync`](crate::Event).",
+      "type": "object",
+      "properties": {
+        "available": {
+          "description": "Whether this floon syncs sessions at all.",
+          "type": "boolean"
+        },
+        "projects": {
+          "description": "Each project's versions not open here, the latest first.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/SyncedVersion"
+            }
+          }
+        },
+        "sessions": {
+          "description": "The sessions this computer syncs, or synced.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SessionSync"
+          }
+        }
+      },
+      "required": [
+        "available",
+        "sessions",
+        "projects"
+      ]
+    },
+    "SyncedVersion": {
+      "description": "A version on the project's remote, to continue here.",
+      "type": "object",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentKind"
+        },
+        "at": {
+          "description": "When, in seconds since the Unix epoch.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "branch": {
+          "description": "The code it was on: the branch and its commit, and whether the\ncommit was on the remote.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "commit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "computer": {
+          "description": "The computer that synced it last.",
+          "type": "string"
+        },
+        "newer": {
+          "description": "Synced from another computer since this one last had it.",
+          "type": "boolean"
+        },
+        "pushed": {
+          "type": "boolean"
+        },
+        "session": {
+          "description": "The agent's id of the session.",
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "turns": {
+          "description": "Its syncs so far.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "version": {
+          "description": "The version's id, for [`Command::ContinueSynced`](crate::Command).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "version",
+        "agent",
+        "session",
+        "computer",
+        "at",
+        "turns",
+        "pushed",
+        "newer"
       ]
     },
     "SystemTime": {

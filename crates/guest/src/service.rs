@@ -22,7 +22,7 @@ use tokio::sync::{mpsc, watch};
 
 use crate::{
     GuestKey, RelayLink,
-    connection::{Connection, End, Incoming, Running, Sender, To},
+    connection::{Connection, End, Incoming, Paired, Running, Sender, To},
     joined::{Joined, JoinedFloon},
     tunnel::Tunnel,
     web_app::{self, OpenStream, Served},
@@ -45,6 +45,8 @@ pub struct Options {
     pub folder: PathBuf,
     /// This computer's name, which owners see with the guest's.
     pub device: String,
+    /// Where the sync key given when this computer pairs is kept.
+    pub sync_identity: PathBuf,
 }
 
 /// What the interface shows.
@@ -56,6 +58,8 @@ pub struct GuestState {
     pub floons: Vec<OwnerFloon>,
     /// A join under way.
     pub joining: Option<Joining>,
+    /// This computer pairing with another floon, or how that ended.
+    pub pairing: Option<Pairing>,
     /// What happened that the guest should hear of, latest last.
     pub notices: Vec<Notice>,
 }
@@ -103,6 +107,23 @@ pub enum Joining {
     Failed(String),
 }
 
+/// Where pairing this computer with another floon is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pairing {
+    Connecting,
+    /// The other floon's owner is asked; the code both screens show.
+    Asking {
+        code: String,
+    },
+    /// Paired with the floon of the computer named: its sessions sync
+    /// here.
+    Paired {
+        floon: String,
+    },
+    /// It did not work: why.
+    Failed(String),
+}
+
 /// Something to tell the guest once.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
@@ -119,6 +140,7 @@ pub fn start(options: Options) -> std::io::Result<GuestHandle> {
     let screens = Arc::new(Screens::default());
     let (incoming_tx, incoming) = mpsc::unbounded_channel();
     let (open_tx, opens) = mpsc::unbounded_channel();
+    let sync_identity = options.sync_identity.clone();
     let mut service = Service {
         options,
         key: None,
@@ -127,6 +149,7 @@ pub fn start(options: Options) -> std::io::Result<GuestHandle> {
         floons: Vec::new(),
         live: HashMap::new(),
         joining: None,
+        pairing: None,
         notices: Vec::new(),
         next: 0,
         incoming_tx,
@@ -149,16 +172,30 @@ pub fn start(options: Options) -> std::io::Result<GuestHandle> {
     }
     service.publish();
     tokio::spawn(service.run(controls, incoming, opens));
-    Ok(GuestHandle { control, state, screens })
+    Ok(GuestHandle { control, state, screens, sync_identity })
 }
 
 /// What the interface asks of the guest's side.
 #[derive(Debug)]
 enum Control {
-    Join { link: String, name: String },
+    Join {
+        link: String,
+        name: String,
+    },
     CancelJoin,
-    Send { floon: Key, command: Command },
-    WatchScreens { floon: Key, panes: Vec<PaneId> },
+    Pair {
+        link: String,
+    },
+    /// Stops pairing, or forgets how it ended.
+    ClosePairing,
+    Send {
+        floon: Key,
+        command: Command,
+    },
+    WatchScreens {
+        floon: Key,
+        panes: Vec<PaneId>,
+    },
 }
 
 /// The interface's hold on the guest's side.
@@ -167,6 +204,7 @@ pub struct GuestHandle {
     control: mpsc::UnboundedSender<Control>,
     state: watch::Receiver<Arc<GuestState>>,
     screens: Arc<Screens>,
+    sync_identity: PathBuf,
 }
 
 impl GuestHandle {
@@ -188,6 +226,24 @@ impl GuestHandle {
 
     pub fn cancel_join(&self) {
         let _ = self.control.send(Control::CancelJoin);
+    }
+
+    /// Pairs this computer with the floon whose pairing link is `link`:
+    /// it becomes one of that floon's devices, and is given its sync key.
+    pub fn pair(&self, link: String) {
+        let _ = self.control.send(Control::Pair { link });
+    }
+
+    /// Whether this computer has a sync key: its own, made by its first
+    /// sync, or given when it paired.
+    #[must_use]
+    pub fn has_sync_key(&self) -> bool {
+        self.sync_identity.exists()
+    }
+
+    /// Stops pairing, or forgets how it ended.
+    pub fn close_pairing(&self) {
+        let _ = self.control.send(Control::ClosePairing);
     }
 
     /// Sends `command` to the floon with key `floon`.
@@ -255,6 +311,17 @@ enum Heard {
     Told(Source, Incoming),
     /// Time to connect to a floon again, if its connection is still this.
     Retry(Key, u64),
+    /// The pairing numbered so is asked, with this code.
+    PairAsking(u64, String),
+    /// The pairing numbered so ended.
+    PairEnded(u64, Result<Paired, End>),
+}
+
+/// This computer pairing with another floon.
+struct UnderWay {
+    number: u64,
+    relay: String,
+    task: tokio::task::AbortHandle,
 }
 
 /// A connection running.
@@ -297,6 +364,7 @@ struct Service {
     floons: Vec<OwnerFloon>,
     live: HashMap<Key, Live>,
     joining: Option<(Joining, Option<Join>)>,
+    pairing: Option<(Pairing, Option<UnderWay>)>,
     notices: Vec<Notice>,
     /// Numbers connections, requests and notices.
     next: u64,
@@ -331,6 +399,8 @@ impl Service {
                     }
                     Heard::Told(from, told) => self.told(from, told),
                     Heard::Retry(key, number) => self.retry(key, number),
+                    Heard::PairAsking(number, code) => self.pair_asking(number, code),
+                    Heard::PairEnded(number, ended) => self.pair_ended(number, ended),
                 },
                 Some(open) = opens.recv() => {
                     self.open_stream(open);
@@ -378,11 +448,13 @@ impl Service {
     /// Leaves the relays no connection goes through any more.
     fn drop_unused_links(&mut self) {
         let joining = self.joining.as_ref().and_then(|(_, join)| join.as_ref());
+        let pairing = self.pairing.as_ref().and_then(|(_, pairing)| pairing.as_ref());
         let used: HashSet<&str> = self
             .live
             .values()
             .map(|live| live.relay.as_str())
             .chain(joining.map(|join| join.relay.as_str()))
+            .chain(pairing.map(|pairing| pairing.relay.as_str()))
             .collect();
         self.links.retain(|url, _| used.contains(url.as_str()));
     }
@@ -493,6 +565,8 @@ impl Service {
         match control {
             Control::Join { link, name } => self.join(&link, &name),
             Control::CancelJoin => self.cancel_join(),
+            Control::Pair { link } => self.pair(&link),
+            Control::ClosePairing => self.close_pairing(),
             Control::Send { floon, command } => {
                 // Asked while its floon is away, only leaving waits for it
                 // to come back: the rest was meant for now.
@@ -549,6 +623,75 @@ impl Service {
         let (sender, running) = self.dial(&relay, To::Join(link), Source::Join(number), Some(name));
         let join = Join { number, sender, running, relay: relay.url().to_owned(), floon, replaced };
         self.joining = Some((Joining::Connecting, Some(join)));
+    }
+
+    /// Pairs with the floon of `link`, in place of a pairing under way.
+    fn pair(&mut self, link: &str) {
+        self.close_pairing();
+        let Some(link) = Link::read(link).filter(|link| link.purpose == e2e::link::Purpose::Pair)
+        else {
+            self.pairing = Some((Pairing::Failed("That is not a link to pair".into()), None));
+            return;
+        };
+        let relay = match self.link(&link.relay) {
+            Ok(relay) => relay,
+            Err(err) => {
+                self.pairing = Some((Pairing::Failed(err), None));
+                return;
+            }
+        };
+        let number = self.number();
+        let hello = self.hello(None);
+        let tell = self.incoming_tx.clone();
+        let url = relay.url().to_owned();
+        let task = tokio::spawn(async move {
+            let asking = {
+                let tell = tell.clone();
+                move |code| {
+                    let _ = tell.send(Heard::PairAsking(number, code));
+                }
+            };
+            let ended = crate::connection::pair(&relay, link, hello, asking).await;
+            let _ = tell.send(Heard::PairEnded(number, ended));
+        });
+        let pairing = UnderWay { number, relay: url, task: task.abort_handle() };
+        self.pairing = Some((Pairing::Connecting, Some(pairing)));
+    }
+
+    /// Stops the pairing under way, or forgets how it ended.
+    fn close_pairing(&mut self) {
+        if let Some((_, Some(pairing))) = self.pairing.take() {
+            pairing.task.abort();
+            self.drop_unused_links();
+        }
+    }
+
+    fn pair_asking(&mut self, number: u64, code: String) {
+        if let Some((pairing, Some(under_way))) = &mut self.pairing
+            && under_way.number == number
+        {
+            *pairing = Pairing::Asking { code };
+        }
+    }
+
+    /// A pairing ended: paired, its sync key is kept.
+    fn pair_ended(&mut self, number: u64, ended: Result<Paired, End>) {
+        let Some((_, Some(under_way))) = &self.pairing else { return };
+        if under_way.number != number {
+            return;
+        }
+        let shown = match ended {
+            Ok(paired) => {
+                match store::save_sync_identity(&self.options.sync_identity, &paired.identity) {
+                    Ok(()) => Pairing::Paired { floon: paired.name },
+                    Err(err) => Pairing::Failed(format!("Could not keep the sync key: {err}")),
+                }
+            }
+            Err(End::Denied) => Pairing::Failed("Not allowed".into()),
+            Err(end) => Pairing::Failed(not_joined(end)),
+        };
+        self.pairing = Some((shown, None));
+        self.drop_unused_links();
     }
 
     /// Cancels the join under way: its connection stops, and while the
@@ -848,6 +991,7 @@ impl Service {
                 .cloned()
                 .collect(),
             joining: self.joining.as_ref().map(|(joining, _)| joining.clone()),
+            pairing: self.pairing.as_ref().map(|(pairing, _)| pairing.clone()),
             notices: self.notices.clone(),
         };
         self.state.send_if_modified(|shown| {

@@ -158,7 +158,11 @@ async fn state_until<T>(
 
 /// The guest's side, started in `folder`, and how.
 fn guest_in(folder: &std::path::Path) -> (GuestHandle, guest::Options) {
-    let options = guest::Options { folder: folder.join("guest"), device: "ana-laptop".into() };
+    let options = guest::Options {
+        folder: folder.join("guest"),
+        device: "ana-laptop".into(),
+        sync_identity: folder.join("sync/identity"),
+    };
     (guest::start(options.clone()).unwrap(), options)
 }
 

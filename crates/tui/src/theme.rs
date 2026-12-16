@@ -416,6 +416,10 @@ pub struct Icons {
     pub list: &'static str,
     /// Saved agent sessions.
     pub history: &'static str,
+    /// A session that syncs.
+    pub sync: &'static str,
+    /// Something went wrong, e.g. a sync.
+    pub alert: &'static str,
     /// A plain terminal.
     pub terminal: &'static str,
     /// Marks a search field.
@@ -447,6 +451,8 @@ impl Icons {
         scroll_forward: "›",
         list: "⋯",
         history: "↺",
+        sync: "⇅",
+        alert: "!",
         terminal: "❯",
         search: "⌕",
         expand_all: "⌄",
@@ -472,6 +478,8 @@ impl Icons {
         scroll_forward: "\u{f460}", // oct-chevron_right
         list: "\u{f4eb}",           // oct-kebab_horizontal
         history: "\u{f464}",        // oct-history
+        sync: "\u{f46a}",           // oct-sync
+        alert: "\u{f421}",          // oct-alert
         terminal: "\u{f489}",       // oct-terminal
         search: "\u{f422}",         // oct-search
         expand_all: "\u{f42d}",     // oct-unfold
@@ -529,6 +537,8 @@ mod tests {
             scroll_forward,
             list,
             history,
+            sync,
+            alert,
             terminal,
             search,
             expand_all,
@@ -551,6 +561,8 @@ mod tests {
             scroll_forward,
             list,
             history,
+            sync,
+            alert,
             terminal,
             search,
             expand_all,

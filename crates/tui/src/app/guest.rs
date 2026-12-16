@@ -34,6 +34,8 @@ pub(super) struct Guesting {
     pub visiting: Option<Visit>,
     /// Whether the join under way shows.
     pub joining: bool,
+    /// Whether pairing with another floon shows.
+    pub pairing: bool,
     /// A join just let in, to show its session once it comes.
     landing: Option<Landing>,
     /// Whether the user was told to ask before typing into a session.
@@ -72,6 +74,10 @@ impl App {
     /// The link typed: on to the name, unless the user gave one before.
     /// Returns what is wrong with it.
     pub(super) fn join_link(&mut self, link: &str) -> Option<String> {
+        // A link to pair, pasted here, pairs.
+        if guest::is_pair_link(link) {
+            return self.pair_link(link);
+        }
         if !guest::is_join_link(link) {
             return Some("That is not a link to a session.".into());
         }
@@ -105,6 +111,7 @@ impl App {
     /// Takes what the guest's side shows now.
     pub(super) fn on_guest_state(&mut self, state: Arc<GuestState>) {
         let before = std::mem::replace(&mut self.guest.state, state);
+        self.on_pairing(&before);
         // What happened, once.
         let seen = before.notices.last().map_or(0, |notice| notice.number);
         let new: Vec<String> = self

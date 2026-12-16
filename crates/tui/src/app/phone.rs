@@ -23,10 +23,10 @@ impl App {
     pub(super) fn open_phone(&mut self) {
         if self.options.remote.is_none() {
             let lines = [format!(
-                "Phones work with the first {} window. Use that one to pair.",
+                "Devices work with the first {} window. Use that one to pair.",
                 meta::APP_DISPLAY_NAME
             )];
-            self.dialog = Some(Dialog::notice("Phone", &lines));
+            self.dialog = Some(Dialog::notice("Devices", &lines));
             return;
         }
         self.phone = Some(PhoneDialog::default());
@@ -52,7 +52,7 @@ impl App {
         if self.remote.devices.len() > paired
             && let Some(device) = self.remote.devices.last()
         {
-            let text = format!("{} can now work with your agents", device.name);
+            let text = format!("{} is paired", device.name);
             self.toasts.push(Toast::new(text, ToastKind::Info));
         }
         if let Some(phone) = &mut self.phone {
@@ -76,6 +76,7 @@ impl App {
             _ if asking || pairing => return,
             KeyCode::Esc | KeyCode::Char('q') => PhoneHit::Close,
             KeyCode::Enter | KeyCode::Char('p') => PhoneHit::Pair,
+            KeyCode::Char('l') => PhoneHit::PasteLink,
             KeyCode::Up | KeyCode::Char('k') => {
                 let selected = self.phone.as_ref().map_or(0, |phone| phone.selected);
                 PhoneHit::Select(selected.saturating_sub(1))
@@ -113,15 +114,25 @@ impl App {
     }
 
     fn on_phone(&mut self, hit: PhoneHit) {
+        if hit == PhoneHit::PasteLink {
+            self.phone = None;
+            self.open_pair_link();
+            return;
+        }
         let Some(remote) = &self.options.remote else { return };
         match hit {
             PhoneHit::Pair => remote.pair(),
+            PhoneHit::PasteLink => {}
             PhoneHit::StopPairing => remote.stop_pairing(),
             PhoneHit::CopyLink => {
                 let Some(invite) = &self.remote.invite else { return };
                 let link = invite.link.clone();
                 match self.clipboard.copy(&link) {
-                    Ok(()) => self.toast("Link copied: paste it in the app", ToastKind::Info),
+                    Ok(()) => {
+                        let text =
+                            "Link copied: paste it in the app, or in floon on your other computer";
+                        self.toast(text, ToastKind::Info);
+                    }
                     Err(err) => self.toast(format!("Copy failed: {err}"), ToastKind::Error),
                 }
             }

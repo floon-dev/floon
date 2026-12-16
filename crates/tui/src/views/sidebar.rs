@@ -303,7 +303,9 @@ fn project_row(
     let name_width = text_width(&project.name).min(Row::MIN_LABEL);
     let mut text =
         Row::new(row, row.x + NAME, row.right().saturating_sub(1)).gap(1).min_label(name_width);
-    let button = ((hovered || active) && ctx.state.offers_agents(project.id))
+    // Newer elsewhere: shown on every project, lit.
+    let newer = ctx.sync.versions(project.id).iter().any(|version| version.newer);
+    let button = ((hovered || active || newer) && ctx.state.offers_agents(project.id))
         .then(|| sessions_text(project, ctx));
     let button_width = button.as_deref().map_or(0, |text| text_width(text) + 2);
     if ctx.state.folder_missing(project.id) {
@@ -321,7 +323,8 @@ fn project_row(
     if let Some(label) = &button
         && let Some(x) = text.reserve(button_width)
     {
-        Button::new(label, sessions_hit, ctx).idle(Style::new()).draw(buf, x, row.y, ctx, hits);
+        let idle = if newer { Style::new().fg(ctx.theme.accent) } else { Style::new() };
+        Button::new(label, sessions_hit, ctx).idle(idle).draw(buf, x, row.y, ctx, hits);
     }
     // Bold for every project: they head their tabs.
     text.label(buf, &project.name, Style::new().add_modifier(Modifier::BOLD));
@@ -339,9 +342,10 @@ pub(super) fn badge(project: &Project, ctx: &ViewContext<'_>) -> (String, Style)
 }
 
 /// The sessions button's text: the icon, and how many saved sessions are
-/// not open.
+/// not open, with the versions synced elsewhere.
 fn sessions_text(project: &Project, ctx: &ViewContext<'_>) -> String {
-    match ctx.state.resumable(project.id).count() {
+    let synced = ctx.sync.versions(project.id).len();
+    match ctx.state.resumable(project.id).count() + synced {
         0 => ctx.theme.icons.history.to_owned(),
         saved => format!("{} {saved}", ctx.theme.icons.history),
     }
