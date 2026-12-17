@@ -12,26 +12,25 @@ use crate::{Client, Connection};
 /// What the stand-in reads to end.
 pub const AGENT_ENDS: &str = "bye";
 
-/// Runs a stand-in for Claude Code in `pane`: a script named `claude` in
-/// `dir`, which floon takes for the agent, reading lines until
-/// [`AGENT_ENDS`]. Returns once floon sees the agent there; `owner`'s
-/// other events until then are passed over.
+/// Runs a stand-in for Claude Code in `pane`: a copy of `bash` named
+/// `claude` in `dir`, which floon takes for the agent, reading lines until
+/// [`AGENT_ENDS`]. A copy of the shell, not a script: macOS names a
+/// script's process after its interpreter. Returns once floon sees the
+/// agent there; `owner`'s other events until then are passed over.
 ///
 /// # Panics
 ///
-/// If the script can't be written, or floon doesn't see it within 10 s.
+/// If the copy can't be made, or floon doesn't see it within 10 s.
 pub async fn start_agent(owner: &mut Client, dir: &Path, pane: PaneId) {
-    let script = dir.join("agent").join("claude");
-    if !script.exists() {
-        std::fs::create_dir_all(script.parent().expect("in a folder")).expect("folder made");
-        let body = format!(
-            "#!/bin/sh\nwhile read -r line; do [ \"$line\" = {AGENT_ENDS} ] && exit; done\n"
-        );
-        std::fs::write(&script, body).expect("script written");
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
-            .expect("script made runnable");
+    let agent = dir.join("agent").join("claude");
+    if !agent.exists() {
+        std::fs::create_dir_all(agent.parent().expect("in a folder")).expect("folder made");
+        std::fs::copy("/bin/bash", &agent).expect("bash copied");
+        std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755))
+            .expect("copy made runnable");
     }
-    type_line(&owner.connection, pane, &script.display().to_string());
+    let reads = format!("while read -r line; do [ \"$line\" = {AGENT_ENDS} ] && exit; done");
+    type_line(&owner.connection, pane, &format!("{} -c '{reads}'", agent.display()));
     agent_in(owner, pane, true).await;
 }
 
