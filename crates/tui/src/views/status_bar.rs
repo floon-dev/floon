@@ -118,24 +118,17 @@ fn describe(update: &Progress, ctx: &ViewContext<'_>) -> (Option<&'static str>, 
     match update {
         Progress::Checking => (spinner, "Checking for updates".to_owned(), ctx.theme.muted),
         Progress::UpToDate => (None, "Up to date".to_owned(), ctx.theme.muted),
-        Progress::Available { version, why: None } => (
-            None,
-            format!(
-                "{name} {version} is available · run `{} update` to install it",
-                meta::APP_NAME
-            ),
-            accent,
-        ),
-        Progress::Available { version, why: Some(Managed::Development) } => (
-            None,
-            format!("{name} {version} is available · not installed over a development build"),
-            accent,
-        ),
+        Progress::Available { version, why: None } => {
+            (None, format!("{version} available · run `{} update`", meta::APP_NAME), accent)
+        }
+        Progress::Available { version, why: Some(Managed::Development) } => {
+            (None, format!("{version} available · not for dev builds"), accent)
+        }
         Progress::Available { version, why: Some(Managed::Disabled) } => {
-            (None, format!("{name} {version} is available · self-update is disabled"), accent)
+            (None, format!("{version} available · self-update off"), accent)
         }
         Progress::Available { version, why: Some(Managed::PackageManager(manager)) } => {
-            (None, format!("{name} {version} is available · update it with {manager}"), accent)
+            (None, format!("{version} available · update with {manager}"), accent)
         }
         Progress::Downloading { version, percent } => {
             let text = match percent {
@@ -147,9 +140,9 @@ fn describe(update: &Progress, ctx: &ViewContext<'_>) -> (Option<&'static str>, 
         Progress::Installing { version } => {
             (spinner, format!("Installing {name} {version}"), accent)
         }
-        Progress::Installed { from, to } => (
+        Progress::Installed { to, .. } => (
             None,
-            format!("Updated from {from} to {to} · restart {name} to use it"),
+            format!("{to} installed · restart"),
             Style::new().fg(ctx.theme.attention).add_modifier(Modifier::BOLD),
         ),
         Progress::Failed { installing: false, .. } => {
