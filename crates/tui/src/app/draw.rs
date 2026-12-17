@@ -254,6 +254,7 @@ impl App {
                 views::top_bar::render(
                     layout.top_bar,
                     layout.tab_card,
+                    views::panes::lit_top(&layout, &ctx).as_ref(),
                     &mut tab_strip,
                     buf,
                     &ctx,

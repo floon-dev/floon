@@ -73,6 +73,7 @@ struct TabCell<'a> {
 pub fn render(
     area: Rect,
     tab_card: Rect,
+    lit_frame: Option<&Range<u16>>,
     strip: &mut TabStrip,
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
@@ -134,7 +135,7 @@ pub fn render(
     strip.first = settle(&widths, tabs_room, strip.first);
     let visible = window(&widths, tabs_room, strip.first);
 
-    let strip_line = Strip { y: area.y, tab_card, end };
+    let strip_line = Strip { y: area.y, tab_card, lit: lit_frame, end };
     let mut x = tabs_x;
     for cell in &cells[visible.clone()] {
         draw_tab(cell, x, strip_line, buf, ctx, hits);
@@ -273,9 +274,11 @@ fn settle(widths: &[u16], room: u16, first: usize) -> usize {
 /// Where tabs are drawn: their row, the card they join and where the strip
 /// ends.
 #[derive(Debug, Clone, Copy)]
-struct Strip {
+struct Strip<'a> {
     y: u16,
     tab_card: Rect,
+    /// Columns of the card's top frame lit by the focused pane.
+    lit: Option<&'a Range<u16>>,
     end: u16,
 }
 
@@ -287,7 +290,7 @@ fn draw_tab(
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
 ) {
-    let Strip { y, tab_card, end } = strip;
+    let Strip { y, tab_card, lit, end } = strip;
     let tab = cell.tab;
     let project = ctx.state.active_project();
     let active = project.is_some_and(|p| ctx.state.view.is_active_tab(p, tab.id));
@@ -300,9 +303,9 @@ fn draw_tab(
     if active {
         let fill = ctx.theme.background().map_or(ctx.theme.active, |bg| Style::new().bg(bg));
         fill_rounded(buf, tab_area, fill, ctx.theme.bar_color());
-        // The card's frame lights up with its focused pane when that is the
-        // tab's only one; the opening takes the same color.
-        let frame = if tab.panes.len() == 1 { ctx.focus_frame() } else { ctx.theme.border };
+        // The opening lights up with the focused pane right below it.
+        let below = lit.is_some_and(|lit| lit.start <= tab_area.x && tab_area.right() <= lit.end);
+        let frame = if below { ctx.focus_frame() } else { ctx.theme.border };
         open_border(buf, tab_card, tab_area, frame);
     } else if hovered {
         fill_rounded(buf, tab_area, ctx.theme.hover, ctx.theme.bar_color());

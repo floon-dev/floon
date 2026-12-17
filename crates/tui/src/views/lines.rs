@@ -31,11 +31,21 @@ impl Arms {
         (1 | 4, "╯"),
     ];
 
-    fn of(symbol: &str) -> Option<Self> {
+    /// The arms of a line symbol; `None` for any other cell.
+    #[must_use]
+    pub fn of(symbol: &str) -> Option<Self> {
         Self::TABLE.iter().find(|(_, s)| *s == symbol).map(|(arms, _)| Self(*arms))
     }
 
-    fn symbol(self) -> Option<&'static str> {
+    /// These arms without `other`'s.
+    #[must_use]
+    pub const fn without(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
+    }
+
+    /// The line symbol with these arms, if there is one.
+    #[must_use]
+    pub fn symbol(self) -> Option<&'static str> {
         Self::TABLE.iter().find(|(arms, _)| *arms == self.0).map(|(_, s)| *s)
     }
 }

@@ -88,8 +88,19 @@ pub fn render(
     cursor
 }
 
+/// Columns of the card's top frame that light up with the focused pane,
+/// when it lies at the top of the card.
+#[must_use]
+pub fn lit_top(layout: &ScreenLayout, ctx: &ViewContext<'_>) -> Option<std::ops::Range<u16>> {
+    let focused = ctx.state.focused_pane()?;
+    let area = layout.panes.iter().find(|area| area.pane == focused)?.area;
+    (area.y == layout.tab_card.y + 1).then(|| area.x.saturating_sub(1)..area.right() + 1)
+}
+
 /// Colors the frame lines around `area`: the card's border and dividers,
-/// one cell outside it on every side.
+/// one cell outside it on every side. A junction with a neighbour's line
+/// loses the arm leading to it, e.g. `├` in a corner becomes `╭` and `┤`
+/// on the left edge `│`, so the color ends where the pane does.
 fn outline(buf: &mut Buffer, area: Rect, style: Style) {
     let ring = Rect::new(
         area.x.saturating_sub(1),
@@ -104,8 +115,25 @@ fn outline(buf: &mut Buffer, area: Rect, style: Style) {
         Rect { width: 1, ..ring },
         Rect { x: ring.right().saturating_sub(1), width: 1, ..ring },
     ];
-    for edge in edges {
-        super::lines::tint(buf, edge, style);
+    for position in edges.into_iter().flat_map(Rect::positions) {
+        let (x, y) = (position.x, position.y);
+        let left = x < area.x;
+        let right = x >= area.right();
+        let up = y < area.y;
+        let down = y >= area.bottom();
+        if !(left || right || up || down) {
+            continue;
+        }
+        let Some(arms) = Arms::of(buf[position].symbol()) else { continue };
+        let own = [(left, Arms::LEFT), (right, Arms::RIGHT), (up, Arms::UP), (down, Arms::DOWN)]
+            .into_iter()
+            .filter(|(side, _)| *side)
+            .fold(arms, |arms, (_, arm)| arms.without(arm));
+        let cell = &mut buf[position];
+        if let Some(symbol) = own.symbol() {
+            cell.set_symbol(symbol);
+        }
+        cell.set_style(style);
     }
 }
 
@@ -311,5 +339,63 @@ fn highlight(
             let cell = &mut buf[position];
             cell.set_style(cell.style().patch(ctx.theme.selection));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::style::Color;
+
+    use super::*;
+
+    /// A card split in two, one above the other:
+    /// ```text
+    /// ╭───╮
+    /// │   │
+    /// ├───┤
+    /// │   │
+    /// ╰───╯
+    /// ```
+    fn split_card() -> Buffer {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 5, 5));
+        for (y, row) in ["╭───╮", "│   │", "├───┤", "│   │", "╰───╯"].into_iter().enumerate()
+        {
+            for (x, symbol) in row.chars().enumerate() {
+                buf[(u16::try_from(x).unwrap(), u16::try_from(y).unwrap())]
+                    .set_symbol(&symbol.to_string());
+            }
+        }
+        buf
+    }
+
+    #[test]
+    fn the_focus_colors_the_lines_of_its_pane_only() {
+        let mut buf = split_card();
+        let lit = Style::new().fg(Color::Red);
+        outline(&mut buf, Rect::new(1, 3, 3, 1), lit);
+        let colored = |x: u16, y: u16| buf[(x, y)].fg == Color::Red;
+        // The corners it shares with the pane above become its own.
+        assert_eq!((buf[(0, 2)].symbol(), buf[(4, 2)].symbol()), ("╭", "╮"));
+        assert!((0..5).all(|x| colored(x, 2) && colored(x, 4)));
+        assert!(colored(0, 3) && colored(4, 3) && colored(0, 4) && colored(4, 4));
+        assert!(!colored(0, 1) && !colored(0, 0));
+    }
+
+    #[test]
+    fn a_divider_ending_at_the_focus_keeps_its_color() {
+        // Two panes on the left, one on the right: the divider between
+        // the left ones ends in `┤` on the right pane's left edge.
+        let mut buf = Buffer::empty(Rect::new(0, 0, 5, 5));
+        for (y, row) in ["╭─┬─╮", "│ │ │", "├─┤ │", "│ │ │", "╰─┴─╯"].into_iter().enumerate()
+        {
+            for (x, symbol) in row.chars().enumerate() {
+                buf[(u16::try_from(x).unwrap(), u16::try_from(y).unwrap())]
+                    .set_symbol(&symbol.to_string());
+            }
+        }
+        outline(&mut buf, Rect::new(3, 1, 1, 3), Style::new().fg(Color::Red));
+        assert_eq!(buf[(2, 2)].symbol(), "│");
+        assert_eq!((buf[(2, 0)].symbol(), buf[(2, 4)].symbol()), ("╭", "╰"));
+        assert_eq!(buf[(1, 2)].fg, Color::Reset);
     }
 }
