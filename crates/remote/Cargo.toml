@@ -33,6 +33,7 @@ x25519-dalek.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+engine = { workspace = true, features = ["testing"] }
 tempfile.workspace = true
 
 [lints]

@@ -3886,6 +3886,10 @@
         "status": {
           "$ref": "#/$defs/Status"
         },
+        "waiting_for_agent": {
+          "description": "No agent runs in it now, e.g. while the owner's floon starts and\nresumes it: nothing of it reaches the receiver, neither its screen\nnor its conversation, and nothing they send reaches it, until one\nruns again. Added in revision 13.",
+          "type": "boolean"
+        },
         "web_app": {
           "description": "The project's web app, while the owner shares it and it is on.",
           "anyOf": [

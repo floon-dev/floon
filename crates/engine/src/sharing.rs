@@ -11,8 +11,8 @@ use std::{
 
 use model::{PaneId, PersonId, Project, Share, Workspace};
 use protocol::{
-    Ask, AskId, AskKind, Command, ErrorCode, Event, INVITE_FOR, Invite, InviteId, MOST_INVITES,
-    Presence, SharedGuest, SharedSession, SharedWebApp, Snapshot, Unshare,
+    Activity, Ask, AskId, AskKind, Command, ErrorCode, Event, INVITE_FOR, Invite, InviteId,
+    MOST_INVITES, Presence, SharedGuest, SharedSession, SharedWebApp, Snapshot, Unshare,
 };
 
 use crate::{
@@ -154,6 +154,10 @@ impl Engine {
             let message = "That session is closed".to_owned();
             return self.answer_error(route, ErrorCode::NotFound, message);
         }
+        if !runs_agent(&self.activity, pane) {
+            let message = "Only agent sessions can be shared".to_owned();
+            return self.answer_error(route, ErrorCode::NoAgent, message);
+        }
         let until = now() + INVITE_FOR.as_secs();
         if let Some(open) = self.sharing.invites.iter_mut().find(|open| open.pane == pane) {
             open.until = until;
@@ -230,6 +234,40 @@ impl Engine {
         }
     }
 
+    /// Ends the sharing of each pane whose agent ended since `before`:
+    /// what is left there is a shell, and no one is let into it.
+    fn end_shares_of_ended_agents(&mut self, before: &Activity) {
+        let ended: Vec<PaneId> = before
+            .panes
+            .keys()
+            .copied()
+            .filter(|pane| runs_agent(before, *pane) && !runs_agent(&self.activity, *pane))
+            .collect();
+        if ended.is_empty() {
+            return;
+        }
+        self.sharing.invites.retain(|invite| !ended.contains(&invite.pane));
+        self.sharing.asks.retain(|ask| !ended.contains(&ask.pane));
+        let mut workspace = (*self.workspace).clone();
+        let mut changed = false;
+        for pane in ended {
+            if workspace.find_pane(pane).is_some_and(|(_, _, pane)| pane.share.is_some()) {
+                changed |= workspace.stop_sharing(pane).is_ok();
+            }
+        }
+        if changed {
+            self.replace_workspace(workspace);
+        }
+    }
+
+    /// Follows the agents that came and went since `before`: a share
+    /// whose agent ended ends, and guests reach a shared pane only while
+    /// an agent runs there.
+    pub(crate) fn sharing_follows_agents(&mut self, before: &Activity) {
+        self.end_shares_of_ended_agents(before);
+        self.publish_sharing();
+    }
+
     /// Drops invites that expired.
     pub(crate) fn expire_invites(&mut self) {
         let now = now();
@@ -282,13 +320,28 @@ impl Engine {
             // Why a session is gone comes first: a guest left with none is
             // disconnected once told.
             tell_gone(&outbox, client, person, before.difference(&panes), &out);
-            viewer.conversations.retain(|pane| panes.contains(pane));
-            let new = !panes.is_subset(&before);
-            outbox.let_see(client, panes);
+            // Of the rest, only what an agent runs in reaches them.
+            let seen_before = reached(viewer.shared.as_deref());
+            let seen = reached(Some(&sessions));
+            viewer.conversations.retain(|pane| seen.contains(pane));
+            let new = !seen.is_subset(&seen_before);
+            outbox.let_see(client, seen);
             tell_shared(&outbox, client, &sessions, new.then_some(activity));
             viewer.shared = Some(sessions);
         }
     }
+}
+
+/// Whether an agent runs in `pane`: only that is shared, and reaches
+/// guests.
+pub(crate) fn runs_agent(activity: &Activity, pane: PaneId) -> bool {
+    activity.pane(pane).is_some_and(|pane| pane.agent.is_some())
+}
+
+/// The panes of `sessions` an agent runs in: what of them reaches a guest.
+fn reached(sessions: Option<&Vec<SharedSession>>) -> HashSet<PaneId> {
+    let live = sessions.into_iter().flatten().filter(|session| !session.waiting_for_agent);
+    live.map(|session| session.pane).collect()
 }
 
 /// The panes of `sessions`.
@@ -362,6 +415,7 @@ fn shared(
                 asked: asks
                     .iter()
                     .any(|ask| ask.pane == pane.id && ask.kind == AskKind::Write { person }),
+                waiting_for_agent: !runs_agent(snapshot.activity, pane.id),
                 web_app: shared_web_app(project, &share),
             }
         })

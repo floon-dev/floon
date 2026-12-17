@@ -39,6 +39,8 @@ mod search;
 mod sharing;
 mod syncing;
 mod terminals;
+#[cfg(feature = "testing")]
+pub mod testing;
 mod waiting;
 mod wire;
 
@@ -436,6 +438,16 @@ impl Engine {
             self.answer_error(route, ErrorCode::NotAllowed, refusal.to_owned());
             return false;
         }
+        // A guest reaches an agent only, never the owner's shell.
+        if let ClientKind::Remote(protocol::Grant::Guest(_)) = viewer.kind
+            && !command
+                .reaches_agent()
+                .iter()
+                .all(|pane| sharing::runs_agent(&self.activity, *pane))
+        {
+            self.answer_error(route, ErrorCode::NoAgent, "No agent runs there".to_owned());
+            return false;
+        }
         if command.names_too_many() {
             let message = format!("At most {MOST_NAMED} folders or panes at once");
             self.answer_error(route, ErrorCode::NotAllowed, message);
@@ -803,6 +815,7 @@ impl Engine {
             let told = self.attention.between(&before, &self.activity, Instant::now());
             self.tell_attention(&told);
             self.sync_turns(&before);
+            self.sharing_follows_agents(&before);
             self.publish_overviews();
         }
     }

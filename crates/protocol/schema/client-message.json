@@ -854,7 +854,7 @@
           ]
         },
         {
-          "description": "Opens an invite to join `pane`, for [`INVITE_FOR`](crate::INVITE_FOR),\nor keeps the open one that long again; see\n[`Event::Sharing`](crate::Event). Refused while\n[`MOST_INVITES`](crate::MOST_INVITES) are open. Added in revision 10.",
+          "description": "Opens an invite to join `pane`, for [`INVITE_FOR`](crate::INVITE_FOR),\nor keeps the open one that long again; see\n[`Event::Sharing`](crate::Event). Refused while\n[`MOST_INVITES`](crate::MOST_INVITES) are open. Added in revision 10.\nSince revision 13, only a pane running an agent is shared, else\nrefused with [`ErrorCode::NoAgent`](crate::ErrorCode::NoAgent); its\nshare ends when its agent ends, and a guest reaches it only while\none runs there (see `SharedSession::waiting_for_agent`).",
           "type": "object",
           "properties": {
             "pane": {

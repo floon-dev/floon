@@ -74,12 +74,8 @@ impl App {
     /// The link typed: on to the name, unless the user gave one before.
     /// Returns what is wrong with it.
     pub(super) fn join_link(&mut self, link: &str) -> Option<String> {
-        // A link to pair, pasted here, pairs.
-        if guest::is_pair_link(link) {
-            return self.pair_link(link);
-        }
         if !guest::is_join_link(link) {
-            return Some("That is not a link to a session.".into());
+            return Some("That isn't a link to a shared session.".into());
         }
         match self.guest.state.me.clone() {
             Some(name) => self.join_as(link, &name),

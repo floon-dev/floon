@@ -113,6 +113,8 @@ impl App {
                 }
             }
             Action::Pair(link) => self.start_pairing(link),
+            Action::Share(pane) => self.open_share(pane),
+            Action::AskToSync(pane) => self.ask_to_sync(pane),
             Action::CopySelection => self.perform_copy(),
             Action::Paste(pane) => match self.clipboard.paste() {
                 Some(text) => {
@@ -282,7 +284,6 @@ impl App {
             }
             OnConfirm::Perform(action) => return self.perform(action.clone()),
             OnConfirm::JoinLink => self.join_link(&value),
-            OnConfirm::PairLink => self.pair_link(&value),
             OnConfirm::JoinAs(link) if value.is_empty() => Some("Enter your name".to_owned()),
             OnConfirm::JoinAs(link) => {
                 self.join_as(link, &value);

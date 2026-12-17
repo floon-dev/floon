@@ -23,6 +23,10 @@ pub enum Action {
     OpenSessions(ProjectId),
     /// Pair this computer through the pairing link of another floon.
     Pair(String),
+    /// Open the Share dialog of a terminal's agent session.
+    Share(PaneId),
+    /// Ask whether to sync a terminal's agent session, saying what it does.
+    AskToSync(PaneId),
     CopySelection,
     Paste(PaneId),
     /// Close after confirmation if programs are running.
@@ -83,6 +87,8 @@ impl Action {
             | Self::OpenSessions(project)
             | Self::RemoveProject(project) => Some(Target::Project(*project)),
             Self::Paste(pane)
+            | Self::Share(pane)
+            | Self::AskToSync(pane)
             | Self::ClosePane(pane)
             | Self::PasteScreenshot { pane: Some(pane), .. } => Some(Target::Pane(*pane)),
             Self::CloseTab(tab) => Some(Target::Tab(*tab)),
@@ -167,14 +173,6 @@ pub fn tab_list(tabs: impl IntoIterator<Item = (TabId, String)>) -> Vec<MenuEntr
         .collect()
 }
 
-#[must_use]
-pub fn tab_menu(tab: TabId) -> Vec<MenuEntry> {
-    vec![
-        MenuEntry::new("Rename…", Action::Rename(Target::Tab(tab))),
-        MenuEntry::danger("Close tab", Action::CloseTab(tab)),
-    ]
-}
-
 /// What to do with a screenshot.
 #[must_use]
 pub fn screenshot_menu(path: &Path) -> Vec<MenuEntry> {
@@ -210,13 +208,21 @@ pub enum PaneSync {
     On,
 }
 
+/// What a terminal's agent session offers: sharing and sync. A plain
+/// shell offers neither.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Offers {
+    pub share: bool,
+    pub sync: PaneSync,
+}
+
 /// What can be done about a pane's sync.
 #[must_use]
 pub fn sync_menu(pane: PaneId, sync: PaneSync) -> Vec<MenuEntry> {
     let set = |mode| Action::Command(Command::SetSync { pane, mode });
     match sync {
         PaneSync::Unavailable => Vec::new(),
-        PaneSync::Off => vec![MenuEntry::new("Sync this session", set(SyncMode::Private))],
+        PaneSync::Off => vec![MenuEntry::new("Sync…", Action::AskToSync(pane))],
         PaneSync::On => vec![
             MenuEntry::new("Sync now", Action::Command(Command::SyncNow { pane })),
             MenuEntry::new("Stop syncing", set(SyncMode::Off)),
@@ -224,23 +230,62 @@ pub fn sync_menu(pane: PaneId, sync: PaneSync) -> Vec<MenuEntry> {
     }
 }
 
-#[must_use]
-pub fn pane_menu(pane: PaneId, has_selection: bool, sync: PaneSync) -> Vec<MenuEntry> {
+/// Sharing and sync of the agent session in `pane`.
+fn session_menu(pane: PaneId, offers: Offers) -> Vec<MenuEntry> {
+    let share = offers.share.then(|| MenuEntry::new("Share…", Action::Share(pane)));
+    share.into_iter().chain(sync_menu(pane, offers.sync)).collect()
+}
+
+/// The groups one after the other, a line between each; empty ones are
+/// left out.
+fn grouped(groups: impl IntoIterator<Item = Vec<MenuEntry>>) -> Vec<MenuEntry> {
     let mut entries = Vec::new();
-    if has_selection {
-        entries.push(MenuEntry::new("Copy", Action::CopySelection));
+    for mut group in groups {
+        if let Some(first) = group.first_mut() {
+            first.divided |= !entries.is_empty();
+        }
+        entries.extend(group);
     }
-    entries.push(MenuEntry::new("Paste", Action::Paste(pane)));
-    entries.extend(split_menu(pane));
-    let mut synced = sync_menu(pane, sync);
-    if let Some(first) = synced.first_mut() {
-        first.divided = true;
-    }
-    entries.extend(synced);
-    let rename = MenuEntry::new("Rename…", Action::Rename(Target::Pane(pane)));
-    entries.push(if sync == PaneSync::Unavailable { rename } else { rename.divided() });
-    entries.push(MenuEntry::danger("Close terminal", Action::ClosePane(pane)));
     entries
+}
+
+/// A tab's menu, the same on the tab, its buttons and in the sidebar.
+/// A tab with one terminal is that terminal: its entries come first.
+#[must_use]
+pub fn tab_menu(tab: TabId, only: Option<(PaneId, Offers)>) -> Vec<MenuEntry> {
+    let own = vec![
+        MenuEntry::new("Rename tab…", Action::Rename(Target::Tab(tab))),
+        MenuEntry::danger("Close tab", Action::CloseTab(tab)),
+    ];
+    match only {
+        Some((pane, offers)) => grouped([split_menu(pane), session_menu(pane, offers), own]),
+        None => own,
+    }
+}
+
+/// A terminal's menu. The only terminal of `alone`, its tab, has the
+/// tab's menu after its text's entries.
+#[must_use]
+pub fn pane_menu(
+    pane: PaneId,
+    has_selection: bool,
+    alone: Option<TabId>,
+    offers: Offers,
+) -> Vec<MenuEntry> {
+    let copy = has_selection.then(|| MenuEntry::new("Copy", Action::CopySelection));
+    let text = copy.into_iter().chain([MenuEntry::new("Paste", Action::Paste(pane))]).collect();
+    match alone {
+        Some(tab) => grouped([text, tab_menu(tab, Some((pane, offers)))]),
+        None => grouped([
+            text,
+            split_menu(pane),
+            session_menu(pane, offers),
+            vec![
+                MenuEntry::new("Rename terminal…", Action::Rename(Target::Pane(pane))),
+                MenuEntry::danger("Close terminal", Action::ClosePane(pane)),
+            ],
+        ]),
+    }
 }
 
 /// An entry of the file browser, as its context menu needs it.
@@ -369,6 +414,47 @@ mod tests {
 
     fn labels(entries: &[MenuEntry]) -> Vec<&str> {
         entries.iter().map(|entry| entry.label.as_str()).collect()
+    }
+
+    /// Labels with a `|` where a line divides them.
+    fn shown(entries: &[MenuEntry]) -> Vec<&str> {
+        entries
+            .iter()
+            .flat_map(|entry| {
+                entry.divided.then_some("|").into_iter().chain([entry.label.as_str()])
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_tab_of_one_terminal_has_one_menu_everywhere() {
+        let (tab, pane) = (TabId::new(), PaneId::new());
+        let agent = Offers { share: true, sync: PaneSync::Off };
+        let tab_menu = tab_menu(tab, Some((pane, agent)));
+        assert_eq!(
+            shown(&tab_menu),
+            ["Split right", "Split down", "|", "Share…", "Sync…", "|", "Rename tab…", "Close tab"]
+        );
+        // Its terminal's menu is the tab's, after its text.
+        let in_terminal = pane_menu(pane, true, Some(tab), agent);
+        assert_eq!(shown(&in_terminal)[..4], ["Copy", "Paste", "|", "Split right"]);
+        assert_eq!(shown(&in_terminal)[3..], shown(&tab_menu)[..]);
+    }
+
+    #[test]
+    fn a_plain_shell_offers_no_share_or_sync() {
+        let (tab, pane) = (TabId::new(), PaneId::new());
+        let shell = Offers { share: false, sync: PaneSync::Unavailable };
+        assert_eq!(
+            shown(&tab_menu(tab, Some((pane, shell)))),
+            ["Split right", "Split down", "|", "Rename tab…", "Close tab"]
+        );
+        assert_eq!(
+            shown(&pane_menu(pane, false, None, shell)),
+            ["Paste", "|", "Split right", "Split down", "|", "Rename terminal…", "Close terminal"]
+        );
+        // A tab of several terminals: its own entries only.
+        assert_eq!(shown(&tab_menu(tab, None)), ["Rename tab…", "Close tab"]);
     }
 
     #[test]

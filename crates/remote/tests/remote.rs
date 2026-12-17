@@ -581,6 +581,7 @@ async fn guests_join_a_session_through_its_link_and_leave_when_removed() {
 
     // The owner shares the session; floon makes its link and goes to the
     // relay for it.
+    engine::testing::start_agent(&mut started.client, dir.path(), pane).await;
     let owner = &mut started.client;
     owner.connection.send(protocol::Command::Share { pane });
     let link = owner_hears(&mut owner.events, |event| match event {
@@ -645,7 +646,7 @@ struct Floon {
     handle: remote::RemoteHandle,
     /// The pane of the project floon starts with.
     pane: model::PaneId,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
 }
 
 async fn floon() -> Floon {
@@ -666,10 +667,11 @@ async fn floon() -> Floon {
         _ => None,
     })
     .await;
-    Floon { relay, started, handle, pane, _dir: dir }
+    Floon { relay, started, handle, pane, dir }
 }
 
-/// Shares `pane` from floon's own interface; the link, once floon made it.
+/// Shares `pane`, which runs an agent, from floon's own interface; the
+/// link, once floon made it.
 async fn share(owner: &mut engine::Client, pane: model::PaneId) -> String {
     owner.connection.send(protocol::Command::Share { pane });
     owner_hears(&mut owner.events, |event| match event {
@@ -681,11 +683,12 @@ async fn share(owner: &mut engine::Client, pane: model::PaneId) -> String {
     .await
 }
 
-/// The owner's `phone` asks to stop the agent in `pane`, as request `id`,
-/// and hears that there is none.
-async fn stop(phone: &mut Phone, pane: model::PaneId, id: u64) {
+/// The owner's `phone` asks to stop the agent of a pane that isn't, as
+/// request `id`, and hears that there is none: floon took what came
+/// before.
+async fn answered(phone: &mut Phone, id: u64) {
     let stop = serde_json::json!({ "request": { "id": id, "command": {
-        "type": "interrupt", "pane": pane,
+        "type": "interrupt", "pane": model::PaneId::new(),
     } } });
     phone.say(&serde_json::from_value(stop).unwrap()).await;
     loop {
@@ -698,7 +701,7 @@ async fn stop(phone: &mut Phone, pane: model::PaneId, id: u64) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_join_link_stays_good_after_the_owners_phone_opened_it() {
-    let Floon { relay, mut started, handle, pane, _dir } = floon().await;
+    let Floon { relay, mut started, handle, pane, dir } = floon().await;
     let mut state = handle.state();
     handle.pair();
     let link = state_until(&mut state, |s| {
@@ -719,13 +722,14 @@ async fn a_join_link_stays_good_after_the_owners_phone_opened_it() {
 
     // The owner's phone opens the session's join link, once floon is done
     // registering it: it does not join its owner's session.
+    engine::testing::start_agent(&mut started.client, dir.path(), pane).await;
     let link = share(&mut started.client, pane).await;
-    stop(&mut phone, pane, 5).await;
+    answered(&mut phone, 5).await;
     let (_, join_psk) = read_link(&link);
     phone.tell(&ToRelay::Pair { floon, token: wire::pairing_token(&join_psk) }).await;
     phone.knock(Some(&join_psk), r#"{"name":"Test phone","platform":"test"}"#).await;
     // floon answers what the phone asks next only after it took that.
-    stop(&mut phone, pane, 6).await;
+    answered(&mut phone, 6).await;
 
     // The link lets a guest in still.
     let (mut ana, _) = join(&relay, &link, "Ana", &mut started.client).await;
@@ -734,7 +738,8 @@ async fn a_join_link_stays_good_after_the_owners_phone_opened_it() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_guest_removed_while_away_is_told_on_coming_back_and_forgotten() {
-    let Floon { relay, mut started, handle: _handle, pane, _dir } = floon().await;
+    let Floon { relay, mut started, handle: _handle, pane, dir } = floon().await;
+    engine::testing::start_agent(&mut started.client, dir.path(), pane).await;
     let link = share(&mut started.client, pane).await;
     let (mut ana, secret) = join(&relay, &link, "Ana", &mut started.client).await;
     let person: model::PersonId = phone_hears(&mut ana, |message| {
@@ -784,7 +789,7 @@ async fn a_guest_removed_while_away_is_told_on_coming_back_and_forgotten() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_owner_learns_when_the_relay_keeps_no_more_invites() {
-    let Floon { mut started, handle, pane, _dir, .. } = floon().await;
+    let Floon { mut started, handle, pane, dir, .. } = floon().await;
     let owner = &mut started.client;
     for _ in 1..protocol::MOST_INVITES {
         owner.connection.send(protocol::Command::SplitPane {
@@ -801,6 +806,9 @@ async fn the_owner_learns_when_the_relay_keeps_no_more_invites() {
         _ => None,
     })
     .await;
+    for pane in &panes {
+        engine::testing::start_agent(owner, dir.path(), *pane).await;
+    }
     // Invites closed stay at the relay until they expire there.
     for pane in &panes {
         share(owner, *pane).await;

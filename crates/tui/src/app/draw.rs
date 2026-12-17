@@ -333,7 +333,7 @@ impl App {
                 }
                 if let Some(phone) = &self.phone {
                     let relay = &self.options.config.remote.relay;
-                    let area = views::phone::render(
+                    let (area, typing) = views::phone::render(
                         phone,
                         &self.remote,
                         relay,
@@ -343,7 +343,7 @@ impl App {
                         &mut hits,
                     );
                     shown.phone = Some(area);
-                    cursor = None;
+                    cursor = typing;
                 }
                 if let Some(dialog) = &self.share {
                     let view = views::share::ShareView {

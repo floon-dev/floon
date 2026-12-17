@@ -125,7 +125,12 @@ A client numbers its requests. Events that answer one carry its id in
 ## Sharing
 
 From revision 10, a session (a pane) can be shared with people
-([sharing.md](sharing.md)). A client is the owner's or a guest's:
+([sharing.md](sharing.md)). From revision 13, only a pane running an
+agent: `share` is refused with `no_agent` otherwise, and a share ends
+when its agent does. While no agent runs in a shared pane, e.g. as the
+owner's floon starts, its `shared` session is `waiting_for_agent`:
+nothing of it reaches the guest, and what they send to it is refused
+with `no_agent`. A client is the owner's or a guest's:
 
 - **The owner's** clients see who is in which pane in the workspace
   (`people`, each pane's `share`), and get `sharing`: the open invites,

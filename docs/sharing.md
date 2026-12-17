@@ -30,7 +30,8 @@ phone.
 | Joining | By QR code or link; the owner allows every join |
 | Writing | One colleague writes at a time, after asking; the owner always can, and takes it back at any time |
 | The agent's permission questions | Whoever may write answers them |
-| Lifetime | A share ends when its pane closes; it survives floon restarting |
+| What can be shared | A pane running an agent; a plain shell is never shared, and a guest reaches a shared pane only while an agent runs in it, e.g. not while floon starts and resumes it |
+| Lifetime | A share ends when its agent ends or its pane closes; it survives floon restarting |
 | Lists | The owner's own projects stay as they are; what others share is a section of its own, *Shared with me* |
 
 ## Words

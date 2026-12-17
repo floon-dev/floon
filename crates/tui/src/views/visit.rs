@@ -67,6 +67,9 @@ pub fn render(
     render_body(view, body, buf, ctx)
 }
 
+/// No agent runs in the session now: nothing of it shows.
+const WAITING: &str = "Waiting for the agent";
+
 fn render_header(
     view: &VisitView<'_>,
     row: Rect,
@@ -96,6 +99,7 @@ fn render_header(
     // What the user may do, before the buttons.
     let (part, part_style) = match (view.floon.online, session.writes, session.asked) {
         (false, _, _) => ("Offline", ctx.theme.muted),
+        _ if session.waiting_for_agent => (WAITING, ctx.theme.muted),
         (true, true, _) => ("Writing", Style::new().fg(ctx.theme.accent)),
         (true, false, true) => ("Asked to write…", ctx.theme.muted),
         (true, false, false) => ("Watching", ctx.theme.muted),
@@ -133,6 +137,10 @@ fn render_body(
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
 ) -> Option<Position> {
+    if view.floon.online && view.session.waiting_for_agent {
+        put(buf, body.x + 1, body.y, WAITING, ctx.theme.muted, body.right());
+        return None;
+    }
     let Some(screen) = view.screen else {
         let text = if view.floon.online { "Loading…" } else { "The owner's floon is offline" };
         put(buf, body.x + 1, body.y, text, ctx.theme.muted, body.right());

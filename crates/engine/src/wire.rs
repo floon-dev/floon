@@ -217,7 +217,9 @@ impl WireClient {
                 }
             }
             Event::Shared { sessions } if self.sees.is_some() => {
-                self.sees = Some(sessions.iter().map(|session| session.pane).collect());
+                // Only the screens of those an agent runs in.
+                let live = sessions.iter().filter(|session| !session.waiting_for_agent);
+                self.sees = Some(live.map(|session| session.pane).collect());
                 self.watch_screens();
                 self.ready.push_back(ServerMessage::Event(Event::Shared { sessions }));
             }

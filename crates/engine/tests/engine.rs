@@ -71,6 +71,11 @@ fn type_line(engine: &Connection, pane: model::PaneId, text: &str) {
     engine.send(Command::Pane { pane, input: PaneInput::Key(enter) });
 }
 
+/// Runs a stand-in agent in `pane`; see [`engine::testing::start_agent`].
+async fn start_agent(started: &mut engine::Started, dir: &std::path::Path, pane: model::PaneId) {
+    engine::testing::start_agent(&mut started.client, dir, pane).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn splits_closes_exited_panes_and_saves_on_shutdown() {
     let dir = tempfile::tempdir().unwrap();
@@ -432,6 +437,7 @@ async fn a_guest_joins_one_session_sees_only_it_and_writes_when_let() {
     });
     wait_for(&mut started.client.events, &mut workspace, &mut view, |w, v| panes_shown(w, v) == 2)
         .await;
+    start_agent(&mut started, dir.path(), shared).await;
     let owner = &mut started.client;
 
     // The owner shares; the part of floon that took the guest's
@@ -519,9 +525,9 @@ async fn a_guest_joins_one_session_sees_only_it_and_writes_when_let() {
         _ => None,
     })
     .await;
-    // Writing now: what refuses the prompt is the shell, no agent, not them.
+    // Writing now, their prompt is taken.
     let request = guest.connection.send(prompt);
-    assert_eq!(error_for(&mut guest.events, request).await, ErrorCode::NoAgent);
+    taken(&mut guest.events, request).await;
 
     // Taken out, they are told so at once.
     started.client.connection.send(Command::RemoveGuest { pane: shared, person: ana });
@@ -532,6 +538,18 @@ async fn a_guest_joins_one_session_sees_only_it_and_writes_when_let() {
     .await;
     assert_eq!(why, Unshare::Removed);
     started.client.connection.send(Command::Shutdown);
+}
+
+/// Waits until `request` is taken; panics if it is refused.
+async fn taken(events: &mut UnboundedReceiver<Event>, request: RequestId) {
+    next(events, |event| match event {
+        Event::Taken { request: taken } if taken == request => Some(()),
+        Event::Error { request: Some(id), message, .. } if id == request => {
+            panic!("refused: {message}")
+        }
+        _ => None,
+    })
+    .await;
 }
 
 /// Opens an invite to `pane` from `owner`, floon's own interface.
@@ -596,6 +614,7 @@ async fn joins_are_asked_by_floon_alone_and_answered_by_the_owner() {
     let mut started = engine::start(Saved::default(), None, dir.path());
     let (mut workspace, mut view) = first_model(&mut started.client.events).await;
     let pane = view.focused_pane(&workspace).unwrap();
+    start_agent(&mut started, dir.path(), pane).await;
     let mut service = started.handle.connect(ClientKind::Service);
     let invite = open_invite(&mut service, pane).await;
 
@@ -642,6 +661,11 @@ async fn joins_are_asked_by_floon_alone_and_answered_by_the_owner() {
     })
     .await;
     let panes: Vec<_> = view.active_tab(&workspace).unwrap().panes.iter().map(|p| p.id).collect();
+    for pane in &panes {
+        if *pane != panes[0] {
+            start_agent(&mut started, dir.path(), *pane).await;
+        }
+    }
     for pane in &panes[..protocol::MOST_INVITES] {
         open_invite(&mut service, *pane).await;
     }
@@ -665,6 +689,8 @@ async fn guests_out_of_a_session_hear_why_and_nothing_more_of_it() {
     wait_for(&mut started.client.events, &mut workspace, &mut view, |w, v| panes_shown(w, v) == 2)
         .await;
     let other = view.focused_pane(&workspace).unwrap();
+    start_agent(&mut started, dir.path(), shared).await;
+    start_agent(&mut started, dir.path(), other).await;
     let mut service = started.handle.connect(ClientKind::Service);
     let invite = open_invite(&mut service, shared).await;
     let ana = joins(&mut service, invite, "Ana", None).await;
@@ -730,5 +756,80 @@ async fn guests_out_of_a_session_hear_why_and_nothing_more_of_it() {
     // In no session, they are forgotten.
     wait_for(&mut started.client.events, &mut workspace, &mut view, |w, _| w.people.is_empty())
         .await;
+    started.client.connection.send(Command::Shutdown);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_agent_sessions_are_shared_and_a_share_ends_with_its_agent() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut started = engine::start(Saved::default(), None, dir.path());
+    let (workspace, view) = first_model(&mut started.client.events).await;
+    let pane = view.focused_pane(&workspace).unwrap();
+    let mut service = started.handle.connect(ClientKind::Service);
+
+    // A plain shell is not shared.
+    let request = service.connection.send(Command::Share { pane });
+    assert_eq!(error_for(&mut service.events, request).await, ErrorCode::NoAgent);
+
+    // An agent's session is; once its agent ends, so does the share: the
+    // guest is told, and the invite is gone.
+    start_agent(&mut started, dir.path(), pane).await;
+    let invite = open_invite(&mut service, pane).await;
+    let ana = joins(&mut service, invite, "Ana", None).await;
+    let mut ana_phone = started.handle.connect(ClientKind::Remote(Grant::Guest(ana)));
+    next(&mut ana_phone.events, |event| match event {
+        Event::Shared { sessions } if !sessions.is_empty() => Some(()),
+        _ => None,
+    })
+    .await;
+    open_invite(&mut service, pane).await;
+    engine::testing::end_agent(&mut started.client, pane).await;
+    assert_eq!(unshared(&mut ana_phone.events, pane).await, Unshare::Ended);
+    next(&mut service.events, |event| match event {
+        Event::Sharing { invites, .. } if invites.is_empty() => Some(()),
+        _ => None,
+    })
+    .await;
+    started.client.connection.send(Command::Shutdown);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_share_restored_reaches_its_guests_only_once_its_agent_runs() {
+    // As floon starts again: a shared pane, its guest writing, and no
+    // agent running there yet.
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::default();
+    let project = workspace.add_project(None, dir.path().to_owned());
+    let tab = workspace.add_tab(project, None).unwrap();
+    let pane = workspace.find_tab(tab).unwrap().1.first_pane();
+    let ana = workspace.add_person("Ana");
+    workspace.add_guest(pane, ana).unwrap();
+    workspace.give_writing(pane, ana).unwrap();
+    let saved = Saved { workspace, view: View::default() };
+    let mut started = engine::start(saved, None, dir.path());
+    let mut guest = started.handle.connect(ClientKind::Remote(Grant::Guest(ana)));
+
+    // She is in it, waiting: what she types reaches no shell.
+    next(&mut guest.events, |event| match event {
+        Event::Shared { sessions } if sessions.first()?.waiting_for_agent => Some(()),
+        _ => None,
+    })
+    .await;
+    let typed = Command::Pane { pane, input: PaneInput::Paste("ls\n".into()) };
+    let request = guest.connection.send(typed.clone());
+    assert_eq!(error_for(&mut guest.events, request).await, ErrorCode::NoAgent);
+    let request = guest.connection.send(Command::WatchConversations { panes: vec![pane] });
+    assert_eq!(error_for(&mut guest.events, request).await, ErrorCode::NoAgent);
+
+    // Its agent runs: she reaches it.
+    start_agent(&mut started, dir.path(), pane).await;
+    next(&mut guest.events, |event| match event {
+        Event::Shared { sessions } if !sessions.first()?.waiting_for_agent => Some(()),
+        _ => None,
+    })
+    .await;
+    let prompt = Command::Prompt { pane, text: "hi".into(), attachments: Vec::new() };
+    let request = guest.connection.send(prompt);
+    taken(&mut guest.events, request).await;
     started.client.connection.send(Command::Shutdown);
 }

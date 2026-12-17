@@ -240,6 +240,10 @@ pub enum Command {
     /// or keeps the open one that long again; see
     /// [`Event::Sharing`](crate::Event). Refused while
     /// [`MOST_INVITES`](crate::MOST_INVITES) are open. Added in revision 10.
+    /// Since revision 13, only a pane running an agent is shared, else
+    /// refused with [`ErrorCode::NoAgent`](crate::ErrorCode::NoAgent); its
+    /// share ends when its agent ends, and a guest reaches it only while
+    /// one runs there (see `SharedSession::waiting_for_agent`).
     Share {
         pane: PaneId,
     },

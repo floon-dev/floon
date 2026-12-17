@@ -220,14 +220,16 @@ fn tab_buttons(tab: &Tab, ctx: &ViewContext<'_>) -> Vec<Hit> {
         let pane = tab.first_pane();
         let syncs =
             super::sync::pane_sync(&ctx.state, ctx.sync, pane).is_some_and(super::sync::shown);
-        let sync = syncs.then_some(Hit::PaneButton(pane, PaneButton::Sync));
-        sync.into_iter()
-            .chain([
-                Hit::PaneButton(pane, PaneButton::Share),
-                Hit::PaneButton(pane, PaneButton::Split),
-                close,
-            ])
-            .collect()
+        let shares = super::share::offered(&ctx.state, pane);
+        [
+            (syncs, Hit::PaneButton(pane, PaneButton::Sync)),
+            (shares, Hit::PaneButton(pane, PaneButton::Share)),
+            (true, Hit::PaneButton(pane, PaneButton::Split)),
+            (true, close),
+        ]
+        .into_iter()
+        .filter_map(|(shown, hit)| shown.then_some(hit))
+        .collect()
     } else {
         vec![close]
     }

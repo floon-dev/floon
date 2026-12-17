@@ -80,8 +80,6 @@ pub enum OnConfirm {
     Perform(Action),
     /// Joins the session of the link typed.
     JoinLink,
-    /// Pairs through the link typed.
-    PairLink,
     /// Joins the session of `link`, by the name typed.
     JoinAs(String),
     /// Nothing: the dialog only tells something.
@@ -202,8 +200,11 @@ impl Dialog {
     #[must_use]
     pub fn join_link() -> Self {
         Self {
-            title: "Join a session".into(),
-            lines: vec!["Paste the link you got:".into()],
+            title: "Join a shared session".into(),
+            lines: vec![
+                "Someone shared an agent session with you.".into(),
+                "Paste their link: you watch it live, and can ask to write.".into(),
+            ],
             input: Some(TextInput::new("")),
             settings: None,
             error: None,
@@ -214,27 +215,12 @@ impl Dialog {
         }
     }
 
-    /// Asks for the pairing link of another floon.
-    #[must_use]
-    pub fn pair_link() -> Self {
-        Self {
-            title: "Pair with a floon".into(),
-            lines: vec![
-                "On your other computer, open Devices and choose Pair a device.".into(),
-                "Copy its link, and paste it here:".into(),
-            ],
-            confirm_label: "Pair".into(),
-            on_confirm: OnConfirm::PairLink,
-            ..Self::join_link()
-        }
-    }
-
     /// Asks for the name the owner sees, the first time.
     #[must_use]
     pub fn join_name(link: &str) -> Self {
         Self {
-            title: "Join a session".into(),
-            lines: vec!["Your name, as the owner sees it:".into()],
+            title: "Join a shared session".into(),
+            lines: vec!["Your name, as the owner sees it when you ask to join:".into()],
             on_confirm: OnConfirm::JoinAs(link.to_owned()),
             ..Self::join_link()
         }
@@ -383,7 +369,6 @@ impl Dialog {
             | OnConfirm::RenameEntry(_)
             | OnConfirm::NewBranch { .. }
             | OnConfirm::JoinLink
-            | OnConfirm::PairLink
             | OnConfirm::JoinAs(_)
             | OnConfirm::Close => None,
             OnConfirm::Perform(action) => action.target(),

@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use guest::{GuestState, Pairing};
-use model::{PaneId, ProjectId};
+use model::{PaneId, ProjectId, TabId};
 use protocol::{Command, SyncMode, SyncState};
 
 use super::App;
@@ -40,6 +40,45 @@ impl App {
         }
     }
 
+    /// What the agent session in `pane` offers in its menus.
+    pub(super) fn offers(&self, pane: PaneId) -> actions::Offers {
+        actions::Offers {
+            share: views::share::offered(&self.snapshot(), pane),
+            sync: self.pane_sync(pane),
+        }
+    }
+
+    /// The terminal of `tab`, when it has only one.
+    pub(super) fn only_pane(&self, tab: TabId) -> Option<PaneId> {
+        let (_, tab) = self.workspace.find_tab(tab)?;
+        (tab.panes.len() == 1).then(|| tab.first_pane())
+    }
+
+    /// The tab of `pane`, when that is its only terminal.
+    pub(super) fn alone(&self, pane: PaneId) -> Option<TabId> {
+        let (_, tab, _) = self.workspace.find_pane(pane)?;
+        (tab.panes.len() == 1).then_some(tab.id)
+    }
+
+    /// Says what syncing the session in `pane` does, and syncs it once
+    /// the user agrees.
+    pub(super) fn ask_to_sync(&mut self, pane: PaneId) {
+        // What it is for, then the facts, a bold word each.
+        let lines = [
+            "Continue this conversation on your other computers,",
+            "right where you left off.",
+            "",
+            "When\tAfter each turn",
+            "Where\tThe project's git remote, encrypted",
+            "Who\tOnly your paired computers can read it",
+            "Code\tNot included: push it as usual",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        let sync = Action::Command(Command::SetSync { pane, mode: SyncMode::Private });
+        self.dialog = Some(Dialog::ask("Sync", lines, "Sync", sync));
+    }
+
     /// A click on a pane's sync button: a failed sync is tried again,
     /// else its menu opens.
     pub(super) fn on_sync_button(&mut self, pane: PaneId) {
@@ -66,24 +105,11 @@ impl App {
         self.dialog = Some(Dialog::offer("Continue session", &lines, "Continue", action));
     }
 
-    /// Asks for the pairing link of another floon.
-    pub(super) fn open_pair_link(&mut self) {
-        self.dialog = Some(if self.options.guest.is_some() {
-            Dialog::pair_link()
-        } else {
-            let lines = [format!(
-                "Pairing works in the first {} window. Use that one to pair.",
-                meta::APP_DISPLAY_NAME
-            )];
-            Dialog::notice("Pair", &lines)
-        });
-    }
-
     /// The pairing link typed: pairs, after a word of warning where this
     /// computer has a sync key already. Returns what is wrong with it.
     pub(super) fn pair_link(&mut self, link: &str) -> Option<String> {
         if !guest::is_pair_link(link) {
-            return Some("That is not a link to pair.".into());
+            return Some("That isn't a link from Devices › Add a computer.".into());
         }
         if self.options.guest.is_none() {
             return Some("Pairing works in the first window.".into());

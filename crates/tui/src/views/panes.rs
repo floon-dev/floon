@@ -158,11 +158,16 @@ fn header(
     // A session that syncs shows how first.
     let sync = super::sync::pane_sync(&ctx.state, ctx.sync, area.pane);
     let syncs = sync.is_some_and(super::sync::shown);
-    let buttons: &[PaneButton] = if syncs {
-        &[PaneButton::Sync, PaneButton::Share, PaneButton::Split, PaneButton::Close]
-    } else {
-        &[PaneButton::Share, PaneButton::Split, PaneButton::Close]
-    };
+    let shares = super::share::offered(&ctx.state, area.pane);
+    let buttons: Vec<PaneButton> = [
+        (syncs, PaneButton::Sync),
+        (shares, PaneButton::Share),
+        (true, PaneButton::Split),
+        (true, PaneButton::Close),
+    ]
+    .into_iter()
+    .filter_map(|(shown, button)| shown.then_some(button))
+    .collect();
     let buttons_width = u16::try_from(buttons.len()).unwrap_or(0) * ICON_BUTTON;
     let start = row.right().saturating_sub(buttons_width);
     // Too narrow for the buttons: the title gets their room.
@@ -170,7 +175,7 @@ fn header(
     if start > row.x + 8 {
         title_end = start.saturating_sub(1);
         let mut x = start;
-        for &kind in buttons {
+        for kind in buttons {
             let hit = Hit::PaneButton(area.pane, kind);
             x = Button::icon(hit, ctx).draw(buf, x, row.y, ctx, hits).right();
         }
@@ -269,6 +274,13 @@ fn sharing_pill(pane: model::PaneId, ctx: &ViewContext<'_>) -> Option<(String, C
     let guests = ctx.sharing.guests(workspace, pane);
     if guests.is_empty() {
         return None;
+    }
+    // Shared, but no agent runs there: nothing reaches the guests.
+    if ctx.state.pane_activity(pane).is_none_or(|activity| activity.agent.is_none()) {
+        return Some((
+            "Waiting for the agent".to_owned(),
+            ctx.theme.muted.fg.unwrap_or(ctx.theme.accent),
+        ));
     }
     if let Some(writer) = guests.iter().find(|guest| guest.writes) {
         return Some((format!("{} writes", writer.name), ctx.theme.accent));

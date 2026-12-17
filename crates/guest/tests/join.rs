@@ -29,7 +29,9 @@ struct Owner {
     started: engine::Started,
     options: remote::Options,
     remote: Option<remote::RemoteHandle>,
-    _dir: tempfile::TempDir,
+    /// Panes running a stand-in agent.
+    agents: Vec<PaneId>,
+    dir: tempfile::TempDir,
 }
 
 impl Owner {
@@ -42,7 +44,7 @@ impl Owner {
             sync_identity: dir.path().join("sync-identity"),
             name: name.into(),
         };
-        let mut owner = Self { started, options, remote: None, _dir: dir };
+        let mut owner = Self { started, options, remote: None, agents: Vec::new(), dir };
         owner.come_back();
         owner
     }
@@ -87,8 +89,13 @@ impl Owner {
         .await
     }
 
-    /// Shares `pane`; the link to join it.
+    /// Shares `pane`, with an agent run there first, if none is; the
+    /// link to join it.
     async fn share(&mut self, pane: PaneId) -> String {
+        if !self.agents.contains(&pane) {
+            engine::testing::start_agent(&mut self.started.client, self.dir.path(), pane).await;
+            self.agents.push(pane);
+        }
         self.send(Command::Share { pane });
         self.hears(|event| match event {
             Event::Sharing { invites, .. } => {

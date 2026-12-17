@@ -304,26 +304,28 @@ pub enum DialogButton {
     Confirm,
 }
 
-/// The elements of the phone dialog.
+/// The elements of the Devices dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PhoneHit {
-    /// Shows a code to pair a phone or computer with.
-    Pair,
-    /// Asks for the link of another floon, to pair this computer with.
-    PasteLink,
+    /// Shows the code a phone scans to pair.
+    AddPhone,
+    /// Shows this computer's link, and a field for the other's.
+    AddComputer,
+    /// Pairs with the link of the other computer, pasted.
+    PairLink,
     StopPairing,
-    /// Copies the link the code holds, to open on a phone without a camera.
+    /// Copies the link to pair: to open on a phone without a camera, or
+    /// to paste on the other computer.
     CopyLink,
-    /// Allows the phone that asks.
+    /// Allows the device that asks.
     Allow,
     Deny,
     Close,
-    /// Index into the phones paired: chooses it.
+    /// Index into the devices paired: chooses it.
     Select(usize),
-    /// Removes the phone at the index.
+    /// Removes the device at the index.
     Remove(usize),
-    /// Disconnects the phone at the index and keeps it out, or lets it in
-    /// again.
+    /// Lets the device at the index in again, kept out before.
     Pause(usize),
 }
 
@@ -428,9 +430,9 @@ impl Hit {
             Self::Visiting(VisitButton::AskToWrite) => "Ask the owner to let you write",
             Self::Visiting(VisitButton::GiveBack) => "Stop writing",
             Self::Visiting(VisitButton::Leave) => "Leave this session",
-            Self::Phone(PhoneHit::Remove(_)) => "Unpair this phone",
-            Self::Phone(PhoneHit::Pause(_)) => "Disconnect · stays paired",
-            Self::Phone(PhoneHit::CopyLink) => "Copy the link, to open on a phone",
+            Self::Phone(PhoneHit::Remove(_)) => "Unpair this device",
+            Self::Phone(PhoneHit::Pause(_)) => "Let it connect again",
+            Self::Phone(PhoneHit::CopyLink) => "Copy the link to pair",
             Self::Share(ShareHit::Remove(_)) => "Remove from this session",
             Self::Share(ShareHit::StopSharing) => "End it for everyone",
             Self::Share(ShareHit::WebApp) => "Let them open this project's web app",

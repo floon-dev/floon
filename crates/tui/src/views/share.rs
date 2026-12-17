@@ -15,7 +15,7 @@ use remote::RelayState;
 
 use super::{
     ViewContext, centered, dialog_buttons, floating_card,
-    linked::{LinkedRow, TIME_LEFT_ROW, host, minutes, relay_status, render_row, render_time_left},
+    linked::{LinkedRow, host, minutes, relay_status, render_row, render_time_left},
     put,
     qr::{code, code_size, draw_code},
     text_width, truncate,
@@ -24,6 +24,14 @@ use crate::{
     hit::{Hit, HitMap, ShareHit},
     sharing::{Guest, Sharing, asker},
 };
+
+/// Whether `pane` can be shared, or is: only agent sessions are, and a
+/// share ends with its agent.
+#[must_use]
+pub fn offered(state: &protocol::Snapshot<'_>, pane: PaneId) -> bool {
+    let shared = state.workspace.find_pane(pane).is_some_and(|(_, _, p)| p.share.is_some());
+    shared || state.pane_activity(pane).is_some_and(|activity| activity.agent.is_some())
+}
 
 /// Columns and rows between the frame and the content.
 const PAD: (u16, u16) = (4, 2);
@@ -38,7 +46,7 @@ const GAP: u16 = 4;
 const STEPS: u16 = 38;
 
 /// Rows of the steps.
-const STEPS_ROWS: u16 = 8;
+const STEPS_ROWS: u16 = 10;
 
 /// Rows below what the dialog shows: a blank one, the status line, a blank
 /// one and the buttons.
@@ -117,11 +125,11 @@ pub fn render(
                 let title = truncate(&label, usize::from(inner.width));
                 put(buf, inner.x, inner.y, &title, bold, inner.right());
                 let note = if guests.is_empty() {
-                    "Not shared"
+                    WHAT.join(" ")
                 } else {
-                    "Invite more people with a link."
+                    "Invite more people with a link.".to_owned()
                 };
-                put(buf, inner.x, inner.y + 1, note, ctx.theme.muted, inner.right());
+                put(buf, inner.x, inner.y + 1, &note, ctx.theme.muted, inner.right());
                 inner.y + 3
             };
             render_people(view.dialog, &guests, Rect { y, ..inner }, buf, ctx, hits);
@@ -286,18 +294,22 @@ fn render_link(
     let bold = Style::new().add_modifier(Modifier::BOLD);
     let number = Style::new().fg(ctx.theme.accent).add_modifier(Modifier::BOLD);
     put(buf, x, steps.y, &truncate(label, usize::from(steps.width)), bold, right);
+    for (row, line) in (steps.y + 1..).zip(WHAT) {
+        put(buf, x, row, line, ctx.theme.muted, right);
+    }
     let scan =
         if link.code.is_some() { "Send the link, or let them scan" } else { "Send the link" };
-    let lines = [scan, "They open it in floon", "You let each one in"];
-    for (row, line) in (steps.y + 2..).zip(lines) {
-        let digit = char::from(b'1' + u8::try_from(row - steps.y - 2).unwrap_or(0));
+    let lines = [scan, "They open it in floon or the app", "You let each one in"];
+    for (row, line) in (steps.y + 4..).zip(lines) {
+        let digit = char::from(b'1' + u8::try_from(row - steps.y - 4).unwrap_or(0));
         let at = put(buf, x, row, &digit.to_string(), number, right).right() + 2;
         put(buf, at, row, line, Style::new(), right);
     }
-    let status = steps.y + TIME_LEFT_ROW;
+    // Below the label, what it does, a blank row, the steps and a blank row.
+    let status = steps.y + 8;
     let left = Duration::from_secs(link.invite.until.saturating_sub(ctx.now));
     if view.relay == RelayState::Connected && link.invite.link.is_some() {
-        let expires = format!("Link works for {}", minutes(left));
+        let expires = format!("Expires in {}", minutes(left));
         let bar = (x, status, steps.width.min(STEPS));
         render_time_left(&expires, left, protocol::INVITE_FOR, bar, right, buf, ctx);
     } else {
@@ -360,8 +372,11 @@ fn render_people(
     }
 }
 
-/// What the owner's row says: they write, whether a guest does or not.
-const OWNER_PART: &str = "Writing";
+/// What the owner's row says: they always write, whoever else does.
+const OWNER_PART: &str = "Owner";
+
+/// What sharing a session does, in two short lines.
+const WHAT: [&str; 2] = ["Others watch this agent live,", "and write when you allow it."];
 
 /// What the remote service is doing, above the buttons: only once it is
 /// connected, or a problem; the link says while it connects.

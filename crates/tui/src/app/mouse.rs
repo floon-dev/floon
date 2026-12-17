@@ -998,14 +998,21 @@ impl App {
     pub(super) fn open_context_menu(&mut self, hit: Hit, at: Position) {
         let entries = match hit {
             Hit::Project(project) => actions::project_menu(project),
-            Hit::Tab(tab) | Hit::SidebarTab(tab) | Hit::CloseTab(tab) => actions::tab_menu(tab),
+            Hit::Tab(tab) | Hit::SidebarTab(tab) | Hit::CloseTab(tab) => {
+                let only = self.only_pane(tab).map(|pane| (pane, self.offers(pane)));
+                actions::tab_menu(tab, only)
+            }
+            // The buttons of a tab's only terminal are on the tab.
+            Hit::PaneButton(pane, _) if let Some(tab) = self.alone(pane) => {
+                actions::tab_menu(tab, Some((pane, self.offers(pane))))
+            }
             Hit::PaneBody(pane)
             | Hit::PaneHeader(pane)
             | Hit::PaneButton(pane, _)
             | Hit::Scrollbar(pane)
             | Hit::Inbox(pane) => {
                 let has_selection = self.selection.is_some_and(|s| s.pane == pane && !s.is_empty());
-                actions::pane_menu(pane, has_selection, self.pane_sync(pane))
+                actions::pane_menu(pane, has_selection, self.alone(pane), self.offers(pane))
             }
             Hit::Screenshot(index) => match self.shelf.get(index) {
                 Some(shot) => actions::screenshot_menu(&shot.path),

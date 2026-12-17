@@ -15,11 +15,6 @@ use remote::RelayState;
 use super::{ViewContext, fill_rounded, lift_text, put, text_width, truncate};
 use crate::hit::{Hit, HitMap};
 
-/// Rows from the top of an invite's steps to the line below them that
-/// says how long it holds: its title, a blank row, three steps and a
-/// blank row.
-pub const TIME_LEFT_ROW: u16 = 6;
-
 /// A phone or a person, as a row of a dialog's list.
 pub struct LinkedRow<'a> {
     pub name: &'a str,

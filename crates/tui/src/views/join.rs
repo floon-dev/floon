@@ -45,18 +45,22 @@ pub fn render(
     let (title, lines, button) = match joining {
         Joining::Connecting => ("Connecting…", Vec::new(), "Cancel"),
         Joining::Asking { code } => (
-            "Waiting for the owner",
+            "Waiting for the owner to let you in",
             vec![
                 Line::Code(code.clone()),
                 Line::Blank,
-                Line::Text("They see the same code.".into()),
+                Line::Text("They see the same code, to check it's you.".into()),
             ],
             "Cancel",
         ),
         Joining::Failed(why) => ("Could not join", text(why, wrap_at), "Close"),
     };
-    let shown =
-        Shown { card: "Join", title: title.into(), lines, button: (button, Hit::JoinClose) };
+    let shown = Shown {
+        card: "Join a shared session",
+        title: title.into(),
+        lines,
+        button: (button, Hit::JoinClose),
+    };
     draw(&shown, screen, buf, ctx, hits)
 }
 
@@ -76,21 +80,21 @@ pub fn render_pairing(
             vec![
                 Line::Code(code.clone()),
                 Line::Blank,
-                Line::Text("It shows the same code.".into()),
+                Line::Text("It shows the same code, to check it's this computer.".into()),
             ],
             "Cancel",
         ),
         Pairing::Paired { floon } => (
-            format!("Paired with {floon}"),
+            format!("Added {floon}"),
             text(
-                "Sessions synced there can be continued here, from a project's sessions.",
+                "Sessions synced there now show in each project's sessions here, to continue.",
                 wrap_at,
             ),
             "Close",
         ),
         Pairing::Failed(why) => ("Could not pair".to_owned(), text(why, wrap_at), "Close"),
     };
-    let shown = Shown { card: "Pair", title, lines, button: (button, Hit::PairClose) };
+    let shown = Shown { card: "Add a computer", title, lines, button: (button, Hit::PairClose) };
     draw(&shown, screen, buf, ctx, hits)
 }
 

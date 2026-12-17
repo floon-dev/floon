@@ -847,8 +847,9 @@ impl App {
                 settings.paste(&text);
                 dialog.error = None;
             }
-        } else if self.phone.is_some()
-            || self.share.is_some()
+        } else if self.phone.is_some() {
+            self.paste_into_phone(&text);
+        } else if self.share.is_some()
             || self.join_shown()
             || self.pairing_shown()
             || self.diff.is_some()

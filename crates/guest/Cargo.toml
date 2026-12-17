@@ -34,8 +34,8 @@ x25519-dalek.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+engine = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["io-std", "io-util"] }
-engine.workspace = true
 model.workspace = true
 remote.workspace = true
 store.workspace = true

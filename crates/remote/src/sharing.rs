@@ -291,6 +291,7 @@ mod tests {
             panic!("no model first")
         };
         let pane = view.focused_pane(&workspace).unwrap();
+        engine::testing::start_agent(&mut started.client, dir.path(), pane).await;
         let mut sharer = Sharer::start(&started.handle);
         started.client.connection.send(Command::Share { pane });
         let (invite, until) = change(&mut sharer, |change| match change {

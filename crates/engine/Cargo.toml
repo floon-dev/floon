@@ -28,6 +28,13 @@ tokio.workspace = true
 tracing.workspace = true
 trash.workspace = true
 
+[features]
+# A stand-in agent, for tests of floon's parts.
+testing = []
+
+[dev-dependencies]
+engine = { path = ".", features = ["testing"] }
+
 [target.'cfg(unix)'.dependencies]
 rustix.workspace = true
 

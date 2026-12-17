@@ -339,7 +339,7 @@ compress.
   move them to another.
 - The sync key is made by my first computer, and given to my other
   computers when I pair them: a computer pairs like a phone, with the
-  same *Pair a device* link (see step 4). The computer paired keeps the
+  same kind of link, in *Devices › Add a computer* (see step 4). The computer paired keeps the
   floon it paired with (`guest/paired.json`), with its key, to reach it
   again: working in its sessions from here will. The guest's side hands
   the sync key to whoever keeps it (`KeepSyncKey`), so it doesn't know
@@ -477,7 +477,7 @@ taken as the last turn):
 
 ## The interfaces
 
-- **Pane menu**: *Sync this session*, or *Sync now* and *Stop
+- **Pane menu**: *Sync…*, or *Sync now* and *Stop
   syncing*; once Team comes, *Sync: Off · Private · Team*.
 - **Project settings**: *Sync agent sessions*, the project's default.
   A session turned off on its own stays off.
@@ -487,10 +487,12 @@ taken as the last turn):
   one shows the *not pushed* note. *Newer on …* when the session went
   on on another computer: close it, then continue the newer one.
 - **Sessions**: synced versions in the project's sessions, as above.
-- **Devices** (the status bar): one dialog for phones and computers.
-  *Pair a device* shows the code and link; *Paste a link…* takes the
-  link of another computer's floon, as does *Join* when given one.
-  Both show the same code to compare.
+- **Devices** (the status bar): the user's own phones and computers,
+  listed by kind. *Add your phone* shows the code the app scans. *Add a
+  computer* shows this computer's link to paste on the other, and takes
+  the other's link: whichever starts, the two pair, and show the same
+  code to compare. Sharing with other people is not here: *Share* is on
+  the session, and *Join* in the status bar.
 - Sync is set in floon's own interface only, the project's default
   too: the commands are refused from phones, other devices and guests,
   and its events go only to local clients. The phone shows no sync.

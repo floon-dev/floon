@@ -11,10 +11,12 @@ use crate::{
     desktop,
     hit::{Hit, PhoneHit},
     views::{
+        self,
         dialog::Dialog,
-        phone::PhoneDialog,
+        phone::{Adding, PhoneDialog},
         toast::{Toast, ToastKind},
     },
+    widgets::TextInput,
 };
 
 impl App {
@@ -37,7 +39,16 @@ impl App {
     pub(super) fn on_remote_state(&mut self, state: Arc<remote::RemoteState>) {
         let asked = self.remote.asking.is_some();
         let paired = self.remote.devices.len();
+        let invited = self.remote.invite.is_some();
         self.remote = state;
+        // The link used or expired: back to the devices.
+        if invited
+            && self.remote.invite.is_none()
+            && self.remote.asking.is_none()
+            && let Some(phone) = &mut self.phone
+        {
+            phone.adding = None;
+        }
         if let Some(asking) = &self.remote.asking
             && !asked
         {
@@ -60,40 +71,59 @@ impl App {
         }
     }
 
-    /// Whether the dialog shows how long the code to scan is valid.
+    /// Whether the dialog shows how long the link to pair holds.
     pub(super) fn phone_counting_down(&self) -> bool {
         self.phone.is_some() && self.remote.invite.is_some()
     }
 
     pub(super) fn on_phone_key(&mut self, key: KeyEvent) {
         let asking = self.remote.asking.is_some();
-        let pairing = self.remote.invite.is_some();
+        let adding = self.phone.as_ref().and_then(|phone| phone.adding);
+        // The other computer's link is typed or pasted here.
+        if !asking
+            && adding == Some(Adding::Computer)
+            && let Some(phone) = &mut self.phone
+            && !matches!(key.code, KeyCode::Esc | KeyCode::Enter)
+        {
+            if phone.link.handle_key(key) {
+                phone.error = None;
+            }
+            return;
+        }
+        let selected = self.phone.as_ref().map_or(0, |phone| phone.selected);
+        let order = views::phone::listed(&self.remote.devices);
+        let at = order.iter().position(|index| *index == selected).unwrap_or(0);
         let hit = match key.code {
             KeyCode::Char('y') | KeyCode::Enter if asking => PhoneHit::Allow,
             KeyCode::Char('n') | KeyCode::Esc if asking => PhoneHit::Deny,
-            KeyCode::Esc if pairing => PhoneHit::StopPairing,
-            KeyCode::Char('c') if pairing => PhoneHit::CopyLink,
-            _ if asking || pairing => return,
+            _ if asking => return,
+            KeyCode::Esc if adding.is_some() => PhoneHit::StopPairing,
+            KeyCode::Enter if adding == Some(Adding::Computer) => PhoneHit::PairLink,
+            KeyCode::Char('c') if adding == Some(Adding::Phone) => PhoneHit::CopyLink,
+            _ if adding.is_some() => return,
             KeyCode::Esc | KeyCode::Char('q') => PhoneHit::Close,
-            KeyCode::Enter | KeyCode::Char('p') => PhoneHit::Pair,
-            KeyCode::Char('l') => PhoneHit::PasteLink,
+            KeyCode::Enter | KeyCode::Char('p') => PhoneHit::AddPhone,
+            KeyCode::Char('a') => PhoneHit::AddComputer,
             KeyCode::Up | KeyCode::Char('k') => {
-                let selected = self.phone.as_ref().map_or(0, |phone| phone.selected);
-                PhoneHit::Select(selected.saturating_sub(1))
+                PhoneHit::Select(order.get(at.saturating_sub(1)).copied().unwrap_or(0))
             }
-            KeyCode::Down | KeyCode::Char('j') => {
-                let selected = self.phone.as_ref().map_or(0, |phone| phone.selected);
-                PhoneHit::Select((selected + 1).min(self.remote.devices.len().saturating_sub(1)))
-            }
-            KeyCode::Delete | KeyCode::Backspace => {
-                PhoneHit::Remove(self.phone.as_ref().map_or(0, |phone| phone.selected))
-            }
-            KeyCode::Char('d') => {
-                PhoneHit::Pause(self.phone.as_ref().map_or(0, |phone| phone.selected))
-            }
+            KeyCode::Down | KeyCode::Char('j') => PhoneHit::Select(
+                order.get((at + 1).min(order.len().saturating_sub(1))).copied().unwrap_or(0),
+            ),
+            KeyCode::Delete | KeyCode::Backspace => PhoneHit::Remove(selected),
             _ => return,
         };
         self.on_phone(hit);
+    }
+
+    /// The other computer's link, pasted while adding a computer.
+    pub(super) fn paste_into_phone(&mut self, text: &str) {
+        if let Some(phone) = &mut self.phone
+            && phone.adding == Some(Adding::Computer)
+        {
+            phone.link.insert(text.trim());
+            phone.error = None;
+        }
     }
 
     /// A click while the phone dialog is open.
@@ -102,7 +132,7 @@ impl App {
             Some(Hit::Phone(hit)) => self.on_phone(hit),
             // Outside, it closes, as Esc; a phone that asks keeps it open.
             Some(Hit::Backdrop) if self.remote.asking.is_none() => {
-                let hit = if self.remote.invite.is_some() {
+                let hit = if self.phone.as_ref().is_some_and(|phone| phone.adding.is_some()) {
                     PhoneHit::StopPairing
                 } else {
                     PhoneHit::Close
@@ -114,23 +144,52 @@ impl App {
     }
 
     fn on_phone(&mut self, hit: PhoneHit) {
-        if hit == PhoneHit::PasteLink {
-            self.phone = None;
-            self.open_pair_link();
-            return;
-        }
-        let Some(remote) = &self.options.remote else { return };
+        let Some(remote) = self.options.remote.clone() else { return };
         match hit {
-            PhoneHit::Pair => remote.pair(),
-            PhoneHit::PasteLink => {}
-            PhoneHit::StopPairing => remote.stop_pairing(),
+            PhoneHit::AddPhone | PhoneHit::AddComputer => {
+                if let Some(phone) = &mut self.phone {
+                    let kind =
+                        if hit == PhoneHit::AddPhone { Adding::Phone } else { Adding::Computer };
+                    phone.adding = Some(kind);
+                    phone.link = TextInput::default();
+                    phone.error = None;
+                }
+                remote.pair();
+            }
+            PhoneHit::PairLink => {
+                let typed = self.phone.as_ref().map(|phone| phone.link.value().trim());
+                let Some(link) = typed.filter(|link| !link.is_empty()).map(String::from) else {
+                    return;
+                };
+                if let Some(error) = self.pair_link(&link) {
+                    if let Some(phone) = &mut self.phone {
+                        phone.error = Some(error);
+                    }
+                } else {
+                    // Pairing goes on in its own dialog.
+                    remote.stop_pairing();
+                    self.phone = None;
+                }
+            }
+            PhoneHit::StopPairing => {
+                remote.stop_pairing();
+                if let Some(phone) = &mut self.phone {
+                    phone.adding = None;
+                    phone.error = None;
+                }
+            }
             PhoneHit::CopyLink => {
                 let Some(invite) = &self.remote.invite else { return };
                 let link = invite.link.clone();
+                let computer =
+                    self.phone.as_ref().and_then(|phone| phone.adding) == Some(Adding::Computer);
                 match self.clipboard.copy(&link) {
                     Ok(()) => {
-                        let text =
-                            "Link copied: paste it in the app, or in floon on your other computer";
+                        let text = if computer {
+                            "Link copied: paste it on your other computer"
+                        } else {
+                            "Link copied: open it on your phone"
+                        };
                         self.toast(text, ToastKind::Info);
                     }
                     Err(err) => self.toast(format!("Copy failed: {err}"), ToastKind::Error),

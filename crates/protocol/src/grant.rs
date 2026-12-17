@@ -88,6 +88,18 @@ impl Command {
         }
     }
 
+    /// The panes whose agent it reads from or writes to: a guest's passes
+    /// only while an agent runs in them, so that a guest never reaches the
+    /// owner's shell.
+    #[must_use]
+    pub fn reaches_agent(&self) -> Vec<PaneId> {
+        match self {
+            Self::WatchConversations { panes } => panes.clone(),
+            Self::ReadEarlier { pane, .. } | Self::ReadImage { pane, .. } => vec![*pane],
+            command => command.written_to().into_iter().collect(),
+        }
+    }
+
     /// The pane it writes to, as at the owner's keyboard: what a guest
     /// sends only as its writer.
     fn written_to(&self) -> Option<PaneId> {
@@ -340,5 +352,18 @@ mod tests {
             assert!(told(shared).for_guest(&panes).is_some());
             assert!(told(other).for_guest(&panes).is_none());
         }
+    }
+
+    #[test]
+    fn what_reaches_an_agent_is_what_a_guest_reads_or_writes() {
+        let Setup { shared, other, .. } = setup();
+        assert_eq!(prompt(shared).reaches_agent(), [shared]);
+        let typed = Command::Pane { pane: shared, input: PaneInput::Paste("ls".into()) };
+        assert_eq!(typed.reaches_agent(), [shared]);
+        let watched = Command::WatchConversations { panes: vec![shared, other] };
+        assert_eq!(watched.reaches_agent(), [shared, other]);
+        // Their own part in it reaches no agent: it passes while waiting.
+        assert_eq!(Command::Leave { pane: shared }.reaches_agent(), []);
+        assert_eq!(Command::AskToWrite { pane: shared }.reaches_agent(), []);
     }
 }
