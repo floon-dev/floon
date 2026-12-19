@@ -1,8 +1,9 @@
 //! A statement's rows, read on as they are asked for: a task holds the
 //! statement's transaction and where it read to, so that the next page
 //! costs only its rows. The last rows read are kept, for the last page
-//! after counting and for a step back; further back, the statement
-//! starts again.
+//! after counting and for a step back, and with them the whole text of
+//! their long values, as far as [`WHOLE_BYTES`] allows; further back,
+//! the statement starts again.
 //!
 //! The task lets go of its connection once nobody asked for a while, or
 //! once its [`Cursor`] is dropped.
@@ -21,6 +22,9 @@ const IDLE: Duration = Duration::from_secs(120);
 
 /// Rows kept of those read last.
 const TAIL: usize = 1_000;
+
+/// Bytes of whole long values kept with them; the oldest let go first.
+const WHOLE_BYTES: usize = 32 << 20;
 
 /// What a statement started.
 #[derive(Debug)]
@@ -41,18 +45,49 @@ pub struct Cursor {
 /// The cursor's task is gone: the statement is to be started again.
 pub const GONE: &str = "The rows are no longer open.";
 
+/// The value asked for is not among the rows.
+const NO_ROW: &str = "That row is no longer there.";
+
 #[derive(Debug)]
 enum Ask {
     /// `limit` rows from `offset`, and whether more follow.
     Page { offset: u64, limit: u32 },
     /// How many rows there are.
     Count,
+    /// The value of `row` at `column`, whole.
+    Value { row: u64, column: usize },
 }
 
 #[derive(Debug)]
 enum Answer {
     Page(Vec<Vec<Cell>>, bool),
     Count(u64),
+    Value(Cell),
+}
+
+/// A row read: its cells, and the whole text of those cut, up to
+/// [`VALUE_CHARS`].
+#[derive(Debug, Default)]
+pub(super) struct Row {
+    pub cells: Vec<Cell>,
+    pub whole: Vec<(usize, String)>,
+}
+
+impl Row {
+    /// Its value at `column`, whole; `None` if that was let go.
+    fn whole_cell(&self, column: usize) -> Option<Cell> {
+        match self.cells.get(column)? {
+            Cell::Cut { chars, .. } => {
+                let (_, text) = self.whole.iter().find(|(at, _)| *at == column)?;
+                Some(super::whole_cell(text.clone(), *chars))
+            }
+            cell => Some(cell.clone()),
+        }
+    }
+
+    fn whole_bytes(&self) -> usize {
+        self.whole.iter().map(|(_, text)| text.len()).sum()
+    }
 }
 
 #[derive(Debug)]
@@ -68,6 +103,10 @@ impl Want {
             Ask::Page { offset, .. } => offset < read.first_kept(),
             // Counting reads on to the end.
             Ask::Count => false,
+            Ask::Value { row, column } => {
+                row < read.first_kept()
+                    || read.kept(row).is_some_and(|kept| kept.whole_cell(column).is_none())
+            }
         }
     }
 }
@@ -77,7 +116,7 @@ impl Cursor {
     pub async fn page(&self, offset: u64, limit: u32) -> Result<(Vec<Vec<Cell>>, bool)> {
         match self.ask(Ask::Page { offset, limit }).await? {
             Answer::Page(rows, more) => Ok((rows, more)),
-            Answer::Count(_) => Err(GONE.into()),
+            _ => Err(GONE.into()),
         }
     }
 
@@ -85,7 +124,15 @@ impl Cursor {
     pub async fn count(&self) -> Result<u64> {
         match self.ask(Ask::Count).await? {
             Answer::Count(rows) => Ok(rows),
-            Answer::Page(..) => Err(GONE.into()),
+            _ => Err(GONE.into()),
+        }
+    }
+
+    /// The value of `row` at `column`, whole.
+    pub async fn value(&self, row: u64, column: usize) -> Result<Cell> {
+        match self.ask(Ask::Value { row, column }).await? {
+            Answer::Value(cell) => Ok(cell),
+            _ => Err(GONE.into()),
         }
     }
 
@@ -99,7 +146,7 @@ impl Cursor {
 /// Rows read one at a time, from the first.
 pub(super) trait Rows: Send {
     /// The next row, if there is one.
-    fn next(&mut self) -> BoxFuture<'_, Result<Option<Vec<Cell>>>>;
+    fn next(&mut self) -> BoxFuture<'_, Result<Option<Row>>>;
 }
 
 /// How far the rows were read, and the last of them.
@@ -108,7 +155,9 @@ struct Read {
     /// Rows read.
     position: u64,
     /// The last rows read, up to [`TAIL`].
-    tail: VecDeque<Vec<Cell>>,
+    tail: VecDeque<Row>,
+    /// Bytes of whole values the tail holds.
+    whole: usize,
     /// The last row was read.
     done: bool,
 }
@@ -119,8 +168,14 @@ impl Read {
         self.position - self.tail.len() as u64
     }
 
+    /// Row `row`, if it is still kept.
+    fn kept(&self, row: u64) -> Option<&Row> {
+        let at = row.checked_sub(self.first_kept())?;
+        self.tail.get(usize::try_from(at).ok()?)
+    }
+
     /// Reads the next row, if there is one.
-    async fn next(&mut self, rows: &mut dyn Rows) -> Result<Option<&Vec<Cell>>> {
+    async fn next(&mut self, rows: &mut dyn Rows) -> Result<Option<&Row>> {
         if self.done {
             return Ok(None);
         }
@@ -128,11 +183,23 @@ impl Read {
             self.done = true;
             return Ok(None);
         };
-        if self.tail.len() == TAIL {
-            self.tail.pop_front();
+        if self.tail.len() == TAIL
+            && let Some(gone) = self.tail.pop_front()
+        {
+            self.whole -= gone.whole_bytes();
         }
+        self.whole += row.whole_bytes();
         self.tail.push_back(row);
         self.position += 1;
+        // Over budget: the oldest whole values go, never the newest's.
+        let newest = self.tail.len().saturating_sub(1);
+        for kept in self.tail.iter_mut().take(newest) {
+            if self.whole <= WHOLE_BYTES {
+                break;
+            }
+            self.whole -= kept.whole_bytes();
+            kept.whole.clear();
+        }
         Ok(self.tail.back())
     }
 }
@@ -144,14 +211,16 @@ async fn serve(rows: &mut dyn Rows, read: &mut Read, ask: &Ask) -> Result<Answer
             let end = offset + u64::from(limit);
             let first = read.first_kept();
             let mut page: Vec<Vec<Cell>> = (offset.max(first)..end.min(read.position))
-                .map(|at| read.tail[usize::try_from(at - first).unwrap_or(usize::MAX)].clone())
+                .map(|at| {
+                    read.tail[usize::try_from(at - first).unwrap_or(usize::MAX)].cells.clone()
+                })
                 .collect();
             // On to one past the page, which tells whether more follow.
             while read.position <= end {
                 let at = read.position;
                 let Some(row) = read.next(rows).await? else { break };
                 if (offset..end).contains(&at) {
-                    page.push(row.clone());
+                    page.push(row.cells.clone());
                 }
             }
             Ok(Answer::Page(page, read.position > end))
@@ -159,6 +228,15 @@ async fn serve(rows: &mut dyn Rows, read: &mut Read, ask: &Ask) -> Result<Answer
         Ask::Count => {
             while read.next(rows).await?.is_some() {}
             Ok(Answer::Count(read.position))
+        }
+        Ask::Value { row, column } => {
+            while read.position <= row {
+                if read.next(rows).await?.is_none() {
+                    return Err(NO_ROW.into());
+                }
+            }
+            let cell = read.kept(row).and_then(|kept| kept.whole_cell(column));
+            cell.map(Answer::Value).ok_or_else(|| NO_ROW.into())
         }
     }
 }
@@ -175,7 +253,7 @@ pub(super) fn server<DB>(
     begin: &'static str,
     sql: String,
     columns: Vec<ColumnInfo>,
-    cells: fn(&DB::Row, &[ColumnInfo]) -> Vec<Cell>,
+    cells: fn(&DB::Row, &[ColumnInfo]) -> Row,
 ) -> Cursor
 where
     DB: Database,
@@ -233,7 +311,7 @@ where
 struct Stream<'a, S, R> {
     rows: S,
     columns: &'a [ColumnInfo],
-    cells: fn(&R, &[ColumnInfo]) -> Vec<Cell>,
+    cells: fn(&R, &[ColumnInfo]) -> Row,
 }
 
 impl<S, R> Rows for Stream<'_, S, R>
@@ -241,7 +319,7 @@ where
     S: futures::Stream<Item = std::result::Result<R, sqlx::Error>> + Unpin + Send,
     R: Send,
 {
-    fn next(&mut self) -> BoxFuture<'_, Result<Option<Vec<Cell>>>> {
+    fn next(&mut self) -> BoxFuture<'_, Result<Option<Row>>> {
         Box::pin(async move {
             match self.rows.next().await {
                 Some(Ok(row)) => Ok(Some((self.cells)(&row, self.columns))),
@@ -253,12 +331,13 @@ where
 }
 
 /// A cursor whose pages are each read by `read` afresh, as of a local
-/// file: skipping rows costs little there.
+/// file: skipping rows costs little there; a value whole by `value`.
 pub(super) fn reread(
     columns: Vec<ColumnInfo>,
     read: impl Fn(u64, Option<u32>) -> BoxFuture<'static, Result<(Vec<Vec<Cell>>, bool, u64)>>
     + Send
     + 'static,
+    value: impl Fn(u64, usize) -> BoxFuture<'static, Result<Cell>> + Send + 'static,
 ) -> Cursor {
     let (sender, mut wants) = mpsc::channel::<Want>(4);
     tokio::spawn(async move {
@@ -268,6 +347,7 @@ pub(super) fn reread(
                     read(offset, Some(limit)).await.map(|(rows, more, _)| Answer::Page(rows, more))
                 }
                 Ask::Count => read(0, None).await.map(|(_, _, count)| Answer::Count(count)),
+                Ask::Value { row, column } => value(row, column).await.map(Answer::Value),
             };
             let _ = want.reply.send(answer);
         }
@@ -283,11 +363,49 @@ mod tests {
     struct Numbers(u64, u64);
 
     impl Rows for Numbers {
-        fn next(&mut self) -> BoxFuture<'_, Result<Option<Vec<Cell>>>> {
-            let row = (self.0 < self.1).then(|| vec![Cell::Number(self.0.to_string())]);
+        fn next(&mut self) -> BoxFuture<'_, Result<Option<Row>>> {
+            let row = (self.0 < self.1)
+                .then(|| Row { cells: vec![Cell::Number(self.0.to_string())], whole: Vec::new() });
             self.0 += 1;
             Box::pin(async move { Ok(row) })
         }
+    }
+
+    /// Rows of one long text, cut, each kept whole with it.
+    struct Long(u64, u64);
+
+    impl Rows for Long {
+        fn next(&mut self) -> BoxFuture<'_, Result<Option<Row>>> {
+            let row = (self.0 < self.1).then(|| {
+                let whole = format!("{}{}", self.0, "x".repeat(500));
+                let start = whole.chars().take(400).collect();
+                let chars = whole.chars().count() as u64;
+                Row { cells: vec![Cell::Cut { start, chars }], whole: vec![(0, whole)] }
+            });
+            self.0 += 1;
+            Box::pin(async move { Ok(row) })
+        }
+    }
+
+    #[tokio::test]
+    async fn values_come_whole_from_the_rows_kept_else_from_a_new_start() {
+        let mut rows = Long(0, 10);
+        let mut read = Read::default();
+        let value = |row| Ask::Value { row, column: 0 };
+        // Read on to it.
+        let Answer::Value(Cell::Text(whole)) =
+            serve(&mut rows, &mut read, &value(5)).await.unwrap()
+        else {
+            panic!()
+        };
+        assert!(whole.starts_with("5x") && whole.len() == 501);
+        // Let go of to keep within the budget: started again.
+        read.tail[2].whole.clear();
+        let want = Want { ask: value(2), reply: oneshot::channel().0 };
+        assert!(want.is_behind(&read));
+        let want = Want { ask: value(3), reply: oneshot::channel().0 };
+        assert!(!want.is_behind(&read));
+        assert!(serve(&mut rows, &mut read, &value(10)).await.is_err(), "past the last row");
     }
 
     fn page(answer: Answer) -> (Vec<String>, bool) {

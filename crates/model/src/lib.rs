@@ -28,4 +28,6 @@ pub use preview::{Address, AddressError, Origin, Preview};
 pub use sharing::{NAME_CHARS, Person, Share};
 pub use sync::SyncMode;
 pub use view::{Panel, PanelKind, Side, Tool, View};
-pub use workspace::{Error, Pane, Project, ProjectColor, Result, Tab, Target, Workspace};
+pub use workspace::{
+    Body, Error, Pane, Project, ProjectColor, Result, Sheet, Tab, Target, Workspace,
+};

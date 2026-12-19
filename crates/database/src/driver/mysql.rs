@@ -3,20 +3,30 @@
 use std::time::Duration;
 
 use futures::{FutureExt, future::BoxFuture};
-use protocol::{CELL_CHARS, Cell, ColumnInfo, Page, RowsQuery, TableInfo, TableKind};
+use protocol::{CELL_CHARS, Cell, ColumnInfo, Page, RowsQuery, TableInfo, TableKind, VALUE_CHARS};
 use sqlx::{
     AssertSqlSafe, Decode, Executor, MySql as Sql, MySqlPool, Row, ValueRef,
     mysql::{MySqlConnectOptions, MySqlPoolOptions, MySqlQueryResult, MySqlRow},
 };
 
 use super::{
-    Driver, Result, check_order, cursor::Started, filter, order_by, page, result_cell, run_on,
-    sql_message, text_cell,
+    Driver, Result, check_order,
+    cursor::{self, Started},
+    filter, order_by, page, result_row, run_on, sql_message, text_cell, value_sql, whole_cell,
 };
 use crate::target::Server;
 
 /// How every read begins.
 const READ_ONLY: &str = "START TRANSACTION READ ONLY";
+
+/// What a value read whole selects of column `name`: its text, cut at
+/// [`VALUE_CHARS`], and its length.
+fn whole_selected(name: &str) -> String {
+    format!("LEFT(CAST({name} AS CHAR), {VALUE_CHARS}), CAST(CHAR_LENGTH({name}) AS SIGNED)")
+}
+
+/// The placeholder of a key's value.
+const PARAMETER: fn(usize, &ColumnInfo) -> String = |_, _| "?".to_owned();
 
 /// Longest a statement runs, in milliseconds.
 const STATEMENT_LIMIT: u32 = 30_000;
@@ -195,6 +205,32 @@ impl Driver for MySql {
         .boxed()
     }
 
+    fn value<'a>(
+        &'a self,
+        table: &'a str,
+        key: &'a [(&'a ColumnInfo, String)],
+        column: &'a ColumnInfo,
+    ) -> BoxFuture<'a, Result<Cell>> {
+        async move {
+            let name = quote(&column.name);
+            let sql = value_sql(table, key, &whole_selected(&name), quote, PARAMETER)?;
+            let mut transaction = self.pool.begin_with(READ_ONLY).await.map_err(sql_message)?;
+            // Bound values make it a prepared statement: one statement only.
+            let mut query = sqlx::query(AssertSqlSafe(sql));
+            for (_, value) in key {
+                query = query.bind(value);
+            }
+            let row = query.fetch_optional(&mut *transaction).await.map_err(sql_message)?;
+            transaction.rollback().await.map_err(sql_message)?;
+            let row = row.ok_or("That row is no longer there.")?;
+            let text: Option<String> = row.try_get(0).map_err(sql_message)?;
+            let chars: Option<i64> = row.try_get(1).map_err(sql_message)?;
+            let chars = chars.and_then(|chars| u64::try_from(chars).ok()).unwrap_or_default();
+            Ok(text.map_or(Cell::Null, |text| whole_cell(text, chars)))
+        }
+        .boxed()
+    }
+
     fn run<'a>(&'a self, sql: &'a str) -> BoxFuture<'a, Result<Started>> {
         run_on(&self.pool, READ_ONLY, sql, result_cells, MySqlQueryResult::rows_affected).boxed()
     }
@@ -273,16 +309,12 @@ fn cells(row: &MySqlRow, columns: &[ColumnInfo]) -> Vec<Cell> {
 }
 
 /// The values of a row a statement gave, as the server sent them: text.
-fn result_cells(row: &MySqlRow, columns: &[ColumnInfo]) -> Vec<Cell> {
-    columns
-        .iter()
-        .enumerate()
-        .map(|(index, column)| match row.try_get_raw(index) {
-            Ok(value) if !value.is_null() => <&[u8] as Decode<Sql>>::decode(value)
-                .map_or(Cell::Null, |bytes| result_cell(bytes, column)),
-            _ => Cell::Null,
-        })
-        .collect()
+fn result_cells(row: &MySqlRow, columns: &[ColumnInfo]) -> cursor::Row {
+    let values = (0..columns.len()).map(|index| match row.try_get_raw(index) {
+        Ok(value) if !value.is_null() => <&[u8] as Decode<Sql>>::decode(value).ok(),
+        _ => None,
+    });
+    result_row(values, columns)
 }
 
 #[cfg(test)]

@@ -254,7 +254,11 @@ fn tab_row(
     }
     let style = if active { Style::new() } else { ctx.theme.secondary };
     // Numbered like in the top bar.
-    text.label(buf, &format!("{} {}", index + 1, ctx.state.tab_label(tab)), style);
+    let label = match ctx.sheet_icon(tab) {
+        Some(icon) => format!("{} {icon} {}", index + 1, ctx.state.tab_label(tab)),
+        None => format!("{} {}", index + 1, ctx.state.tab_label(tab)),
+    };
+    text.label(buf, &label, style);
     hits.add(row, hit);
 }
 

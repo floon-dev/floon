@@ -16,7 +16,7 @@ use crate::{
     input::{modifiers, mouse_button},
     pointer::Pointer,
     selection::Selection,
-    table_tabs::Sheet,
+    sheets::SheetView,
     views::{
         changes::Part, commits_dialog::CommitsDialog, empty::Starters, menu::Menu, picker::Picker,
         placement::Offset,
@@ -89,7 +89,7 @@ impl App {
         if let Some(viewer) = &mut self.diff {
             viewer.scroll_sideways(delta * 6);
         } else if matches!(hit, Some(Hit::Table(_)))
-            && let Some(grid) = self.shown_table().and_then(|tab| tab.sheet.grid_mut())
+            && let Some(grid) = self.shown_table().and_then(|tab| tab.view.grid_mut())
         {
             grid.scroll_sideways(delta);
         }
@@ -109,19 +109,20 @@ impl App {
                 return;
             }
             if hit == Some(Hit::Table(TableHit::Editor))
-                && let Some(Sheet::Console(console)) = self.shown_table().map(|tab| &mut tab.sheet)
+                && let Some(SheetView::Console(console)) =
+                    self.shown_table().map(|tab| &mut tab.view)
             {
                 console.scroll_text(delta * 3);
                 return;
             }
             if hit == Some(Hit::Table(TableHit::Sideways))
-                && let Some(grid) = self.shown_table().and_then(|tab| tab.sheet.grid_mut())
+                && let Some(grid) = self.shown_table().and_then(|tab| tab.view.grid_mut())
             {
                 grid.scroll_sideways(delta);
                 return;
             }
             if matches!(hit, Some(Hit::Table(_))) {
-                if let Some(grid) = self.shown_table().and_then(|tab| tab.sheet.grid_mut()) {
+                if let Some(grid) = self.shown_table().and_then(|tab| tab.view.grid_mut()) {
                     grid.wheel(delta * 3);
                     self.request_rows();
                 }
@@ -329,10 +330,6 @@ impl App {
                 Hit::Tab(tab) | Hit::SidebarTab(tab) | Hit::CloseTab(tab) => {
                     self.perform(Action::CloseTab(tab))
                 }
-                Hit::TableTab(id) | Hit::CloseTableTab(id) => {
-                    self.close_table(id);
-                    false
-                }
                 // And "+" opens a terminal right away, without the picker.
                 Hit::NewTab => match self.snapshot().active_project() {
                     Some(project) => self.perform(Action::Command(Command::CreateTab {
@@ -398,7 +395,8 @@ impl App {
             Hit::Divider(index) => {
                 self.drag = self.layout.dividers.get(index).and_then(|divider| {
                     let (_, tab) = self.workspace.find_tab(divider.tab)?;
-                    Some(Drag::Divider { divider: divider.clone(), panes: tab.layout.panes() })
+                    let panes = tab.layout()?.panes();
+                    Some(Drag::Divider { divider: divider.clone(), panes })
                 });
                 return false;
             }
@@ -408,13 +406,11 @@ impl App {
             }
             Hit::Tab(tab) => {
                 self.stop_visiting();
-                self.hide_tables();
                 self.drag = Some(Drag::Tab { tab, from: mouse.column, moved: false });
                 Action::Command(ViewCommand::SelectTab { tab }.into())
             }
             Hit::SidebarTab(tab) => {
                 self.stop_visiting();
-                self.hide_tables();
                 self.drag = Some(Drag::SidebarTab { tab, from: mouse.row, moved: false });
                 Action::Command(ViewCommand::SelectTab { tab }.into())
             }
@@ -502,12 +498,12 @@ impl App {
                 self.on_database_press(hit, double);
                 return false;
             }
-            Hit::Table(TableHit::Scrollbar) => {
+            Hit::Table(TableHit::Scrollbar | TableHit::ValueScrollbar) => {
                 self.drag = self.grab_table(mouse.row).map(|grab| Drag::TableScrollbar { grab });
                 return false;
             }
             Hit::Table(TableHit::Sideways) => {
-                let grid = self.shown_table().and_then(|tab| tab.sheet.grid_mut());
+                let grid = self.shown_table().and_then(|tab| tab.view.grid_mut());
                 let grab = grid.and_then(|grid| grid.grab_sideways(mouse.column));
                 self.drag = grab.map(|grab| Drag::TableSideways { grab });
                 return false;
@@ -521,15 +517,6 @@ impl App {
                 if part == TableHit::Editor {
                     self.drag = Some(Drag::ConsoleText);
                 }
-                return false;
-            }
-            Hit::TableTab(id) => {
-                self.stop_visiting();
-                self.show_table(id);
-                return false;
-            }
-            Hit::CloseTableTab(id) => {
-                self.close_table(id);
                 return false;
             }
             Hit::MenuItem(_)
@@ -771,18 +758,19 @@ impl App {
                 }
             }
             Some(Drag::TableScrollbar { grab }) => {
-                if let Some(grid) = self.shown_table().and_then(|tab| tab.sheet.grid_mut()) {
+                if let Some(grid) = self.shown_table().and_then(|tab| tab.view.grid_mut()) {
                     grid.drag(mouse.row, grab);
                 }
                 self.request_rows();
             }
             Some(Drag::TableSideways { grab }) => {
-                if let Some(grid) = self.shown_table().and_then(|tab| tab.sheet.grid_mut()) {
+                if let Some(grid) = self.shown_table().and_then(|tab| tab.view.grid_mut()) {
                     grid.drag_sideways(mouse.column, grab);
                 }
             }
             Some(drag @ (Drag::ConsoleText | Drag::ConsoleSplit)) => {
-                if let Some(Sheet::Console(console)) = self.shown_table().map(|tab| &mut tab.sheet)
+                if let Some(SheetView::Console(console)) =
+                    self.shown_table().map(|tab| &mut tab.view)
                 {
                     match drag {
                         Drag::ConsoleSplit => console.resize(mouse.row),

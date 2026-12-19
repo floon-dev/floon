@@ -310,8 +310,8 @@ struct App {
     /// The width of the diff viewer's files the user chose, for the
     /// next one opened.
     diff_files_width: Option<u16>,
-    /// The tables open in tabs.
-    tables: crate::table_tabs::TableTabs,
+    /// What the tabs of tables and consoles show.
+    sheets: crate::sheets::Sheets,
     /// The dialog that adds or changes a database, when open.
     connection: Option<crate::views::connection_dialog::ConnectionDialog>,
     /// Requests about databases not answered yet, and what each was for.
@@ -408,7 +408,7 @@ impl App {
             popped_up: None,
             diff: None,
             diff_files_width: None,
-            tables: crate::table_tabs::TableTabs::default(),
+            sheets: crate::sheets::Sheets::default(),
             connection: None,
             database_asks: HashMap::new(),
             screen: Rect::default(),
@@ -609,15 +609,20 @@ impl App {
     fn on_engine_event(&mut self, event: Event) -> bool {
         match event {
             Event::Model { workspace, view } => {
-                // Another terminal tab shown: the table in place of the
-                // terminals makes way.
+                // Another tab shown: the consoles' texts are kept.
                 let before = self.view.active_tab(&self.workspace).map(|tab| tab.id);
                 self.workspace = workspace;
                 self.view = view;
-                if self.view.active_tab(&self.workspace).map(|tab| tab.id) != before {
-                    self.hide_tables();
+                let shown = self.view.active_tab(&self.workspace).map(|tab| tab.id);
+                if shown != before {
+                    self.keep_console_text(true);
+                    // A table or console shown takes the keys.
+                    if self.shown_sheet_tab().is_some() {
+                        self.tools.focus(None);
+                    }
                 }
                 self.forget_what_is_gone();
+                self.follow_sheets();
                 self.update_title();
                 self.refresh_tools();
             }
@@ -695,10 +700,6 @@ impl App {
     /// overlays acting on them, a selection, a drag, remembered sizes.
     fn forget_what_is_gone(&mut self) {
         let workspace = Arc::clone(&self.workspace);
-        let gone = self.tables.retain_projects(|project| workspace.project(project).is_some());
-        for tab in gone {
-            self.let_go(tab);
-        }
         self.forget_closed_share();
         if self.menu.as_ref().is_some_and(|menu| !menu.is_valid(&workspace)) {
             self.menu = None;
@@ -726,7 +727,9 @@ impl App {
         // line it moves was rearranged.
         let drag_valid = match &self.drag {
             Some(Drag::Divider { divider, panes }) => {
-                workspace.find_tab(divider.tab).is_some_and(|(_, tab)| tab.layout.panes() == *panes)
+                workspace.find_tab(divider.tab).is_some_and(|(_, tab)| {
+                    tab.layout().is_some_and(|layout| layout.panes() == *panes)
+                })
             }
             Some(Drag::Scrollbar { pane, .. } | Drag::Forward(pane, _)) => {
                 workspace.find_pane(*pane).is_some()
@@ -887,7 +890,7 @@ impl App {
         } else if let Some(dialog) = &mut self.connection {
             dialog.paste(&text);
         } else if let Some(tab) = self.shown_table() {
-            tab.sheet.paste(&text);
+            tab.view.paste(&text);
             self.keep_console_text(false);
         } else if self.phone.is_some() {
             self.paste_into_phone(&text);

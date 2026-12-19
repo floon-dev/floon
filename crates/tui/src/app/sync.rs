@@ -51,13 +51,13 @@ impl App {
     /// The terminal of `tab`, when it has only one.
     pub(super) fn only_pane(&self, tab: TabId) -> Option<PaneId> {
         let (_, tab) = self.workspace.find_tab(tab)?;
-        (tab.panes.len() == 1).then(|| tab.first_pane())
+        tab.first_pane().filter(|_| tab.panes().len() == 1)
     }
 
     /// The tab of `pane`, when that is its only terminal.
     pub(super) fn alone(&self, pane: PaneId) -> Option<TabId> {
         let (_, tab, _) = self.workspace.find_pane(pane)?;
-        (tab.panes.len() == 1).then_some(tab.id)
+        (tab.panes().len() == 1).then_some(tab.id)
     }
 
     /// Says what syncing the session in `pane` does, and syncs it once

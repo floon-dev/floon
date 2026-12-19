@@ -75,7 +75,7 @@ impl<'a> Button<'a> {
     pub fn icon(hit: Hit, ctx: &ViewContext<'_>) -> Self {
         let icons = ctx.theme.icons;
         let (text, hover_fg) = match hit {
-            Hit::CloseTab(_) | Hit::CloseTableTab(_) | Hit::PaneButton(_, PaneButton::Close) => {
+            Hit::CloseTab(_) | Hit::PaneButton(_, PaneButton::Close) => {
                 (icons.close, ctx.theme.danger)
             }
             Hit::PaneButton(_, PaneButton::Share) => (icons.share, ctx.theme.accent),

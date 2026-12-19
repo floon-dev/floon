@@ -141,6 +141,8 @@ pub struct Theme {
     /// A text field of a form, and the one being typed in.
     pub field: Style,
     pub field_focus: Style,
+    /// Every other row of a table, faintly shaded to follow a row by.
+    pub row_stripe: Option<Style>,
     pub icons: &'static Icons,
     palette: Option<Palette>,
     tone: Tone,
@@ -184,6 +186,7 @@ impl Theme {
             selection: Style::new().add_modifier(Modifier::REVERSED),
             field: Style::new().add_modifier(Modifier::UNDERLINED),
             field_focus: Style::new().fg(accent).add_modifier(Modifier::UNDERLINED),
+            row_stripe: None,
             icons: &Icons::UNICODE,
             palette,
             tone,
@@ -213,6 +216,7 @@ impl Theme {
             selection: Style::new().bg(palette.wash(accent_rgb, 0.35)),
             field: Style::new().fg(foreground).bg(palette.neutral(0.16)),
             field_focus: Style::new().fg(foreground).bg(palette.wash(accent_rgb, 0.22)),
+            row_stripe: Some(Style::new().bg(palette.neutral(0.04))),
             ..base
         }
     }

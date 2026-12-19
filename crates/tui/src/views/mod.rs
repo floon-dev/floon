@@ -45,6 +45,7 @@ pub mod toast;
 pub mod tools;
 pub mod tooltip;
 pub mod top_bar;
+pub mod value_view;
 pub mod visit;
 pub mod wording;
 
@@ -58,6 +59,21 @@ pub use draw::{
 pub const NEEDS_YOU: &str = "Needs you";
 
 pub use text::{ago, display_path, file_size, text_width, truncate};
+
+/// A table's or a console's tab whose database is not there to show:
+/// `message` says why, in the middle of the card.
+pub fn waiting_sheet(
+    tab_card: ratatui::layout::Rect,
+    message: &str,
+    buf: &mut ratatui::buffer::Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut crate::hit::HitMap,
+) {
+    let Some(main) = tab_sheet(tab_card, buf, ctx, hits) else { return };
+    let width = text_width(message).min(main.width);
+    let x = main.x + (main.width - width) / 2;
+    put(buf, x, main.y + main.height / 2, message, ctx.theme.muted, main.right());
+}
 
 /// Draws the frame of a sheet shown in a tab in place of the terminals,
 /// as a table or a console, lit as a focused terminal's is; returns what

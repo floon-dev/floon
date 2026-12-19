@@ -18,7 +18,7 @@ use std::path::Path;
 use database::{Databases, ENV_CONNECTION};
 use protocol::{
     Access, Cell, ConnectionSettings, DatabaseKind, DatabaseReply, DatabaseRequest, Order,
-    RowsQuery, SshAuth, SshSettings, Statement, StatementResult, TableKind,
+    RowsQuery, SshAuth, SshSettings, Statement, StatementResult, TableKind, ValueOf,
 };
 
 async fn ask(databases: &Databases, root: &Path, request: DatabaseRequest) -> DatabaseReply {
@@ -78,6 +78,8 @@ async fn browse(env: &str, table: &str) {
     let avatar = page.columns.iter().position(|c| c.name == "avatar").unwrap();
     assert!(page.rows.iter().any(|row| matches!(row[avatar], Cell::Bytes(n) if n >= 512)));
 
+    read_whole(&databases, root.path(), table, &page).await;
+
     // Sorted, filtered and far into the table.
     let query = RowsQuery {
         offset: 10,
@@ -134,6 +136,30 @@ async fn browse(env: &str, table: &str) {
     assert!(message.contains("no_such_column"), "{message}");
 }
 
+/// A long text of `page` whole, found by its key.
+async fn read_whole(databases: &Databases, root: &Path, table: &str, page: &protocol::Page) {
+    let id = page.columns.iter().position(|c| c.name == "id").unwrap();
+    let bio = page.columns.iter().position(|c| c.name == "bio").unwrap();
+    let cut = page.rows.iter().find(|row| matches!(row[bio], Cell::Cut { .. })).unwrap();
+    let Cell::Cut { start, chars } = &cut[bio] else { unreachable!() };
+    let of = ValueOf::Row {
+        table: table.into(),
+        key: vec![("id".into(), cut[id].text().unwrap().into())],
+        column: "bio".into(),
+    };
+    let value = DatabaseRequest::Value {
+        project: model::ProjectId::default(),
+        connection: ENV_CONNECTION.into(),
+        of,
+    };
+    let started = std::time::Instant::now();
+    let reply = ask(databases, root, value).await;
+    eprintln!("{table}: a value whole in {:?}", started.elapsed());
+    let DatabaseReply::Value { cell: Cell::Text(whole) } = reply else { panic!("{reply:?}") };
+    assert!(whole.starts_with(start.as_str()));
+    assert_eq!(whole.chars().count() as u64, *chars);
+}
+
 fn run(sql: &str, cursor: Option<u64>, offset: u64, limit: u32) -> DatabaseRequest {
     DatabaseRequest::Run {
         project: model::ProjectId::default(),
@@ -178,6 +204,24 @@ async fn console(env: &str, mysql: bool) {
     // Back: started again.
     let (ids, _, _) = ran(&databases, root, run(sql, cursor, 10, 1)).await;
     assert_eq!(ids, ["11"]);
+    // A long text whole, from the rows the cursor read.
+    for row in [993, 13] {
+        let value = DatabaseRequest::Value {
+            project: model::ProjectId::default(),
+            connection: ENV_CONNECTION.into(),
+            of: ValueOf::Result {
+                statement: Statement { sql: sql.into(), access: Access::ReadOnly },
+                cursor,
+                row,
+                column: 1,
+            },
+        };
+        let started = std::time::Instant::now();
+        let reply = ask(&databases, root, value).await;
+        eprintln!("row {row}: a value whole in {:?}", started.elapsed());
+        let DatabaseReply::Value { cell: Cell::Text(whole) } = reply else { panic!("{reply:?}") };
+        assert!(whole.chars().count() > protocol::CELL_CHARS, "{whole}");
+    }
     let count = DatabaseRequest::CountRun {
         project: model::ProjectId::default(),
         connection: ENV_CONNECTION.into(),

@@ -120,7 +120,7 @@ mod tests {
         let visible = workspace.add_project(None, "/a".into());
         let hidden = workspace.add_project(None, "/b".into());
         workspace.set_project_hideable(hidden, true).unwrap();
-        let pane_of = |project| workspace.project(project).unwrap().tabs[0].first_pane();
+        let pane_of = |project| workspace.project(project).unwrap().tabs[0].first_pane().unwrap();
         let told = [(pane_of(visible), Attention::NeedsYou), (pane_of(hidden), Attention::Done)];
         let mut view = View::default();
         assert_eq!(shown(&workspace, &view, &told), told);

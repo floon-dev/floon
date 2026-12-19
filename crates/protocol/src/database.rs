@@ -232,6 +232,28 @@ pub struct RowsQuery {
 /// how long it is.
 pub const CELL_CHARS: usize = 400;
 
+/// Characters of text a value read whole holds at most, as
+/// [`DatabaseRequest::Value`] reads it; longer text is cut there.
+pub const VALUE_CHARS: usize = 1_000_000;
+
+/// Which value to read whole.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case", tag = "type")]
+pub enum ValueOf {
+    /// Of a table's row, found by its primary key: each key column's name
+    /// and value, as text.
+    Row { table: String, key: Vec<(String, String)>, column: String },
+    /// Of a row a statement gave, by its index, read on from `cursor`
+    /// while it is open.
+    Result {
+        statement: Statement,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cursor: Option<u64>,
+        row: u64,
+        column: usize,
+    },
+}
+
 /// A value of a row.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case", tag = "type", content = "value")]
@@ -366,6 +388,8 @@ pub enum DatabaseRequest {
     },
     /// Closes a cursor no longer read, letting go of its connection.
     Release { project: ProjectId, cursor: u64 },
+    /// A value whole, up to [`VALUE_CHARS`], where a page cut it.
+    Value { project: ProjectId, connection: String, of: ValueOf },
     /// The text of a database's console, as last saved.
     Console { project: ProjectId, connection: String },
     /// Keeps the text of a database's console, on this computer only.
@@ -391,6 +415,7 @@ impl DatabaseRequest {
             | Self::Run { project, .. }
             | Self::CountRun { project, .. }
             | Self::Release { project, .. }
+            | Self::Value { project, .. }
             | Self::Console { project, .. }
             | Self::SaveConsole { project, .. }
             | Self::TrustHost { project, .. } => *project,
@@ -437,6 +462,10 @@ pub enum DatabaseReply {
         cursor: Option<u64>,
         result: Arc<StatementResult>,
         millis: u64,
+    },
+    /// A value whole, as [`DatabaseRequest::Value`] asked.
+    Value {
+        cell: Cell,
     },
     /// Closed, or done without an answer.
     Done,

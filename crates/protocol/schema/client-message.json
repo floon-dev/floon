@@ -353,6 +353,27 @@
           ]
         },
         {
+          "description": "Opens a tab that shows a database's table or console, or shows\nthe one that does already. From floon's own interface only:\ndatabases are reached on this computer alone. Added in revision 15.",
+          "type": "object",
+          "properties": {
+            "project": {
+              "$ref": "#/$defs/ProjectId"
+            },
+            "sheet": {
+              "$ref": "#/$defs/Sheet"
+            },
+            "type": {
+              "type": "string",
+              "const": "open_sheet"
+            }
+          },
+          "required": [
+            "type",
+            "project",
+            "sheet"
+          ]
+        },
+        {
           "type": "object",
           "properties": {
             "tab": {
@@ -1682,6 +1703,31 @@
           ]
         },
         {
+          "description": "A value whole, up to [`VALUE_CHARS`], where a page cut it.",
+          "type": "object",
+          "properties": {
+            "connection": {
+              "type": "string"
+            },
+            "of": {
+              "$ref": "#/$defs/ValueOf"
+            },
+            "project": {
+              "$ref": "#/$defs/ProjectId"
+            },
+            "type": {
+              "type": "string",
+              "const": "value"
+            }
+          },
+          "required": [
+            "type",
+            "project",
+            "connection",
+            "of"
+          ]
+        },
+        {
           "description": "The text of a database's console, as last saved.",
           "type": "object",
           "properties": {
@@ -2872,6 +2918,31 @@
         }
       ]
     },
+    "Sheet": {
+      "description": "A database's table, or its console, shown in a tab in place of\nterminals. Databases are reached on this computer only: such tabs are\nnever sent to devices or guests. Added in revision 15.",
+      "type": "object",
+      "properties": {
+        "connection": {
+          "description": "The database, by the id floon lists it with.",
+          "type": "string"
+        },
+        "database": {
+          "description": "The database's name when the tab opened, to name a console's tab\nuntil the databases are listed.",
+          "type": "string"
+        },
+        "table": {
+          "description": "The table shown; none for the database's console.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "connection",
+        "database"
+      ]
+    },
     "SshAuth": {
       "description": "How to sign in to an SSH server.",
       "oneOf": [
@@ -3128,6 +3199,86 @@
         "incoming",
         "behind",
         "ahead"
+      ]
+    },
+    "ValueOf": {
+      "description": "Which value to read whole.",
+      "oneOf": [
+        {
+          "description": "Of a table's row, found by its primary key: each key column's name\nand value, as text.",
+          "type": "object",
+          "properties": {
+            "column": {
+              "type": "string"
+            },
+            "key": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              }
+            },
+            "table": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "row"
+            }
+          },
+          "required": [
+            "type",
+            "table",
+            "key",
+            "column"
+          ]
+        },
+        {
+          "description": "Of a row a statement gave, by its index, read on from `cursor`\nwhile it is open.",
+          "type": "object",
+          "properties": {
+            "column": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "cursor": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
+            "row": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "statement": {
+              "$ref": "#/$defs/Statement"
+            },
+            "type": {
+              "type": "string",
+              "const": "result"
+            }
+          },
+          "required": [
+            "type",
+            "statement",
+            "row",
+            "column"
+          ]
+        }
       ]
     },
     "ViewCommand": {

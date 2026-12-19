@@ -247,20 +247,21 @@ impl View {
         tabs
     }
 
-    /// The pane with the focus in `tab`, else its first one.
+    /// The pane with the focus in `tab`, else its first one; none in a
+    /// sheet's tab.
     #[must_use]
-    pub fn focused_in(&self, tab: &Tab) -> PaneId {
+    pub fn focused_in(&self, tab: &Tab) -> Option<PaneId> {
         self.focused
             .get(&tab.id)
             .copied()
             .filter(|pane| tab.pane(*pane).is_some())
-            .unwrap_or_else(|| tab.first_pane())
+            .or_else(|| tab.first_pane())
     }
 
     /// The pane that receives keyboard input.
     #[must_use]
     pub fn focused_pane(&self, workspace: &Workspace) -> Option<PaneId> {
-        self.active_tab(workspace).map(|tab| self.focused_in(tab))
+        self.active_tab(workspace).and_then(|tab| self.focused_in(tab))
     }
 
     /// Whether the tabs of `project` are listed.
@@ -560,10 +561,10 @@ mod tests {
         let (workspace, mut view, project) = setup();
         let tab = &workspace.project(project).unwrap().tabs[0];
         assert_eq!(view.active_tab(&workspace).map(|t| t.id), Some(tab.id));
-        assert_eq!(view.focused_pane(&workspace), Some(tab.panes[0].id));
+        assert_eq!(view.focused_pane(&workspace), Some(tab.panes()[0].id));
         // A focus on a pane that is gone falls back to the tab's first one.
         view.focused.insert(tab.id, PaneId::new());
-        assert_eq!(view.focused_in(tab), tab.panes[0].id);
+        assert_eq!(view.focused_in(tab), Some(tab.panes()[0].id));
     }
 
     #[test]
@@ -646,7 +647,7 @@ mod tests {
     #[test]
     fn revealing_a_pane_unfolds_its_project_and_focusing_does_not() {
         let (workspace, mut view, project) = setup();
-        let pane = workspace.project(project).unwrap().tabs[0].panes[0].id;
+        let pane = workspace.project(project).unwrap().tabs[0].panes()[0].id;
         view.set_expanded(&workspace, project, false).unwrap();
         view.focus_pane(&workspace, pane).unwrap();
         assert!(!view.is_expanded(project));
@@ -658,7 +659,7 @@ mod tests {
     fn focus_selects_the_tab_and_project() {
         let (mut workspace, mut view, _) = setup();
         let other = workspace.add_project(None, PathBuf::from("/tmp/other"));
-        let pane = workspace.project(other).unwrap().tabs[0].panes[0].id;
+        let pane = workspace.project(other).unwrap().tabs[0].panes()[0].id;
         let split = workspace.split_pane(pane, Axis::Horizontal).unwrap();
         view.focus_pane(&workspace, split).unwrap();
         assert!(view.is_active_project(&workspace, other));
@@ -668,7 +669,7 @@ mod tests {
     #[test]
     fn closing_the_focused_pane_focuses_the_one_focused_before() {
         let (mut workspace, mut view, project) = setup();
-        let a = workspace.project(project).unwrap().tabs[0].panes[0].id;
+        let a = workspace.project(project).unwrap().tabs[0].panes()[0].id;
         let b = workspace.split_pane(a, Axis::Horizontal).unwrap();
         let c = workspace.split_pane(b, Axis::Vertical).unwrap();
         for pane in [a, c, b] {

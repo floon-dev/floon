@@ -84,17 +84,6 @@ impl TableViewer {
         }
     }
 
-    /// Whether it shows `table` of `connection`.
-    #[must_use]
-    pub fn is(&self, connection: &str, table: &str) -> bool {
-        self.connection == connection && self.info.name == table
-    }
-
-    #[must_use]
-    pub fn info(&self) -> &TableInfo {
-        &self.info
-    }
-
     /// Its database as listed again: its name or where it is may have
     /// changed.
     pub fn listed(&mut self, database: &DatabaseConnection) {

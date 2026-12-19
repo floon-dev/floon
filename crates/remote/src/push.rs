@@ -224,7 +224,7 @@ mod tests {
     fn a_notification_says_who_needs_you_where_and_what_it_asks() {
         let mut workspace = Workspace::default();
         let project = workspace.add_project(Some("floon".into()), "/a".into());
-        let pane = workspace.project(project).unwrap().tabs[0].first_pane();
+        let pane = workspace.project(project).unwrap().tabs[0].first_pane().unwrap();
         let mut overview = Overview::default();
         overview.panes.insert(
             pane,

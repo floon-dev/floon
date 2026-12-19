@@ -59,7 +59,7 @@ async fn next<T>(events: &mut UnboundedReceiver<Event>, pick: impl Fn(Event) -> 
 }
 
 fn panes_shown(workspace: &Workspace, view: &View) -> usize {
-    view.active_tab(workspace).map_or(0, |tab| tab.panes.len())
+    view.active_tab(workspace).map_or(0, |tab| tab.panes().len())
 }
 
 fn type_line(engine: &Connection, pane: model::PaneId, text: &str) {
@@ -311,7 +311,7 @@ async fn clients_in_other_processes_speak_the_wire_protocol() {
     started.client.connection.send(Command::CreateTab { project, launch: None, cwd: None });
     wait_for(&mut started.client.events, &mut workspace, &mut view, |w, v| panes_shown(w, v) == 1)
         .await;
-    let pane = view.active_tab(&workspace).unwrap().panes[0].id;
+    let pane = view.active_tab(&workspace).unwrap().panes()[0].id;
 
     let mut phone = engine::WireClient::new(
         started.handle.clone(),
@@ -405,7 +405,7 @@ async fn a_session_a_pane_continues_is_shown_there_not_started_again() {
     let mut workspace = Workspace::default();
     let project = workspace.add_project(None, dir.path().to_owned());
     let tab = workspace.add_tab(project, None).unwrap();
-    let pane = workspace.find_tab(tab).unwrap().1.first_pane();
+    let pane = workspace.find_tab(tab).unwrap().1.first_pane().unwrap();
     // An id floon would not type into a shell: nothing starts as floon does.
     let id = "kept, not plain".to_owned();
     let session = model::SessionRef { agent: model::AgentKind::ClaudeCode, id: id.clone() };
@@ -499,7 +499,7 @@ async fn a_guest_joins_one_session_sees_only_it_and_writes_when_let() {
     let other = view
         .active_tab(&workspace)
         .unwrap()
-        .panes
+        .panes()
         .iter()
         .map(|p| p.id)
         .find(|p| *p != shared)
@@ -660,7 +660,7 @@ async fn joins_are_asked_by_floon_alone_and_answered_by_the_owner() {
         panes_shown(w, v) == protocol::MOST_INVITES + 1
     })
     .await;
-    let panes: Vec<_> = view.active_tab(&workspace).unwrap().panes.iter().map(|p| p.id).collect();
+    let panes: Vec<_> = view.active_tab(&workspace).unwrap().panes().iter().map(|p| p.id).collect();
     for pane in &panes {
         if *pane != panes[0] {
             start_agent(&mut started, dir.path(), *pane).await;
@@ -801,7 +801,7 @@ async fn a_share_restored_reaches_its_guests_only_once_its_agent_runs() {
     let mut workspace = Workspace::default();
     let project = workspace.add_project(None, dir.path().to_owned());
     let tab = workspace.add_tab(project, None).unwrap();
-    let pane = workspace.find_tab(tab).unwrap().1.first_pane();
+    let pane = workspace.find_tab(tab).unwrap().1.first_pane().unwrap();
     let ana = workspace.add_person("Ana");
     workspace.add_guest(pane, ana).unwrap();
     workspace.give_writing(pane, ana).unwrap();
@@ -831,5 +831,75 @@ async fn a_share_restored_reaches_its_guests_only_once_its_agent_runs() {
     let prompt = Command::Prompt { pane, text: "hi".into(), attachments: Vec::new() };
     let request = guest.connection.send(prompt);
     taken(&mut guest.events, request).await;
+    started.client.connection.send(Command::Shutdown);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tables_and_consoles_are_tabs_this_computer_alone_sees() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut started = engine::start(Saved::default(), None, dir.path());
+    let (mut workspace, mut view) = first_model(&mut started.client.events).await;
+    let local = &started.client.connection;
+    local.send(Command::CreateProject { name: Some("shop".into()), root: dir.path().into() });
+    wait_for(&mut started.client.events, &mut workspace, &mut view, |w, _| w.projects.len() == 1)
+        .await;
+    let project = workspace.projects[0].id;
+    let first = workspace.projects[0].tabs[0].id;
+    let sheet = model::Sheet {
+        connection: "env".into(),
+        database: "shop".into(),
+        table: Some("users".into()),
+    };
+
+    // Opened, a table's tab is shown, last; opened again, the same.
+    local.send(Command::OpenSheet { project, sheet: sheet.clone() });
+    local.send(Command::OpenSheet { project, sheet: sheet.clone() });
+    local.send(Command::CreateTab { project, launch: None, cwd: None });
+    wait_for(&mut started.client.events, &mut workspace, &mut view, |w, _| {
+        w.projects[0].tabs.len() == 3
+    })
+    .await;
+    let tabs: Vec<_> = workspace.projects[0].tabs.iter().map(|tab| tab.id).collect();
+    let (table, last) = (tabs[1], tabs[2]);
+    assert_eq!(workspace.projects[0].tabs[1].sheet(), Some(&sheet));
+    local.send(Command::OpenSheet { project, sheet: sheet.clone() });
+    wait_for(&mut started.client.events, &mut workspace, &mut view, |w, v| {
+        v.active_tab(w).is_some_and(|tab| tab.id == table)
+    })
+    .await;
+    assert_eq!(workspace.projects[0].tabs.len(), 3);
+
+    // A phone sees the terminals' tabs only, and cannot reach the table's.
+    let mut phone = started.handle.connect(ClientKind::Remote(Grant::Owner));
+    let (mut phone_workspace, mut phone_view) = first_model(&mut phone.events).await;
+    let seen = |w: &Workspace| w.projects[0].tabs.iter().map(|tab| tab.id).collect::<Vec<_>>();
+    assert_eq!(seen(&phone_workspace), [first, last]);
+    let overview = next(&mut phone.events, |event| match event {
+        Event::Overview { overview } => Some(overview),
+        _ => None,
+    })
+    .await;
+    assert!(!overview.tabs.contains_key(&table), "{overview:?}");
+    for command in [
+        Command::OpenSheet { project, sheet },
+        Command::CloseTab { tab: table },
+        Command::Rename { target: model::Target::Tab(table), name: "x".into() },
+        ViewCommand::SelectTab { tab: table }.into(),
+    ] {
+        let request = phone.connection.send(command);
+        assert_eq!(error_for(&mut phone.events, request).await, ErrorCode::NotAllowed);
+    }
+
+    // The phone counts places among the tabs it sees.
+    phone.connection.send(Command::MoveTab { tab: last, index: 0 });
+    wait_for(&mut phone.events, &mut phone_workspace, &mut phone_view, |w, _| {
+        seen(w) == [last, first]
+    })
+    .await;
+    wait_for(&mut started.client.events, &mut workspace, &mut view, |w, _| {
+        w.projects[0].tabs[0].id == last
+    })
+    .await;
+    assert_eq!(seen(&workspace), [last, first, table]);
     started.client.connection.send(Command::Shutdown);
 }

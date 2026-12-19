@@ -19,7 +19,7 @@ use crate::{
     geometry::ScreenLayout,
     hit::{GitCount, Hit, HitMap, ShellButton},
     screen_guard::ScreenGuard,
-    table_tabs::Sheet,
+    sheets::SheetView,
     views::{self, ViewContext, diff_view::DiffViewer, empty::Starters},
 };
 
@@ -233,8 +233,10 @@ impl App {
         let mut tools = std::mem::take(&mut self.tools);
         let mut push = self.commits.take();
         let mut diff = self.diff.take();
-        let mut tables = std::mem::take(&mut self.tables);
-        let project = self.snapshot().active_project().map(|project| project.id);
+        let mut sheets = std::mem::take(&mut self.sheets);
+        // The table or console shown in place of the terminals, if one is.
+        let sheet = self.snapshot().active_tab().and_then(|tab| Some((tab.id, tab.sheet()?)));
+        let sheet = sheet.map(|(tab, sheet)| (tab, sheet.clone()));
         let mut shown = Shown::default();
         let previous = std::mem::take(&mut self.shown);
         // Whether the window changed its size after the layout was made:
@@ -253,17 +255,28 @@ impl App {
                 // While the file browser has the keys, the terminal's
                 // cursor does not blink as if it had them.
                 cursor = views::panes::render(&layout, buf, &ctx, &mut hits);
-                // A table in place of the terminals, under the tabs.
-                let table = tables.shown_mut(project);
-                let table_shown = table.is_some();
-                if let Some(tab) = table {
+                // A table or a console in place of the terminals, under
+                // the tabs; until its database is known, what it waits for.
+                let table_shown = sheet.is_some();
+                if let Some((tab, sheet)) = &sheet {
                     let card = layout.tab_card;
-                    cursor = match &mut tab.sheet {
-                        Sheet::Table(viewer) => {
+                    let project = ctx.state.active_project().map(|project| project.id);
+                    cursor = match sheets.get_mut(*tab).map(|tab| &mut tab.view) {
+                        Some(SheetView::Table(viewer)) => {
                             views::table_view::render(viewer, card, buf, &ctx, &mut hits)
                         }
-                        Sheet::Console(console) => {
+                        Some(SheetView::Console(console)) => {
                             views::console_view::render(console, card, buf, &ctx, &mut hits)
+                        }
+                        None => {
+                            let known = project.is_some_and(|project| sheets.knows(project));
+                            let message = if known {
+                                format!("“{}” is no longer listed.", sheet.database)
+                            } else {
+                                "Connecting…".to_owned()
+                            };
+                            views::waiting_sheet(card, &message, buf, &ctx, &mut hits);
+                            None
                         }
                     };
                 }
@@ -279,7 +292,7 @@ impl App {
                     layout.top_bar,
                     layout.tab_card,
                     lit.as_ref(),
-                    views::top_bar::Tabs { strip: &mut tab_strip, tables: &tables },
+                    &mut tab_strip,
                     buf,
                     &ctx,
                     &mut hits,
@@ -420,7 +433,7 @@ impl App {
         self.tools = tools;
         self.commits = push;
         self.diff = diff;
-        self.tables = tables;
+        self.sheets = sheets;
         self.animations = animations;
         self.tab_strip = tab_strip;
         self.project_list = project_list;

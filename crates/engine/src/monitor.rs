@@ -363,7 +363,7 @@ mod tests {
         let project = workspace.add_project(None, "/src".into());
         let first = workspace.panes().next().unwrap().id;
         let tab = workspace.add_tab(project, None).unwrap();
-        let second = workspace.find_tab(tab).unwrap().1.first_pane();
+        let second = workspace.find_tab(tab).unwrap().1.first_pane().unwrap();
 
         let mut saved = AgentSessions::default();
         saved.projects.insert(project, vec![session("b", "/src", 200), session("a", "/src", 150)]);

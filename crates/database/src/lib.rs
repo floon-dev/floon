@@ -24,8 +24,8 @@ use std::{
 };
 
 use protocol::{
-    Access, ColumnInfo, ConnectionSource, DatabaseConnection, DatabaseKind, DatabaseReply,
-    DatabaseRequest, Page, RowsQuery, Statement, StatementResult,
+    Access, Cell, ColumnInfo, ConnectionSource, DatabaseConnection, DatabaseKind, DatabaseReply,
+    DatabaseRequest, Page, RowsQuery, Statement, StatementResult, ValueOf,
 };
 use sql::{Dialect, StatementKind};
 
@@ -198,6 +198,9 @@ impl Databases {
                 drop(removed);
                 DatabaseReply::Done
             }
+            DatabaseRequest::Value { connection, of, .. } => {
+                DatabaseReply::Value { cell: self.value(root, &connection, of).await? }
+            }
             DatabaseRequest::Console { connection, .. } => {
                 DatabaseReply::Console { text: self.consoles.text(root, &connection) }
             }
@@ -284,6 +287,44 @@ impl Databases {
                 let (id, cursor) = self.keep(root, connection, sql, cursor);
                 let read = cursor.page(offset, limit).await?;
                 Ok(rows(&cursor, id, read))
+            }
+        }
+    }
+
+    /// A value whole: of a table's row, read by its key; or of a row a
+    /// statement gave, from its cursor while open, else run again.
+    async fn value(&self, root: &Path, connection: &str, of: ValueOf) -> driver::Result<Cell> {
+        match of {
+            ValueOf::Row { table, key, column } => {
+                let opened = self.ready(root, connection).await?;
+                let columns = match opened.cached_columns(&table) {
+                    Some(columns) => columns,
+                    None => opened.read_columns(&table).await?,
+                };
+                let find = |name: &str| {
+                    columns
+                        .iter()
+                        .find(|column| column.name == name)
+                        .ok_or_else(|| format!("There is no column {name}."))
+                };
+                let key = key
+                    .into_iter()
+                    .map(|(name, value)| Ok((find(&name)?, value)))
+                    .collect::<driver::Result<Vec<_>>>()?;
+                opened.driver.value(&table, &key, find(&column)?).await
+            }
+            ValueOf::Result { statement, cursor, row, column } => {
+                let sql = self.checked(root, connection, &statement)?;
+                if let Some(open) = cursor.and_then(|id| self.cursor(root, connection, &sql, id)) {
+                    match open.value(row, column).await {
+                        Err(err) if err == GONE => {}
+                        cell => return cell,
+                    }
+                }
+                match self.ready(root, connection).await?.driver.run(&sql).await? {
+                    Started::Rows(cursor) => cursor.value(row, column).await,
+                    Started::Done { .. } => Err("The statement gives no rows now.".into()),
+                }
             }
         }
     }
@@ -480,7 +521,8 @@ fn connection_of(request: &DatabaseRequest) -> Option<&str> {
         | DatabaseRequest::Rows { connection, .. }
         | DatabaseRequest::Count { connection, .. }
         | DatabaseRequest::Run { connection, .. }
-        | DatabaseRequest::CountRun { connection, .. } => Some(connection),
+        | DatabaseRequest::CountRun { connection, .. }
+        | DatabaseRequest::Value { connection, .. } => Some(connection),
         _ => None,
     }
 }

@@ -15,7 +15,9 @@ mod sqlite;
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
-use protocol::{CELL_CHARS, Cell, ColumnInfo, DatabaseKind, Order, Page, RowsQuery, TableInfo};
+use protocol::{
+    CELL_CHARS, Cell, ColumnInfo, DatabaseKind, Order, Page, RowsQuery, TableInfo, VALUE_CHARS,
+};
 
 use crate::target::{Place, Target};
 
@@ -39,6 +41,16 @@ pub trait Driver: Send + Sync {
 
     /// How many rows of `table` meet `filter`.
     fn count<'a>(&'a self, table: &'a str, filter: &'a str) -> BoxFuture<'a, Result<u64>>;
+
+    /// The value of `column` whole, up to [`VALUE_CHARS`], in the row of
+    /// `table` whose primary key is `key`: a key column and its value as
+    /// text, each.
+    fn value<'a>(
+        &'a self,
+        table: &'a str,
+        key: &'a [(&'a ColumnInfo, String)],
+        column: &'a ColumnInfo,
+    ) -> BoxFuture<'a, Result<Cell>>;
 
     /// Starts `sql`, one statement, checked by the database as it
     /// prepares it, and run in a read-only transaction.
@@ -65,6 +77,61 @@ pub fn open(target: &Target) -> Result<Arc<dyn Driver>> {
     })
 }
 
+/// A value read whole: `text`, cut at [`VALUE_CHARS`] where it was
+/// longer, of `chars` characters in all.
+fn whole_cell(text: String, chars: u64) -> Cell {
+    if chars > VALUE_CHARS as u64 { Cell::Cut { start: text, chars } } else { Cell::Text(text) }
+}
+
+/// `text` read whole, cut at [`VALUE_CHARS`].
+fn whole_of(text: &str) -> Cell {
+    let chars = text.chars().count() as u64;
+    whole_cell(text.chars().take(VALUE_CHARS).collect(), chars)
+}
+
+/// The statement that reads `selected`, a value's text and length, of
+/// the row of `table` whose primary key is `key`; `parameter` writes the
+/// placeholder of the nth key value, bound in their order.
+fn value_sql(
+    table: &str,
+    key: &[(&ColumnInfo, String)],
+    selected: &str,
+    quote: fn(&str) -> String,
+    parameter: impl Fn(usize, &ColumnInfo) -> String,
+) -> Result<String> {
+    if key.is_empty() {
+        return Err("This table has no primary key to find the row by.".into());
+    }
+    let found: Vec<String> = key
+        .iter()
+        .enumerate()
+        .map(|(index, (key, _))| format!("{} = {}", quote(&key.name), parameter(index + 1, key)))
+        .collect();
+    Ok(format!("SELECT {selected} FROM {} WHERE {}", quote(table), found.join(" AND ")))
+}
+
+/// A row a statement gave: each value cut as a page shows it, and the
+/// whole text of those cut.
+fn result_row<'v>(
+    values: impl Iterator<Item = Option<&'v [u8]>>,
+    columns: &[ColumnInfo],
+) -> cursor::Row {
+    let mut row = cursor::Row::default();
+    for (index, (value, column)) in values.zip(columns).enumerate() {
+        let Some(value) = value else {
+            row.cells.push(Cell::Null);
+            continue;
+        };
+        let cell = result_cell(value, column);
+        if matches!(cell, Cell::Cut { .. }) {
+            let text = String::from_utf8_lossy(value);
+            row.whole.push((index, text.chars().take(VALUE_CHARS).collect()));
+        }
+        row.cells.push(cell);
+    }
+    row
+}
+
 /// A cell of text the database cut at [`CELL_CHARS`], `chars` long in all.
 fn text_cell(start: Option<String>, chars: Option<i64>) -> Cell {
     let Some(start) = start else { return Cell::Null };
@@ -79,7 +146,7 @@ async fn run_on<DB>(
     pool: &sqlx::Pool<DB>,
     begin: &'static str,
     sql: &str,
-    cells: fn(&DB::Row, &[ColumnInfo]) -> Vec<Cell>,
+    cells: fn(&DB::Row, &[ColumnInfo]) -> cursor::Row,
     changed: fn(&DB::QueryResult) -> u64,
 ) -> Result<cursor::Started>
 where
@@ -187,10 +254,15 @@ const BYTES: [&str; 9] = [
     "bytea",
 ];
 
-/// A value a statement gave, as text or bytes.
+/// A value a statement gave, as text or bytes. A column said to be binary
+/// may hold text: MySQL says so of every column of a `_bin` collation,
+/// such as MariaDB's JSON; its values that read as text show as text.
 fn result_cell(value: &[u8], column: &ColumnInfo) -> Cell {
     if column.binary {
-        return Cell::Bytes(value.len() as u64);
+        return match std::str::from_utf8(value) {
+            Ok(text) if is_text(text) => long_text(text),
+            _ => Cell::Bytes(value.len() as u64),
+        };
     }
     let text = String::from_utf8_lossy(value);
     if column.numeric {
@@ -200,6 +272,11 @@ fn result_cell(value: &[u8], column: &ColumnInfo) -> Cell {
 }
 
 /// Text, cut at [`CELL_CHARS`] with its length kept.
+/// Whether `text` reads as text: no controls but line breaks and tabs.
+fn is_text(text: &str) -> bool {
+    !text.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+}
+
 fn long_text(text: &str) -> Cell {
     match text.char_indices().nth(CELL_CHARS) {
         Some((cut, _)) => {
@@ -301,6 +378,15 @@ mod tests {
         assert_eq!(text_cell(Some("ab".into()), Some(2)), Cell::Text("ab".into()));
         let cut = text_cell(Some("a".repeat(CELL_CHARS)), Some(9000));
         assert!(matches!(cut, Cell::Cut { chars: 9000, .. }));
+    }
+
+    #[test]
+    fn text_said_to_be_binary_shows_as_text() {
+        let blob = result_column("meta_data", "BLOB");
+        let json = br#"{"a": [1, 2]}"#;
+        assert_eq!(result_cell(json, &blob), Cell::Text(r#"{"a": [1, 2]}"#.into()));
+        assert_eq!(result_cell(b"\x89PNG\r\n\x1a\n", &blob), Cell::Bytes(8));
+        assert_eq!(result_cell(b"a\0b", &blob), Cell::Bytes(3));
     }
 
     #[test]

@@ -83,7 +83,7 @@ mod tests {
     fn guests_are_read_with_their_names_writing_and_presence() {
         let mut workspace = Workspace::default();
         let project = workspace.add_project(Some("app".into()), "/tmp/app".into());
-        let pane = workspace.project(project).unwrap().tabs[0].panes[0].id;
+        let pane = workspace.project(project).unwrap().tabs[0].panes()[0].id;
         let ana = workspace.add_person("Ana");
         let ben = workspace.add_person("Ben");
         workspace.add_guest(pane, ana).unwrap();

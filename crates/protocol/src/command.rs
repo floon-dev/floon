@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 
 use model::{
-    Axis, Branch, Origin, PaneId, PanelKind, PersonId, Preview, ProjectColor, ProjectId, TabId,
-    Target, Tool,
+    Axis, Branch, Origin, PaneId, PanelKind, PersonId, Preview, ProjectColor, ProjectId, Sheet,
+    TabId, Target, Tool,
 };
 use screen::{GridSize, KeyInput, MouseInput, Scroll};
 use serde::{Deserialize, Serialize};
@@ -87,6 +87,13 @@ pub enum Command {
         /// Where the tab starts; the project's folder if not given.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cwd: Option<PathBuf>,
+    },
+    /// Opens a tab that shows a database's table or console, or shows
+    /// the one that does already. From floon's own interface only:
+    /// databases are reached on this computer alone. Added in revision 15.
+    OpenSheet {
+        project: ProjectId,
+        sheet: Sheet,
     },
     CloseTab {
         tab: TabId,
@@ -456,6 +463,7 @@ impl Command {
                 | Self::AskToJoin { .. }
                 | Self::SetProjectSync { .. }
                 | Self::Database(_)
+                | Self::OpenSheet { .. }
         ) && !self.is_sync()
     }
 
@@ -516,7 +524,8 @@ impl Command {
             | Self::SetProjectSync { project, .. }
             | Self::ContinueSynced { project, .. }
             | Self::MoveProject { project, .. }
-            | Self::CreateTab { project, .. } => Some(Target::Project(*project)),
+            | Self::CreateTab { project, .. }
+            | Self::OpenSheet { project, .. } => Some(Target::Project(*project)),
             Self::CloseTab { tab } | Self::MoveTab { tab, .. } | Self::ResizeSplit { tab, .. } => {
                 Some(Target::Tab(*tab))
             }

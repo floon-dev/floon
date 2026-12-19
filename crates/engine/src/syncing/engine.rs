@@ -93,7 +93,7 @@ impl Engine {
     /// never set on their own, start to sync.
     fn sync_by_default(&mut self, now: Instant) {
         for project in self.workspace.projects.iter().filter(|project| project.sync.is_on()) {
-            for pane in project.tabs.iter().flat_map(|tab| &tab.panes) {
+            for pane in project.tabs.iter().flat_map(model::Tab::panes) {
                 let agent = self.activity.pane(pane.id).and_then(|pane| pane.agent.as_ref());
                 if let Some(AgentActivity { kind, session: Some(id), .. }) = agent {
                     let title = self.session_title(project.id, *kind, id);

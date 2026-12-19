@@ -225,6 +225,15 @@ impl DatabaseView {
         self.rebuild();
     }
 
+    /// The databases listed, if they were.
+    #[must_use]
+    pub fn listed(&self) -> Vec<DatabaseConnection> {
+        match &self.connections {
+            Some(Load::Ready(list)) => list.iter().map(|c| c.info.clone()).collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// The connection `id`, as listed.
     #[must_use]
     pub fn info(&self, id: &str) -> Option<&DatabaseConnection> {

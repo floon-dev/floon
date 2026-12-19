@@ -241,9 +241,6 @@ pub enum Hit {
     ClearScreenshots,
     /// In the Database tool.
     Database(DatabaseHit),
-    /// A table's tab, by its id, and its close button.
-    TableTab(u64),
-    CloseTableTab(u64),
     /// In the table viewer.
     Table(TableHit),
     /// In the dialog that adds or changes a database.
@@ -281,8 +278,18 @@ pub enum TableHit {
     Sideways,
     /// The value shown whole.
     Value,
+    /// The scrollbar of the value shown whole.
+    ValueScrollbar,
+    /// Shows JSON as stored if true, else laid out.
+    ValueRaw(bool),
+    /// Copies the value as shown.
+    ValueCopy,
+    /// Closes the value.
+    ValueClose,
     /// Runs the statement at the cursor of the console.
     Run,
+    /// Empties the console's text and its results.
+    Clear,
     /// The console's text.
     Editor,
     /// The line between the console's text and its results.
@@ -494,8 +501,8 @@ impl Hit {
             | Self::DiffScrollbar(_)
             | Self::CommitsScrollbar(_)
             | Self::PickerScrollbar
-            | Self::Table(TableHit::Scrollbar | TableHit::Sideways) => "Drag to scroll",
-            Self::CloseTab(_) | Self::CloseTableTab(_) => "Close tab",
+            | Self::Table(TableHit::Scrollbar | TableHit::ValueScrollbar | TableHit::Sideways) => "Drag to scroll",
+            Self::CloseTab(_) => "Close tab",
             Self::NewTab => "New tab",
             Self::NewProject => "New project",
             Self::ExpandProjects(true) => "Expand all projects",
@@ -505,6 +512,9 @@ impl Hit {
             Self::Database(DatabaseHit::Refresh) | Self::Table(TableHit::Reload) => "Read again",
             Self::Table(TableHit::Header(_)) => "Sort by this column",
             Self::Table(TableHit::Run) => "Run the statement at the cursor (Alt+Enter)",
+            Self::Table(TableHit::ValueCopy) => "Copy what is shown (C)",
+            Self::Table(TableHit::ValueClose) => "Close (Esc)",
+            Self::Table(TableHit::Clear) => "Clear the text and the results (undo with Ctrl+Z)",
             Self::Table(TableHit::Access) => "Only statements that read run",
             Self::ExpandChanges(true) => "Expand all",
             Self::ExpandChanges(false) => "Collapse all",
@@ -591,13 +601,13 @@ impl Hit {
             | Self::JoinClose
             | Self::PairClose
             | Self::Database(DatabaseHit::Row(_))
-            | Self::TableTab(_)
             | Self::Table(
                 TableHit::Cell(..)
                 | TableHit::Grid
                 | TableHit::Filter
                 | TableHit::Order
                 | TableHit::Value
+                | TableHit::ValueRaw(_)
                 | TableHit::Editor,
             )
             // Labelled where they are.

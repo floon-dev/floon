@@ -79,7 +79,9 @@ impl Engine {
             Ok(tab) => tab,
             Err(err) => return self.answer_error(route, (&err).into(), err.to_string()),
         };
-        let Some(pane) = workspace.find_tab(tab).map(|(_, tab)| tab.first_pane()) else { return };
+        let Some(pane) = workspace.find_tab(tab).and_then(|(_, tab)| tab.first_pane()) else {
+            return;
+        };
         self.start(route, workspace, view, pane, launch, command);
     }
 

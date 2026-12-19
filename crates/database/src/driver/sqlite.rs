@@ -13,7 +13,7 @@ use rusqlite::{Connection, OpenFlags, types::ValueRef};
 use super::{
     Driver, Result, check_order,
     cursor::{self, Started},
-    filter, message, order_by, page, result_column,
+    filter, message, order_by, page, result_column, value_sql, whole_of,
 };
 
 pub(super) struct Sqlite {
@@ -86,6 +86,20 @@ fn read_statement(
         read.push(cells);
     }
     Ok((read, more, position))
+}
+
+/// The value of row `row` at `column` that `sql` gives, whole.
+fn read_value(connection: &Connection, sql: &str, row: u64, column: usize) -> Result<Cell> {
+    let mut statement = connection.prepare(sql).map_err(message)?;
+    let mut rows = statement.query([]).map_err(message)?;
+    for _ in 0..row {
+        rows.next().map_err(message)?.ok_or("That row is no longer there.")?;
+    }
+    let found = rows.next().map_err(message)?.ok_or("That row is no longer there.")?;
+    Ok(match found.get_ref(column).map_err(message)? {
+        ValueRef::Text(bytes) => whole_of(&String::from_utf8_lossy(bytes)),
+        value => cell(value),
+    })
 }
 
 fn open(path: &std::path::Path) -> Result<Connection> {
@@ -213,6 +227,28 @@ impl Driver for Sqlite {
         })
     }
 
+    fn value<'a>(
+        &'a self,
+        table: &'a str,
+        key: &'a [(&'a ColumnInfo, String)],
+        column: &'a ColumnInfo,
+    ) -> BoxFuture<'a, Result<Cell>> {
+        let selected = format!("CAST({} AS TEXT)", quote(&column.name));
+        let sql = match value_sql(table, key, &selected, quote, |index, _| format!("?{index}")) {
+            Ok(sql) => sql,
+            Err(err) => return async move { Err(err) }.boxed(),
+        };
+        let values: Vec<String> = key.iter().map(|(_, value)| value.clone()).collect();
+        self.with(move |connection| {
+            // Prepared: more than one statement is refused.
+            let mut statement = connection.prepare(&sql).map_err(message)?;
+            let mut rows = statement.query(rusqlite::params_from_iter(&values)).map_err(message)?;
+            let row = rows.next().map_err(message)?.ok_or("That row is no longer there.")?;
+            let text: Option<String> = row.get(0).map_err(message)?;
+            Ok(text.map_or(Cell::Null, |text| whole_of(&text)))
+        })
+    }
+
     fn run<'a>(&'a self, sql: &'a str) -> BoxFuture<'a, Result<Started>> {
         let sql = sql.to_owned();
         let (path, connection) = (self.path.clone(), Arc::clone(&self.connection));
@@ -236,12 +272,22 @@ impl Driver for Sqlite {
                 return Ok(Started::Done { changed: changed as u64 });
             }
             let columns = names.iter().map(|name| result_column(name, "")).collect();
-            let cursor = cursor::reread(columns, move |offset, limit| {
+            let read = {
+                let (sql, path, connection) = (sql.clone(), path.clone(), Arc::clone(&connection));
+                move |offset, limit| {
+                    let sql = sql.clone();
+                    with(path.clone(), Arc::clone(&connection), move |connection| {
+                        read_statement(connection, &sql, offset, limit)
+                    })
+                }
+            };
+            let value = move |row, column| {
                 let sql = sql.clone();
                 with(path.clone(), Arc::clone(&connection), move |connection| {
-                    read_statement(connection, &sql, offset, limit)
+                    read_value(connection, &sql, row, column)
                 })
-            });
+            };
+            let cursor = cursor::reread(columns, read, value);
             Ok(Started::Rows(cursor))
         }
         .boxed()

@@ -150,35 +150,108 @@ pub struct Pane {
     pub share: Option<Share>,
 }
 
-/// A group of panes arranged in a layout.
+/// A database's table, or its console, shown in a tab in place of
+/// terminals. Databases are reached on this computer only: such tabs are
+/// never sent to devices or guests. Added in revision 15.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Sheet {
+    /// The database, by the id floon lists it with.
+    pub connection: String,
+    /// The database's name when the tab opened, to name a console's tab
+    /// until the databases are listed.
+    pub database: String,
+    /// The table shown; none for the database's console.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table: Option<String>,
+}
+
+impl Sheet {
+    /// What its tab is called: the table, else the database.
+    #[must_use]
+    pub fn label(&self) -> &str {
+        self.table.as_deref().unwrap_or(&self.database)
+    }
+
+    /// Whether it shows the same as `other`: the same table, or the same
+    /// database's console.
+    #[must_use]
+    pub fn same(&self, other: &Self) -> bool {
+        self.connection == other.connection && self.table == other.table
+    }
+}
+
+/// What a tab shows: its terminals, or a database's table or console.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(untagged)]
+pub enum Body {
+    Terminals { layout: Layout, panes: Vec<Pane> },
+    Sheet { sheet: Sheet },
+}
+
+/// A group of panes arranged in a layout, or a database's table or console.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Tab {
     pub id: TabId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    pub layout: Layout,
-    pub panes: Vec<Pane>,
+    #[serde(flatten)]
+    pub body: Body,
 }
 
 impl Tab {
     fn new(cwd: PathBuf) -> Self {
         let pane = Pane { id: PaneId::new(), name: None, cwd, session: None, share: None };
-        Self { id: TabId::new(), name: None, layout: Layout::Pane(pane.id), panes: vec![pane] }
+        let body = Body::Terminals { layout: Layout::Pane(pane.id), panes: vec![pane] };
+        Self { id: TabId::new(), name: None, body }
+    }
+
+    /// Its terminals; none in a sheet's tab.
+    #[must_use]
+    pub fn panes(&self) -> &[Pane] {
+        match &self.body {
+            Body::Terminals { panes, .. } => panes,
+            Body::Sheet { .. } => &[],
+        }
+    }
+
+    /// How its terminals are laid out; a sheet's tab has none.
+    #[must_use]
+    pub fn layout(&self) -> Option<&Layout> {
+        match &self.body {
+            Body::Terminals { layout, .. } => Some(layout),
+            Body::Sheet { .. } => None,
+        }
+    }
+
+    /// The table or console it shows, if it is a sheet's tab.
+    #[must_use]
+    pub fn sheet(&self) -> Option<&Sheet> {
+        match &self.body {
+            Body::Terminals { .. } => None,
+            Body::Sheet { sheet } => Some(sheet),
+        }
     }
 
     #[must_use]
     pub fn pane(&self, id: PaneId) -> Option<&Pane> {
-        self.panes.iter().find(|pane| pane.id == id)
+        self.panes().iter().find(|pane| pane.id == id)
     }
 
-    /// The pane laid out first; a tab always has one.
+    /// The pane laid out first; every tab of terminals has one.
     #[must_use]
-    pub fn first_pane(&self) -> PaneId {
-        self.layout.first_pane()
+    pub fn first_pane(&self) -> Option<PaneId> {
+        self.layout().map(Layout::first_pane)
     }
 
     fn pane_mut(&mut self, id: PaneId) -> Option<&mut Pane> {
-        self.panes.iter_mut().find(|pane| pane.id == id)
+        match &mut self.body {
+            Body::Terminals { panes, .. } => panes.iter_mut().find(|pane| pane.id == id),
+            Body::Sheet { .. } => None,
+        }
+    }
+
+    fn contains_pane(&self, id: PaneId) -> bool {
+        self.layout().is_some_and(|layout| layout.contains(id))
     }
 }
 
@@ -264,7 +337,7 @@ impl Workspace {
 
     /// All panes of all projects.
     pub fn panes(&self) -> impl Iterator<Item = &Pane> {
-        self.projects.iter().flat_map(|p| &p.tabs).flat_map(|t| &t.panes)
+        self.projects.iter().flat_map(|p| &p.tabs).flat_map(Tab::panes)
     }
 
     // ---- projects ------------------------------------------------------
@@ -349,6 +422,54 @@ impl Workspace {
         Ok(id)
     }
 
+    /// Adds a tab that shows `sheet`, last.
+    pub fn add_sheet(&mut self, project: ProjectId, sheet: Sheet) -> Result<TabId> {
+        let project = self.project_mut(project)?;
+        let tab = Tab { id: TabId::new(), name: None, body: Body::Sheet { sheet } };
+        let id = tab.id;
+        project.tabs.push(tab);
+        Ok(id)
+    }
+
+    /// The tab of `project` that shows the same as `sheet`, if one does.
+    #[must_use]
+    pub fn sheet_tab(&self, project: ProjectId, sheet: &Sheet) -> Option<TabId> {
+        let project = self.project(project)?;
+        project.tabs.iter().find(|tab| tab.sheet().is_some_and(|s| s.same(sheet))).map(|tab| tab.id)
+    }
+
+    /// Whether any tab shows a sheet.
+    #[must_use]
+    pub fn has_sheets(&self) -> bool {
+        self.projects.iter().flat_map(|project| &project.tabs).any(|tab| tab.sheet().is_some())
+    }
+
+    /// The workspace without the tabs of sheets: what devices and guests
+    /// are sent, as databases are reached on this computer only.
+    #[must_use]
+    pub fn without_sheets(&self) -> Self {
+        let mut workspace = self.clone();
+        for project in &mut workspace.projects {
+            project.tabs.retain(|tab| tab.sheet().is_none());
+        }
+        workspace
+    }
+
+    /// Where `index` among the tabs of `tab`'s project that are not
+    /// sheets, counted without `tab`, is among all of them: for an
+    /// interface that does not see sheets.
+    #[must_use]
+    pub fn index_among_all(&self, tab: TabId, index: usize) -> usize {
+        let Some((project, _)) = self.find_tab(tab) else { return index };
+        let others: Vec<&Tab> = project.tabs.iter().filter(|other| other.id != tab).collect();
+        others
+            .iter()
+            .enumerate()
+            .filter(|(_, other)| other.sheet().is_none())
+            .nth(index)
+            .map_or(others.len(), |(at, _)| at)
+    }
+
     /// Moves a tab to `index` among its project's tabs, counted without
     /// it; past the end, it goes last.
     pub fn move_tab(&mut self, id: TabId, index: usize) -> Result<()> {
@@ -390,22 +511,26 @@ impl Workspace {
         let tab = self.tab_of_pane_mut(id)?;
         let cwd = tab.pane(id).map(|pane| pane.cwd.clone()).ok_or(Error::PaneNotFound(id))?;
         let new = Pane { id: PaneId::new(), name: None, cwd, session: None, share: None };
-        tab.layout.split(id, axis, new.id);
         let new_id = new.id;
-        tab.panes.push(new);
+        if let Body::Terminals { layout, panes } = &mut tab.body {
+            layout.split(id, axis, new.id);
+            panes.push(new);
+        }
         Ok(new_id)
     }
 
     /// Removes a pane. A tab without panes is removed as well.
     pub fn remove_pane(&mut self, id: PaneId) -> Result<()> {
         let tab = self.tab_of_pane_mut(id)?;
-        let layout = std::mem::replace(&mut tab.layout, Layout::Pane(id));
-        let Some(layout) = layout.without(id) else {
-            let tab = tab.id;
-            return self.remove_tab(tab);
+        let tab_id = tab.id;
+        let Body::Terminals { layout, panes } = &mut tab.body else {
+            return Err(Error::PaneNotFound(id));
         };
-        tab.layout = layout;
-        tab.panes.retain(|pane| pane.id != id);
+        let Some(rest) = layout.clone().without(id) else {
+            return self.remove_tab(tab_id);
+        };
+        *layout = rest;
+        panes.retain(|pane| pane.id != id);
         Ok(())
     }
 
@@ -413,7 +538,7 @@ impl Workspace {
     /// tab.
     #[must_use]
     pub fn is_last_pane(&self, pane: PaneId) -> bool {
-        self.find_pane(pane).is_some_and(|(_, tab, _)| tab.panes.len() == 1)
+        self.find_pane(pane).is_some_and(|(_, tab, _)| tab.panes().len() == 1)
     }
 
     /// Updates the directory a pane is in; returns whether it changed.
@@ -440,7 +565,10 @@ impl Workspace {
     /// Sets the share of the split's first part; a share that is not a
     /// number is ignored.
     pub fn resize_split(&mut self, tab: TabId, path: &[Branch], ratio: f32) -> Result<()> {
-        let split = self.tab_mut(tab)?.layout.split_at_mut(path).ok_or(Error::SplitNotFound)?;
+        let Body::Terminals { layout, .. } = &mut self.tab_mut(tab)?.body else {
+            return Err(Error::SplitNotFound);
+        };
+        let split = layout.split_at_mut(path).ok_or(Error::SplitNotFound)?;
         if let Some(ratio) = Split::valid_ratio(ratio) {
             split.ratio = ratio;
         }
@@ -455,16 +583,17 @@ impl Workspace {
         let mut seen = std::collections::HashSet::new();
         for project in &mut self.projects {
             project.tabs.retain_mut(|tab| {
+                let Body::Terminals { layout, panes } = &mut tab.body else { return true };
                 // A pane listed twice, here or in an earlier tab, stays in
                 // the first place only.
-                tab.panes.retain(|pane| seen.insert(pane.id));
-                let listed: Vec<PaneId> = tab.panes.iter().map(|pane| pane.id).collect();
-                let Some(layout) = tab.layout.clone().repaired(&|id| listed.contains(&id)) else {
+                panes.retain(|pane| seen.insert(pane.id));
+                let listed: Vec<PaneId> = panes.iter().map(|pane| pane.id).collect();
+                let Some(repaired) = layout.clone().repaired(&|id| listed.contains(&id)) else {
                     return false;
                 };
-                let shown = layout.panes();
-                tab.panes.retain(|pane| shown.contains(&pane.id));
-                tab.layout = layout;
+                let shown = repaired.panes();
+                panes.retain(|pane| shown.contains(&pane.id));
+                *layout = repaired;
                 true
             });
         }
@@ -522,7 +651,7 @@ impl Workspace {
         self.projects
             .iter_mut()
             .flat_map(|p| &mut p.tabs)
-            .find(|t| t.layout.contains(id))
+            .find(|t| t.contains_pane(id))
             .ok_or(Error::PaneNotFound(id))
     }
 }
@@ -569,34 +698,35 @@ mod tests {
     fn repair_restores_the_rules() {
         let (mut ws, project) = workspace();
         let tab = ws.add_tab(project, None).unwrap();
-        let pane = ws.find_tab(tab).unwrap().1.first_pane();
+        let pane = ws.find_tab(tab).unwrap().1.first_pane().unwrap();
         let other = ws.split_pane(pane, Axis::Horizontal).unwrap();
-        let first_pane = ws.project(project).unwrap().tabs[0].panes[0].clone();
+        let first_pane = ws.project(project).unwrap().tabs[0].panes()[0].clone();
         let broken = ws.tab_mut(tab).unwrap();
+        let Body::Terminals { layout, panes } = &mut broken.body else { panic!("terminals") };
         // A pane listed but not laid out, one laid out but not listed, one
         // listed in another tab too and a share that is not a number.
-        broken.panes.push(Pane {
+        panes.push(Pane {
             id: PaneId::new(),
             name: None,
             cwd: "/x".into(),
             session: None,
             share: None,
         });
-        broken.panes.push(first_pane);
-        broken.panes.retain(|p| p.id != other);
-        broken.layout.split_at_mut(&[]).unwrap().ratio = f32::NAN;
+        panes.push(first_pane);
+        panes.retain(|p| p.id != other);
+        layout.split_at_mut(&[]).unwrap().ratio = f32::NAN;
 
         ws.repair();
         let (_, tab) = ws.find_tab(tab).unwrap();
-        assert_eq!(tab.layout, Layout::Pane(pane));
-        assert_eq!(tab.panes.iter().map(|p| p.id).collect::<Vec<_>>(), vec![pane]);
-        assert_eq!(ws.project(project).unwrap().tabs[0].panes.len(), 1);
+        assert_eq!(tab.layout(), Some(&Layout::Pane(pane)));
+        assert_eq!(tab.panes().iter().map(|p| p.id).collect::<Vec<_>>(), vec![pane]);
+        assert_eq!(ws.project(project).unwrap().tabs[0].panes().len(), 1);
     }
 
     #[test]
     fn panes_remember_their_agents_session() {
         let (mut ws, project) = workspace();
-        let pane = ws.project(project).unwrap().tabs[0].first_pane();
+        let pane = ws.project(project).unwrap().tabs[0].first_pane().unwrap();
         let session = SessionRef { agent: AgentKind::ClaudeCode, id: "abc".into() };
         assert!(ws.set_pane_session(pane, Some(session.clone())).unwrap());
         assert!(!ws.set_pane_session(pane, Some(session.clone())).unwrap());
@@ -647,13 +777,13 @@ mod tests {
         let project = ws.project(project).unwrap();
         assert_eq!(project.name, "demo");
         assert_eq!(project.tabs.len(), 1);
-        assert_eq!(project.tabs[0].panes.len(), 1);
+        assert_eq!(project.tabs[0].panes().len(), 1);
     }
 
     #[test]
     fn split_starts_in_the_same_directory() {
         let (mut ws, project) = workspace();
-        let first = ws.project(project).unwrap().tabs[0].first_pane();
+        let first = ws.project(project).unwrap().tabs[0].first_pane().unwrap();
         let second = ws.split_pane(first, Axis::Horizontal).unwrap();
         assert_eq!(ws.find_pane(second).unwrap().2.cwd, PathBuf::from("/tmp/demo"));
     }
@@ -662,7 +792,7 @@ mod tests {
     fn removing_last_pane_removes_tab() {
         let (mut ws, project) = workspace();
         let tab = ws.add_tab(project, None).unwrap();
-        let pane = ws.find_tab(tab).unwrap().1.first_pane();
+        let pane = ws.find_tab(tab).unwrap().1.first_pane().unwrap();
         assert!(ws.is_last_pane(pane));
         ws.remove_pane(pane).unwrap();
         assert!(ws.project(project).unwrap().tab(tab).is_none());
@@ -684,12 +814,46 @@ mod tests {
     fn resize_split_clamps_ratio() {
         let (mut ws, project) = workspace();
         let tab = ws.project(project).unwrap().tabs[0].id;
-        let pane = ws.find_tab(tab).unwrap().1.first_pane();
+        let pane = ws.find_tab(tab).unwrap().1.first_pane().unwrap();
         ws.split_pane(pane, Axis::Vertical).unwrap();
         ws.resize_split(tab, &[], 2.0).unwrap();
-        let Layout::Split(split) = &ws.find_tab(tab).unwrap().1.layout else { panic!("split") };
+        let Some(Layout::Split(split)) = ws.find_tab(tab).unwrap().1.layout() else {
+            panic!("split")
+        };
         assert!((split.ratio - Split::MAX_RATIO).abs() < f32::EPSILON);
         assert_eq!(ws.resize_split(tab, &[Branch::First], 0.3), Err(Error::SplitNotFound));
+    }
+
+    #[test]
+    fn tables_and_consoles_are_tabs_that_others_do_not_see() {
+        let (mut ws, project) = workspace();
+        let first = ws.project(project).unwrap().tabs[0].id;
+        let users = Sheet { connection: "env".into(), database: "shop".into(), table: None };
+        let console = ws.add_sheet(project, users.clone()).unwrap();
+        let last = ws.add_tab(project, None).unwrap();
+        assert_eq!(ws.sheet_tab(project, &users), Some(console));
+        let table = Sheet { table: Some("users".into()), ..users.clone() };
+        assert_eq!(ws.sheet_tab(project, &table), None);
+
+        // Kept as they are; a terminal's tab as it always was.
+        ws.repair();
+        let json = serde_json::to_value(&ws).unwrap();
+        let tabs = &json["projects"][0]["tabs"];
+        assert!(tabs[0]["layout"].is_object() && tabs[0]["panes"].is_array(), "{tabs}");
+        assert_eq!(tabs[1]["sheet"]["connection"], "env");
+        assert_eq!(serde_json::from_value::<Workspace>(json).unwrap(), ws);
+        let shown = ws.find_tab(console).unwrap().1;
+        assert_eq!((shown.panes().len(), shown.first_pane(), shown.layout()), (0, None, None));
+        assert_eq!(shown.sheet().map(Sheet::label), Some("shop"));
+
+        // Without them, the tabs counted as those who do not see them do.
+        let seen = ws.without_sheets();
+        let ids: Vec<TabId> = seen.projects[0].tabs.iter().map(|tab| tab.id).collect();
+        assert_eq!(ids, [first, last]);
+        assert!(ws.has_sheets() && !seen.has_sheets());
+        assert_eq!(ws.index_among_all(last, 0), 0);
+        assert_eq!(ws.index_among_all(first, 1), 2, "after the last one seen");
+        assert_eq!(ws.index_among_all(first, 9), 2);
     }
 
     #[test]

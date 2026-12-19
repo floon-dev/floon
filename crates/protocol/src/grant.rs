@@ -167,7 +167,7 @@ mod tests {
     fn setup() -> Setup {
         let mut workspace = Workspace::default();
         let project = workspace.add_project(Some("app".into()), "/tmp/app".into());
-        let shared = workspace.project(project).unwrap().tabs[0].panes[0].id;
+        let shared = workspace.project(project).unwrap().tabs[0].panes()[0].id;
         let other = workspace.split_pane(shared, Axis::Vertical).unwrap();
         let ana = workspace.add_person("Ana");
         workspace.add_guest(shared, ana).unwrap();

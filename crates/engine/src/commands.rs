@@ -38,6 +38,13 @@ pub(crate) fn apply(
             let tab = workspace.add_tab(project, cwd)?;
             view.reveal_tab(workspace, tab)?;
         }
+        Command::OpenSheet { project, sheet } => {
+            let tab = match workspace.sheet_tab(project, &sheet) {
+                Some(tab) => tab,
+                None => workspace.add_sheet(project, sheet)?,
+            };
+            view.reveal_tab(workspace, tab)?;
+        }
         Command::CloseTab { tab } => workspace.remove_tab(tab)?,
         Command::MoveTab { tab, index } => workspace.move_tab(tab, index)?,
         Command::MoveProject { project, index } => workspace.move_project(project, index)?,
@@ -203,7 +210,7 @@ mod tests {
         let cwd = |tab| {
             s.workspace
                 .find_tab(tab)
-                .and_then(|(_, tab)| tab.panes.first())
+                .and_then(|(_, tab)| tab.panes().first())
                 .map(|pane| pane.cwd.clone())
         };
         assert_eq!(cwd(new), Some(root));
@@ -368,7 +375,7 @@ mod tests {
             .flat_map(|p| {
                 std::iter::once(p.id.to_string()).chain(p.tabs.iter().flat_map(|t| {
                     std::iter::once(t.id.to_string())
-                        .chain(t.panes.iter().map(|p| p.id.to_string()))
+                        .chain(t.panes().iter().map(|p| p.id.to_string()))
                 }))
             })
             .collect();
@@ -382,7 +389,8 @@ mod tests {
         for project in &workspace.projects {
             assert_eq!(view.active_tab_of(project).is_some(), !project.tabs.is_empty());
             for tab in &project.tabs {
-                assert!(tab.pane(view.focused_in(tab)).is_some(), "step {step}: focus outside");
+                let focused = view.focused_in(tab);
+                assert!(focused.is_some_and(|pane| tab.pane(pane).is_some()), "step {step}");
             }
         }
     }

@@ -438,13 +438,27 @@ impl Engine {
     }
 
     /// Takes a client's request; returns whether the engine is to stop.
-    fn request(&mut self, route: Route, command: Command) -> bool {
+    fn request(&mut self, route: Route, mut command: Command) -> bool {
         let Some(viewer) = self.clients.get(route.client) else { return false };
         if let ClientKind::Remote(grant) = viewer.kind
             && let Some(refusal) = command.refusal(grant, &self.workspace)
         {
             self.answer_error(route, ErrorCode::NotAllowed, refusal.to_owned());
             return false;
+        }
+        if viewer.kind != ClientKind::Local {
+            // The tabs of sheets are this computer's: others neither see
+            // them nor reach them, and count tabs without them.
+            if let Some(model::Target::Tab(tab)) = command.target()
+                && self.workspace.find_tab(tab).is_some_and(|(_, tab)| tab.sheet().is_some())
+            {
+                let message = "That tab is not here".to_owned();
+                self.answer_error(route, ErrorCode::NotAllowed, message);
+                return false;
+            }
+            if let Command::MoveTab { tab, index } = &mut command {
+                *index = self.workspace.index_among_all(*tab, *index);
+            }
         }
         // A guest reaches an agent only, never the owner's shell.
         if let ClientKind::Remote(protocol::Grant::Guest(_)) = viewer.kind
@@ -654,11 +668,10 @@ impl Engine {
         self.remember_view();
         self.show_terminals();
         self.unsaved = true;
+        let mut seen = clients::Seen::new(&self.workspace);
         for (id, viewer) in self.clients.iter() {
             if workspace_changed || changed.contains(&id) {
-                let workspace = Arc::clone(&self.workspace);
-                let view = Arc::clone(&viewer.view);
-                self.clients.to(id, Event::Model { workspace, view });
+                self.clients.to(id, seen.model(viewer.kind, &viewer.view));
             }
         }
         if workspace_changed {
@@ -734,7 +747,7 @@ impl Engine {
                 shown.extend(shared.map(|(_, _, pane)| pane.id));
             } else {
                 let tab = viewer.view.active_tab(&self.workspace);
-                shown.extend(tab.iter().flat_map(|tab| tab.panes.iter().map(|pane| pane.id)));
+                shown.extend(tab.iter().flat_map(|tab| tab.panes().iter().map(|pane| pane.id)));
             }
         }
         shown
@@ -863,7 +876,7 @@ impl Engine {
             .iter()
             .map(|project| {
                 let mut folders = vec![project.root.clone()];
-                for pane in project.tabs.iter().flat_map(|tab| &tab.panes) {
+                for pane in project.tabs.iter().flat_map(model::Tab::panes) {
                     if !folders.contains(&pane.cwd) {
                         folders.push(pane.cwd.clone());
                     }
@@ -945,8 +958,8 @@ mod tests {
         let mut workspace = Workspace::default();
         let project = workspace.add_project(None, "/src".into());
         let tab = workspace.add_tab(project, None).unwrap();
-        let resumed = workspace.project(project).unwrap().tabs[0].first_pane();
-        let unsafe_id = workspace.find_tab(tab).unwrap().1.first_pane();
+        let resumed = workspace.project(project).unwrap().tabs[0].first_pane().unwrap();
+        let unsafe_id = workspace.find_tab(tab).unwrap().1.first_pane().unwrap();
         let plain = workspace.split_pane(resumed, model::Axis::Horizontal).unwrap();
         let remember = |workspace: &mut Workspace, pane, id: &str| {
             let session = SessionRef { agent: AgentKind::ClaudeCode, id: id.into() };

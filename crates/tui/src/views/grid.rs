@@ -21,7 +21,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use model::ProjectId;
 use protocol::{
     Cell, ColumnInfo, DatabaseReply, DatabaseRequest, Order, Page, RowsQuery, Statement,
-    StatementResult,
+    StatementResult, ValueOf,
 };
 use ratatui::{
     buffer::Buffer,
@@ -31,7 +31,10 @@ use ratatui::{
 use screen::ScrollPosition;
 use unicode_width::UnicodeWidthChar;
 
-use super::{ViewContext, fill_row, floating_card, list_scrollbar, put, text_width, truncate};
+use super::{
+    ViewContext, fill_row, list_scrollbar, put, text_width, truncate,
+    value_view::{ValueOutcome, ValueView, Whole},
+};
 use crate::{
     hit::{Hit, HitMap, TableHit},
     widgets::{ListScroll, scrollbar},
@@ -84,6 +87,8 @@ pub enum Want {
     Count,
     /// Nothing: a cursor no longer read is closed.
     Release,
+    /// The value of a row at a column, whole.
+    Value(usize, usize),
 }
 
 /// A request for rows, and what for.
@@ -117,8 +122,8 @@ pub struct Grid {
     /// The first column shown.
     left: usize,
     rows: ListScroll,
-    /// The selected cell's value, shown whole.
-    value: bool,
+    /// The selected cell's value, while it is shown whole.
+    value: Option<ValueView>,
     /// Going to the last row, which is not known yet: the rows are
     /// counted, and then it goes there.
     to_end: Counting,
@@ -160,7 +165,7 @@ impl Grid {
             column: 0,
             left: 0,
             rows: ListScroll::default(),
-            value: false,
+            value: None,
             to_end: Counting::No,
             reveal_column: true,
             sideways: None,
@@ -197,7 +202,7 @@ impl Grid {
         self.error = None;
         self.row = 0;
         self.rows.reset();
-        self.value = false;
+        self.value = None;
         self.to_end = Counting::No;
     }
 
@@ -217,7 +222,7 @@ impl Grid {
 
     #[must_use]
     pub fn showing_value(&self) -> bool {
-        self.value
+        self.value.is_some()
     }
 
     /// The order the table's rows are read in.
@@ -269,6 +274,18 @@ impl Grid {
             .collect();
         if self.error.is_some() {
             return wanted;
+        }
+        if let Some(view) = self.value.as_ref().filter(|view| view.whole == Whole::Wanted) {
+            let asked = self.value_request(view.at());
+            if let Some(view) = &mut self.value {
+                view.whole = match asked {
+                    Ok(request) => {
+                        wanted.push(request);
+                        Whole::Asked
+                    }
+                    Err(why) => Whole::Failed(why),
+                };
+            }
         }
         let statement = matches!(self.source, Source::Statement { .. });
         if self.to_end == Counting::Wanted {
@@ -350,6 +367,17 @@ impl Grid {
         }
         match want {
             Want::Release => {}
+            Want::Value(row, column) => {
+                let Some(value) = self.value.as_mut().filter(|value| value.at() == (row, column))
+                else {
+                    return;
+                };
+                value.whole = match reply {
+                    DatabaseReply::Value { cell } => Whole::Read(cell.clone()),
+                    DatabaseReply::Failed { message } => Whole::Failed(message.clone()),
+                    _ => return,
+                };
+            }
             Want::Count => self.counted(match reply {
                 DatabaseReply::Count { rows } => Some(*rows),
                 _ => None,
@@ -459,6 +487,14 @@ impl Grid {
         })
     }
 
+    /// The value shown whole, to copy as it is shown.
+    fn copy_value(&self) -> GridOutcome {
+        let read = self.value.as_ref().and_then(ValueView::read).and_then(Cell::text);
+        let stored = read.map(str::to_owned).or_else(|| self.value_text()).unwrap_or_default();
+        let shown = self.value.as_ref().map(|value| value.shown_text(stored));
+        shown.map_or(GridOutcome::None, GridOutcome::Copy)
+    }
+
     fn copy(&self) -> GridOutcome {
         self.value_text().map_or(GridOutcome::None, GridOutcome::Copy)
     }
@@ -474,10 +510,11 @@ impl Grid {
 
     pub fn key(&mut self, key: KeyEvent) -> GridOutcome {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        if self.value {
-            match key.code {
-                KeyCode::Char('c') => return self.copy(),
-                _ => self.value = false,
+        if let Some(value) = &mut self.value {
+            match value.key(key) {
+                ValueOutcome::None => {}
+                ValueOutcome::Close => self.value = None,
+                ValueOutcome::Copy => return self.copy_value(),
             }
             return GridOutcome::None;
         }
@@ -499,7 +536,7 @@ impl Grid {
             }
             KeyCode::Home => self.move_to(0, isize::MIN),
             KeyCode::End => self.move_to(0, isize::MAX),
-            KeyCode::Enter => self.value = self.cell(self.row, self.column).is_some(),
+            KeyCode::Enter => self.show_value(),
             KeyCode::Char('s') if !ctrl => return self.sort(self.column),
             KeyCode::Char('c') => return self.copy(),
             KeyCode::Char('r') if !ctrl => self.reload(),
@@ -511,9 +548,12 @@ impl Grid {
 
     /// A press on a part of the grid; a press elsewhere closes the value.
     pub fn click(&mut self, hit: TableHit, double: bool) -> GridOutcome {
-        if self.value {
-            if hit != TableHit::Value {
-                self.value = false;
+        if let Some(value) = &mut self.value {
+            match hit {
+                TableHit::ValueRaw(raw) => value.show_raw(raw),
+                TableHit::ValueCopy => return self.copy_value(),
+                TableHit::Value | TableHit::ValueScrollbar => {}
+                _ => self.value = None,
             }
             return GridOutcome::None;
         }
@@ -525,21 +565,77 @@ impl Grid {
             TableHit::Cell(row, column) => {
                 self.row = row;
                 self.column = column;
-                self.value = double && self.cell(row, column).is_some();
+                if double {
+                    self.show_value();
+                }
             }
             _ => {}
         }
         GridOutcome::None
     }
 
+    /// Shows the selected cell's value whole, if there is one.
+    fn show_value(&mut self) {
+        if let Some(cell) = self.cell(self.row, self.column) {
+            let cut = matches!(cell, Cell::Cut { .. });
+            self.value = Some(ValueView::new((self.row, self.column), cut));
+        }
+    }
+
+    /// The request for the value shown, whole; `None` with why if it
+    /// cannot be read so.
+    fn value_request(&self, (row, column): (usize, usize)) -> Result<ChunkRequest, String> {
+        let of = match &self.source {
+            Source::Table { table, .. } => {
+                let key = self
+                    .columns
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, info)| info.key)
+                    .map(|(index, info)| match self.cell(row, index) {
+                        Some(Cell::Number(text) | Cell::Text(text)) => {
+                            Ok((info.name.clone(), text.clone()))
+                        }
+                        _ => Err("The row's key does not find it again."),
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                if key.is_empty() {
+                    return Err("No primary key to read the rest by.".into());
+                }
+                ValueOf::Row {
+                    table: table.clone(),
+                    key,
+                    column: self.columns[column].name.clone(),
+                }
+            }
+            Source::Statement { statement, cursor } => ValueOf::Result {
+                statement: statement.clone(),
+                cursor: *cursor,
+                row: row as u64,
+                column,
+            },
+        };
+        let request = DatabaseRequest::Value {
+            project: self.project,
+            connection: self.connection.clone(),
+            of,
+        };
+        Ok(ChunkRequest { generation: self.generation, want: Want::Value(row, column), request })
+    }
+
     /// Closes the value shown whole.
     pub fn close_value(&mut self) {
-        self.value = false;
+        self.value = None;
     }
 
     /// The wheel turned by `delta`: the rows scroll.
+    /// The wheel turned by `delta`: the value shown whole scrolls, else
+    /// the rows.
     pub fn wheel(&mut self, delta: isize) {
-        self.rows.by(delta);
+        match &mut self.value {
+            Some(value) => value.wheel(delta),
+            None => self.rows.by(delta),
+        }
     }
 
     /// Scrolls the columns by one; the selection stays where it is.
@@ -587,12 +683,21 @@ impl Grid {
 
     /// A press on the scrollbar at `row`: returns how far below the thumb
     /// it holds it.
+    /// A press on a scrollbar at screen row `row`: the value's while it
+    /// is shown whole, else the rows'.
     pub fn grab(&mut self, row: u16) -> Option<u16> {
+        if let Some(value) = &mut self.value {
+            return value.grab(row);
+        }
         let total = self.total_rows();
         self.rows.grab(row, total)
     }
 
     pub fn drag(&mut self, row: u16, grab: u16) {
+        if let Some(value) = &mut self.value {
+            value.drag(row, grab);
+            return;
+        }
         let total = self.total_rows();
         self.rows.drag(row, grab, total);
     }
@@ -621,7 +726,7 @@ impl Grid {
 fn chunk_start(want: Want) -> u64 {
     match want {
         Want::Chunk(chunk) => chunk * CHUNK,
-        Want::Count | Want::Release => 0,
+        Want::Count | Want::Release | Want::Value(..) => 0,
     }
 }
 
@@ -655,7 +760,7 @@ fn one_line(text: &str) -> String {
 }
 
 /// A size in bytes, short.
-fn bytes(size: u64) -> String {
+pub fn bytes(size: u64) -> String {
     #[expect(clippy::cast_precision_loss, reason = "a size, shown short")]
     let value = size as f64;
     match size {
@@ -699,8 +804,10 @@ pub fn render(
     hits: &mut HitMap,
 ) {
     render_rows(grid, area, focused, buf, ctx, hits);
-    if grid.value {
-        render_value(grid, area, buf, ctx, hits);
+    let cell = grid.cell(grid.row, grid.column).cloned();
+    if let (Some(value), Some(cell)) = (&mut grid.value, cell) {
+        let column = &grid.columns[grid.column];
+        super::value_view::render(value, &cell, column, area, buf, ctx, hits);
     }
 }
 
@@ -801,6 +908,9 @@ fn render_rows(
     let selected_style = if focused { ctx.theme.highlight } else { ctx.theme.highlight_dim };
     for (y, row) in (rows_area.y..rows_area.bottom()).zip(first..total) {
         let selected_row = row == grid.row;
+        if let Some(stripe) = ctx.theme.row_stripe.filter(|_| row % 2 == 1) {
+            fill_row(buf, Rect::new(area.x, y, grid_end - area.x, 1), stripe);
+        }
         if selected_row {
             fill_row(buf, Rect::new(area.x, y, grid_end - area.x, 1), ctx.theme.hover);
         }
@@ -893,64 +1003,6 @@ fn render_sideways(grid: &Grid, buf: &mut Buffer, ctx: &ViewContext<'_>, hits: &
         }
     }
     hits.add(bar.track, hit);
-}
-
-/// The selected value whole, wrapped, over the grid.
-fn render_value(
-    grid: &Grid,
-    body: Rect,
-    buf: &mut Buffer,
-    ctx: &ViewContext<'_>,
-    hits: &mut HitMap,
-) {
-    let Some(cell) = grid.cell(grid.row, grid.column) else { return };
-    let column = &grid.columns[grid.column];
-    let text = match cell {
-        Cell::Null => "NULL".to_owned(),
-        Cell::Bytes(size) => format!("Binary data, {}.", bytes(*size)),
-        cell => cell.text().unwrap_or_default().replace('\r', ""),
-    };
-    let width = body.width.saturating_sub(8).min(90);
-    let lines = wrap(&text, usize::from(width.saturating_sub(4)));
-    let note = match cell {
-        Cell::Cut { chars, .. } => Some(format!(
-            "The first {} of {} characters.",
-            grouped(protocol::CELL_CHARS as u64),
-            grouped(*chars)
-        )),
-        _ => None,
-    };
-    let extra = if note.is_some() { 2 } else { 0 };
-    let height = (u16::try_from(lines.len()).unwrap_or(u16::MAX) + 4 + extra).min(body.height);
-    let area = super::centered(body, width, height);
-    let title = format!("{} · {}", column.name, column.type_name);
-    let title_style = Style::new().add_modifier(Modifier::BOLD);
-    floating_card(
-        buf,
-        area,
-        (&title, area.x + 2, title_style),
-        ctx.theme.float_border,
-        ctx.theme.surface,
-    );
-    hits.add(area, Hit::Table(TableHit::Value));
-    let inner = Rect::new(
-        area.x + 2,
-        area.y + 1,
-        area.width.saturating_sub(4),
-        area.height.saturating_sub(2),
-    );
-    let style =
-        if matches!(cell, Cell::Null | Cell::Bytes(_)) { ctx.theme.muted } else { Style::new() };
-    let room = usize::from(inner.height.saturating_sub(1 + extra));
-    for (y, line) in (inner.y + 1..).zip(lines.iter().take(room)) {
-        put(buf, inner.x, y, line, style, inner.right());
-    }
-    if let Some(note) = note {
-        put(buf, inner.x, inner.bottom().saturating_sub(2), &note, ctx.theme.muted, inner.right());
-    }
-    let keys = " C copy  Esc close ";
-    let x = area.right().saturating_sub(text_width(keys) + 2);
-    put(buf, x, area.bottom().saturating_sub(1), keys, ctx.theme.secondary, area.right());
 }
 
 /// `text` in lines of `width` columns at most, broken at spaces where it

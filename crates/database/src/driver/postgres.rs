@@ -4,20 +4,32 @@
 use std::time::Duration;
 
 use futures::{FutureExt, future::BoxFuture};
-use protocol::{CELL_CHARS, Cell, ColumnInfo, Page, RowsQuery, TableInfo, TableKind};
+use protocol::{CELL_CHARS, Cell, ColumnInfo, Page, RowsQuery, TableInfo, TableKind, VALUE_CHARS};
 use sqlx::{
     AssertSqlSafe, Decode, PgPool, Postgres as Sql, Row, ValueRef,
     postgres::{PgConnectOptions, PgPoolOptions, PgQueryResult, PgRow},
 };
 
 use super::{
-    Driver, Result, check_order, cursor::Started, filter, order_by, page, result_cell, run_on,
-    sql_message, text_cell,
+    Driver, Result, check_order,
+    cursor::{self, Started},
+    filter, order_by, page, result_row, run_on, sql_message, text_cell, value_sql, whole_cell,
 };
 use crate::target::Server;
 
 /// How every read begins.
 const READ_ONLY: &str = "BEGIN READ ONLY";
+
+/// What a value read whole selects of column `name`: its text, cut at
+/// [`VALUE_CHARS`], and its length.
+fn whole_selected(name: &str) -> String {
+    format!("left({name}::text, {VALUE_CHARS}), char_length({name}::text)::int8")
+}
+
+/// The placeholder of a key's value: text, cast to the key's own type, so
+/// that its index finds the row.
+const PARAMETER: fn(usize, &ColumnInfo) -> String =
+    |index, key| format!("${index}::text::{}", key.type_name);
 
 pub(super) struct Postgres {
     pool: PgPool,
@@ -161,6 +173,32 @@ impl Driver for Postgres {
         .boxed()
     }
 
+    fn value<'a>(
+        &'a self,
+        table: &'a str,
+        key: &'a [(&'a ColumnInfo, String)],
+        column: &'a ColumnInfo,
+    ) -> BoxFuture<'a, Result<Cell>> {
+        async move {
+            let name = quote(&column.name);
+            let sql = value_sql(table, key, &whole_selected(&name), quote, PARAMETER)?;
+            let mut transaction = self.pool.begin_with(READ_ONLY).await.map_err(sql_message)?;
+            // Bound values make it a prepared statement: one statement only.
+            let mut query = sqlx::query(AssertSqlSafe(sql));
+            for (_, value) in key {
+                query = query.bind(value);
+            }
+            let row = query.fetch_optional(&mut *transaction).await.map_err(sql_message)?;
+            transaction.rollback().await.map_err(sql_message)?;
+            let row = row.ok_or("That row is no longer there.")?;
+            let text: Option<String> = row.try_get(0).map_err(sql_message)?;
+            let chars: Option<i64> = row.try_get(1).map_err(sql_message)?;
+            let chars = chars.and_then(|chars| u64::try_from(chars).ok()).unwrap_or_default();
+            Ok(text.map_or(Cell::Null, |text| whole_cell(text, chars)))
+        }
+        .boxed()
+    }
+
     fn run<'a>(&'a self, sql: &'a str) -> BoxFuture<'a, Result<Started>> {
         run_on(&self.pool, READ_ONLY, sql, result_cells, PgQueryResult::rows_affected).boxed()
     }
@@ -231,17 +269,17 @@ fn cells(row: &PgRow, columns: &[ColumnInfo]) -> Vec<Cell> {
 
 /// The values of a row a statement gave, as the server sent them: text;
 /// binary data as hex, `\x…`, two digits a byte.
-fn result_cells(row: &PgRow, columns: &[ColumnInfo]) -> Vec<Cell> {
-    columns
-        .iter()
-        .enumerate()
-        .map(|(index, column)| match row.try_get_raw(index) {
-            Ok(value) if !value.is_null() => match <&str as Decode<Sql>>::decode(value) {
-                Ok(text) if column.binary => Cell::Bytes((text.len().saturating_sub(2) / 2) as u64),
-                Ok(text) => result_cell(text.as_bytes(), column),
-                Err(_) => Cell::Null,
-            },
-            _ => Cell::Null,
-        })
-        .collect()
+fn result_cells(row: &PgRow, columns: &[ColumnInfo]) -> cursor::Row {
+    let values = (0..columns.len()).map(|index| match row.try_get_raw(index) {
+        Ok(value) if !value.is_null() => <&str as Decode<Sql>>::decode(value).ok(),
+        _ => None,
+    });
+    let mut row = result_row(values.clone().map(|text| text.map(str::as_bytes)), columns);
+    // Binary data comes as hex, `\x…`, two digits a byte.
+    for ((cell, column), text) in row.cells.iter_mut().zip(columns).zip(values) {
+        if let (true, Some(text)) = (column.binary, text) {
+            *cell = Cell::Bytes((text.len().saturating_sub(2) / 2) as u64);
+        }
+    }
+    row
 }

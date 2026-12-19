@@ -86,7 +86,7 @@ impl Workspace {
         self.projects
             .iter()
             .flat_map(|project| project.tabs.iter().map(move |tab| (project, tab)))
-            .flat_map(|(project, tab)| tab.panes.iter().map(move |pane| (project, tab, pane)))
+            .flat_map(|(project, tab)| tab.panes().iter().map(move |pane| (project, tab, pane)))
             .filter(move |(_, _, pane)| pane.shared_with(person))
     }
 
@@ -189,7 +189,7 @@ mod tests {
     fn workspace() -> (Workspace, PaneId) {
         let mut workspace = Workspace::default();
         let project = workspace.add_project(Some("app".into()), "/tmp/app".into());
-        let pane = workspace.project(project).unwrap().tabs[0].panes[0].id;
+        let pane = workspace.project(project).unwrap().tabs[0].panes()[0].id;
         (workspace, pane)
     }
 

@@ -118,17 +118,6 @@ impl Console {
         }
     }
 
-    /// Whether it is the console of `connection`.
-    #[must_use]
-    pub fn is(&self, connection: &str) -> bool {
-        self.connection == connection
-    }
-
-    #[must_use]
-    pub fn name(&self) -> &str {
-        &self.database.name
-    }
-
     /// The database as listed again: its name or where it is may have
     /// changed.
     pub fn listed(&mut self, database: &DatabaseConnection) {
@@ -254,6 +243,17 @@ impl Console {
         self.run = Some(Run { sql, range, version: self.editor.version(), state });
     }
 
+    /// Empties the text, undoably, and the results.
+    fn clear(&mut self) {
+        self.loaded = true;
+        self.editor.clear();
+        self.run = None;
+        if let Some(grid) = &mut self.grid {
+            grid.release();
+        }
+        self.focus = Focus::Editor;
+    }
+
     /// Whether the results show rows.
     fn shows_rows(&self) -> bool {
         matches!(&self.run, Some(Run { state: RunState::Rows { .. }, .. }))
@@ -341,6 +341,7 @@ impl Console {
         }
         match hit {
             TableHit::Run => self.run(),
+            TableHit::Clear => self.clear(),
             TableHit::Editor => {
                 self.focus = Focus::Editor;
                 if double {
@@ -443,7 +444,7 @@ pub fn render(
     cursor.filter(|_| console.focus == Focus::Editor && !value)
 }
 
-/// Run, and the access the console has.
+/// Run, Clear, and the access the console has.
 fn render_toolbar(area: Rect, buf: &mut Buffer, ctx: &ViewContext<'_>, hits: &mut HitMap) {
     let icons = ctx.theme.icons;
     let run_hit = Hit::Table(TableHit::Run);
@@ -454,7 +455,11 @@ fn render_toolbar(area: Rect, buf: &mut Buffer, ctx: &ViewContext<'_>, hits: &mu
         buf.set_style(run, ctx.theme.hover);
     }
     hits.add(run, run_hit);
-    let x = put(buf, run.right() + 1, area.y, "│", ctx.theme.border, area.right()).right() + 1;
+    let clear_hit = Hit::Table(TableHit::Clear);
+    let clear_style = if ctx.hovered(clear_hit) { ctx.theme.hover } else { ctx.theme.secondary };
+    let clear = put(buf, run.right() + 1, area.y, " Clear ", clear_style, area.right());
+    hits.add(clear, clear_hit);
+    let x = put(buf, clear.right() + 1, area.y, "│", ctx.theme.border, area.right()).right() + 1;
     let access = format!("{} Read only", icons.lock);
     let access = put(buf, x, area.y, &access, ctx.theme.muted, area.right());
     hits.add(access, Hit::Table(TableHit::Access));
@@ -691,5 +696,12 @@ mod tests {
         let Some(DatabaseRequest::SaveConsole { text, .. }) = console.save(true) else { panic!() };
         assert_eq!(text, "select 1;\n\nSELECT * FROM `users`;");
         assert_eq!(console.save(true), None, "saved already");
+        // Clear empties it, and Ctrl+Z brings it back.
+        console.click(Hit::Table(TableHit::Clear), false, Position::default(), false);
+        assert_eq!(console.editor.text(), "");
+        let Some(DatabaseRequest::SaveConsole { text, .. }) = console.save(true) else { panic!() };
+        assert_eq!(text, "");
+        console.key(key(KeyCode::Char('z'), KeyModifiers::CONTROL));
+        assert_eq!(console.editor.text(), "select 1;\n\nSELECT * FROM `users`;");
     }
 }

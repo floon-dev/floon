@@ -190,7 +190,7 @@ mod tests {
     #[test]
     fn a_guest_opens_the_web_app_of_a_session_shared_with_it() {
         let (mut workspace, id) = workspace(Some(preview(true)));
-        let pane = workspace.project(id).unwrap().tabs[0].panes[0].id;
+        let pane = workspace.project(id).unwrap().tabs[0].panes()[0].id;
         let ana = workspace.add_person("Ana");
         workspace.add_guest(pane, ana).unwrap();
         let opens = |workspace: &Workspace| {

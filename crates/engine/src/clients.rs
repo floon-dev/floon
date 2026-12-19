@@ -52,6 +52,40 @@ impl ClientKind {
     }
 }
 
+/// The workspace as each kind of client sees it: floon's own interface
+/// whole; other processes, such as devices, without the tabs of sheets,
+/// as databases are reached on this computer only. Worked out once.
+pub(crate) struct Seen<'a> {
+    whole: &'a Arc<Workspace>,
+    without_sheets: Option<Arc<Workspace>>,
+}
+
+impl<'a> Seen<'a> {
+    pub(crate) fn new(whole: &'a Arc<Workspace>) -> Self {
+        Self { whole, without_sheets: None }
+    }
+
+    /// The workspace for clients in other processes.
+    pub(crate) fn workspace(&mut self) -> Arc<Workspace> {
+        if !self.whole.has_sheets() {
+            return Arc::clone(self.whole);
+        }
+        let whole = self.whole;
+        Arc::clone(self.without_sheets.get_or_insert_with(|| Arc::new(whole.without_sheets())))
+    }
+
+    /// The model `kind` is sent, with its `view`.
+    pub(crate) fn model(&mut self, kind: ClientKind, view: &Arc<View>) -> Event {
+        if kind == ClientKind::Local || !self.whole.has_sheets() {
+            return Event::Model { workspace: Arc::clone(self.whole), view: Arc::clone(view) };
+        }
+        let workspace = self.workspace();
+        let mut view = (**view).clone();
+        view.prune(&workspace);
+        Event::Model { workspace, view: Arc::new(view) }
+    }
+}
+
 /// What reaches the engine from its clients.
 #[derive(Debug)]
 pub(crate) enum Incoming {
@@ -408,8 +442,8 @@ impl Engine {
         view.prune(&self.workspace);
         let view = Arc::new(view);
         self.clients.add(connect, Arc::clone(&view));
-        let workspace = Arc::clone(&self.workspace);
-        self.clients.to(client, Event::Model { workspace, view });
+        let model = Seen::new(&self.workspace).model(kind, &view);
+        self.clients.to(client, model);
         self.clients.to(client, Event::Activity { activity: Arc::clone(&self.activity) });
         if self.clients.get(client).is_some_and(Viewer::wants_sessions) {
             self.clients.to(client, Event::Sessions { sessions: Arc::clone(&self.agent_sessions) });
@@ -510,8 +544,10 @@ impl Engine {
 
     /// Sends each client its overview, where it changed.
     pub(crate) fn publish_overviews(&mut self) {
+        // Told to other processes only, which do not see the sheets.
+        let workspace = Seen::new(&self.workspace).workspace();
         let snapshot = Snapshot {
-            workspace: &self.workspace,
+            workspace: &workspace,
             view: &self.saved_view,
             activity: &self.activity,
             sessions: &self.agent_sessions,

@@ -108,6 +108,10 @@ impl App {
         if self.on_tool_key(key) || self.on_table_key(key) {
             return false;
         }
+        // A table or console that waits for its database takes no keys.
+        if self.shown_sheet_tab().is_some() {
+            return false;
+        }
         if self.layout.panes.is_empty() && self.guest.visiting.is_none() {
             return self.on_empty_key(key);
         }
@@ -142,9 +146,11 @@ impl App {
                 },
                 // Like the terminal's ×: asks first if something still runs
                 // in it; the last one closes its tab.
-                TabKey::CloseTerminal => match focused {
-                    Some(pane) => Action::ClosePane(pane),
-                    None => return Some(false),
+                // A table's or a console's closes its tab.
+                TabKey::CloseTerminal => match (focused, self.shown_sheet_tab()) {
+                    (Some(pane), _) => Action::ClosePane(pane),
+                    (None, Some(tab)) => Action::CloseTab(tab),
+                    (None, None) => return Some(false),
                 },
                 TabKey::Split(axis) => match focused {
                     Some(pane) => Action::Command(Command::SplitPane { pane, axis, launch: None }),

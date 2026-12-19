@@ -3,14 +3,14 @@
 //! engine answers them.
 
 use crossterm::event::{KeyEvent, KeyModifiers, MouseEvent};
-use model::{PanelKind, ProjectId, Tool};
+use model::{PanelKind, ProjectId, Sheet, TabId, Tool};
 use protocol::{Command, DatabaseReply, DatabaseRequest, RequestId};
 
 use super::App;
 use crate::{
     actions::{self, Action, DatabaseAction, DatabaseItem},
     hit::{DatabaseHit, Hit},
-    table_tabs::{Sheet, TableTab},
+    sheets::{SheetTab, SheetView},
     views::{
         connection_dialog::{ConnectionDialog, ConnectionOutcome, Tested},
         database::{DatabaseOutcome, Item},
@@ -29,12 +29,12 @@ pub(super) enum DatabaseAsk {
     /// Rows for a tab's grid, as it stood, or their count.
     Rows {
         project: ProjectId,
-        tab: u64,
+        tab: TabId,
         generation: u64,
         want: Want,
     },
     /// The text of a tab's console, as kept.
-    ConsoleText(u64),
+    ConsoleText(TabId),
     /// Done without an answer to show: a cursor let go, a text kept.
     Quiet,
     /// Testing the dialog's settings, at this attempt.
@@ -63,7 +63,7 @@ impl App {
             DatabaseRequest::Release { .. } | DatabaseRequest::SaveConsole { .. } => {
                 DatabaseAsk::Quiet
             }
-            // Rows are asked by the grids, with what for, a console's text
+            // Rows and values are asked by the grids, with what for, a console's text
             // by its tab and tests by the dialog, with their attempt;
             // columns come with rows.
             DatabaseRequest::Test { .. }
@@ -71,6 +71,7 @@ impl App {
             | DatabaseRequest::Count { .. }
             | DatabaseRequest::Run { .. }
             | DatabaseRequest::CountRun { .. }
+            | DatabaseRequest::Value { .. }
             | DatabaseRequest::Console { .. }
             | DatabaseRequest::Columns { .. } => return,
         };
@@ -97,17 +98,46 @@ impl App {
         }
     }
 
-    /// The table shown in place of the terminals, if one is.
-    pub(super) fn shown_table(&mut self) -> Option<&mut TableTab> {
-        let project = self.snapshot().active_project().map(|project| project.id);
-        self.tables.shown_mut(project)
+    /// The sheet's tab shown, if one is: its id, and what it shows, once
+    /// its database is known.
+    pub(super) fn shown_sheet_tab(&self) -> Option<TabId> {
+        self.snapshot().active_tab().filter(|tab| tab.sheet().is_some()).map(|tab| tab.id)
+    }
+
+    /// What the sheet's tab shown shows, if one is shown.
+    pub(super) fn shown_table(&mut self) -> Option<&mut SheetTab> {
+        let tab = self.shown_sheet_tab()?;
+        self.sheets.get_mut(tab)
+    }
+
+    /// Follows the workspace: what closed tabs showed is let go, and the
+    /// tabs whose databases are known show them; the databases of the
+    /// others are asked for.
+    pub(super) fn follow_sheets(&mut self) {
+        let database = &self.tools.database;
+        let shown = database.project();
+        let table_info = |project, connection: &str, table: &str| {
+            (shown == Some(project)).then(|| database.table(connection, table).cloned()).flatten()
+        };
+        let followed = self.sheets.follow(&self.workspace, table_info);
+        for project in followed.ask {
+            self.ask_database(DatabaseRequest::Connections { project });
+        }
+        for (tab, request) in followed.consoles {
+            let id = self.engine.send(Command::Database(request));
+            self.database_asks.insert(id, DatabaseAsk::ConsoleText(tab));
+        }
+        for tab in followed.gone {
+            self.let_go(tab);
+        }
+        self.request_rows();
     }
 
     /// Asks for the rows the tab shown is to show.
     pub(super) fn request_rows(&mut self) {
         let Some(shown) = self.shown_table() else { return };
         let (tab, project) = (shown.id, shown.project);
-        for chunk in shown.sheet.requests() {
+        for chunk in shown.view.requests() {
             let (generation, want) = (chunk.generation, chunk.want);
             let ask = DatabaseAsk::Rows { project, tab, generation, want };
             let id = self.engine.send(Command::Database(chunk.request));
@@ -118,7 +148,7 @@ impl App {
     /// Keeps the text of the consoles open, if changed: at once with
     /// `now`, else at most every second.
     pub(super) fn keep_console_text(&mut self, now: bool) {
-        let saves: Vec<_> = self.tables.all_mut().filter_map(|tab| tab.sheet.save(now)).collect();
+        let saves: Vec<_> = self.sheets.all_mut().filter_map(|tab| tab.view.save(now)).collect();
         for save in saves {
             self.ask_database(save);
         }
@@ -126,11 +156,11 @@ impl App {
 
     /// A tab closed: its console's text is kept, and what the database
     /// holds for it let go.
-    pub(super) fn let_go(&mut self, mut tab: TableTab) {
-        if let Some(save) = tab.sheet.save(true) {
+    fn let_go(&mut self, mut tab: SheetTab) {
+        if let Some(save) = tab.view.save(true) {
             self.ask_database(save);
         }
-        for request in tab.sheet.close() {
+        for request in tab.view.close() {
             self.ask_database(request.request);
         }
     }
@@ -143,16 +173,17 @@ impl App {
         };
         match (ask, reply) {
             (DatabaseAsk::Connections(project), reply) => {
-                let listed = match reply {
-                    DatabaseReply::Connections { connections } => {
-                        self.tables.listed(project, &connections);
-                        Ok(connections)
-                    }
-                    _ => Err(failed.unwrap_or_default()),
+                let listed = if let DatabaseReply::Connections { connections } = reply {
+                    self.sheets.listed(project, connections.clone());
+                    Ok(connections)
+                } else {
+                    self.sheets.not_listed(project);
+                    Err(failed.unwrap_or_default())
                 };
                 for request in self.tools.database.connections(project, listed) {
                     self.ask_database(request);
                 }
+                self.follow_sheets();
             }
             (DatabaseAsk::Tables(project, connection), reply) => {
                 let tables = match reply {
@@ -162,8 +193,8 @@ impl App {
                 self.tools.database.tables(project, &connection, tables);
             }
             (DatabaseAsk::Rows { project, tab, generation, want }, reply) => {
-                match self.tables.get_mut(tab) {
-                    Some(tab) => tab.sheet.answer(generation, want, &reply),
+                match self.sheets.get_mut(tab) {
+                    Some(tab) => tab.view.answer(generation, want, &reply),
                     // Closed meanwhile: a cursor it opened is let go.
                     None => {
                         if let DatabaseReply::Ran { cursor: Some(cursor), .. } = reply {
@@ -174,8 +205,8 @@ impl App {
                 self.request_rows();
             }
             (DatabaseAsk::ConsoleText(tab), reply) => {
-                if let Some(Sheet::Console(console)) =
-                    self.tables.get_mut(tab).map(|t| &mut t.sheet)
+                if let Some(SheetView::Console(console)) =
+                    self.sheets.get_mut(tab).map(|t| &mut t.view)
                 {
                     if let DatabaseReply::Console { text } = reply {
                         console.loaded(Some(text));
@@ -343,29 +374,50 @@ impl App {
 
     /// Opens `table` of `connection` in a tab, or shows its tab.
     fn open_table(&mut self, connection: &str, table: &str) {
-        let Some(project) = self.tools.database.project() else { return };
-        let Some(info) = self.tools.database.table(connection, table).cloned() else { return };
-        let Some(database) = self.tools.database.info(connection).cloned() else { return };
-        self.tables.open(project, database, info);
-        self.request_rows();
+        self.open_sheet(connection, Some(table));
     }
 
     /// Opens the console of `connection` in a tab, or shows its tab; from
     /// a table, with a statement that reads it.
     fn open_console(&mut self, connection: &str, table: Option<&str>) {
         let Some(project) = self.tools.database.project() else { return };
-        let Some(info) = self.tools.database.info(connection).cloned() else { return };
-        self.keep_console_text(true);
-        let kind = info.kind;
-        let (console, asked) = self.tables.open_console(project, info);
+        let Some(info) = self.tools.database.info(connection) else { return };
         if let Some(table) = table {
-            console.add(&format!("SELECT * FROM {};", quote(kind, table)));
+            let statement = format!("SELECT * FROM {};", quote(info.kind, table));
+            let console = self
+                .workspace
+                .project(project)
+                .into_iter()
+                .flat_map(|project| &project.tabs)
+                .find(|tab| {
+                    tab.sheet().is_some_and(|s| s.connection == connection && s.table.is_none())
+                })
+                .and_then(|tab| self.sheets.get_mut(tab.id));
+            match console.map(|tab| &mut tab.view) {
+                Some(SheetView::Console(console)) => console.add(&statement),
+                _ => self.sheets.prefill(project, connection.to_owned(), statement),
+            }
         }
-        let tab = self.tables.shown(Some(project)).map(|tab| tab.id);
-        if let (Some(request), Some(tab)) = (asked, tab) {
-            let id = self.engine.send(Command::Database(request));
-            self.database_asks.insert(id, DatabaseAsk::ConsoleText(tab));
+        self.open_sheet(connection, None);
+    }
+
+    /// Opens a tab that shows `table` of `connection`, else its console,
+    /// or shows the one that does.
+    fn open_sheet(&mut self, connection: &str, table: Option<&str>) {
+        let Some(project) = self.tools.database.project() else { return };
+        let Some(info) = self.tools.database.info(connection) else { return };
+        let sheet = Sheet {
+            connection: connection.to_owned(),
+            database: info.name.clone(),
+            table: table.map(str::to_owned),
+        };
+        // The tool knows the databases as listed now.
+        if !self.sheets.knows(project) {
+            let listed = self.tools.database.listed();
+            self.sheets.listed(project, listed);
         }
+        self.keep_console_text(true);
+        self.engine.send(Command::OpenSheet { project, sheet });
         self.tools.focus(None);
     }
 
@@ -382,7 +434,7 @@ impl App {
     /// returns whether one was.
     pub(super) fn on_table_key(&mut self, key: KeyEvent) -> bool {
         let Some(shown) = self.shown_table() else { return false };
-        let outcome = shown.sheet.key(key);
+        let outcome = shown.view.key(key);
         self.on_table_outcome(outcome);
         true
     }
@@ -392,35 +444,14 @@ impl App {
         let Some(shown) = self.shown_table() else { return };
         let at = ratatui::layout::Position::new(mouse.column, mouse.row);
         let extend = mouse.modifiers.contains(KeyModifiers::SHIFT);
-        let outcome = shown.sheet.click(hit, double, at, extend);
+        let outcome = shown.view.click(hit, double, at, extend);
         self.on_table_outcome(outcome);
     }
 
     /// A press on the scrollbar of the rows shown: returns how far below
     /// the thumb's top it holds it.
     pub(super) fn grab_table(&mut self, row: u16) -> Option<u16> {
-        self.shown_table()?.sheet.grid_mut()?.grab(row)
-    }
-
-    /// Shows a table's or a console's tab.
-    pub(super) fn show_table(&mut self, id: u64) {
-        self.keep_console_text(true);
-        self.tables.activate(id);
-        self.tools.focus(None);
-        self.request_rows();
-    }
-
-    /// Shows the terminals again, in place of a table or a console.
-    pub(super) fn hide_tables(&mut self) {
-        self.keep_console_text(true);
-        self.tables.deactivate();
-    }
-
-    pub(super) fn close_table(&mut self, id: u64) {
-        if let Some(tab) = self.tables.close(id) {
-            self.let_go(tab);
-        }
-        self.request_rows();
+        self.shown_table()?.view.grid_mut()?.grab(row)
     }
 
     fn on_table_outcome(&mut self, outcome: SheetOutcome) {

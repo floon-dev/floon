@@ -122,8 +122,8 @@ impl<'a> Snapshot<'a> {
     #[must_use]
     pub fn file_roots(&self) -> Vec<std::path::PathBuf> {
         let Some(tab) = self.active_tab() else { return Vec::new() };
-        let folders: Vec<&std::path::Path> = tab
-            .layout
+        let Some(layout) = tab.layout() else { return Vec::new() };
+        let folders: Vec<&std::path::Path> = layout
             .panes()
             .into_iter()
             .filter_map(|pane| tab.pane(pane))
@@ -155,7 +155,7 @@ impl<'a> Snapshot<'a> {
     /// The most urgent status of the tab's panes.
     #[must_use]
     pub fn tab_status(&self, tab: &Tab) -> Status {
-        tab.panes.iter().map(|pane| self.pane_status(pane.id)).max().unwrap_or(Status::Idle)
+        tab.panes().iter().map(|pane| self.pane_status(pane.id)).max().unwrap_or(Status::Idle)
     }
 
     /// The panes with `status`, in the order the workspace lists them,
@@ -166,7 +166,7 @@ impl<'a> Snapshot<'a> {
         self.view
             .visible_projects(self.workspace)
             .flat_map(|project| &project.tabs)
-            .flat_map(|tab| &tab.panes)
+            .flat_map(Tab::panes)
             .map(|pane| pane.id)
             .filter(|p| self.pane_status(*p) == status)
             .collect()
@@ -191,10 +191,15 @@ impl<'a> Snapshot<'a> {
             .unwrap_or_else(|| "shell".to_owned())
     }
 
-    /// Name shown for a tab: the user's name, else its focused pane's label.
+    /// Name shown for a tab: the user's name, else its sheet's, else its
+    /// focused pane's label.
     #[must_use]
     pub fn tab_label(&self, tab: &Tab) -> String {
-        tab.name.clone().unwrap_or_else(|| self.pane_label(self.view.focused_in(tab)))
+        tab.name.clone().unwrap_or_else(|| match (tab.sheet(), self.view.focused_in(tab)) {
+            (Some(sheet), _) => sheet.label().to_owned(),
+            (None, Some(pane)) => self.pane_label(pane),
+            (None, None) => String::new(),
+        })
     }
 
     /// The name the user gave, which renaming starts from; derived labels
@@ -235,7 +240,7 @@ impl<'a> Snapshot<'a> {
     /// its project's.
     #[must_use]
     pub fn tab_branch(&self, project: &Project, tab: &Tab) -> Option<&'a str> {
-        let branch = self.pane_activity(self.view.focused_in(tab))?.branch.as_deref()?;
+        let branch = self.pane_activity(self.view.focused_in(tab)?)?.branch.as_deref()?;
         (self.project_branch(project.id) != Some(branch)).then_some(branch)
     }
 
@@ -344,7 +349,7 @@ mod tests {
         let work = workspace.add_project(None, "/work".into());
         let personal = workspace.add_project(None, "/personal".into());
         workspace.set_project_hideable(personal, true).unwrap();
-        let first = |project| workspace.project(project).unwrap().tabs[0].first_pane();
+        let first = |project| workspace.project(project).unwrap().tabs[0].first_pane().unwrap();
         let (at_work, at_home) = (first(work), first(personal));
         let asking = PaneActivity {
             agent: Some(AgentActivity {
@@ -374,7 +379,7 @@ mod tests {
     fn quitting_interrupts_programs_and_agents_at_work_but_not_idle_agents() {
         let mut workspace = Workspace::default();
         let project = workspace.add_project(None, "/src".into());
-        let pane = workspace.project(project).unwrap().tabs[0].first_pane();
+        let pane = workspace.project(project).unwrap().tabs[0].first_pane().unwrap();
         let view = View::default();
         let sessions = AgentSessions::default();
         let interrupted = |activity: Option<PaneActivity>| {
@@ -420,7 +425,7 @@ mod tests {
     fn labels_and_statuses_follow_the_agents() {
         let mut workspace = Workspace::default();
         let project = workspace.add_project(None, "/src".into());
-        let pane = workspace.project(project).unwrap().tabs[0].first_pane();
+        let pane = workspace.project(project).unwrap().tabs[0].first_pane().unwrap();
         let agent = AgentActivity {
             kind: AgentKind::ClaudeCode,
             state: AgentState::NeedsInput,

@@ -151,9 +151,11 @@ impl ScreenLayout {
 
         layout.tab_card = middle;
         layout.main = card_inner(middle);
-        if let Some(tab) = view.active_tab(workspace) {
+        if let Some(tab) = view.active_tab(workspace)
+            && let Some(tab_layout) = tab.layout()
+        {
             let mut path = Vec::new();
-            arrange(&tab.layout, tab.id, layout.main, &mut path, &mut layout);
+            arrange(tab_layout, tab.id, layout.main, &mut path, &mut layout);
             if let [only] = layout.panes.as_mut_slice() {
                 *only = PaneArea::new(only.pane, only.area, false);
             }

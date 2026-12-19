@@ -408,7 +408,7 @@ async fn joining_another_session_of_a_floon_joined_before_keeps_both() {
         .hears(|event| match event {
             Event::Model { workspace, .. } => {
                 let tab = workspace.find_pane(first)?.1;
-                tab.panes.iter().map(|pane| pane.id).find(|pane| *pane != first)
+                tab.panes().iter().map(|pane| pane.id).find(|pane| *pane != first)
             }
             _ => None,
         })

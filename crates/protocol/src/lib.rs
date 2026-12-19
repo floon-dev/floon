@@ -45,7 +45,7 @@ pub use conversation::{
 pub use database::{
     Access, CELL_CHARS, Cell, ColumnInfo, ConnectionSettings, ConnectionSource, DatabaseConnection,
     DatabaseKind, DatabaseReply, DatabaseRequest, Order, Page, RowsQuery, SshAuth, SshSettings,
-    Statement, StatementResult, TableInfo, TableKind,
+    Statement, StatementResult, TableInfo, TableKind, VALUE_CHARS, ValueOf,
 };
 pub use event::{Attention, ErrorCode, Event};
 pub use file_op::{FileOp, NameError, entry_path};

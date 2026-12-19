@@ -137,7 +137,7 @@ impl App {
             Action::CloseTab(tab) => {
                 let state = self.snapshot();
                 let busy = self.workspace.find_tab(tab).map_or(0, |(_, tab)| {
-                    tab.panes.iter().filter(|pane| state.pane_busy(pane.id)).count()
+                    tab.panes().iter().filter(|pane| state.pane_busy(pane.id)).count()
                 });
                 let busy = (busy > 0).then(|| format!("{} in this tab.", still_running(busy)));
                 self.send_unless_busy(Command::CloseTab { tab }, "Close tab?", busy);
@@ -201,7 +201,7 @@ impl App {
     /// Asks whether to remove `project`.
     fn ask_to_remove(&mut self, project: ProjectId) {
         let Some(found) = self.workspace.project(project) else { return };
-        let terminals = found.tabs.iter().map(|tab| tab.panes.len()).sum();
+        let terminals = found.tabs.iter().map(|tab| tab.panes().len()).sum();
         self.dialog = Some(Dialog::confirm(
             "Remove project?",
             vec![

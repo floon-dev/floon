@@ -287,7 +287,7 @@ mod tests {
         assert_eq!(active.name, "two");
         assert!(!view.is_expanded(workspace.projects[0].id));
         assert!(view.panel(PanelKind::Tools).is_some_and(|p| p.visible && p.size == 40));
-        assert_eq!(view.focused_pane(&workspace), Some(active.tabs[0].panes[0].id));
+        assert_eq!(view.focused_pane(&workspace), Some(active.tabs[0].panes()[0].id));
     }
 
     #[test]

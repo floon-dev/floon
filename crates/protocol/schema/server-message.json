@@ -1224,6 +1224,23 @@
           ]
         },
         {
+          "description": "A value whole, as [`DatabaseRequest::Value`] asked.",
+          "type": "object",
+          "properties": {
+            "cell": {
+              "$ref": "#/$defs/Cell"
+            },
+            "type": {
+              "type": "string",
+              "const": "value"
+            }
+          },
+          "required": [
+            "type",
+            "cell"
+          ]
+        },
+        {
           "description": "Closed, or done without an answer.",
           "type": "object",
           "properties": {
@@ -4578,6 +4595,31 @@
         "address"
       ]
     },
+    "Sheet": {
+      "description": "A database's table, or its console, shown in a tab in place of\nterminals. Databases are reached on this computer only: such tabs are\nnever sent to devices or guests. Added in revision 15.",
+      "type": "object",
+      "properties": {
+        "connection": {
+          "description": "The database, by the id floon lists it with.",
+          "type": "string"
+        },
+        "database": {
+          "description": "The database's name when the tab opened, to name a console's tab\nuntil the databases are listed.",
+          "type": "string"
+        },
+        "table": {
+          "description": "The table shown; none for the database's console.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "connection",
+        "database"
+      ]
+    },
     "Side": {
       "description": "Screen edge a panel is docked to.",
       "type": "string",
@@ -4971,32 +5013,52 @@
       ]
     },
     "Tab": {
-      "description": "A group of panes arranged in a layout.",
+      "description": "A group of panes arranged in a layout, or a database's table or console.",
       "type": "object",
       "properties": {
         "id": {
           "$ref": "#/$defs/TabId"
-        },
-        "layout": {
-          "$ref": "#/$defs/Layout"
         },
         "name": {
           "type": [
             "string",
             "null"
           ]
-        },
-        "panes": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/Pane"
-          }
         }
       },
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "layout": {
+              "$ref": "#/$defs/Layout"
+            },
+            "panes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Pane"
+              }
+            }
+          },
+          "required": [
+            "layout",
+            "panes"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "sheet": {
+              "$ref": "#/$defs/Sheet"
+            }
+          },
+          "required": [
+            "sheet"
+          ]
+        }
+      ],
       "required": [
-        "id",
-        "layout",
-        "panes"
+        "id"
       ]
     },
     "TabId": {

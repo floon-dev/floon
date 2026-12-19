@@ -57,6 +57,13 @@ impl ViewContext<'_> {
         format!("{} {branch}", self.theme.icons.branch)
     }
 
+    /// The icon of a table's or a console's tab; none for terminals.
+    #[must_use]
+    pub fn sheet_icon(&self, tab: &model::Tab) -> Option<&'static str> {
+        let icons = self.theme.icons;
+        tab.sheet().map(|sheet| if sheet.table.is_some() { icons.table } else { icons.console })
+    }
+
     /// Symbol and style showing a status at a glance; nothing for an idle
     /// shell, so only panes with something going on stand out.
     #[must_use]
