@@ -18,6 +18,7 @@ guest.workspace = true
 image.workspace = true
 model.workspace = true
 protocol.workspace = true
+sql.workspace = true
 qrcode.workspace = true
 ratatui.workspace = true
 ratatui-image.workspace = true

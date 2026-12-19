@@ -574,6 +574,106 @@
         "remote"
       ]
     },
+    "Cell": {
+      "description": "A value of a row.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "null"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "A number, written as the database writes it.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "number"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "text"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ]
+        },
+        {
+          "description": "Text longer than [`CELL_CHARS`]: its start, and how many characters\nit has.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "cut"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "chars": {
+                  "type": "integer",
+                  "format": "uint64",
+                  "minimum": 0
+                },
+                "start": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "start",
+                "chars"
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ]
+        },
+        {
+          "description": "Binary data: how many bytes.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "bytes"
+            },
+            "value": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ]
+        }
+      ]
+    },
     "Color": {
       "description": "A cell color. `Default` and `Indexed` stay symbolic so that the renderer\ncan apply the theme of the outer terminal or of the pane.",
       "oneOf": [
@@ -634,6 +734,45 @@
         }
       ]
     },
+    "ColumnInfo": {
+      "description": "A column of a table.",
+      "type": "object",
+      "properties": {
+        "binary": {
+          "description": "Holds binary data: shown as its size.",
+          "type": "boolean"
+        },
+        "default": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "description": "Part of the primary key.",
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "nullable": {
+          "type": "boolean"
+        },
+        "numeric": {
+          "description": "Holds numbers: shown right-aligned.",
+          "type": "boolean"
+        },
+        "type_name": {
+          "description": "Its type as the database writes it, e.g. `varchar(255)`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "type_name",
+        "nullable"
+      ]
+    },
     "CommitInfo": {
       "description": "A commit, as lists show it.",
       "type": "object",
@@ -660,6 +799,110 @@
         "summary",
         "author",
         "time"
+      ]
+    },
+    "ConnectionSettings": {
+      "description": "A connection the user saves for a project: all of it, password too.",
+      "type": "object",
+      "properties": {
+        "database": {
+          "description": "The database on the server, or the file's path, relative to the\nproject's folder or absolute.",
+          "type": "string",
+          "default": ""
+        },
+        "host": {
+          "type": "string",
+          "default": ""
+        },
+        "id": {
+          "description": "The saved connection it replaces; none for a new one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DatabaseKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "password": {
+          "description": "Kept as it was when not given again.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "port": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "ssh": {
+          "description": "The SSH server the database is reached through; none to connect\ndirectly. The host and port above are then as that server sees them.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SshSettings"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "user": {
+          "type": "string",
+          "default": ""
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "ConnectionSource": {
+      "description": "Where a connection comes from.",
+      "oneOf": [
+        {
+          "description": "The project's environment file, read again whenever the connection\nis used: `DB_*` as Laravel has them, or `DATABASE_URL`.",
+          "type": "object",
+          "properties": {
+            "file": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "env"
+            }
+          },
+          "required": [
+            "type",
+            "file"
+          ]
+        },
+        {
+          "description": "Saved by the user for the project.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "saved"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        }
       ]
     },
     "ConversationUpdate": {
@@ -739,6 +982,327 @@
         "block",
         "bar",
         "underline"
+      ]
+    },
+    "DatabaseConnection": {
+      "description": "A database of a project, as floon tells of it: never with its password.",
+      "type": "object",
+      "properties": {
+        "detail": {
+          "description": "Where it is, in short, to tell it apart from others of its name:\n`.env`, `127.0.0.1`, `db.example.com:3307`, `via deploy-box` or\n`database/app.sqlite`.",
+          "type": "string",
+          "default": ""
+        },
+        "id": {
+          "description": "Names it in requests, within its project.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/DatabaseKind"
+        },
+        "name": {
+          "description": "What it is called: the database's name, or the one the user gave.",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/ConnectionSource"
+        },
+        "target": {
+          "description": "Where it is, e.g. `root@127.0.0.1:3306/shop`, or a file's path.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "source",
+        "target"
+      ]
+    },
+    "DatabaseKind": {
+      "description": "The kind of database, which is the driver that reads it.",
+      "type": "string",
+      "enum": [
+        "my_sql",
+        "maria_db",
+        "postgres",
+        "sqlite"
+      ]
+    },
+    "DatabaseReply": {
+      "description": "floon's answer to a [`DatabaseRequest`].",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "connections": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/DatabaseConnection"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "connections"
+            }
+          },
+          "required": [
+            "type",
+            "connections"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "tables": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/TableInfo"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "tables"
+            }
+          },
+          "required": [
+            "type",
+            "tables"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "columns": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ColumnInfo"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "columns"
+            }
+          },
+          "required": [
+            "type",
+            "columns"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "page": {
+              "$ref": "#/$defs/Page"
+            },
+            "type": {
+              "type": "string",
+              "const": "rows"
+            }
+          },
+          "required": [
+            "type",
+            "page"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "rows": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "count"
+            }
+          },
+          "required": [
+            "type",
+            "rows"
+          ]
+        },
+        {
+          "description": "Connected: the server and its version, e.g. \"MariaDB 11.4.2\", and\nhow long it took.",
+          "type": "object",
+          "properties": {
+            "millis": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "server": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "tested"
+            }
+          },
+          "required": [
+            "type",
+            "server",
+            "millis"
+          ]
+        },
+        {
+          "description": "Saved, under this id.",
+          "type": "object",
+          "properties": {
+            "connection": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "saved"
+            }
+          },
+          "required": [
+            "type",
+            "connection"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "removed"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "settings": {
+              "$ref": "#/$defs/ConnectionSettings"
+            },
+            "type": {
+              "type": "string",
+              "const": "settings"
+            }
+          },
+          "required": [
+            "type",
+            "settings"
+          ]
+        },
+        {
+          "description": "Ran, in so many milliseconds; the rows are read on from `cursor`.",
+          "type": "object",
+          "properties": {
+            "cursor": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
+            "millis": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "result": {
+              "$ref": "#/$defs/StatementResult"
+            },
+            "type": {
+              "type": "string",
+              "const": "ran"
+            }
+          },
+          "required": [
+            "type",
+            "result",
+            "millis"
+          ]
+        },
+        {
+          "description": "Closed, or done without an answer.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "done"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "console"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ]
+        },
+        {
+          "description": "The SSH server's key is not known yet: trusted with\n[`DatabaseRequest::TrustHost`], once the user has seen it.",
+          "type": "object",
+          "properties": {
+            "fingerprint": {
+              "description": "Its type and fingerprint, e.g. \"ED25519 SHA256:…\".",
+              "type": "string"
+            },
+            "host": {
+              "type": "string"
+            },
+            "key": {
+              "description": "The key, as `known_hosts` has keys.",
+              "type": "string"
+            },
+            "port": {
+              "type": "integer",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "unknown_host"
+            }
+          },
+          "required": [
+            "type",
+            "host",
+            "port",
+            "key",
+            "fingerprint"
+          ]
+        },
+        {
+          "description": "It could not be done: what went wrong, to show as it is.",
+          "type": "object",
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "failed"
+            }
+          },
+          "required": [
+            "type",
+            "message"
+          ]
+        }
       ]
     },
     "DeletePlan": {
@@ -1294,6 +1858,27 @@
             "type": {
               "type": "string",
               "const": "git"
+            }
+          },
+          "required": [
+            "type",
+            "request",
+            "reply"
+          ]
+        },
+        {
+          "description": "The answer to a [`Command::Database`](crate::Command), to the\nclient that asked. Added in revision 14.",
+          "type": "object",
+          "properties": {
+            "reply": {
+              "$ref": "#/$defs/DatabaseReply"
+            },
+            "request": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "type": {
+              "type": "string",
+              "const": "database"
             }
           },
           "required": [
@@ -2522,6 +3107,57 @@
         "working",
         "projects",
         "hidden"
+      ]
+    },
+    "Page": {
+      "description": "Rows of a table, as asked for.",
+      "type": "object",
+      "properties": {
+        "columns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ColumnInfo"
+          }
+        },
+        "key": {
+          "description": "The columns of its primary key, by index; empty if it has none.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "more": {
+          "description": "More rows follow.",
+          "type": "boolean"
+        },
+        "offset": {
+          "description": "Rows skipped before these.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "rows": {
+          "description": "Each row's values, a value per column.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Cell"
+            }
+          }
+        },
+        "writable": {
+          "description": "Whether its rows could be changed here; none can yet.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "columns",
+        "rows",
+        "offset",
+        "more"
       ]
     },
     "Pane": {
@@ -3978,6 +4614,106 @@
         "second"
       ]
     },
+    "SshAuth": {
+      "description": "How to sign in to an SSH server.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "password"
+          ]
+        },
+        {
+          "description": "A private key, with its passphrase if it has one.",
+          "type": "string",
+          "const": "key"
+        }
+      ]
+    },
+    "SshSettings": {
+      "description": "An SSH server a database is reached through.",
+      "type": "object",
+      "properties": {
+        "auth": {
+          "$ref": "#/$defs/SshAuth",
+          "default": "key"
+        },
+        "host": {
+          "description": "Its name or address, or a `Host` of `~/.ssh/config`.",
+          "type": "string"
+        },
+        "key_file": {
+          "description": "The private key, for [`SshAuth::Key`]: `~` is the home folder.\nWhen empty, those `~/.ssh/config` names for the host, then\n`~/.ssh/id_ed25519`, `id_ecdsa` and `id_rsa`, as `ssh` tries them.",
+          "type": "string"
+        },
+        "port": {
+          "description": "22, or as `~/.ssh/config` says, when none.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "secret": {
+          "description": "The password, or the key's passphrase. Kept as it was when not\ngiven again.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "user": {
+          "description": "The user here, or as `~/.ssh/config` says, when empty.",
+          "type": "string",
+          "default": ""
+        }
+      },
+      "required": [
+        "host"
+      ]
+    },
+    "StatementResult": {
+      "description": "What running a statement gave.",
+      "oneOf": [
+        {
+          "description": "Rows, a page of them.",
+          "type": "object",
+          "properties": {
+            "page": {
+              "$ref": "#/$defs/Page"
+            },
+            "type": {
+              "type": "string",
+              "const": "rows"
+            }
+          },
+          "required": [
+            "type",
+            "page"
+          ]
+        },
+        {
+          "description": "No rows: done, having changed as many.",
+          "type": "object",
+          "properties": {
+            "changed": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "done"
+            }
+          },
+          "required": [
+            "type",
+            "changed"
+          ]
+        }
+      ]
+    },
     "Status": {
       "description": "What a pane (or the most urgent pane of a tab) is doing, from the least\nto the most urgent.",
       "oneOf": [
@@ -4267,6 +5003,39 @@
       "description": "Identifies a tab.",
       "type": "string"
     },
+    "TableInfo": {
+      "description": "A table of a database.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/TableKind"
+        },
+        "name": {
+          "type": "string"
+        },
+        "rows": {
+          "description": "About how many rows it has, as the database estimates without\ncounting; none where it does not say.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "name",
+        "kind"
+      ]
+    },
+    "TableKind": {
+      "description": "Whether a table is a table or a view of others.",
+      "type": "string",
+      "enum": [
+        "table",
+        "view"
+      ]
+    },
     "Tool": {
       "description": "What the tools panel shows.",
       "oneOf": [
@@ -4279,6 +5048,11 @@
           "description": "What changed in their repositories.",
           "type": "string",
           "const": "git"
+        },
+        {
+          "description": "The project's databases. Added in revision 14.",
+          "type": "string",
+          "const": "database"
         }
       ]
     },

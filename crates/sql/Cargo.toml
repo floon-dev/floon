@@ -1,0 +1,11 @@
+[package]
+name = "sql"
+description = "SQL as text: its tokens, its statements and what each does, without a database."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

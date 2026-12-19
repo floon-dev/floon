@@ -6,9 +6,9 @@ use model::{PaneId, PersonId, View, Workspace};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Activity, AgentSessions, Ask, AskId, ConversationUpdate, Entry, Folder, Found, GitAction,
-    GitReply, GitStatus, Invite, Overview, Presence, RequestId, Screenshot, SharedSession,
-    SyncState, Unshare,
+    Activity, AgentSessions, Ask, AskId, ConversationUpdate, DatabaseReply, Entry, Folder, Found,
+    GitAction, GitReply, GitStatus, Invite, Overview, Presence, RequestId, Screenshot,
+    SharedSession, SyncState, Unshare,
 };
 
 /// A notification from the engine.
@@ -45,6 +45,9 @@ pub enum Event {
     /// The answer to a [`Command::Git`](crate::Command), to the client that
     /// asked.
     Git { request: RequestId, reply: GitReply },
+    /// The answer to a [`Command::Database`](crate::Command), to the
+    /// client that asked. Added in revision 14.
+    Database { request: RequestId, reply: DatabaseReply },
     /// The repositories where a git operation runs, and which; sent to all
     /// whenever it changes. Another one there waits until it ends.
     GitBusy { busy: BTreeMap<PathBuf, GitAction> },

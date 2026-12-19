@@ -9,7 +9,7 @@ use model::{
 use screen::{GridSize, KeyInput, MouseInput, Scroll};
 use serde::{Deserialize, Serialize};
 
-use crate::{AskId, FileOp, GitRequest, InviteId, Launch, SyncMode};
+use crate::{AskId, DatabaseRequest, FileOp, GitRequest, InviteId, Launch, SyncMode};
 
 /// Names a request of one client: the answers to it repeat it. Clients
 /// count their own; two clients may use the same.
@@ -176,6 +176,10 @@ pub enum Command {
     /// Asks git something, or to carry out a safe operation; answered
     /// with exactly one [`Event::Git`](crate::Event).
     Git(GitRequest),
+    /// Asks about a project's databases, or saves one for it; answered
+    /// with exactly one [`Event::Database`](crate::Event). From floon's
+    /// own interface only. Added in revision 14.
+    Database(DatabaseRequest),
     /// Watches for screenshots in `folder`, or where the system saves
     /// them; those taken from now on are listed in
     /// [`Event::Screenshots`](crate::Event). Sent again with another
@@ -451,6 +455,7 @@ impl Command {
                 | Self::InviteLink { .. }
                 | Self::AskToJoin { .. }
                 | Self::SetProjectSync { .. }
+                | Self::Database(_)
         ) && !self.is_sync()
     }
 
@@ -544,6 +549,7 @@ impl Command {
             | Self::FindFiles { .. }
             | Self::ReadAttachment { .. }
             | Self::Git(_)
+            | Self::Database(_)
             | Self::WatchScreenshots { .. }
             | Self::DismissScreenshot { .. }
             | Self::ClearScreenshots

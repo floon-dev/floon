@@ -155,6 +155,9 @@ impl App {
                     self.toast(format!("Cannot open {}: {err}", path.display()), ToastKind::Error);
                 }
             }
+            Action::Database { project, action } => {
+                self.on_database_action(project, action);
+            }
             Action::CopyText(text) => match self.clipboard.copy(&text) {
                 Ok(()) => self.toast(format!("Copied {text}"), ToastKind::Info),
                 Err(err) => self.toast(format!("Copy failed: {err}"), ToastKind::Error),

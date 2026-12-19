@@ -59,10 +59,12 @@ pub enum Tool {
     Files,
     /// What changed in their repositories.
     Git,
+    /// The project's databases. Added in revision 14.
+    Database,
 }
 
 impl Tool {
-    pub const ALL: [Self; 2] = [Self::Files, Self::Git];
+    pub const ALL: [Self; 3] = [Self::Files, Self::Git, Self::Database];
 }
 
 /// A docked panel.

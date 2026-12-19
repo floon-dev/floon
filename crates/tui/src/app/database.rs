@@ -1,0 +1,488 @@
+//! Browsing databases: the Database tool, the tables and consoles open in
+//! tabs and the dialog that adds or changes a database, and what the
+//! engine answers them.
+
+use crossterm::event::{KeyEvent, KeyModifiers, MouseEvent};
+use model::{PanelKind, ProjectId, Tool};
+use protocol::{Command, DatabaseReply, DatabaseRequest, RequestId};
+
+use super::App;
+use crate::{
+    actions::{self, Action, DatabaseAction, DatabaseItem},
+    hit::{DatabaseHit, Hit},
+    table_tabs::{Sheet, TableTab},
+    views::{
+        connection_dialog::{ConnectionDialog, ConnectionOutcome, Tested},
+        database::{DatabaseOutcome, Item},
+        dialog::Dialog,
+        grid::Want,
+        table_view::SheetOutcome,
+        toast::ToastKind,
+    },
+};
+
+/// What a request to the engine was for, to know where its answer goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum DatabaseAsk {
+    Connections(ProjectId),
+    Tables(ProjectId, String),
+    /// Rows for a tab's grid, as it stood, or their count.
+    Rows {
+        project: ProjectId,
+        tab: u64,
+        generation: u64,
+        want: Want,
+    },
+    /// The text of a tab's console, as kept.
+    ConsoleText(u64),
+    /// Done without an answer to show: a cursor let go, a text kept.
+    Quiet,
+    /// Testing the dialog's settings, at this attempt.
+    Test(u64),
+    /// Saving the dialog's database.
+    Save(ProjectId),
+    Remove(ProjectId),
+    /// A saved database's settings, to change them.
+    Settings(ProjectId),
+    /// Trusting the SSH server the dialog's test found.
+    Trust,
+}
+
+impl App {
+    /// Sends `request`; its answer is told apart by what it asked.
+    fn ask_database(&mut self, request: DatabaseRequest) {
+        let ask = match &request {
+            DatabaseRequest::Connections { project } => DatabaseAsk::Connections(*project),
+            DatabaseRequest::Tables { project, connection } => {
+                DatabaseAsk::Tables(*project, connection.clone())
+            }
+            DatabaseRequest::Save { project, .. } => DatabaseAsk::Save(*project),
+            DatabaseRequest::Remove { project, .. } => DatabaseAsk::Remove(*project),
+            DatabaseRequest::Settings { project, .. } => DatabaseAsk::Settings(*project),
+            DatabaseRequest::TrustHost { .. } => DatabaseAsk::Trust,
+            DatabaseRequest::Release { .. } | DatabaseRequest::SaveConsole { .. } => {
+                DatabaseAsk::Quiet
+            }
+            // Rows are asked by the grids, with what for, a console's text
+            // by its tab and tests by the dialog, with their attempt;
+            // columns come with rows.
+            DatabaseRequest::Test { .. }
+            | DatabaseRequest::Rows { .. }
+            | DatabaseRequest::Count { .. }
+            | DatabaseRequest::Run { .. }
+            | DatabaseRequest::CountRun { .. }
+            | DatabaseRequest::Console { .. }
+            | DatabaseRequest::Columns { .. } => return,
+        };
+        // Only the latest answer about the same counts: an earlier one
+        // may come later.
+        if matches!(ask, DatabaseAsk::Connections(_) | DatabaseAsk::Tables(..)) {
+            self.database_asks.retain(|_, asked| *asked != ask);
+        }
+        let id = self.engine.send(Command::Database(request));
+        self.database_asks.insert(id, ask);
+    }
+
+    /// Shows the databases of the active project while the Database tool
+    /// is.
+    pub(super) fn refresh_database(&mut self) {
+        let shown = self.view.panel(PanelKind::Tools).is_some_and(|panel| panel.visible)
+            && self.view.tool() == Tool::Database;
+        if !shown {
+            return;
+        }
+        let project = self.snapshot().active_project().map(|project| project.id);
+        if let Some(request) = self.tools.database.show(project, false) {
+            self.ask_database(request);
+        }
+    }
+
+    /// The table shown in place of the terminals, if one is.
+    pub(super) fn shown_table(&mut self) -> Option<&mut TableTab> {
+        let project = self.snapshot().active_project().map(|project| project.id);
+        self.tables.shown_mut(project)
+    }
+
+    /// Asks for the rows the tab shown is to show.
+    pub(super) fn request_rows(&mut self) {
+        let Some(shown) = self.shown_table() else { return };
+        let (tab, project) = (shown.id, shown.project);
+        for chunk in shown.sheet.requests() {
+            let (generation, want) = (chunk.generation, chunk.want);
+            let ask = DatabaseAsk::Rows { project, tab, generation, want };
+            let id = self.engine.send(Command::Database(chunk.request));
+            self.database_asks.insert(id, ask);
+        }
+    }
+
+    /// Keeps the text of the consoles open, if changed: at once with
+    /// `now`, else at most every second.
+    pub(super) fn keep_console_text(&mut self, now: bool) {
+        let saves: Vec<_> = self.tables.all_mut().filter_map(|tab| tab.sheet.save(now)).collect();
+        for save in saves {
+            self.ask_database(save);
+        }
+    }
+
+    /// A tab closed: its console's text is kept, and what the database
+    /// holds for it let go.
+    pub(super) fn let_go(&mut self, mut tab: TableTab) {
+        if let Some(save) = tab.sheet.save(true) {
+            self.ask_database(save);
+        }
+        for request in tab.sheet.close() {
+            self.ask_database(request.request);
+        }
+    }
+
+    pub(super) fn on_database_reply(&mut self, request: RequestId, reply: DatabaseReply) -> bool {
+        let Some(ask) = self.database_asks.remove(&request) else { return false };
+        let failed = match &reply {
+            DatabaseReply::Failed { message } => Some(message.clone()),
+            _ => None,
+        };
+        match (ask, reply) {
+            (DatabaseAsk::Connections(project), reply) => {
+                let listed = match reply {
+                    DatabaseReply::Connections { connections } => {
+                        self.tables.listed(project, &connections);
+                        Ok(connections)
+                    }
+                    _ => Err(failed.unwrap_or_default()),
+                };
+                for request in self.tools.database.connections(project, listed) {
+                    self.ask_database(request);
+                }
+            }
+            (DatabaseAsk::Tables(project, connection), reply) => {
+                let tables = match reply {
+                    DatabaseReply::Tables { tables } => Ok(tables),
+                    _ => Err(failed.unwrap_or_default()),
+                };
+                self.tools.database.tables(project, &connection, tables);
+            }
+            (DatabaseAsk::Rows { project, tab, generation, want }, reply) => {
+                match self.tables.get_mut(tab) {
+                    Some(tab) => tab.sheet.answer(generation, want, &reply),
+                    // Closed meanwhile: a cursor it opened is let go.
+                    None => {
+                        if let DatabaseReply::Ran { cursor: Some(cursor), .. } = reply {
+                            self.ask_database(DatabaseRequest::Release { project, cursor });
+                        }
+                    }
+                }
+                self.request_rows();
+            }
+            (DatabaseAsk::ConsoleText(tab), reply) => {
+                if let Some(Sheet::Console(console)) =
+                    self.tables.get_mut(tab).map(|t| &mut t.sheet)
+                {
+                    if let DatabaseReply::Console { text } = reply {
+                        console.loaded(Some(text));
+                    } else {
+                        console.loaded(None);
+                        self.toast(failed.unwrap_or_default(), ToastKind::Error);
+                    }
+                }
+            }
+            (DatabaseAsk::Save(_), DatabaseReply::Saved { .. })
+            | (DatabaseAsk::Remove(_), DatabaseReply::Removed) => {
+                self.connection = None;
+                if let Some(request) = self.tools.database.refresh() {
+                    self.ask_database(request);
+                }
+            }
+            (DatabaseAsk::Save(_) | DatabaseAsk::Remove(_), _) => {
+                if let (Some(dialog), Some(message)) = (&mut self.connection, failed) {
+                    dialog.failed(message);
+                }
+            }
+            (DatabaseAsk::Test(attempt), reply) => {
+                if let Some(dialog) = &mut self.connection {
+                    let tested = match reply {
+                        DatabaseReply::Tested { server, millis } => {
+                            Tested::Connected { server, millis }
+                        }
+                        DatabaseReply::UnknownHost { host, port, key, fingerprint } => {
+                            Tested::UnknownHost { host, port, key, fingerprint }
+                        }
+                        _ => Tested::Failed(failed.unwrap_or_default()),
+                    };
+                    dialog.tested(attempt, tested);
+                }
+            }
+            (DatabaseAsk::Trust, reply) => {
+                if let Some(dialog) = &mut self.connection {
+                    if let Some(message) = failed {
+                        dialog.failed(message);
+                    } else if reply == DatabaseReply::Done {
+                        let outcome = dialog.trusted();
+                        self.on_connection_outcome(outcome);
+                    }
+                }
+            }
+            (DatabaseAsk::Settings(project), DatabaseReply::Settings { settings }) => {
+                self.connection = Some(ConnectionDialog::edit(project, settings));
+            }
+            (DatabaseAsk::Settings(_) | DatabaseAsk::Quiet, _) => {
+                if let Some(message) = failed {
+                    self.toast(message, ToastKind::Error);
+                }
+            }
+        }
+        true
+    }
+
+    /// Keys for the Database tool while it has them; returns whether it
+    /// took the key.
+    pub(super) fn on_database_key(&mut self, key: KeyEvent) -> bool {
+        let outcome = self.tools.database.key(key);
+        if outcome == DatabaseOutcome::Leave {
+            self.tools.focus(None);
+            return false;
+        }
+        self.on_database_outcome(outcome);
+        true
+    }
+
+    pub(super) fn on_database_press(&mut self, hit: Hit, double: bool) {
+        self.tools.focus(Some(Tool::Database));
+        let outcome = match hit {
+            Hit::Database(DatabaseHit::Row(index)) => self.tools.database.click(index, double),
+            Hit::Database(DatabaseHit::Add) => DatabaseOutcome::Add,
+            Hit::Database(DatabaseHit::Refresh) => {
+                self.tools.database.refresh().map_or(DatabaseOutcome::None, DatabaseOutcome::Ask)
+            }
+            _ => DatabaseOutcome::None,
+        };
+        self.on_database_outcome(outcome);
+    }
+
+    fn on_database_outcome(&mut self, outcome: DatabaseOutcome) {
+        let project = self.tools.database.project();
+        match outcome {
+            DatabaseOutcome::None | DatabaseOutcome::Leave => {}
+            DatabaseOutcome::Ask(request) => self.ask_database(request),
+            DatabaseOutcome::Open { connection, table } => self.open_table(&connection, &table),
+            DatabaseOutcome::Add => {
+                if let Some(project) = project {
+                    self.connection = Some(ConnectionDialog::new(project));
+                }
+            }
+            DatabaseOutcome::Edit(connection) => {
+                if let Some(project) = project {
+                    self.ask_database(DatabaseRequest::Settings { project, connection });
+                }
+            }
+            DatabaseOutcome::Remove { connection, name } => {
+                if let Some(project) = project {
+                    self.ask_to_remove_database(project, connection, &name);
+                }
+            }
+        }
+    }
+
+    /// Does what a menu of the Database tool chose.
+    pub(super) fn on_database_action(&mut self, project: ProjectId, action: DatabaseAction) {
+        // The tool shows the active project's databases.
+        if self.tools.database.project() != Some(project) {
+            return;
+        }
+        let outcome = match action {
+            DatabaseAction::OpenTable { connection, table } => {
+                DatabaseOutcome::Open { connection, table }
+            }
+            DatabaseAction::OpenConsole { connection, table } => {
+                self.open_console(&connection, table.as_deref());
+                DatabaseOutcome::None
+            }
+            DatabaseAction::Refresh => {
+                self.tools.database.refresh().map_or(DatabaseOutcome::None, DatabaseOutcome::Ask)
+            }
+            DatabaseAction::Change(connection) => DatabaseOutcome::Edit(connection),
+            DatabaseAction::AskToRemove { connection, name } => {
+                DatabaseOutcome::Remove { connection, name }
+            }
+            DatabaseAction::Remove(connection) => {
+                self.ask_database(DatabaseRequest::Remove { project, connection });
+                DatabaseOutcome::None
+            }
+        };
+        self.on_database_outcome(outcome);
+    }
+
+    fn ask_to_remove_database(&mut self, project: ProjectId, connection: String, name: &str) {
+        let lines = vec![
+            format!("“{name}” is no longer listed, and its settings are deleted."),
+            "The database itself stays as it is.".into(),
+        ];
+        let remove = Action::Database { project, action: DatabaseAction::Remove(connection) };
+        self.connection = None;
+        self.dialog = Some(Dialog::confirm("Remove database?", lines, "Remove", remove));
+    }
+
+    /// The context menu of row `index` of the Database tool, which it
+    /// selects.
+    pub(super) fn database_menu(&mut self, index: usize) -> Option<Vec<actions::MenuEntry>> {
+        self.tools.focus(Some(Tool::Database));
+        let project = self.tools.database.project()?;
+        let item = match self.tools.database.item(index)? {
+            Item::Connection(info) => DatabaseItem::Connection {
+                id: &info.id,
+                name: &info.name,
+                env: match &info.source {
+                    protocol::ConnectionSource::Env { file } => Some(file.as_path()),
+                    protocol::ConnectionSource::Saved => None,
+                },
+            },
+            Item::Folder => DatabaseItem::Folder,
+            Item::Table { connection, table } => DatabaseItem::Table { connection, table },
+        };
+        Some(actions::database_menu(project, item))
+    }
+
+    /// Opens `table` of `connection` in a tab, or shows its tab.
+    fn open_table(&mut self, connection: &str, table: &str) {
+        let Some(project) = self.tools.database.project() else { return };
+        let Some(info) = self.tools.database.table(connection, table).cloned() else { return };
+        let Some(database) = self.tools.database.info(connection).cloned() else { return };
+        self.tables.open(project, database, info);
+        self.request_rows();
+    }
+
+    /// Opens the console of `connection` in a tab, or shows its tab; from
+    /// a table, with a statement that reads it.
+    fn open_console(&mut self, connection: &str, table: Option<&str>) {
+        let Some(project) = self.tools.database.project() else { return };
+        let Some(info) = self.tools.database.info(connection).cloned() else { return };
+        self.keep_console_text(true);
+        let kind = info.kind;
+        let (console, asked) = self.tables.open_console(project, info);
+        if let Some(table) = table {
+            console.add(&format!("SELECT * FROM {};", quote(kind, table)));
+        }
+        let tab = self.tables.shown(Some(project)).map(|tab| tab.id);
+        if let (Some(request), Some(tab)) = (asked, tab) {
+            let id = self.engine.send(Command::Database(request));
+            self.database_asks.insert(id, DatabaseAsk::ConsoleText(tab));
+        }
+        self.tools.focus(None);
+    }
+
+    /// Keys for the dialog that adds a database while it is open; returns
+    /// whether it was.
+    pub(super) fn on_database_overlay_key(&mut self, key: KeyEvent) -> bool {
+        let Some(dialog) = &mut self.connection else { return false };
+        let outcome = dialog.key(key);
+        self.on_connection_outcome(outcome);
+        true
+    }
+
+    /// Keys for the tab shown in place of the terminals, if one is;
+    /// returns whether one was.
+    pub(super) fn on_table_key(&mut self, key: KeyEvent) -> bool {
+        let Some(shown) = self.shown_table() else { return false };
+        let outcome = shown.sheet.key(key);
+        self.on_table_outcome(outcome);
+        true
+    }
+
+    pub(super) fn on_table_press(&mut self, hit: Option<Hit>, double: bool, mouse: MouseEvent) {
+        let Some(hit) = hit else { return };
+        let Some(shown) = self.shown_table() else { return };
+        let at = ratatui::layout::Position::new(mouse.column, mouse.row);
+        let extend = mouse.modifiers.contains(KeyModifiers::SHIFT);
+        let outcome = shown.sheet.click(hit, double, at, extend);
+        self.on_table_outcome(outcome);
+    }
+
+    /// A press on the scrollbar of the rows shown: returns how far below
+    /// the thumb's top it holds it.
+    pub(super) fn grab_table(&mut self, row: u16) -> Option<u16> {
+        self.shown_table()?.sheet.grid_mut()?.grab(row)
+    }
+
+    /// Shows a table's or a console's tab.
+    pub(super) fn show_table(&mut self, id: u64) {
+        self.keep_console_text(true);
+        self.tables.activate(id);
+        self.tools.focus(None);
+        self.request_rows();
+    }
+
+    /// Shows the terminals again, in place of a table or a console.
+    pub(super) fn hide_tables(&mut self) {
+        self.keep_console_text(true);
+        self.tables.deactivate();
+    }
+
+    pub(super) fn close_table(&mut self, id: u64) {
+        if let Some(tab) = self.tables.close(id) {
+            self.let_go(tab);
+        }
+        self.request_rows();
+    }
+
+    fn on_table_outcome(&mut self, outcome: SheetOutcome) {
+        match outcome {
+            SheetOutcome::None => self.request_rows(),
+            SheetOutcome::Copy(text) => {
+                self.perform(Action::CopyText(text));
+            }
+        }
+        self.keep_console_text(false);
+    }
+
+    pub(super) fn on_connection_press(&mut self, hit: Option<Hit>) {
+        let Some(dialog) = &mut self.connection else { return };
+        let Some(hit) = hit else { return };
+        let outcome = dialog.click(hit);
+        self.on_connection_outcome(outcome);
+    }
+
+    fn on_connection_outcome(&mut self, outcome: ConnectionOutcome) {
+        let Some(project) = self.connection.as_ref().map(|dialog| dialog.project) else { return };
+        match outcome {
+            ConnectionOutcome::None => {}
+            ConnectionOutcome::Cancel => self.connection = None,
+            ConnectionOutcome::Test { settings, attempt } => {
+                let request = DatabaseRequest::Test { project, settings };
+                let id = self.engine.send(Command::Database(request));
+                self.database_asks.insert(id, DatabaseAsk::Test(attempt));
+            }
+            ConnectionOutcome::Save(settings) => {
+                self.ask_database(DatabaseRequest::Save { project, settings });
+            }
+            ConnectionOutcome::Trust { host, port, key } => {
+                self.ask_database(DatabaseRequest::TrustHost { project, host, port, key });
+            }
+            ConnectionOutcome::Remove(connection) => {
+                let name = self
+                    .tools
+                    .database
+                    .info(&connection)
+                    .map_or_else(|| connection.clone(), |info| info.name.clone());
+                self.ask_to_remove_database(project, connection, &name);
+            }
+        }
+    }
+}
+
+/// A table's name in a statement: as it is where it can be, else
+/// quoted as its database quotes names.
+fn quote(kind: protocol::DatabaseKind, name: &str) -> String {
+    let plain = name.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
+        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        && !sql::is_keyword(name);
+    if plain {
+        return name.to_owned();
+    }
+    match kind {
+        protocol::DatabaseKind::MySql | protocol::DatabaseKind::MariaDb => {
+            format!("`{}`", name.replace('`', "``"))
+        }
+        protocol::DatabaseKind::Postgres | protocol::DatabaseKind::Sqlite => {
+            format!("\"{}\"", name.replace('"', "\"\""))
+        }
+    }
+}

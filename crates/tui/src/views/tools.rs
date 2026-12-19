@@ -1,5 +1,5 @@
 //! The tools panel: a card whose top border holds a tab per tool, and the
-//! active tool inside it. Files is the first tool; more follow.
+//! active tool inside it: Files, Git and Database.
 
 use model::{PanelKind, Tool};
 use ratatui::{
@@ -9,11 +9,12 @@ use ratatui::{
 };
 
 use super::{
-    Button, ViewContext, buttons_before, card, changes, files, panel_title, put, text_width,
+    Button, ViewContext, buttons_before, card, changes, database, files, panel_title, put,
+    text_width,
 };
 use crate::{
     geometry::{PanelArea, panel_content},
-    hit::{GitButton, Hit, HitMap},
+    hit::{DatabaseHit, GitButton, Hit, HitMap},
     widgets::ListScroll,
 };
 
@@ -22,19 +23,21 @@ use crate::{
 pub struct ToolViews {
     pub files: files::FileBrowser,
     pub changes: changes::ChangesView,
+    pub database: database::DatabaseView,
 }
 
 impl ToolViews {
     /// Whether a tool has the keys instead of the terminal.
     #[must_use]
     pub fn focused(&self) -> bool {
-        self.files.focused || self.changes.focused
+        self.files.focused || self.changes.focused || self.database.focused
     }
 
     /// Gives the keys to `tool`, or back to the terminal.
     pub fn focus(&mut self, tool: Option<Tool>) {
         self.files.focused = tool == Some(Tool::Files);
         self.changes.focused = tool == Some(Tool::Git);
+        self.database.focused = tool == Some(Tool::Database);
         if !self.changes.focused {
             self.changes.part = changes::Part::List;
         }
@@ -48,6 +51,10 @@ impl ToolViews {
         match tool {
             Tool::Files => self.files.list(),
             Tool::Git => (&mut self.changes.scroll, self.changes.list.rows.len()),
+            Tool::Database => {
+                let rows = self.database.len();
+                (&mut self.database.scroll, rows)
+            }
         }
     }
 
@@ -58,13 +65,21 @@ impl ToolViews {
     }
 }
 
-/// The name of a tool, as its tab shows it.
+/// The name of a tool, as its tab shows it; `short` where the tabs have
+/// little room.
 #[must_use]
-pub fn tool_name(tool: Tool) -> &'static str {
+pub fn tool_name(tool: Tool, short: bool) -> &'static str {
     match tool {
         Tool::Files => "Files",
         Tool::Git => "Git",
+        Tool::Database if short => "DB",
+        Tool::Database => "Database",
     }
+}
+
+/// Columns the tabs take, a column apart.
+fn tabs_width(short: bool) -> u16 {
+    Tool::ALL.iter().map(|tool| text_width(tool_name(*tool, short)) + 3).sum()
 }
 
 pub fn render(
@@ -84,11 +99,16 @@ pub fn render(
     // room for it.
     let history =
         active == Tool::Git && panel.card.width > 22 && views.changes.repository().is_some();
-    let icons_after = if history { 3 } else { 2 };
+    let icons_after = match active {
+        Tool::Git if history => 3,
+        Tool::Database => 3,
+        _ => 2,
+    };
     let right = content.right().saturating_sub(icons_after * super::ICON_BUTTON);
     let mut x = content.x.saturating_sub(1).max(panel.card.x + 1);
+    let short = x + tabs_width(false) > right + 1;
     for tool in Tool::ALL {
-        let label = format!(" {} ", tool_name(tool).to_uppercase());
+        let label = format!(" {} ", tool_name(tool, short).to_uppercase());
         if x + text_width(&label) > right {
             break;
         }
@@ -155,6 +175,16 @@ pub fn render(
                 button.draw(buf, buttons_before(before_hide, 3), panel.card.y, ctx, hits);
             }
             changes::render(&mut views.changes, panel.inner, track, buf, ctx, hits);
+        }
+        Tool::Database => {
+            if panel.card.width > 16 {
+                let icons = ctx.theme.icons;
+                let add = Button::new(icons.add, Hit::Database(DatabaseHit::Add), ctx);
+                add.draw(buf, buttons_before(before_hide, 1), panel.card.y, ctx, hits);
+                let refresh = Button::new(icons.sync, Hit::Database(DatabaseHit::Refresh), ctx);
+                refresh.draw(buf, buttons_before(before_hide, 2), panel.card.y, ctx, hits);
+            }
+            database::render(&mut views.database, panel.inner, track, buf, ctx, hits);
         }
     }
 }

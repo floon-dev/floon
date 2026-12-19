@@ -13,6 +13,7 @@ mod branches;
 mod changes;
 mod command;
 mod conversation;
+mod database;
 mod event;
 mod file_op;
 mod files;
@@ -40,6 +41,11 @@ pub use changes::{
 pub use command::{Attachment, Command, MOST_NAMED, PaneInput, RequestId, ViewCommand};
 pub use conversation::{
     Content, Conversation, ConversationUpdate, Entry, FileChange, Note, PromptFile, ToolState,
+};
+pub use database::{
+    Access, CELL_CHARS, Cell, ColumnInfo, ConnectionSettings, ConnectionSource, DatabaseConnection,
+    DatabaseKind, DatabaseReply, DatabaseRequest, Order, Page, RowsQuery, SshAuth, SshSettings,
+    Statement, StatementResult, TableInfo, TableKind,
 };
 pub use event::{Attention, ErrorCode, Event};
 pub use file_op::{FileOp, NameError, entry_path};

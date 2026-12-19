@@ -25,6 +25,7 @@ mod child;
 mod clients;
 mod commands;
 mod conversations;
+mod databases;
 mod file_lock;
 mod file_ops;
 mod folders;
@@ -127,6 +128,9 @@ impl std::fmt::Debug for Started {
 pub struct Options {
     /// Where and as whom agent sessions sync; without, none does.
     pub sync: Option<SyncOptions>,
+    /// The file that keeps the database connections saved for projects;
+    /// without, they are kept until floon quits.
+    pub databases: Option<PathBuf>,
 }
 
 /// Starts the engine on the current Tokio runtime, with nothing beyond
@@ -164,6 +168,7 @@ pub fn start_with(
     let (screenshots, screenshot_changes) = Screenshots::new();
     let (conversations, conversations_read) = Conversations::new();
     let (syncer, sync_jobs) = Syncer::new(options.sync);
+    let databases = Arc::new(database::Databases::new(options.databases));
 
     let launches = resumes(&workspace);
     let mut engine = Engine {
@@ -183,6 +188,7 @@ pub fn start_with(
         git_work,
         screenshots,
         conversations,
+        databases,
         sharing: Sharing::default(),
         syncer,
         sync_state: Arc::default(),
@@ -267,6 +273,8 @@ struct Engine {
     screenshots: Screenshots,
     /// The agents' conversations that clients watch.
     conversations: Conversations,
+    /// Projects' databases, browsed.
+    databases: Arc<database::Databases>,
     /// Invites, and what waits for the owner.
     sharing: Sharing,
     /// Agent sessions synced to the projects' remotes.
@@ -515,6 +523,7 @@ impl Engine {
                 self.search.find(route, roots, query, self.clients.outbox());
             }
             Command::Git(request) => self.git(route, request),
+            Command::Database(request) => self.database(route, request),
             Command::WatchScreenshots { folder } => self.screenshots.watch(folder),
             Command::DismissScreenshot { path } => {
                 let list = self.screenshots.dismiss(&path);

@@ -180,7 +180,8 @@ fn run(paths: &meta::Paths, config_path: std::path::PathBuf) -> miette::Result<(
                 identity: paths.data_dir().join("sync").join("identity"),
                 computer_name: remote::host_name(),
             };
-            let options = engine::Options { sync: Some(sync) };
+            let databases = Some(paths.data_dir().join("databases.json"));
+            let options = engine::Options { sync: Some(sync), databases };
             let started = engine::start_with(saved, store, &cwd, options);
             shut_down_on_signals(started.handle.clone());
             let mut problems: Vec<String> = problem.into_iter().collect();

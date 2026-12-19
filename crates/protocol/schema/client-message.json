@@ -100,6 +100,16 @@
     }
   ],
   "$defs": {
+    "Access": {
+      "description": "Whether a statement may change the database. Only reading is\nallowed yet; changing rows comes with its own mode, chosen by the user.",
+      "oneOf": [
+        {
+          "description": "Runs in a read-only transaction, and only statements that read.",
+          "type": "string",
+          "const": "read_only"
+        }
+      ]
+    },
     "AgentKind": {
       "description": "A coding agent floon supports: it recognises its process, starts it,\ntells its state and continues its sessions. Antigravity (Antigravity\nCLI, `agy`) took the place of Gemini CLI in revision 5, when the agents\nfloon only recognised were left out.",
       "type": "string",
@@ -674,6 +684,20 @@
             }
           },
           "$ref": "#/$defs/GitRequest",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "Asks about a project's databases, or saves one for it; answered\nwith exactly one [`Event::Database`](crate::Event). From floon's\nown interface only. Added in revision 14.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "database"
+            }
+          },
+          "$ref": "#/$defs/DatabaseRequest",
           "required": [
             "type"
           ]
@@ -1268,6 +1292,473 @@
         "summary",
         "author",
         "time"
+      ]
+    },
+    "ConnectionSettings": {
+      "description": "A connection the user saves for a project: all of it, password too.",
+      "type": "object",
+      "properties": {
+        "database": {
+          "description": "The database on the server, or the file's path, relative to the\nproject's folder or absolute.",
+          "type": "string",
+          "default": ""
+        },
+        "host": {
+          "type": "string",
+          "default": ""
+        },
+        "id": {
+          "description": "The saved connection it replaces; none for a new one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DatabaseKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "password": {
+          "description": "Kept as it was when not given again.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "port": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "ssh": {
+          "description": "The SSH server the database is reached through; none to connect\ndirectly. The host and port above are then as that server sees them.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SshSettings"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "user": {
+          "type": "string",
+          "default": ""
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "DatabaseKind": {
+      "description": "The kind of database, which is the driver that reads it.",
+      "type": "string",
+      "enum": [
+        "my_sql",
+        "maria_db",
+        "postgres",
+        "sqlite"
+      ]
+    },
+    "DatabaseRequest": {
+      "description": "What a client asks of a project's databases.",
+      "oneOf": [
+        {
+          "description": "The databases of the project: the one its `.env` names, if any,\nand those saved for it.",
+          "type": "object",
+          "properties": {
+            "project": {
+              "$ref": "#/$defs/ProjectId"
+            },
+            "type": {
+              "type": "string",
+              "const": "connections"
+            }
+          },
+          "required": [
+            "type",
+            "project"
+          ]
+        },
+        {
+          "description": "The tables of a database.",
+          "type": "object",
+          "properties": {
+            "connection": {
+              "type": "string"
+            },
+            "project": {
+              "$ref": "#/$defs/ProjectId"
+            },
+            "type": {
+              "type": "string",
+              "const": "tables"
+            }
+          },
+          "required": [
+            "type",
+            "project",
+            "connection"
+          ]
+        },
+        {
+          "description": "The columns of a table.",
+          "type": "object",
+          "properties": {
+            "connection": {
+              "type": "string"
+            },
+            "project": {
+              "$ref": "#/$defs/ProjectId"
+            },
+            "table": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "columns"
+            }
+          },
+          "required": [
+            "type",
+            "project",
+            "connection",
+            "table"
+          ]
+        },
+        {
+          "description": "Rows of a table.",
+          "type": "object",
+          "properties": {
+            "connection": {
+              "type": "string"
+            },
+            "project": {
+              "$ref": "#/$defs/ProjectId"
+            },
+            "query": {
+              "$ref": "#/$defs/RowsQuery"
+            },
+            "table": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "rows"
+            }
+          },
+          "required": [
+            "type",
+            "project",
+            "connection",
+            "table",
+            "query"
+          ]
+        },
+        {
+          "description": "How many rows of a table meet `filter`, as after `WHERE`; all when\nempty. Counting reads them all: asked for only when needed.",
+          "type": "object",
+          "properties": {
+            "connection": {
+              "type": "string"
+            },
+            "filter": {
+              "type": "string"
+            },
+            "project": {
+              "$ref": "#/$defs/ProjectId"
+            },
+            "table": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "count"
+            }
+          },
+          "required": [
+            "type",
+            "project",
+            "connection",
+            "table"
+          ]
+        },
+        {
+          "description": "Connects with `settings`, without saving them, to see that they\nwork. A saved connection's password is used unless one is given.",
+          "type": "object",
+          "properties": {
+            "project": {
+              "$ref": "#/$defs/ProjectId"
+            },
+            "settings": {
+              "$ref": "#/$defs/ConnectionSettings"
+            },
+            "type": {
+              "type": "string",
+              "const": "test"
+            }
+          },
+          "required": [
+            "type",
+            "project",
+            "settings"
+          ]
+        },
+        {
+          "description": "Saves a connection for the project, or changes a saved one.",
+          "type": "object",
+          "properties": {
+            "project": {
+              "$ref": "#/$defs/ProjectId"
+            },
+            "settings": {
+              "$ref": "#/$defs/ConnectionSettings"
+            },
+            "type": {
+              "type": "string",
+              "const": "save"
+            }
+          },
+          "required": [
+            "type",
+            "project",
+            "settings"
+          ]
+        },
+        {
+          "description": "Forgets a saved connection of the project.",
+          "type": "object",
+          "properties": {
+            "connection": {
+              "type": "string"
+            },
+            "project": {
+              "$ref": "#/$defs/ProjectId"
+            },
+            "type": {
+              "type": "string",
+              "const": "remove"
+            }
+          },
+          "required": [
+            "type",
+            "project",
+            "connection"
+          ]
+        },
+        {
+          "description": "The settings of a saved connection, to change them; its password\nis left out.",
+          "type": "object",
+          "properties": {
+            "connection": {
+              "type": "string"
+            },
+            "project": {
+              "$ref": "#/$defs/ProjectId"
+            },
+            "type": {
+              "type": "string",
+              "const": "settings"
+            }
+          },
+          "required": [
+            "type",
+            "project",
+            "connection"
+          ]
+        },
+        {
+          "description": "Runs a statement and reads a page of what it gives. The rows are\nread on from where `cursor` left them, while it is open: a page\nfurther on costs only its rows.",
+          "type": "object",
+          "properties": {
+            "connection": {
+              "type": "string"
+            },
+            "cursor": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
+            "limit": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "offset": {
+              "type": "integer",
+              "format": "uint64",
+              "default": 0,
+              "minimum": 0
+            },
+            "project": {
+              "$ref": "#/$defs/ProjectId"
+            },
+            "statement": {
+              "$ref": "#/$defs/Statement"
+            },
+            "type": {
+              "type": "string",
+              "const": "run"
+            }
+          },
+          "required": [
+            "type",
+            "project",
+            "connection",
+            "statement",
+            "limit"
+          ]
+        },
+        {
+          "description": "How many rows a statement gives, read on from `cursor`.",
+          "type": "object",
+          "properties": {
+            "connection": {
+              "type": "string"
+            },
+            "cursor": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
+            "project": {
+              "$ref": "#/$defs/ProjectId"
+            },
+            "statement": {
+              "$ref": "#/$defs/Statement"
+            },
+            "type": {
+              "type": "string",
+              "const": "count_run"
+            }
+          },
+          "required": [
+            "type",
+            "project",
+            "connection",
+            "statement"
+          ]
+        },
+        {
+          "description": "Closes a cursor no longer read, letting go of its connection.",
+          "type": "object",
+          "properties": {
+            "cursor": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "project": {
+              "$ref": "#/$defs/ProjectId"
+            },
+            "type": {
+              "type": "string",
+              "const": "release"
+            }
+          },
+          "required": [
+            "type",
+            "project",
+            "cursor"
+          ]
+        },
+        {
+          "description": "The text of a database's console, as last saved.",
+          "type": "object",
+          "properties": {
+            "connection": {
+              "type": "string"
+            },
+            "project": {
+              "$ref": "#/$defs/ProjectId"
+            },
+            "type": {
+              "type": "string",
+              "const": "console"
+            }
+          },
+          "required": [
+            "type",
+            "project",
+            "connection"
+          ]
+        },
+        {
+          "description": "Keeps the text of a database's console, on this computer only.",
+          "type": "object",
+          "properties": {
+            "connection": {
+              "type": "string"
+            },
+            "project": {
+              "$ref": "#/$defs/ProjectId"
+            },
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "save_console"
+            }
+          },
+          "required": [
+            "type",
+            "project",
+            "connection",
+            "text"
+          ]
+        },
+        {
+          "description": "Trusts an SSH server's key, as [`DatabaseReply::UnknownHost`] told\nit: kept in `~/.ssh/known_hosts`, as `ssh` keeps it.",
+          "type": "object",
+          "properties": {
+            "host": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "port": {
+              "type": "integer",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0
+            },
+            "project": {
+              "$ref": "#/$defs/ProjectId"
+            },
+            "type": {
+              "type": "string",
+              "const": "trust_host"
+            }
+          },
+          "required": [
+            "type",
+            "project",
+            "host",
+            "port",
+            "key"
+          ]
+        }
       ]
     },
     "DeletePlan": {
@@ -2078,6 +2569,21 @@
         "modifiers"
       ]
     },
+    "Order": {
+      "description": "A column to sort rows by.",
+      "type": "object",
+      "properties": {
+        "column": {
+          "type": "string"
+        },
+        "descending": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "column"
+      ]
+    },
     "PaneId": {
       "description": "Identifies a pane (one terminal).",
       "type": "string"
@@ -2294,6 +2800,39 @@
       "format": "uint64",
       "minimum": 0
     },
+    "RowsQuery": {
+      "description": "Which rows of a table to read.",
+      "type": "object",
+      "properties": {
+        "filter": {
+          "description": "A condition the rows meet, in the database's own SQL, as after\n`WHERE`; all rows when empty.",
+          "type": "string"
+        },
+        "limit": {
+          "description": "Rows to read at most.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "offset": {
+          "description": "Rows to skip.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
+        "order": {
+          "description": "Sorted by these columns, the first first; as the database keeps\nthem when empty.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Order"
+          }
+        }
+      },
+      "required": [
+        "limit"
+      ]
+    },
     "Scroll": {
       "description": "Viewport scrolling.",
       "oneOf": [
@@ -2331,6 +2870,82 @@
           "type": "string",
           "const": "bottom"
         }
+      ]
+    },
+    "SshAuth": {
+      "description": "How to sign in to an SSH server.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "password"
+          ]
+        },
+        {
+          "description": "A private key, with its passphrase if it has one.",
+          "type": "string",
+          "const": "key"
+        }
+      ]
+    },
+    "SshSettings": {
+      "description": "An SSH server a database is reached through.",
+      "type": "object",
+      "properties": {
+        "auth": {
+          "$ref": "#/$defs/SshAuth",
+          "default": "key"
+        },
+        "host": {
+          "description": "Its name or address, or a `Host` of `~/.ssh/config`.",
+          "type": "string"
+        },
+        "key_file": {
+          "description": "The private key, for [`SshAuth::Key`]: `~` is the home folder.\nWhen empty, those `~/.ssh/config` names for the host, then\n`~/.ssh/id_ed25519`, `id_ecdsa` and `id_rsa`, as `ssh` tries them.",
+          "type": "string"
+        },
+        "port": {
+          "description": "22, or as `~/.ssh/config` says, when none.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "secret": {
+          "description": "The password, or the key's passphrase. Kept as it was when not\ngiven again.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "user": {
+          "description": "The user here, or as `~/.ssh/config` says, when empty.",
+          "type": "string",
+          "default": ""
+        }
+      },
+      "required": [
+        "host"
+      ]
+    },
+    "Statement": {
+      "description": "A statement the user wrote, to run as written.",
+      "type": "object",
+      "properties": {
+        "access": {
+          "$ref": "#/$defs/Access",
+          "default": "read_only"
+        },
+        "sql": {
+          "description": "One statement: more are refused.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sql"
       ]
     },
     "SwitchPlan": {
@@ -2454,6 +3069,11 @@
           "description": "What changed in their repositories.",
           "type": "string",
           "const": "git"
+        },
+        {
+          "description": "The project's databases. Added in revision 14.",
+          "type": "string",
+          "const": "database"
         }
       ]
     },

@@ -12,10 +12,11 @@ use screen::{MouseAction, MouseButton, MouseInput, Scroll};
 use super::{App, Drag};
 use crate::{
     actions::{self, Action},
-    hit::{DialogButton, GitCount, Hit, Movable, PaneButton, ShellButton},
+    hit::{DialogButton, GitCount, Hit, Movable, PaneButton, ShellButton, TableHit},
     input::{modifiers, mouse_button},
     pointer::Pointer,
     selection::Selection,
+    table_tabs::Sheet,
     views::{
         changes::Part, commits_dialog::CommitsDialog, empty::Starters, menu::Menu, picker::Picker,
         placement::Offset,
@@ -59,10 +60,11 @@ impl App {
             }
             // Shift turns the wheel sideways, as in browsers.
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
-                if mouse.modifiers.contains(KeyModifiers::SHIFT) && self.diff.is_some() =>
+                if mouse.modifiers.contains(KeyModifiers::SHIFT)
+                    && (self.diff.is_some() || matches!(hit, Some(Hit::Table(_)))) =>
             {
                 let up = mouse.kind == MouseEventKind::ScrollUp;
-                self.on_sideways_wheel(if up { -1 } else { 1 });
+                self.on_sideways_wheel(if up { -1 } else { 1 }, hit);
                 false
             }
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
@@ -72,18 +74,24 @@ impl App {
             }
             MouseEventKind::ScrollLeft | MouseEventKind::ScrollRight => {
                 let left = mouse.kind == MouseEventKind::ScrollLeft;
-                self.on_sideways_wheel(if left { -1 } else { 1 });
+                self.on_sideways_wheel(if left { -1 } else { 1 }, hit);
                 false
             }
         }
     }
 
-    /// A wheel turned sideways scrolls the diff viewer's lines.
-    fn on_sideways_wheel(&mut self, delta: isize) {
-        if self.dialog.is_none()
-            && let Some(viewer) = &mut self.diff
-        {
+    /// A wheel turned sideways scrolls the diff viewer's lines, or the
+    /// columns of the table under the pointer.
+    fn on_sideways_wheel(&mut self, delta: isize, hit: Option<Hit>) {
+        if self.dialog.is_some() || self.connection.is_some() {
+            return;
+        }
+        if let Some(viewer) = &mut self.diff {
             viewer.scroll_sideways(delta * 6);
+        } else if matches!(hit, Some(Hit::Table(_)))
+            && let Some(grid) = self.shown_table().and_then(|tab| tab.sheet.grid_mut())
+        {
+            grid.scroll_sideways(delta);
         }
     }
 
@@ -91,13 +99,32 @@ impl App {
     /// tabs on the title bar, the projects, or a terminal. Under other
     /// overlays nothing scrolls.
     fn on_wheel(&mut self, delta: isize, hit: Option<Hit>, mouse: MouseEvent) {
-        if self.dialog.is_none() {
+        if self.dialog.is_none() && self.connection.is_none() {
             if let Some(viewer) = &mut self.diff {
                 viewer.wheel(mouse.column, delta * 3);
                 return;
             }
             if let Some(push) = &mut self.commits {
                 push.scroll(Position::new(mouse.column, mouse.row), delta);
+                return;
+            }
+            if hit == Some(Hit::Table(TableHit::Editor))
+                && let Some(Sheet::Console(console)) = self.shown_table().map(|tab| &mut tab.sheet)
+            {
+                console.scroll_text(delta * 3);
+                return;
+            }
+            if hit == Some(Hit::Table(TableHit::Sideways))
+                && let Some(grid) = self.shown_table().and_then(|tab| tab.sheet.grid_mut())
+            {
+                grid.scroll_sideways(delta);
+                return;
+            }
+            if matches!(hit, Some(Hit::Table(_))) {
+                if let Some(grid) = self.shown_table().and_then(|tab| tab.sheet.grid_mut()) {
+                    grid.wheel(delta * 3);
+                    self.request_rows();
+                }
                 return;
             }
         }
@@ -190,6 +217,10 @@ impl App {
                 }
                 _ => false,
             };
+        }
+        if self.connection.is_some() {
+            self.on_connection_press(hit);
+            return false;
         }
         if self.phone.is_some() {
             self.on_phone_press(hit);
@@ -298,6 +329,10 @@ impl App {
                 Hit::Tab(tab) | Hit::SidebarTab(tab) | Hit::CloseTab(tab) => {
                     self.perform(Action::CloseTab(tab))
                 }
+                Hit::TableTab(id) | Hit::CloseTableTab(id) => {
+                    self.close_table(id);
+                    false
+                }
                 // And "+" opens a terminal right away, without the picker.
                 Hit::NewTab => match self.snapshot().active_project() {
                     Some(project) => self.perform(Action::Command(Command::CreateTab {
@@ -373,11 +408,13 @@ impl App {
             }
             Hit::Tab(tab) => {
                 self.stop_visiting();
+                self.hide_tables();
                 self.drag = Some(Drag::Tab { tab, from: mouse.column, moved: false });
                 Action::Command(ViewCommand::SelectTab { tab }.into())
             }
             Hit::SidebarTab(tab) => {
                 self.stop_visiting();
+                self.hide_tables();
                 self.drag = Some(Drag::SidebarTab { tab, from: mouse.row, moved: false });
                 Action::Command(ViewCommand::SelectTab { tab }.into())
             }
@@ -461,6 +498,40 @@ impl App {
                 self.on_tools_press(hit, double);
                 return false;
             }
+            Hit::Database(_) => {
+                self.on_database_press(hit, double);
+                return false;
+            }
+            Hit::Table(TableHit::Scrollbar) => {
+                self.drag = self.grab_table(mouse.row).map(|grab| Drag::TableScrollbar { grab });
+                return false;
+            }
+            Hit::Table(TableHit::Sideways) => {
+                let grid = self.shown_table().and_then(|tab| tab.sheet.grid_mut());
+                let grab = grid.and_then(|grid| grid.grab_sideways(mouse.column));
+                self.drag = grab.map(|grab| Drag::TableSideways { grab });
+                return false;
+            }
+            Hit::Table(TableHit::Split) => {
+                self.drag = Some(Drag::ConsoleSplit);
+                return false;
+            }
+            Hit::Table(part) => {
+                self.on_table_press(Some(hit), double, mouse);
+                if part == TableHit::Editor {
+                    self.drag = Some(Drag::ConsoleText);
+                }
+                return false;
+            }
+            Hit::TableTab(id) => {
+                self.stop_visiting();
+                self.show_table(id);
+                return false;
+            }
+            Hit::CloseTableTab(id) => {
+                self.close_table(id);
+                return false;
+            }
             Hit::MenuItem(_)
             | Hit::PickerRow(_)
             | Hit::PickerScrollbar
@@ -487,7 +558,8 @@ impl App {
             | Hit::Phone(_)
             | Hit::Share(_)
             | Hit::JoinClose
-            | Hit::PairClose => {
+            | Hit::PairClose
+            | Hit::Connection(_) => {
                 return false;
             }
         };
@@ -529,6 +601,7 @@ impl App {
                 | Hit::GroupChanges(_)
                 | Hit::ToolScrollbar
                 | Hit::ResetFolders
+                | Hit::Database(_)
                 | Hit::Tool(_)
         );
         if !in_tools {
@@ -695,6 +768,26 @@ impl App {
             Some(Drag::DiffScrollbar { pane, grab }) => {
                 if let Some(viewer) = &mut self.diff {
                     viewer.drag(pane, Position::new(mouse.column, mouse.row), grab);
+                }
+            }
+            Some(Drag::TableScrollbar { grab }) => {
+                if let Some(grid) = self.shown_table().and_then(|tab| tab.sheet.grid_mut()) {
+                    grid.drag(mouse.row, grab);
+                }
+                self.request_rows();
+            }
+            Some(Drag::TableSideways { grab }) => {
+                if let Some(grid) = self.shown_table().and_then(|tab| tab.sheet.grid_mut()) {
+                    grid.drag_sideways(mouse.column, grab);
+                }
+            }
+            Some(drag @ (Drag::ConsoleText | Drag::ConsoleSplit)) => {
+                if let Some(Sheet::Console(console)) = self.shown_table().map(|tab| &mut tab.sheet)
+                {
+                    match drag {
+                        Drag::ConsoleSplit => console.resize(mouse.row),
+                        _ => console.drag_text(Position::new(mouse.column, mouse.row)),
+                    }
                 }
             }
             Some(Drag::DiffSplit) => {
@@ -924,7 +1017,11 @@ impl App {
             (Some(Drag::Divider { divider, .. }), _) => axis(divider.axis),
             (Some(Drag::Panel(panel)), _) => side(panel.side),
             (Some(Drag::DiffSplit), _) | (None, Some(Hit::DiffSplit)) => Pointer::ResizeColumns,
-            (Some(Drag::Select), _) => Pointer::Text,
+            (Some(Drag::Select | Drag::ConsoleText), _)
+            | (None, Some(Hit::Table(TableHit::Editor))) => Pointer::Text,
+            (Some(Drag::ConsoleSplit), _) | (None, Some(Hit::Table(TableHit::Split))) => {
+                Pointer::ResizeRows
+            }
             (
                 Some(
                     Drag::Move { .. }
@@ -944,6 +1041,8 @@ impl App {
                     | Drag::Scrollbar { .. }
                     | Drag::ToolScrollbar { .. }
                     | Drag::DiffScrollbar { .. }
+                    | Drag::TableScrollbar { .. }
+                    | Drag::TableSideways { .. }
                     | Drag::CommitsScrollbar { .. }
                     | Drag::PickerScrollbar { .. },
                 ),
@@ -1057,6 +1156,10 @@ impl App {
                 let ChangeRowKind::File { path, status, .. } = &row.kind else { return };
                 let cwd = self.tools.files.root_containing(path).or(Some(&row.repository));
                 actions::change_menu(path, *status == FileStatus::Deleted, cwd)
+            }
+            Hit::Database(crate::hit::DatabaseHit::Row(index)) => {
+                let Some(entries) = self.database_menu(index) else { return };
+                entries
             }
             // Below the entries: new ones go into the first folder.
             Hit::FileTree => {

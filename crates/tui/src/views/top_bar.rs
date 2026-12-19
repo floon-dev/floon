@@ -28,6 +28,7 @@ use super::{
 use crate::{
     geometry::{INSET, bar_content},
     hit::{Hit, HitMap, PaneButton, ShellButton},
+    table_tabs::{TableTab, TableTabs},
     theme::symbols,
 };
 
@@ -49,7 +50,36 @@ pub struct TabStrip {
     /// The active tab last scrolled into view, where it ended and the room
     /// there was: it is scrolled into view again when any of them changes,
     /// e.g. as labels grow or the agents' summary takes room.
-    revealed: Option<(TabId, u16, u16)>,
+    revealed: Option<(StripKey, u16, u16)>,
+}
+
+/// The strip's scroll position and the tables open, after the terminal
+/// tabs.
+pub struct Tabs<'a> {
+    pub strip: &'a mut TabStrip,
+    pub tables: &'a TableTabs,
+}
+
+/// A tab of the strip: a terminal tab, or a table open after them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StripKey {
+    Terminal(TabId),
+    Table(u64),
+}
+
+#[derive(Clone, Copy)]
+enum StripTab<'a> {
+    Terminal(&'a Tab),
+    Table(&'a TableTab),
+}
+
+impl StripTab<'_> {
+    fn key(self) -> StripKey {
+        match self {
+            Self::Terminal(tab) => StripKey::Terminal(tab.id),
+            Self::Table(tab) => StripKey::Table(tab.id),
+        }
+    }
 }
 
 impl TabStrip {
@@ -61,7 +91,7 @@ impl TabStrip {
 
 /// One tab as drawn: its label and width.
 struct TabCell<'a> {
-    tab: &'a Tab,
+    tab: StripTab<'a>,
     label: String,
     marker: Option<(&'static str, Style)>,
     status: Status,
@@ -74,7 +104,7 @@ pub fn render(
     area: Rect,
     tab_card: Rect,
     lit_frame: Option<&Range<u16>>,
-    strip: &mut TabStrip,
+    tabs: Tabs<'_>,
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
@@ -92,7 +122,23 @@ pub fn render(
     // Two cells in from the card's corner, so the tab joins a straight border.
     let start = (tab_card.x + 2).max(start_min);
     let room = end.saturating_sub(start);
-    if project.tabs.is_empty() {
+    let Tabs { strip, tables } = tabs;
+    // The terminal tabs, then the tables open; the table shown is the
+    // active tab, else the terminal tab shown.
+    let table_shown = tables.shown(Some(project.id)).map(|tab| tab.id);
+    let tabs: Vec<StripTab<'_>> = project
+        .tabs
+        .iter()
+        .map(StripTab::Terminal)
+        .chain(tables.of(project.id).map(StripTab::Table))
+        .collect();
+    let is_active = |tab: StripTab<'_>| match tab {
+        StripTab::Terminal(tab) => {
+            table_shown.is_none() && ctx.state.view.is_active_tab(project, tab.id)
+        }
+        StripTab::Table(tab) => table_shown == Some(tab.id),
+    };
+    if tabs.is_empty() {
         // Nothing to switch to: say where new tabs go instead.
         let name =
             Style::new().fg(ctx.theme.project_color(project.color)).add_modifier(Modifier::BOLD);
@@ -106,12 +152,12 @@ pub fn render(
         }
         return;
     }
-    let active = project.tabs.iter().position(|tab| ctx.state.view.is_active_tab(project, tab.id));
+    let active = tabs.iter().position(|tab| is_active(*tab));
 
     // Shrink labels until the tabs fit next to the new-tab button.
     let mut cells = Vec::new();
     for size in LABEL_SIZES {
-        cells = project.tabs.iter().enumerate().map(|(i, tab)| cell(i, tab, size, ctx)).collect();
+        cells = tabs.iter().enumerate().map(|(i, tab)| cell(i, *tab, size, ctx)).collect();
         if total(&cells) + ICON_BUTTON <= room {
             break;
         }
@@ -125,7 +171,7 @@ pub fn render(
         (start, room.saturating_sub(ICON_BUTTON))
     };
     let widths: Vec<u16> = cells.iter().map(|c| c.width + 1).collect();
-    let shown = active.map(|i| (project.tabs[i].id, widths[..=i].iter().sum(), tabs_room));
+    let shown = active.map(|i| (tabs[i].key(), widths[..=i].iter().sum(), tabs_room));
     if shown != strip.revealed {
         strip.revealed = shown;
         if let Some(active) = active {
@@ -138,7 +184,7 @@ pub fn render(
     let strip_line = Strip { y: area.y, tab_card, lit: lit_frame, end };
     let mut x = tabs_x;
     for cell in &cells[visible.clone()] {
-        draw_tab(cell, x, strip_line, buf, ctx, hits);
+        draw_tab(cell, is_active(cell.tab), x, strip_line, buf, ctx, hits);
         x += cell.width + 1;
     }
 
@@ -163,11 +209,18 @@ pub fn render(
     }
 }
 
-fn cell<'a>(index: usize, tab: &'a Tab, size: usize, ctx: &ViewContext<'_>) -> TabCell<'a> {
-    let label = format!(" {} {}", index + 1, truncate(&ctx.state.tab_label(tab), size));
+fn cell<'a>(index: usize, tab: StripTab<'a>, size: usize, ctx: &ViewContext<'_>) -> TabCell<'a> {
+    let (label, status) = match tab {
+        StripTab::Terminal(tab) => (
+            format!(" {} {}", index + 1, truncate(&ctx.state.tab_label(tab), size)),
+            ctx.state.tab_status(tab),
+        ),
+        StripTab::Table(table) => {
+            (truncate(&table.sheet.label(ctx.theme.icons), size + 3), Status::Idle)
+        }
+    };
     let label_width = text_width(&label);
     // Busy tabs show their status before the label.
-    let status = ctx.state.tab_status(tab);
     let marker = (status != Status::Idle).then(|| ctx.status_symbol(status));
     let marker_width = if marker.is_some() { 2 } else { 0 };
     // Side, marker, label, padded buttons, side.
@@ -211,10 +264,15 @@ fn agents(
     right + 1
 }
 
-/// The buttons of a tab, left to right: its session's sync where it
-/// syncs, share and split while it has one pane (whose header would hold
-/// them otherwise, but the only pane has none), and close.
-fn tab_buttons(tab: &Tab, ctx: &ViewContext<'_>) -> Vec<Hit> {
+/// The buttons of a tab, left to right: of a terminal tab, its session's
+/// sync where it syncs, share and split while it has one pane (whose
+/// header would hold them otherwise, but the only pane has none), and
+/// close; of a table's, close.
+fn tab_buttons(tab: StripTab<'_>, ctx: &ViewContext<'_>) -> Vec<Hit> {
+    let tab = match tab {
+        StripTab::Terminal(tab) => tab,
+        StripTab::Table(table) => return vec![Hit::CloseTableTab(table.id)],
+    };
     let close = Hit::CloseTab(tab.id);
     if tab.panes.len() == 1 {
         let pane = tab.first_pane();
@@ -286,6 +344,7 @@ struct Strip<'a> {
 
 fn draw_tab(
     cell: &TabCell<'_>,
+    active: bool,
     x: u16,
     strip: Strip,
     buf: &mut Buffer,
@@ -293,11 +352,12 @@ fn draw_tab(
     hits: &mut HitMap,
 ) {
     let Strip { y, tab_card, lit, end } = strip;
-    let tab = cell.tab;
     let project = ctx.state.active_project();
-    let active = project.is_some_and(|p| ctx.state.view.is_active_tab(p, tab.id));
-    let hit = Hit::Tab(tab.id);
-    let buttons = tab_buttons(tab, ctx);
+    let hit = match cell.tab {
+        StripTab::Terminal(tab) => Hit::Tab(tab.id),
+        StripTab::Table(tab) => Hit::TableTab(tab.id),
+    };
+    let buttons = tab_buttons(cell.tab, ctx);
     let tab_area = Rect::new(x, y, cell.width, 1);
     let hovered = ctx.hovered(hit) || buttons.iter().any(|button| ctx.hovered(*button));
     // A pill: the active tab on the terminal's background, which it joins;

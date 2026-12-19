@@ -138,6 +138,9 @@ pub struct Theme {
     pub button: Style,
     /// Text selected with the mouse.
     pub selection: Style,
+    /// A text field of a form, and the one being typed in.
+    pub field: Style,
+    pub field_focus: Style,
     pub icons: &'static Icons,
     palette: Option<Palette>,
     tone: Tone,
@@ -179,6 +182,8 @@ impl Theme {
             selected: Style::new().fg(Color::Black).bg(accent).add_modifier(Modifier::BOLD),
             button: Style::new().fg(accent),
             selection: Style::new().add_modifier(Modifier::REVERSED),
+            field: Style::new().add_modifier(Modifier::UNDERLINED),
+            field_focus: Style::new().fg(accent).add_modifier(Modifier::UNDERLINED),
             icons: &Icons::UNICODE,
             palette,
             tone,
@@ -206,6 +211,8 @@ impl Theme {
                 .add_modifier(Modifier::BOLD),
             button: Style::new().fg(palette.neutral(0.75)),
             selection: Style::new().bg(palette.wash(accent_rgb, 0.35)),
+            field: Style::new().fg(foreground).bg(palette.neutral(0.16)),
+            field_focus: Style::new().fg(foreground).bg(palette.wash(accent_rgb, 0.22)),
             ..base
         }
     }
@@ -429,6 +436,21 @@ pub struct Icons {
     pub collapse_all: &'static str,
     /// Lists files in their folders.
     pub folders: &'static str,
+    /// What the Database tool lists: a database, a folder of its tables,
+    /// a table, a view and a key column.
+    pub database: &'static str,
+    pub folder: &'static str,
+    pub table: &'static str,
+    pub view: &'static str,
+    pub key: &'static str,
+    /// Marks a table's filter, and its order.
+    pub filter: &'static str,
+    /// Runs a statement; a query console; what may only be read.
+    pub run: &'static str,
+    pub console: &'static str,
+    pub lock: &'static str,
+    pub sort_up: &'static str,
+    pub sort_down: &'static str,
     /// Whether project badges are letter tiles of the icon font.
     pub letter_tiles: bool,
     /// Whether the file browser shows what kind each entry is, with the
@@ -460,6 +482,17 @@ impl Icons {
         expand_all: "⌄",
         collapse_all: "⌃",
         folders: "▤",
+        database: "◎",
+        folder: "▭",
+        table: "▦",
+        view: "◇",
+        key: "⚷",
+        filter: "▿",
+        run: "▶",
+        console: "⌨",
+        lock: "⚿",
+        sort_up: "↑",
+        sort_down: "↓",
         letter_tiles: false,
         file_kinds: false,
     };
@@ -488,6 +521,17 @@ impl Icons {
         expand_all: "\u{f42d}",     // oct-unfold
         collapse_all: "\u{f48c}",   // oct-fold
         folders: "\u{f413}",        // oct-file_directory
+        database: "\u{f472}",       // oct-database
+        folder: "\u{f413}",         // oct-file_directory
+        table: "\u{f525}",          // oct-table
+        view: "\u{f441}",           // oct-eye
+        key: "\u{f43d}",            // oct-key
+        filter: "\u{f4d7}",         // oct-filter
+        run: "\u{f500}",            // oct-play
+        console: "\u{f44f}",        // oct-code
+        lock: "\u{f456}",           // oct-lock
+        sort_up: "\u{f519}",        // oct-sort_asc
+        sort_down: "\u{f51a}",      // oct-sort_desc
         letter_tiles: true,
         file_kinds: true,
     };
@@ -548,6 +592,17 @@ mod tests {
             expand_all,
             collapse_all,
             folders,
+            database,
+            folder,
+            table,
+            view,
+            key,
+            filter,
+            run,
+            console,
+            lock,
+            sort_up,
+            sort_down,
             letter_tiles: _,
             file_kinds: _,
         } = Icons::OCTICONS;
@@ -573,6 +628,17 @@ mod tests {
             expand_all,
             collapse_all,
             folders,
+            database,
+            folder,
+            table,
+            view,
+            key,
+            filter,
+            run,
+            console,
+            lock,
+            sort_up,
+            sort_down,
         ];
         for icon in icons.iter().flat_map(|icon| icon.chars()) {
             assert!(

@@ -65,6 +65,13 @@ impl TextInput {
         self.cursor = to.min(self.len());
     }
 
+    /// The same field with a dot for each character, to show a password.
+    #[must_use]
+    pub fn masked(&self) -> Self {
+        let value = "•".repeat(self.len());
+        Self { value, cursor: self.cursor, anchor: self.anchor }
+    }
+
     #[must_use]
     pub fn value(&self) -> &str {
         &self.value

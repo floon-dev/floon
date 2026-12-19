@@ -15,6 +15,7 @@ mod screen_guard;
 mod selection;
 mod sextants;
 mod sharing;
+mod table_tabs;
 mod theme;
 mod thumbnails;
 mod views;

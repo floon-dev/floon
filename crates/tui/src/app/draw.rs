@@ -19,6 +19,7 @@ use crate::{
     geometry::ScreenLayout,
     hit::{GitCount, Hit, HitMap, ShellButton},
     screen_guard::ScreenGuard,
+    table_tabs::Sheet,
     views::{self, ViewContext, diff_view::DiffViewer, empty::Starters},
 };
 
@@ -84,6 +85,7 @@ impl App {
             || self.picker.is_some()
             || self.commits.is_some()
             || self.diff.is_some()
+            || self.connection.is_some()
     }
 
     /// What the engine published last.
@@ -231,6 +233,8 @@ impl App {
         let mut tools = std::mem::take(&mut self.tools);
         let mut push = self.commits.take();
         let mut diff = self.diff.take();
+        let mut tables = std::mem::take(&mut self.tables);
+        let project = self.snapshot().active_project().map(|project| project.id);
         let mut shown = Shown::default();
         let previous = std::mem::take(&mut self.shown);
         // Whether the window changed its size after the layout was made:
@@ -248,14 +252,34 @@ impl App {
                 views::panels::render(&layout, &mut project_list, &mut tools, buf, &ctx, &mut hits);
                 // While the file browser has the keys, the terminal's
                 // cursor does not blink as if it had them.
-                cursor = views::panes::render(&layout, buf, &ctx, &mut hits)
-                    .filter(|_| !tools.focused())
-                    .or_else(|| tools.cursor());
+                cursor = views::panes::render(&layout, buf, &ctx, &mut hits);
+                // A table in place of the terminals, under the tabs.
+                let table = tables.shown_mut(project);
+                let table_shown = table.is_some();
+                if let Some(tab) = table {
+                    let card = layout.tab_card;
+                    cursor = match &mut tab.sheet {
+                        Sheet::Table(viewer) => {
+                            views::table_view::render(viewer, card, buf, &ctx, &mut hits)
+                        }
+                        Sheet::Console(console) => {
+                            views::console_view::render(console, card, buf, &ctx, &mut hits)
+                        }
+                    };
+                }
+                cursor = cursor.filter(|_| !tools.focused()).or_else(|| tools.cursor());
+                // A table's card is lit whole, as a terminal's is around
+                // the focused pane.
+                let lit = if table_shown {
+                    Some(layout.tab_card.x..layout.tab_card.right())
+                } else {
+                    views::panes::lit_top(&layout, &ctx)
+                };
                 views::top_bar::render(
                     layout.top_bar,
                     layout.tab_card,
-                    views::panes::lit_top(&layout, &ctx).as_ref(),
-                    &mut tab_strip,
+                    lit.as_ref(),
+                    views::top_bar::Tabs { strip: &mut tab_strip, tables: &tables },
                     buf,
                     &ctx,
                     &mut hits,
@@ -281,7 +305,7 @@ impl App {
                     let view =
                         views::visit::VisitView { floon, session, screen: screen.as_deref() };
                     cursor = views::visit::render(&view, layout.tab_card, buf, &ctx, &mut hits);
-                } else if layout.panes.is_empty() {
+                } else if layout.panes.is_empty() && !table_shown {
                     let starters = Starters::new(layout.main, &ctx);
                     views::empty::render(&starters, layout.main, buf, &ctx, &mut hits);
                 }
@@ -330,6 +354,10 @@ impl App {
                 if let Some(viewer) = &mut diff {
                     views::diff_view::render(viewer, screen, buf, &ctx, &mut hits);
                     shown.diff = Some(DiffViewer::area(screen));
+                }
+                if let Some(dialog) = &self.connection {
+                    cursor = views::connection_dialog::render(dialog, screen, buf, &ctx, &mut hits);
+                    shown.connection = Some(dialog.area(screen));
                 }
                 if let Some(phone) = &self.phone {
                     let relay = &self.options.config.remote.relay;
@@ -392,6 +420,7 @@ impl App {
         self.tools = tools;
         self.commits = push;
         self.diff = diff;
+        self.tables = tables;
         self.animations = animations;
         self.tab_strip = tab_strip;
         self.project_list = project_list;
@@ -399,6 +428,8 @@ impl App {
         self.layout = layout;
         self.hits = hits;
         self.screen = screen;
+        // The rows the table viewer shows now, laid out.
+        self.request_rows();
         if resized {
             return self.draw(guard);
         }
@@ -494,6 +525,7 @@ fn animate_new(
         (Anim::Dialog, shown.share, previous.share),
         (Anim::Dialog, shown.commits, previous.commits),
         (Anim::Dialog, shown.diff, previous.diff),
+        (Anim::Dialog, shown.connection, previous.connection),
     ] {
         if let Some(area) = now.filter(|_| now != before) {
             animations.appear(key, area);

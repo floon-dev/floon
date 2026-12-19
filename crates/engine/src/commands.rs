@@ -62,6 +62,7 @@ pub(crate) fn apply(
         | Command::FindFiles { .. }
         | Command::ReadAttachment { .. }
         | Command::Git(_)
+        | Command::Database(_)
         | Command::WatchScreenshots { .. }
         | Command::DismissScreenshot { .. }
         | Command::ClearScreenshots

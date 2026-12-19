@@ -1,6 +1,7 @@
 //! The application: the event loop and the interface's state. Input
 //! handling, actions and drawing live in the submodules.
 
+mod database;
 mod draw;
 mod git;
 mod guest;
@@ -158,6 +159,18 @@ enum Drag {
     },
     /// Moving the line between the diff viewer's files and diff.
     DiffSplit,
+    /// Moving the scrollbar thumb of the table shown.
+    TableScrollbar {
+        grab: u16,
+    },
+    /// Moving the sideways scrollbar thumb of the table shown.
+    TableSideways {
+        grab: u16,
+    },
+    /// Selecting text of the console shown.
+    ConsoleText,
+    /// Moving the line between the console's text and its results.
+    ConsoleSplit,
     /// Moving a scrollbar thumb of the diff viewer.
     DiffScrollbar {
         pane: DiffPane,
@@ -203,6 +216,7 @@ struct Shown {
     picker: Option<Rect>,
     commits: Option<Rect>,
     diff: Option<Rect>,
+    connection: Option<Rect>,
     phone: Option<Rect>,
     share: Option<Rect>,
     join: Option<Rect>,
@@ -296,6 +310,12 @@ struct App {
     /// The width of the diff viewer's files the user chose, for the
     /// next one opened.
     diff_files_width: Option<u16>,
+    /// The tables open in tabs.
+    tables: crate::table_tabs::TableTabs,
+    /// The dialog that adds or changes a database, when open.
+    connection: Option<crate::views::connection_dialog::ConnectionDialog>,
+    /// Requests about databases not answered yet, and what each was for.
+    database_asks: HashMap<protocol::RequestId, database::DatabaseAsk>,
     /// The whole screen as last drawn.
     screen: Rect,
     selection: Option<Selection>,
@@ -388,6 +408,9 @@ impl App {
             popped_up: None,
             diff: None,
             diff_files_width: None,
+            tables: crate::table_tabs::TableTabs::default(),
+            connection: None,
+            database_asks: HashMap::new(),
             screen: Rect::default(),
             selection: None,
             project_list: ProjectList::default(),
@@ -522,6 +545,7 @@ impl App {
                 }
                 () = tokio::time::sleep_until((drawn_at + SPINNER_FRAME).into()), if self.agent_working()
                 || self.tools.changes.is_busy()
+                || self.connection.as_ref().is_some_and(crate::views::connection_dialog::ConnectionDialog::is_busy)
                 || crate::views::status_bar::busy(self.update.as_ref()) => {
                     needs_draw = true;
                 }
@@ -544,6 +568,7 @@ impl App {
             }
         };
         if quit {
+            self.keep_console_text(true);
             self.shut_down(&mut events).await;
         }
         Ok(())
@@ -584,8 +609,14 @@ impl App {
     fn on_engine_event(&mut self, event: Event) -> bool {
         match event {
             Event::Model { workspace, view } => {
+                // Another terminal tab shown: the table in place of the
+                // terminals makes way.
+                let before = self.view.active_tab(&self.workspace).map(|tab| tab.id);
                 self.workspace = workspace;
                 self.view = view;
+                if self.view.active_tab(&self.workspace).map(|tab| tab.id) != before {
+                    self.hide_tables();
+                }
                 self.forget_what_is_gone();
                 self.update_title();
                 self.refresh_tools();
@@ -603,6 +634,7 @@ impl App {
                 self.request_diff();
             }
             Event::Git { reply, .. } => self.on_git_reply(reply),
+            Event::Database { request, reply } => return self.on_database_reply(request, reply),
             Event::GitBusy { busy } => self.tools.changes.running = busy,
             Event::Folder { path, folder } => {
                 // Only listings of folders still shown are kept.
@@ -663,6 +695,10 @@ impl App {
     /// overlays acting on them, a selection, a drag, remembered sizes.
     fn forget_what_is_gone(&mut self) {
         let workspace = Arc::clone(&self.workspace);
+        let gone = self.tables.retain_projects(|project| workspace.project(project).is_some());
+        for tab in gone {
+            self.let_go(tab);
+        }
         self.forget_closed_share();
         if self.menu.as_ref().is_some_and(|menu| !menu.is_valid(&workspace)) {
             self.menu = None;
@@ -729,6 +765,7 @@ impl App {
         self.tools.changes.set_by_folder(self.view.changes_by_folder());
         self.tools.changes.rebuild(&self.tools.files.changes);
         self.send_file_query();
+        self.refresh_database();
     }
 
     /// Asks the engine for the matches of the file search, if it has a new
@@ -847,6 +884,11 @@ impl App {
                 settings.paste(&text);
                 dialog.error = None;
             }
+        } else if let Some(dialog) = &mut self.connection {
+            dialog.paste(&text);
+        } else if let Some(tab) = self.shown_table() {
+            tab.sheet.paste(&text);
+            self.keep_console_text(false);
         } else if self.phone.is_some() {
             self.paste_into_phone(&text);
         } else if self.share.is_some()

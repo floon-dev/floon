@@ -13,6 +13,7 @@ publish = false
 
 [workspace.dependencies]
 # Internal crates. Neutral names keep a product rename limited to `meta`.
+database = { path = "crates/database" }
 e2e = { path = "crates/e2e" }
 engine = { path = "crates/engine" }
 guest = { path = "crates/guest" }
@@ -23,6 +24,7 @@ protocol = { path = "crates/protocol" }
 relay = { path = "crates/relay" }
 remote = { path = "crates/remote" }
 screen = { path = "crates/screen" }
+sql = { path = "crates/sql" }
 store = { path = "crates/store" }
 sync = { path = "crates/sync" }
 term = { path = "crates/term" }
@@ -65,6 +67,7 @@ ratatui = "0.30"
 # terminal shows them, else with half blocks.
 ratatui-image = { version = "12", default-features = false, features = ["crossterm"] }
 # SQLite built in: some agents keep their sessions in a database.
+russh = { version = "0.66", default-features = false, features = ["ring", "flate2", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
 rusqlite = { version = "0.43", features = ["bundled"] }
 rustix = { version = "1.1", default-features = false, features = ["fs", "process", "std"] }
 schemars = "1.2"
@@ -73,6 +76,9 @@ semver = { version = "1.0", features = ["serde"] }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 sha2 = "0.11"
+# Databases to browse: MySQL, MariaDB and PostgreSQL. SQLite goes through
+# rusqlite, which floon has already.
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "mysql", "postgres"] }
 # Noise, for the end-to-end encryption between floon and its devices.
 snow = "0.10"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
@@ -91,6 +97,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 ttf-parser = "0.25"
 ulid = { version = "3", features = ["serde"] }
 ureq = { version = "3.5", default-features = false, features = ["rustls", "json"] }
+url = "2"
 # A screen rebuilt from runs of text: its characters, and their widths.
 unicode-segmentation = "1.13"
 unicode-width = "0.2"

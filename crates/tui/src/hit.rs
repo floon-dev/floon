@@ -239,6 +239,119 @@ pub enum Hit {
     ScrollScreenshots(bool),
     /// Empties the list of screenshots.
     ClearScreenshots,
+    /// In the Database tool.
+    Database(DatabaseHit),
+    /// A table's tab, by its id, and its close button.
+    TableTab(u64),
+    CloseTableTab(u64),
+    /// In the table viewer.
+    Table(TableHit),
+    /// In the dialog that adds or changes a database.
+    Connection(ConnectionHit),
+}
+
+/// A part of the Database tool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DatabaseHit {
+    /// A row of the list.
+    Row(usize),
+    /// Adds a database.
+    Add,
+    /// Reads the list again.
+    Refresh,
+}
+
+/// A part of the table viewer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TableHit {
+    /// Reads the rows again.
+    Reload,
+    /// A column's name, which sorts by it.
+    Header(usize),
+    /// A cell: its row and column.
+    Cell(usize, usize),
+    /// The rows' area.
+    Grid,
+    /// The field of the filter.
+    Filter,
+    /// The field of the order.
+    Order,
+    Scrollbar,
+    /// The sideways scrollbar below the rows.
+    Sideways,
+    /// The value shown whole.
+    Value,
+    /// Runs the statement at the cursor of the console.
+    Run,
+    /// The console's text.
+    Editor,
+    /// The line between the console's text and its results.
+    Split,
+    /// What the console may do: only read.
+    Access,
+}
+
+/// A part of the dialog that adds or changes a database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ConnectionHit {
+    Field(ConnectionField),
+    /// A type of database, by its place in [`protocol::DatabaseKind::ALL`].
+    Type(usize),
+    /// Through an SSH server, or not.
+    Via(bool),
+    /// A way to sign in to the SSH server, by its place in
+    /// [`protocol::SshAuth::ALL`].
+    Auth(usize),
+    Test,
+    /// Trusts the SSH server's key the test showed.
+    Trust,
+    Save,
+    Cancel,
+    Remove,
+}
+
+/// A field of the dialog that adds or changes a database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ConnectionField {
+    Type,
+    Name,
+    Host,
+    Port,
+    Database,
+    /// A database's file, for databases that are one.
+    File,
+    User,
+    Password,
+    /// Directly, or through an SSH server.
+    Via,
+    SshHost,
+    SshPort,
+    SshUser,
+    /// How to sign in to the SSH server.
+    SshAuth,
+    KeyFile,
+    /// The SSH password, or the key's passphrase.
+    SshSecret,
+}
+
+impl ConnectionField {
+    /// Its label.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Type => "Type",
+            Self::Name => "Name",
+            Self::Host | Self::SshHost => "Host",
+            Self::Port | Self::SshPort => "Port",
+            Self::Database => "Database",
+            Self::File => "File",
+            Self::User | Self::SshUser => "User",
+            Self::Password | Self::SshSecret => "Password",
+            Self::Via => "SSH tunnel",
+            Self::SshAuth => "Sign in",
+            Self::KeyFile => "Key file",
+        }
+    }
 }
 
 /// The fields of the project settings, in the order Tab goes through them.
@@ -372,18 +485,27 @@ impl Hit {
             Self::PaneButton(_, PaneButton::Close) => "Close terminal",
             Self::PaneHeader(_) => "Double-click to rename",
             Self::PaneNewer(_) => "Close this terminal, then continue the newer one from the project's sessions",
-            Self::Divider(_) | Self::PanelEdge(_) | Self::DiffSplit => "Drag to resize",
+            Self::Divider(_)
+            | Self::PanelEdge(_)
+            | Self::DiffSplit
+            | Self::Table(TableHit::Split) => "Drag to resize",
             Self::Scrollbar(_)
             | Self::ToolScrollbar
             | Self::DiffScrollbar(_)
             | Self::CommitsScrollbar(_)
-            | Self::PickerScrollbar => "Drag to scroll",
-            Self::CloseTab(_) => "Close tab",
+            | Self::PickerScrollbar
+            | Self::Table(TableHit::Scrollbar | TableHit::Sideways) => "Drag to scroll",
+            Self::CloseTab(_) | Self::CloseTableTab(_) => "Close tab",
             Self::NewTab => "New tab",
             Self::NewProject => "New project",
             Self::ExpandProjects(true) => "Expand all projects",
             Self::ExpandProjects(false) => "Collapse all projects",
             Self::ShowHidden => "Show hidden projects",
+            Self::Database(DatabaseHit::Add) => "Add a database",
+            Self::Database(DatabaseHit::Refresh) | Self::Table(TableHit::Reload) => "Read again",
+            Self::Table(TableHit::Header(_)) => "Sort by this column",
+            Self::Table(TableHit::Run) => "Run the statement at the cursor (Alt+Enter)",
+            Self::Table(TableHit::Access) => "Only statements that read run",
             Self::ExpandChanges(true) => "Expand all",
             Self::ExpandChanges(false) => "Collapse all",
             Self::GroupChanges(true) => "Group by folder",
@@ -468,7 +590,18 @@ impl Hit {
             | Self::Visit(_)
             | Self::JoinClose
             | Self::PairClose
+            | Self::Database(DatabaseHit::Row(_))
+            | Self::TableTab(_)
+            | Self::Table(
+                TableHit::Cell(..)
+                | TableHit::Grid
+                | TableHit::Filter
+                | TableHit::Order
+                | TableHit::Value
+                | TableHit::Editor,
+            )
             // Labelled where they are.
+            | Self::Connection(_)
             | Self::SettingsField(_)
             | Self::SettingsColor(_)
             // Said by what it shows: see the app's tooltips.

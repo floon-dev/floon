@@ -69,6 +69,11 @@ pub enum Action {
     /// Shows the changes of the changed files in the diff viewer, from
     /// this one.
     ShowChanges(PathBuf),
+    /// Something about the databases of a project.
+    Database {
+        project: ProjectId,
+        action: DatabaseAction,
+    },
     /// Quit after confirmation if programs are running.
     RequestQuit,
     Quit,
@@ -85,7 +90,8 @@ impl Action {
             Self::ProjectSettings(project)
             | Self::ChangeFolder(project)
             | Self::OpenSessions(project)
-            | Self::RemoveProject(project) => Some(Target::Project(*project)),
+            | Self::RemoveProject(project)
+            | Self::Database { project, .. } => Some(Target::Project(*project)),
             Self::Paste(pane)
             | Self::Share(pane)
             | Self::AskToSync(pane)
@@ -109,6 +115,107 @@ impl Action {
             | Self::RequestQuit
             | Self::Quit => None,
         }
+    }
+}
+
+/// What can be done with the databases of a project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DatabaseAction {
+    /// Opens a table of a connection in a tab.
+    OpenTable {
+        connection: String,
+        table: String,
+    },
+    /// Opens the query console of a connection in a tab; from a table,
+    /// with a statement that reads it.
+    OpenConsole {
+        connection: String,
+        table: Option<String>,
+    },
+    /// Lists the databases and their tables again.
+    Refresh,
+    /// Changes a saved database.
+    Change(String),
+    /// Asks whether to remove a saved database, by its id and name.
+    AskToRemove {
+        connection: String,
+        name: String,
+    },
+    Remove(String),
+}
+
+/// What a menu of the Database tool is about.
+#[derive(Debug, Clone, Copy)]
+pub enum DatabaseItem<'a> {
+    /// A database; `env` is the `.env` that names it, if one does.
+    Connection {
+        id: &'a str,
+        name: &'a str,
+        env: Option<&'a Path>,
+    },
+    /// A folder of a database's tables or views.
+    Folder,
+    Table {
+        connection: &'a str,
+        table: &'a str,
+    },
+}
+
+/// The context menu of an entry of the Database tool.
+#[must_use]
+pub fn database_menu(project: ProjectId, item: DatabaseItem<'_>) -> Vec<MenuEntry> {
+    let action = |action| Action::Database { project, action };
+    let refresh = MenuEntry::new("Refresh", action(DatabaseAction::Refresh)).shortcut("F5");
+    let console = |connection: &str, table: Option<&str>| {
+        let open = DatabaseAction::OpenConsole {
+            connection: connection.to_owned(),
+            table: table.map(str::to_owned),
+        };
+        MenuEntry::new("Query console", action(open))
+    };
+    match item {
+        DatabaseItem::Connection { id, env: Some(env), .. } => vec![
+            console(id, None),
+            MenuEntry::new(
+                "Open .env",
+                Action::Edit {
+                    file: env.to_owned(),
+                    cwd: env.parent().map(Path::to_owned),
+                    split: false,
+                },
+            )
+            .divided(),
+            refresh,
+        ],
+        DatabaseItem::Connection { id, name, env: None } => vec![
+            console(id, None),
+            MenuEntry::new("Change…", action(DatabaseAction::Change(id.to_owned())))
+                .shortcut("F2")
+                .divided(),
+            refresh,
+            MenuEntry::danger(
+                "Remove…",
+                action(DatabaseAction::AskToRemove {
+                    connection: id.to_owned(),
+                    name: name.to_owned(),
+                }),
+            )
+            .divided(),
+        ],
+        DatabaseItem::Folder => vec![refresh],
+        DatabaseItem::Table { connection, table } => vec![
+            MenuEntry::new(
+                "Open",
+                action(DatabaseAction::OpenTable {
+                    connection: connection.to_owned(),
+                    table: table.to_owned(),
+                }),
+            )
+            .shortcut("Enter"),
+            console(connection, Some(table)),
+            MenuEntry::new("Copy name", Action::CopyText(table.to_owned())),
+            refresh.divided(),
+        ],
     }
 }
 

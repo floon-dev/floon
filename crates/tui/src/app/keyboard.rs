@@ -39,6 +39,9 @@ impl App {
         if self.dialog.is_some() {
             return self.on_dialog_key(key);
         }
+        if self.on_database_overlay_key(key) {
+            return false;
+        }
         if self.phone.is_some() {
             self.on_phone_key(key);
             return false;
@@ -102,10 +105,7 @@ impl App {
         if let Some(quit) = self.on_shortcut(key) {
             return quit;
         }
-        if self.tools.files.focused && self.on_files_key(key) {
-            return false;
-        }
-        if self.tools.changes.focused && self.on_changes_key(key) {
+        if self.on_tool_key(key) || self.on_table_key(key) {
             return false;
         }
         if self.layout.panes.is_empty() && self.guest.visiting.is_none() {
@@ -280,6 +280,14 @@ impl App {
     /// Shift+F6, like in `JetBrains` editors) renames, Delete deletes. Other
     /// keys go back to the terminal; typing searches the files by name.
     /// Returns whether it took the key.
+    /// Keys for the tool that has them, if one does; returns whether it
+    /// took the key.
+    fn on_tool_key(&mut self, key: KeyEvent) -> bool {
+        (self.tools.files.focused && self.on_files_key(key))
+            || (self.tools.changes.focused && self.on_changes_key(key))
+            || (self.tools.database.focused && self.on_database_key(key))
+    }
+
     pub(super) fn on_files_key(&mut self, mut key: KeyEvent) -> bool {
         if key.code == KeyCode::F(6) && key.modifiers == KeyModifiers::SHIFT {
             key = KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE);
