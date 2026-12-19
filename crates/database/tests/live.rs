@@ -1,4 +1,5 @@
-//! Reads real databases, named by the environment; skipped without:
+//! Reads real databases, named by the environment: run with `--ignored`
+//! and
 //!
 //! - `FLOON_TEST_MYSQL`: a URL of a MySQL or MariaDB database, and
 //!   `FLOON_TEST_MYSQL_IS_MARIADB` set for MariaDB,
@@ -97,19 +98,24 @@ async fn browse(env: &str, table: &str) {
     assert_eq!(ids, ["990", "989", "988", "987", "986"]);
 
     // Nothing written, whatever the filter says.
-    for filter in ["1 = 1; DELETE FROM users", "1 = 1); DELETE FROM users; SELECT (1"] {
-        let query = RowsQuery { filter: filter.into(), ..RowsQuery::default_page() };
+    for filter in [
+        "1 = 1; DELETE FROM users",
+        "1 = 1); DELETE FROM users; SELECT (1",
+        "1) INTO OUTFILE '/tmp/floon' LIMIT ? OFFSET ? -- ",
+        "id IN (SELECT 1 INTO @a)",
+    ] {
+        let query = RowsQuery { filter: filter.into(), ..first_page() };
         let reply = ask(&databases, root.path(), rows(table, query)).await;
         assert!(matches!(reply, DatabaseReply::Failed { .. }), "{filter}: {reply:?}");
     }
     let sneaky = RowsQuery {
         order: vec![Order { column: "id; DROP TABLE users".into(), descending: false }],
-        ..RowsQuery::default_page()
+        ..first_page()
     };
     let reply = ask(&databases, root.path(), rows(table, sneaky)).await;
     assert!(matches!(reply, DatabaseReply::Failed { .. }));
     let DatabaseReply::Rows { page } =
-        ask(&databases, root.path(), rows(table, RowsQuery::default_page())).await
+        ask(&databases, root.path(), rows(table, first_page())).await
     else {
         panic!("users gone");
     };
@@ -123,12 +129,12 @@ async fn browse(env: &str, table: &str) {
         filter: filter.into(),
     };
     let reply = ask(&databases, root.path(), count("id <= 1000")).await;
-    assert_eq!(reply, DatabaseReply::Count { rows: 1000 });
+    assert_eq!(reply, DatabaseReply::Count { rows: 1000, cursor: None });
     let reply = ask(&databases, root.path(), count("1 = 1; DELETE FROM users")).await;
     assert!(matches!(reply, DatabaseReply::Failed { .. }), "{reply:?}");
 
     // A typo says what the database says.
-    let query = RowsQuery { filter: "no_such_column = 1".into(), ..RowsQuery::default_page() };
+    let query = RowsQuery { filter: "no_such_column = 1".into(), ..first_page() };
     let DatabaseReply::Failed { message } = ask(&databases, root.path(), rows(table, query)).await
     else {
         panic!("a bad filter passed");
@@ -155,7 +161,7 @@ async fn read_whole(databases: &Databases, root: &Path, table: &str, page: &prot
     let started = std::time::Instant::now();
     let reply = ask(databases, root, value).await;
     eprintln!("{table}: a value whole in {:?}", started.elapsed());
-    let DatabaseReply::Value { cell: Cell::Text(whole) } = reply else { panic!("{reply:?}") };
+    let DatabaseReply::Value { cell: Cell::Text(whole), .. } = reply else { panic!("{reply:?}") };
     assert!(whole.starts_with(start.as_str()));
     assert_eq!(whole.chars().count() as u64, *chars);
 }
@@ -219,7 +225,9 @@ async fn console(env: &str, mysql: bool) {
         let started = std::time::Instant::now();
         let reply = ask(&databases, root, value).await;
         eprintln!("row {row}: a value whole in {:?}", started.elapsed());
-        let DatabaseReply::Value { cell: Cell::Text(whole) } = reply else { panic!("{reply:?}") };
+        let DatabaseReply::Value { cell: Cell::Text(whole), .. } = reply else {
+            panic!("{reply:?}")
+        };
         assert!(whole.chars().count() > protocol::CELL_CHARS, "{whole}");
     }
     let count = DatabaseRequest::CountRun {
@@ -228,7 +236,8 @@ async fn console(env: &str, mysql: bool) {
         statement: Statement { sql: sql.into(), access: Access::ReadOnly },
         cursor,
     };
-    assert_eq!(ask(&databases, root, count).await, DatabaseReply::Count { rows: 1000 });
+    // Counted on the cursor the pages read.
+    assert_eq!(ask(&databases, root, count).await, DatabaseReply::Count { rows: 1000, cursor });
     let release =
         DatabaseRequest::Release { project: model::ProjectId::default(), cursor: cursor.unwrap() };
     assert_eq!(ask(&databases, root, release).await, DatabaseReply::Done);
@@ -247,6 +256,8 @@ async fn console(env: &str, mysql: bool) {
         "CALL p()",
         "SET @a = 1",
         "WITH x AS (SELECT 1) DELETE FROM users",
+        "(SELECT * INTO OUTFILE '/tmp/floon' FROM users)",
+        "PRAGMA query_only(0)",
         "EXPLAIN ANALYZE DELETE FROM users",
         "",
         "-- only a comment",
@@ -305,19 +316,20 @@ async fn test(kind: DatabaseKind, url: &str, server: &str) {
     assert_eq!(reply, DatabaseReply::Failed { message: "Wrong user or password.".into() });
 }
 
-trait DefaultPage {
-    fn default_page() -> Self;
+/// The first page, unsorted, unfiltered.
+fn first_page() -> RowsQuery {
+    RowsQuery { offset: 0, limit: 50, order: Vec::new(), filter: String::new() }
 }
 
-impl DefaultPage for RowsQuery {
-    fn default_page() -> Self {
-        Self { offset: 0, limit: 50, order: Vec::new(), filter: String::new() }
-    }
+/// The variable `name` of the environment, which the test needs.
+fn env(name: &str) -> String {
+    std::env::var(name).unwrap_or_else(|_| panic!("set {name}: see the top of this file"))
 }
 
 #[tokio::test]
+#[ignore = "reads the database FLOON_TEST_MYSQL names"]
 async fn mysql() {
-    let Ok(url) = std::env::var("FLOON_TEST_MYSQL") else { return };
+    let url = env("FLOON_TEST_MYSQL");
     browse(&format!("DATABASE_URL={url}\n"), "users").await;
     console(&format!("DATABASE_URL={url}\n"), true).await;
     let maria = std::env::var("FLOON_TEST_MYSQL_IS_MARIADB").is_ok();
@@ -325,16 +337,18 @@ async fn mysql() {
 }
 
 #[tokio::test]
+#[ignore = "reads the database FLOON_TEST_POSTGRES names"]
 async fn postgres() {
-    let Ok(url) = std::env::var("FLOON_TEST_POSTGRES") else { return };
+    let url = env("FLOON_TEST_POSTGRES");
     browse(&format!("DATABASE_URL={url}\n"), "users").await;
     console(&format!("DATABASE_URL={url}\n"), false).await;
     test(DatabaseKind::Postgres, &url, "PostgreSQL ").await;
 }
 
 #[tokio::test]
+#[ignore = "reads the file FLOON_TEST_SQLITE names"]
 async fn sqlite() {
-    let Ok(path) = std::env::var("FLOON_TEST_SQLITE") else { return };
+    let path = env("FLOON_TEST_SQLITE");
     let env = format!("DB_CONNECTION=sqlite\nDB_DATABASE={path}\n");
     browse(&env, "users").await;
     console(&env, false).await;
@@ -343,15 +357,11 @@ async fn sqlite() {
 /// A database reached through SSH: trusted once, then read as any other;
 /// each way to sign in, and what is said when something is wrong.
 #[tokio::test]
+#[ignore = "reads FLOON_TEST_MYSQL through the SSH server FLOON_TEST_SSH"]
 #[allow(clippy::too_many_lines, reason = "one walk through it all, in order")]
 async fn through_ssh() {
-    let (Ok(ssh), Ok(keys), Ok(url)) = (
-        std::env::var("FLOON_TEST_SSH"),
-        std::env::var("FLOON_TEST_SSH_KEYS"),
-        std::env::var("FLOON_TEST_MYSQL"),
-    ) else {
-        return;
-    };
+    let (ssh, keys, url) =
+        (env("FLOON_TEST_SSH"), env("FLOON_TEST_SSH_KEYS"), env("FLOON_TEST_MYSQL"));
     let (user, at) = ssh.split_once('@').unwrap();
     let (ssh_host, ssh_port) = at.rsplit_once(':').unwrap();
     let url = url::Url::parse(&url).unwrap();
@@ -409,7 +419,7 @@ async fn through_ssh() {
     let request = DatabaseRequest::Tables { project, connection: connection.clone() };
     let DatabaseReply::Tables { tables } = ask(&databases, root, request).await else { panic!() };
     assert!(tables.iter().any(|table| table.name == "users"));
-    let query = RowsQuery { limit: 100, ..RowsQuery::default_page() };
+    let query = RowsQuery { limit: 100, ..first_page() };
     let request = DatabaseRequest::Rows {
         project,
         connection: connection.clone(),
@@ -440,7 +450,7 @@ async fn through_ssh() {
         statement: statement.clone(),
         cursor,
     };
-    let DatabaseReply::Count { rows } = ask(&databases, root, count).await else { panic!() };
+    let DatabaseReply::Count { rows, .. } = ask(&databases, root, count).await else { panic!() };
     assert!(rows > 1000);
 
     // Each way to sign in.

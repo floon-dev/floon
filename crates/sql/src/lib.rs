@@ -18,6 +18,28 @@ pub enum Dialect {
     Sqlite,
 }
 
+impl Dialect {
+    /// `name` quoted as this database quotes names: safe to put in a
+    /// statement whatever it holds.
+    #[must_use]
+    pub fn quote(self, name: &str) -> String {
+        match self {
+            Self::MySql => format!("`{}`", name.replace('`', "``")),
+            Self::Postgres | Self::Sqlite => format!("\"{}\"", name.replace('"', "\"\"")),
+        }
+    }
+
+    /// `name` as a person writes it: as it is where it can be, else
+    /// quoted.
+    #[must_use]
+    pub fn name(self, name: &str) -> String {
+        let plain = name.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
+            && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+            && !is_keyword(name);
+        if plain { name.to_owned() } else { self.quote(name) }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TokenKind {
     Keyword,
@@ -65,9 +87,6 @@ pub struct Statement {
     /// semicolon after it.
     pub range: Range<usize>,
     pub kind: StatementKind,
-    /// Of a change, whether it says which rows: an `UPDATE` or `DELETE`
-    /// without `WHERE` changes every row.
-    pub has_where: bool,
 }
 
 /// The words SQL gives meaning to, upper case, sorted.
@@ -449,8 +468,7 @@ pub fn statements(text: &str, dialect: Dialect) -> Vec<Statement> {
 fn statement(text: &str, tokens: &[&Token]) -> Option<Statement> {
     let first = tokens.first()?;
     let last = tokens.last()?;
-    let (kind, has_where) = kind(text, tokens);
-    Some(Statement { range: first.range.start..last.range.end, kind, has_where })
+    Some(Statement { range: first.range.start..last.range.end, kind: kind(text, tokens) })
 }
 
 /// The statement to run with the cursor at byte `at`: the one it is in,
@@ -468,8 +486,23 @@ pub fn statement_at(text: &str, at: usize, dialect: Dialect) -> Option<Statement
         .cloned()
 }
 
-/// What the statement of `tokens` does, and whether it has a `WHERE`.
-fn kind(text: &str, tokens: &[&Token]) -> (StatementKind, bool) {
+/// SQLite's pragmas that take a name in parentheses and only read; any
+/// other given a value in parentheses sets it, as `query_only(0)`.
+const READ_PRAGMAS: &[&str] = &[
+    "FOREIGN_KEY_CHECK",
+    "FOREIGN_KEY_LIST",
+    "INDEX_INFO",
+    "INDEX_LIST",
+    "INDEX_XINFO",
+    "INTEGRITY_CHECK",
+    "QUICK_CHECK",
+    "TABLE_INFO",
+    "TABLE_LIST",
+    "TABLE_XINFO",
+];
+
+/// What the statement of `tokens` does.
+fn kind(text: &str, tokens: &[&Token]) -> StatementKind {
     let word = |token: &&Token| {
         matches!(token.kind, TokenKind::Keyword | TokenKind::Word)
             .then(|| text[token.range.clone()].to_ascii_uppercase())
@@ -496,14 +529,15 @@ fn kind(text: &str, tokens: &[&Token]) -> (StatementKind, bool) {
             all.push(word);
         }
     }
-    let Some(first) = first else { return (StatementKind::Other, false) };
+    let Some(first) = first else { return StatementKind::Other };
     let has = |words: &[&str]| top.iter().any(|word| words.contains(&word.as_str()));
-    let has_where = has(&["WHERE"]);
-    let kind = match first.as_str() {
-        // A `WITH` reads unless what follows its queries changes rows.
-        "WITH" if has(&["INSERT", "UPDATE", "DELETE", "MERGE"]) => StatementKind::Change,
+    // Anywhere, in parentheses too: a query inside one may write.
+    let anywhere = |words: &[&str]| all.iter().any(|word| words.contains(&word.as_str()));
+    match first.as_str() {
+        // A `WITH` reads unless it changes rows, in its queries or after.
+        "WITH" if anywhere(&["INSERT", "UPDATE", "DELETE", "MERGE"]) => StatementKind::Change,
         // `SELECT … INTO` writes a file or a table.
-        "SELECT" | "WITH" | "VALUES" | "TABLE" if has(&["INTO"]) => StatementKind::Change,
+        "SELECT" | "WITH" | "VALUES" | "TABLE" if anywhere(&["INTO"]) => StatementKind::Change,
         // `EXPLAIN ANALYZE` runs what it explains.
         "EXPLAIN" | "DESCRIBE" | "DESC"
             if all.iter().any(|word| word == "ANALYZE")
@@ -514,11 +548,13 @@ fn kind(text: &str, tokens: &[&Token]) -> (StatementKind, bool) {
         "SELECT" | "WITH" | "VALUES" | "TABLE" | "SHOW" | "EXPLAIN" | "DESCRIBE" | "DESC" => {
             StatementKind::Read
         }
-        // `PRAGMA name = value` sets it.
-        "PRAGMA" if tokens.iter().any(|token| &text[token.range.clone()] == "=") => {
-            StatementKind::Other
+        // `PRAGMA name = value` and `PRAGMA name(value)` set it.
+        "PRAGMA" => {
+            let sets = tokens.iter().any(|token| &text[token.range.clone()] == "=")
+                || (tokens.iter().any(|token| &text[token.range.clone()] == "(")
+                    && !all.get(1).is_some_and(|name| READ_PRAGMAS.contains(&name.as_str())));
+            if sets { StatementKind::Other } else { StatementKind::Read }
         }
-        "PRAGMA" => StatementKind::Read,
         "INSERT" | "UPDATE" | "DELETE" | "REPLACE" | "MERGE" | "UPSERT" | "TRUNCATE" | "LOAD"
         | "COPY" => StatementKind::Change,
         "CREATE" | "ALTER" | "DROP" | "RENAME" | "COMMENT" | "GRANT" | "REVOKE" => {
@@ -528,8 +564,7 @@ fn kind(text: &str, tokens: &[&Token]) -> (StatementKind, bool) {
         | "UNLOCK" => StatementKind::Transaction,
         "SET" if has(&["TRANSACTION"]) => StatementKind::Transaction,
         _ => StatementKind::Other,
-    };
-    (kind, has_where)
+    }
 }
 
 #[cfg(test)]
@@ -596,9 +631,25 @@ mod tests {
         assert_eq!(kind("call p()"), StatementKind::Other);
         assert_eq!(kind("pragma user_version = 3"), StatementKind::Other);
         assert_eq!(kind("pragma table_info(t)"), StatementKind::Read);
-        let delete = &statements("delete from t where id in (select 1)", Dialect::MySql)[0];
-        assert!(delete.has_where);
-        assert!(!statements("delete from t", Dialect::MySql)[0].has_where);
+        assert_eq!(kind("pragma journal_mode"), StatementKind::Read);
+        assert_eq!(kind("pragma query_only(0)"), StatementKind::Other);
+        assert_eq!(kind("pragma main.user_version(3)"), StatementKind::Other);
+        // Writing from inside parentheses.
+        assert_eq!(
+            kind("with d as (delete from t returning *) select * from d"),
+            StatementKind::Change
+        );
+        assert_eq!(kind("(select * into outfile '/x' from t)"), StatementKind::Change);
+        assert_eq!(kind("select * from (select 1) as a"), StatementKind::Read);
+    }
+
+    #[test]
+    fn quotes_names() {
+        assert_eq!(Dialect::MySql.quote("a`b"), "`a``b`");
+        assert_eq!(Dialect::Postgres.quote("a\"b"), "\"a\"\"b\"");
+        assert_eq!(Dialect::Sqlite.name("users"), "users");
+        assert_eq!(Dialect::Sqlite.name("order"), "\"order\"");
+        assert_eq!(Dialect::MySql.name("Users"), "`Users`");
     }
 
     #[test]

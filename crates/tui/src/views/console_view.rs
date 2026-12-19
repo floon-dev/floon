@@ -22,8 +22,7 @@ use std::{ops::Range, time::Instant};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use model::{ProjectColor, ProjectId};
 use protocol::{
-    Access, DatabaseConnection, DatabaseKind, DatabaseReply, DatabaseRequest, Statement,
-    StatementResult,
+    Access, DatabaseConnection, DatabaseReply, DatabaseRequest, Statement, StatementResult,
 };
 use ratatui::{
     buffer::Buffer,
@@ -34,12 +33,13 @@ use sql::{Dialect, TokenKind};
 
 use super::{
     ViewContext,
-    grid::{self, ChunkRequest, Grid, Source, Want, grouped, wrap},
-    put, tab_sheet,
-    table_view::SheetOutcome,
+    grid::{self, Grid, GridRequest, Source, Want},
+    grouped, put,
+    sheet::{self, SheetOutcome},
+    wrap,
 };
 use crate::{
-    hit::{Hit, HitMap, TableHit},
+    hit::{Hit, HitMap, SheetHit},
     widgets::{CodeEditor, Decoration, EditorOutcome, EditorStyle},
 };
 
@@ -78,12 +78,19 @@ enum RunState {
 #[derive(Debug)]
 pub struct Console {
     project: ProjectId,
-    connection: String,
     /// The database, as listed.
     database: DatabaseConnection,
     editor: CodeEditor,
+    /// The text's tokens, of the version they are of: coloured anew
+    /// only once it changes.
+    tokens: (u64, Vec<sql::Token>),
+    /// The statement chosen, of the text's version and the cursor and
+    /// selection then.
+    chosen: Option<(Chosen, Option<Choice>)>,
     /// What the last statement with rows gave.
     grid: Option<Grid>,
+    /// Requests that close the cursors of results let go.
+    released: Vec<GridRequest>,
     run: Option<Run>,
     focus: Focus,
     /// Rows the editor takes, once dragged.
@@ -99,15 +106,24 @@ pub struct Console {
     split: Option<(u16, Rect)>,
 }
 
+/// What decides the statement chosen: the text's version, the cursor and
+/// the selection.
+type Chosen = (u64, usize, Option<Range<usize>>);
+
+/// A statement chosen, and where it is in the text.
+type Choice = (String, Range<usize>);
+
 impl Console {
     #[must_use]
     pub fn new(project: ProjectId, database: DatabaseConnection) -> Self {
         Self {
             project,
-            connection: database.id.clone(),
             database,
             editor: CodeEditor::default(),
+            tokens: (u64::MAX, Vec::new()),
+            chosen: None,
             grid: None,
+            released: Vec::new(),
             run: None,
             focus: Focus::Editor,
             editor_rows: None,
@@ -121,7 +137,7 @@ impl Console {
     /// The database as listed again: its name or where it is may have
     /// changed.
     pub fn listed(&mut self, database: &DatabaseConnection) {
-        if database.id == self.connection {
+        if database.id == self.database.id {
             self.database = database.clone();
         }
     }
@@ -135,17 +151,13 @@ impl Console {
     }
 
     fn dialect(&self) -> Dialect {
-        match self.database.kind {
-            DatabaseKind::MySql | DatabaseKind::MariaDb => Dialect::MySql,
-            DatabaseKind::Postgres => Dialect::Postgres,
-            DatabaseKind::Sqlite => Dialect::Sqlite,
-        }
+        self.database.kind.dialect()
     }
 
     /// The request for the text as kept.
     #[must_use]
     pub fn text_request(&self) -> DatabaseRequest {
-        DatabaseRequest::Console { project: self.project, connection: self.connection.clone() }
+        DatabaseRequest::Console { project: self.project, connection: self.database.id.clone() }
     }
 
     /// The text as kept arrived: shown, unless the user wrote meanwhile.
@@ -198,7 +210,7 @@ impl Console {
         self.saved = (version, Instant::now());
         Some(DatabaseRequest::SaveConsole {
             project: self.project,
-            connection: self.connection.clone(),
+            connection: self.database.id.clone(),
             text: self.editor.text(),
         })
     }
@@ -210,8 +222,21 @@ impl Console {
     }
 
     /// The statement to run: the selection, if any, else the one at the
-    /// cursor.
-    fn chosen(&self) -> Option<(String, Range<usize>)> {
+    /// cursor; found again only once the text, the cursor or the
+    /// selection changed.
+    fn chosen(&mut self) -> Option<Choice> {
+        let now = (self.editor.version(), self.editor.cursor(), self.editor.selection());
+        match &self.chosen {
+            Some((then, chosen)) if *then == now => chosen.clone(),
+            _ => {
+                let chosen = self.find_chosen();
+                self.chosen = Some((now, chosen.clone()));
+                chosen
+            }
+        }
+    }
+
+    fn find_chosen(&self) -> Option<Choice> {
         let text = self.editor.text();
         if let Some(range) = self.editor.selection() {
             let chosen = &text[range.clone()];
@@ -228,7 +253,7 @@ impl Console {
     /// Runs the statement chosen.
     fn run(&mut self) {
         let Some((sql, range)) = self.chosen() else {
-            self.run = None;
+            self.drop_results();
             return;
         };
         let statement = Statement { sql: sql.clone(), access: Access::ReadOnly };
@@ -236,7 +261,7 @@ impl Console {
         match &mut self.grid {
             Some(grid) => grid.set_source(source),
             None => {
-                self.grid = Some(Grid::new(self.project, self.connection.clone(), source));
+                self.grid = Some(Grid::new(self.project, self.database.id.clone(), source));
             }
         }
         let state = RunState::Running(Instant::now());
@@ -247,11 +272,16 @@ impl Console {
     fn clear(&mut self) {
         self.loaded = true;
         self.editor.clear();
-        self.run = None;
-        if let Some(grid) = &mut self.grid {
-            grid.release();
-        }
+        self.drop_results();
         self.focus = Focus::Editor;
+    }
+
+    /// Lets go of the last run and its rows.
+    fn drop_results(&mut self) {
+        self.run = None;
+        if let Some(mut grid) = self.grid.take() {
+            self.released.extend(grid.close());
+        }
     }
 
     /// Whether the results show rows.
@@ -259,8 +289,18 @@ impl Console {
         matches!(&self.run, Some(Run { state: RunState::Rows { .. }, .. }))
     }
 
-    pub fn requests(&mut self) -> Vec<ChunkRequest> {
-        self.grid.as_mut().map(Grid::requests).unwrap_or_default()
+    /// What to ask for: the cursors let go of, and while a statement runs
+    /// or shows rows, its rows.
+    pub fn requests(&mut self) -> Vec<GridRequest> {
+        let mut wanted = std::mem::take(&mut self.released);
+        let reading = matches!(
+            self.run.as_ref().map(|run| &run.state),
+            Some(RunState::Running(_) | RunState::Rows { .. })
+        );
+        if let Some(grid) = &mut self.grid {
+            wanted.extend(if reading { grid.requests() } else { grid.releases() });
+        }
+        wanted
     }
 
     pub fn answer(&mut self, generation: u64, want: Want, reply: &DatabaseReply) {
@@ -280,11 +320,17 @@ impl Console {
         };
     }
 
+    /// The requests that close cursors no longer read.
+    pub fn releases(&mut self) -> Vec<GridRequest> {
+        let mut released = std::mem::take(&mut self.released);
+        released.extend(self.grid.as_mut().map(Grid::releases).unwrap_or_default());
+        released
+    }
+
     /// Lets go of what the database holds for it.
-    pub fn close(&mut self) -> Vec<ChunkRequest> {
-        let Some(grid) = &mut self.grid else { return Vec::new() };
-        grid.release();
-        grid.requests().into_iter().filter(|request| request.want == Want::Release).collect()
+    pub fn close(&mut self) -> Vec<GridRequest> {
+        self.drop_results();
+        std::mem::take(&mut self.released)
     }
 
     fn is_run_key(key: KeyEvent) -> bool {
@@ -300,7 +346,7 @@ impl Console {
 
     pub fn key(&mut self, key: KeyEvent) -> SheetOutcome {
         if let Some(grid) = self.grid_mut().filter(|grid| grid.showing_value()) {
-            return outcome(grid.key(key));
+            return grid.key(key).into();
         }
         if Self::is_run_key(key) {
             self.run();
@@ -321,28 +367,27 @@ impl Console {
                     EditorOutcome::Handled | EditorOutcome::Ignored => SheetOutcome::None,
                 }
             }
-            Focus::Results => match self.grid_mut() {
-                Some(grid) => outcome(grid.key(key)),
-                None => SheetOutcome::None,
-            },
+            Focus::Results => {
+                self.grid_mut().map_or(SheetOutcome::None, |grid| grid.key(key).into())
+            }
         }
     }
 
     /// A press at `at`; `extend` as with Shift held.
-    pub fn click(&mut self, hit: Hit, double: bool, at: Position, extend: bool) -> SheetOutcome {
-        let Hit::Table(hit) = hit else {
-            if let Some(grid) = &mut self.grid {
-                grid.close_value();
-            }
-            return SheetOutcome::None;
-        };
+    pub fn click(
+        &mut self,
+        hit: SheetHit,
+        double: bool,
+        at: Position,
+        extend: bool,
+    ) -> SheetOutcome {
         if let Some(grid) = self.grid_mut().filter(|grid| grid.showing_value()) {
-            return outcome(grid.click(hit, double));
+            return grid.click(hit, double).into();
         }
         match hit {
-            TableHit::Run => self.run(),
-            TableHit::Clear => self.clear(),
-            TableHit::Editor => {
+            SheetHit::Run => self.run(),
+            SheetHit::Clear => self.clear(),
+            SheetHit::Editor => {
                 self.focus = Focus::Editor;
                 if double {
                     self.editor.select_word(at.x, at.y);
@@ -350,13 +395,13 @@ impl Console {
                     self.editor.press(at.x, at.y, extend);
                 }
             }
-            TableHit::Split | TableHit::Access => {}
+            SheetHit::Split | SheetHit::Access => {}
             hit => {
                 if self.shows_rows() {
                     self.focus = Focus::Results;
                 }
                 if let Some(grid) = self.grid_mut() {
-                    return outcome(grid.click(hit, double));
+                    return grid.click(hit, double).into();
                 }
             }
         }
@@ -381,13 +426,6 @@ impl Console {
     }
 }
 
-fn outcome(outcome: grid::GridOutcome) -> SheetOutcome {
-    match outcome {
-        grid::GridOutcome::Copy(text) => SheetOutcome::Copy(text),
-        grid::GridOutcome::None | grid::GridOutcome::Sorted => SheetOutcome::None,
-    }
-}
-
 /// A duration, short: "36 ms", "1.2 s".
 fn took(millis: u64) -> String {
     if millis < 1000 {
@@ -408,30 +446,18 @@ pub fn render(
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
 ) -> Option<Position> {
-    let main = tab_sheet(tab_card, buf, ctx, hits)?;
-    let line = |buf: &mut Buffer, y: u16, style: Style| {
-        for x in tab_card.x + 1..tab_card.right().saturating_sub(1) {
-            buf[(x, y)].set_symbol("─").set_style(style);
-        }
-    };
-    render_toolbar(Rect { height: 1, ..main }, buf, ctx, hits);
-    line(buf, main.y + 1, ctx.theme.border);
-    let footer = Rect { y: main.bottom() - 1, height: 1, ..main };
+    let frame = sheet::frame(tab_card, buf, ctx, hits)?;
+    render_toolbar(frame.toolbar, buf, ctx, hits);
     // The text and the results share what is between.
-    let shared = Rect {
-        y: main.y + 2,
-        height: footer.y.saturating_sub(main.y + 2),
-        width: main.width.saturating_sub(1),
-        ..main
-    };
+    let shared = frame.body;
     let most = shared.height.saturating_sub(LEAST + 1).max(LEAST);
     let rows = console.editor_rows.unwrap_or(shared.height * 2 / 5).clamp(LEAST, most);
     let split_y = shared.y + rows;
     console.split = Some((split_y, shared));
-    let split_hit = Hit::Table(TableHit::Split);
+    let split_hit = Hit::Sheet(SheetHit::Split);
     let split_style =
         if ctx.hovered(split_hit) { ctx.theme.border_active } else { ctx.theme.border };
-    line(buf, split_y, split_style);
+    sheet::rule(tab_card, split_y, split_style, buf);
     hits.add(Rect::new(tab_card.x + 1, split_y, tab_card.width.saturating_sub(2), 1), split_hit);
 
     let text_area = Rect { height: rows, ..shared };
@@ -439,7 +465,7 @@ pub fn render(
         Rect { y: split_y + 1, height: shared.bottom().saturating_sub(split_y + 1), ..shared };
     let cursor = render_text(console, text_area, buf, ctx, hits);
     render_results(console, results, buf, ctx, hits);
-    render_footer(console, footer, buf, ctx);
+    render_footer(console, frame.footer, buf, ctx);
     let value = console.grid.as_ref().is_some_and(Grid::showing_value);
     cursor.filter(|_| console.focus == Focus::Editor && !value)
 }
@@ -447,7 +473,7 @@ pub fn render(
 /// Run, Clear, and the access the console has.
 fn render_toolbar(area: Rect, buf: &mut Buffer, ctx: &ViewContext<'_>, hits: &mut HitMap) {
     let icons = ctx.theme.icons;
-    let run_hit = Hit::Table(TableHit::Run);
+    let run_hit = Hit::Sheet(SheetHit::Run);
     let green = ctx.theme.project_color(ProjectColor::Green);
     let label = format!(" {} Run ", icons.run);
     let run = put(buf, area.x, area.y, &label, Style::new().fg(green), area.right());
@@ -455,14 +481,14 @@ fn render_toolbar(area: Rect, buf: &mut Buffer, ctx: &ViewContext<'_>, hits: &mu
         buf.set_style(run, ctx.theme.hover);
     }
     hits.add(run, run_hit);
-    let clear_hit = Hit::Table(TableHit::Clear);
+    let clear_hit = Hit::Sheet(SheetHit::Clear);
     let clear_style = if ctx.hovered(clear_hit) { ctx.theme.hover } else { ctx.theme.secondary };
     let clear = put(buf, run.right() + 1, area.y, " Clear ", clear_style, area.right());
     hits.add(clear, clear_hit);
     let x = put(buf, clear.right() + 1, area.y, "│", ctx.theme.border, area.right()).right() + 1;
     let access = format!("{} Read only", icons.lock);
     let access = put(buf, x, area.y, &access, ctx.theme.muted, area.right());
-    hits.add(access, Hit::Table(TableHit::Access));
+    hits.add(access, Hit::Sheet(SheetHit::Access));
 }
 
 /// The text, coloured, the statement to run marked in the gutter and the
@@ -474,12 +500,16 @@ fn render_text(
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
 ) -> Option<Position> {
-    hits.add(area, Hit::Table(TableHit::Editor));
-    let text = console.editor.text();
-    let dialect = console.dialect();
+    hits.add(area, Hit::Sheet(SheetHit::Editor));
+    let version = console.editor.version();
+    if console.tokens.0 != version {
+        console.tokens = (version, sql::tokens(&console.editor.text(), console.dialect()));
+    }
     let colour = |color| Style::new().fg(ctx.theme.project_color(color));
-    let styles: Vec<(Range<usize>, Style)> = sql::tokens(&text, dialect)
-        .into_iter()
+    let styles: Vec<(Range<usize>, Style)> = console
+        .tokens
+        .1
+        .iter()
         .filter_map(|token| {
             let style = match token.kind {
                 TokenKind::Keyword => colour(ProjectColor::Orange),
@@ -489,16 +519,16 @@ fn render_text(
                 TokenKind::Comment => ctx.theme.muted.add_modifier(Modifier::ITALIC),
                 TokenKind::Word | TokenKind::Semicolon | TokenKind::Symbol => return None,
             };
-            Some((token.range, style))
+            Some((token.range.clone(), style))
         })
         .collect();
     let marked = console.chosen().map(|(_, range)| (range, Style::new().fg(ctx.theme.accent)));
     // The outcome, after the statement it was of, while it is there.
     let note = console.run.as_ref().and_then(|run| {
-        let end = if run.version == console.editor.version() {
+        let end = if run.version == version {
             run.range.end
         } else {
-            text.find(&run.sql)? + run.sql.len()
+            console.editor.text().find(&run.sql)? + run.sql.len()
         };
         let (mark, style) = match &run.state {
             RunState::Running(_) => ("…".to_owned(), ctx.theme.muted),
@@ -589,15 +619,14 @@ fn render_footer(console: &Console, area: Rect, buf: &mut Buffer, ctx: &ViewCont
         _ => String::new(),
     };
     let status = status.as_deref().map(|text| (text, ctx.theme.muted));
-    let area = super::database::footer_label(&console.database, area, buf, ctx);
-    grid::render_footer(&position, area, keys, status, buf, ctx);
+    sheet::footer(&console.database, &position, keys, status, area, buf, ctx);
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
-    use protocol::{Cell, ColumnInfo, Page};
+    use protocol::{Cell, ColumnInfo, DatabaseKind, Page};
 
     use super::*;
 
@@ -645,7 +674,6 @@ mod tests {
             rows: vec![vec![Cell::Number("1".into())]],
             offset: 0,
             more: false,
-            writable: false,
         };
         let reply = DatabaseReply::Ran {
             cursor: Some(3),
@@ -697,7 +725,7 @@ mod tests {
         assert_eq!(text, "select 1;\n\nSELECT * FROM `users`;");
         assert_eq!(console.save(true), None, "saved already");
         // Clear empties it, and Ctrl+Z brings it back.
-        console.click(Hit::Table(TableHit::Clear), false, Position::default(), false);
+        console.click(SheetHit::Clear, false, Position::default(), false);
         assert_eq!(console.editor.text(), "");
         let Some(DatabaseRequest::SaveConsole { text, .. }) = console.save(true) else { panic!() };
         assert_eq!(text, "");

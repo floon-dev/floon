@@ -21,9 +21,8 @@ use ratatui::{
 };
 
 use super::{
-    Row, ViewContext, ago, centered, dialog::wrap, files::status_style, fill_rounded,
-    floating_card, lift_text, lines::rule, list_scrollbar, panel_title, placement::Offset, put,
-    text_width, truncate,
+    Row, ViewContext, ago, centered, files::status_style, fill_rounded, floating_card, lift_text,
+    lines::rule, list_scrollbar, panel_title, placement::Offset, put, text_width, truncate, wrap,
 };
 use crate::{
     hit::{CommitsButton, CommitsList, Hit, HitMap, Movable},

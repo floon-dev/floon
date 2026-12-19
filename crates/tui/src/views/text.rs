@@ -1,8 +1,9 @@
-//! Text for display: shortened, measured, paths, times and sizes.
+//! Text for display: shortened, measured, wrapped, paths, times, sizes
+//! and numbers.
 
 use std::path::Path;
 
-use unicode_width::UnicodeWidthStr;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// Columns `text` takes on screen.
 #[must_use]
@@ -77,9 +78,85 @@ pub fn file_size(bytes: u64) -> String {
     }
 }
 
+/// `text` in lines of `width` columns at most: each of its lines broken
+/// between words where it can be, a word longer than a line where it
+/// must; a line's indent is kept on the lines it is broken into.
+#[must_use]
+pub fn wrap(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(8);
+    let mut lines = Vec::new();
+    for paragraph in text.split('\n') {
+        let indent: String = paragraph.chars().take_while(|c| *c == ' ').collect();
+        let indent = if indent.len() * 2 > width { String::new() } else { indent };
+        let mut line = String::new();
+        let mut columns = 0;
+        for c in paragraph.chars() {
+            let c = if c.is_control() { ' ' } else { c };
+            let w = c.width().unwrap_or(0);
+            if columns + w > width {
+                // Back to the last space after the indent, where there is one.
+                let rest = match line.rfind(' ').filter(|at| *at >= indent.len().max(1)) {
+                    Some(at) => {
+                        let rest = line.split_off(at + 1);
+                        line.truncate(line.trim_end().len());
+                        rest
+                    }
+                    None => String::new(),
+                };
+                lines.push(std::mem::replace(&mut line, format!("{indent}{rest}")));
+                columns = usize::from(text_width(&line));
+                if c == ' ' && rest.is_empty() {
+                    continue;
+                }
+            }
+            line.push(c);
+            columns += w;
+        }
+        lines.push(line);
+    }
+    lines
+}
+
+/// A number with separators: 190,480.
+#[must_use]
+pub fn grouped(number: u64) -> String {
+    let digits = number.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+/// `text` cut to `width` columns, with an ellipsis where cut.
+#[must_use]
+pub fn fit(text: &str, width: u16) -> String {
+    if text_width(text) <= width {
+        return text.to_owned();
+    }
+    truncate(text, usize::from(width))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wraps_between_words_and_keeps_the_indent() {
+        assert_eq!(wrap("one two three four", 9), ["one two", "three", "four"]);
+        assert_eq!(wrap("  one two three", 10), ["  one two", "  three"]);
+        assert_eq!(wrap("abcdefghijkl", 8), ["abcdefgh", "ijkl"]);
+        assert_eq!(wrap("a\nb", 8), ["a", "b"]);
+    }
+
+    #[test]
+    fn numbers_have_separators() {
+        assert_eq!(grouped(190_480), "190,480");
+        assert_eq!(grouped(12), "12");
+    }
 
     #[test]
     fn ages_are_short() {

@@ -85,7 +85,7 @@ impl App {
             || self.picker.is_some()
             || self.commits.is_some()
             || self.diff.is_some()
-            || self.connection.is_some()
+            || self.connection_dialog.is_some()
     }
 
     /// What the engine published last.
@@ -275,7 +275,7 @@ impl App {
                             } else {
                                 "Connecting…".to_owned()
                             };
-                            views::waiting_sheet(card, &message, buf, &ctx, &mut hits);
+                            views::sheet::waiting_sheet(card, &message, buf, &ctx, &mut hits);
                             None
                         }
                     };
@@ -368,7 +368,7 @@ impl App {
                     views::diff_view::render(viewer, screen, buf, &ctx, &mut hits);
                     shown.diff = Some(DiffViewer::area(screen));
                 }
-                if let Some(dialog) = &self.connection {
+                if let Some(dialog) = &self.connection_dialog {
                     cursor = views::connection_dialog::render(dialog, screen, buf, &ctx, &mut hits);
                     shown.connection = Some(dialog.area(screen));
                 }

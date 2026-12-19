@@ -15,7 +15,7 @@ use protocol::{Cell, ColumnInfo};
 use sqlx::{AssertSqlSafe, Database, Executor, Pool};
 use tokio::sync::{mpsc, oneshot};
 
-use super::{Result, sql_message};
+use super::{Error, Result, sql_message};
 
 /// How long a cursor waits to be asked again.
 const IDLE: Duration = Duration::from_secs(120);
@@ -41,12 +41,6 @@ pub struct Cursor {
     pub columns: Vec<ColumnInfo>,
     wants: mpsc::Sender<Want>,
 }
-
-/// The cursor's task is gone: the statement is to be started again.
-pub const GONE: &str = "The rows are no longer open.";
-
-/// The value asked for is not among the rows.
-const NO_ROW: &str = "That row is no longer there.";
 
 #[derive(Debug)]
 enum Ask {
@@ -116,7 +110,7 @@ impl Cursor {
     pub async fn page(&self, offset: u64, limit: u32) -> Result<(Vec<Vec<Cell>>, bool)> {
         match self.ask(Ask::Page { offset, limit }).await? {
             Answer::Page(rows, more) => Ok((rows, more)),
-            _ => Err(GONE.into()),
+            _ => Err(Error::Gone),
         }
     }
 
@@ -124,7 +118,7 @@ impl Cursor {
     pub async fn count(&self) -> Result<u64> {
         match self.ask(Ask::Count).await? {
             Answer::Count(rows) => Ok(rows),
-            _ => Err(GONE.into()),
+            _ => Err(Error::Gone),
         }
     }
 
@@ -132,14 +126,14 @@ impl Cursor {
     pub async fn value(&self, row: u64, column: usize) -> Result<Cell> {
         match self.ask(Ask::Value { row, column }).await? {
             Answer::Value(cell) => Ok(cell),
-            _ => Err(GONE.into()),
+            _ => Err(Error::Gone),
         }
     }
 
     async fn ask(&self, ask: Ask) -> Result<Answer> {
         let (reply, answer) = oneshot::channel();
-        self.wants.send(Want { ask, reply }).await.map_err(|_| GONE.to_owned())?;
-        answer.await.map_err(|_| GONE.to_owned())?
+        self.wants.send(Want { ask, reply }).await.map_err(|_| Error::Gone)?;
+        answer.await.map_err(|_| Error::Gone)?
     }
 }
 
@@ -232,11 +226,11 @@ async fn serve(rows: &mut dyn Rows, read: &mut Read, ask: &Ask) -> Result<Answer
         Ask::Value { row, column } => {
             while read.position <= row {
                 if read.next(rows).await?.is_none() {
-                    return Err(NO_ROW.into());
+                    return Err(Error::NoRow);
                 }
             }
             let cell = read.kept(row).and_then(|kept| kept.whole_cell(column));
-            cell.map(Answer::Value).ok_or_else(|| NO_ROW.into())
+            cell.map(Answer::Value).ok_or(Error::NoRow)
         }
     }
 }
@@ -246,44 +240,82 @@ async fn wait(wants: &mut mpsc::Receiver<Want>) -> Option<Want> {
     tokio::time::timeout(IDLE, wants.recv()).await.ok().flatten()
 }
 
-/// The cursor of `sql` on a server: its rows read in a transaction begun
-/// with `begin`, each turned into cells by `cells`.
-pub(super) fn server<DB>(
+/// Converts a row of the server's into cells.
+type Cells<R> = fn(&R, &[ColumnInfo]) -> sqlx::Result<Row>;
+
+/// Starts `sql` on a server: its rows read in a transaction begun with
+/// `begin`, each turned into cells by `cells`. Without `columns`, the
+/// first row names them, by `name`, and is the first read; without a
+/// first row, it is done.
+pub(super) async fn server<DB>(
     pool: Pool<DB>,
     begin: &'static str,
     sql: String,
-    columns: Vec<ColumnInfo>,
-    cells: fn(&DB::Row, &[ColumnInfo]) -> Row,
-) -> Cursor
+    columns: Option<Vec<ColumnInfo>>,
+    cells: Cells<DB::Row>,
+    name: fn(&DB::Row) -> Vec<ColumnInfo>,
+) -> Result<Started>
 where
     DB: Database,
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
 {
     let (sender, mut wants) = mpsc::channel(4);
-    let kept = columns.clone();
+    let (named, naming) = oneshot::channel::<Result<Option<Vec<ColumnInfo>>>>();
+    let mut named = columns.is_none().then_some(named);
+    let mut kept = columns.clone().unwrap_or_default();
     tokio::spawn(async move {
-        let mut pending = None;
+        let mut pending: Option<Want> = None;
         loop {
-            let Some(want) = (match pending.take() {
-                Some(want) => Some(want),
-                None => wait(&mut wants).await,
-            }) else {
-                return;
-            };
+            // Started when first asked; at once, to name the columns.
+            if named.is_none() && pending.is_none() {
+                pending = wait(&mut wants).await;
+                if pending.is_none() {
+                    return;
+                }
+            }
             let mut transaction = match pool.begin_with(begin).await {
                 Ok(transaction) => transaction,
                 Err(err) => {
-                    let _ = want.reply.send(Err(sql_message(err)));
+                    let err = Error::from(sql_message(err));
+                    if let Some(named) = named.take() {
+                        let _ = named.send(Err(err));
+                        return;
+                    }
+                    if let Some(want) = pending.take() {
+                        let _ = want.reply.send(Err(err));
+                    }
                     continue;
                 }
             };
             {
-                let stream = sqlx::raw_sql(AssertSqlSafe(sql.clone())).fetch(&mut *transaction);
-                let mut rows = Stream { rows: stream, columns: &kept, cells };
+                let mut stream = sqlx::raw_sql(AssertSqlSafe(sql.clone())).fetch(&mut *transaction);
+                let mut first = None;
+                if let Some(named) = named.take() {
+                    let row = match stream.next().await {
+                        Some(Ok(row)) => row,
+                        Some(Err(err)) => {
+                            let _ = named.send(Err(sql_message(err).into()));
+                            return;
+                        }
+                        None => {
+                            let _ = named.send(Ok(None));
+                            return;
+                        }
+                    };
+                    kept = name(&row);
+                    match cells(&row, &kept) {
+                        Ok(cells) => first = Some(cells),
+                        Err(err) => {
+                            let _ = named.send(Err(sql_message(err).into()));
+                            return;
+                        }
+                    }
+                    let _ = named.send(Ok(Some(kept.clone())));
+                }
+                let mut rows = Stream { rows: stream, first, columns: &kept, cells };
                 let mut read = Read::default();
-                let mut want = Some(want);
                 loop {
-                    let Some(next) = (match want.take() {
+                    let Some(next) = (match pending.take() {
                         Some(want) => Some(want),
                         None => wait(&mut wants).await,
                     }) else {
@@ -305,13 +337,23 @@ where
             let _ = transaction.rollback().await;
         }
     });
-    Cursor { columns, wants: sender }
+    let columns = match columns {
+        Some(columns) => columns,
+        None => match naming.await.map_err(|_| Error::Gone)?? {
+            Some(columns) => columns,
+            // Read only: nothing it did changed a row.
+            None => return Ok(Started::Done { changed: 0 }),
+        },
+    };
+    Ok(Started::Rows(Cursor { columns, wants: sender }))
 }
 
 struct Stream<'a, S, R> {
     rows: S,
+    /// The row read to name the columns, not given yet.
+    first: Option<Row>,
     columns: &'a [ColumnInfo],
-    cells: fn(&R, &[ColumnInfo]) -> Row,
+    cells: Cells<R>,
 }
 
 impl<S, R> Rows for Stream<'_, S, R>
@@ -321,13 +363,20 @@ where
 {
     fn next(&mut self) -> BoxFuture<'_, Result<Option<Row>>> {
         Box::pin(async move {
+            if let Some(first) = self.first.take() {
+                return Ok(Some(first));
+            }
             match self.rows.next().await {
-                Some(Ok(row)) => Ok(Some((self.cells)(&row, self.columns))),
-                Some(Err(err)) => Err(sql_message(err)),
+                Some(Ok(row)) => (self.cells)(&row, self.columns).map(Some).map_err(sql_error),
+                Some(Err(err)) => Err(sql_error(err)),
                 None => Ok(None),
             }
         })
     }
+}
+
+fn sql_error(err: sqlx::Error) -> Error {
+    sql_message(err).into()
 }
 
 /// A cursor whose pages are each read by `read` afresh, as of a local

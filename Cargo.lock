@@ -3587,6 +3587,7 @@ dependencies = [
  "screen",
  "serde",
  "serde_json",
+ "sql",
  "unicode-segmentation",
  "unicode-width 0.2.3",
 ]

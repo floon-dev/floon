@@ -9,14 +9,14 @@ use protocol::{Command, DatabaseReply, DatabaseRequest, RequestId};
 use super::App;
 use crate::{
     actions::{self, Action, DatabaseAction, DatabaseItem},
-    hit::{DatabaseHit, Hit},
-    sheets::{SheetTab, SheetView},
+    hit::{DatabaseHit, Hit, SheetHit},
+    sheets::{SheetDrag, SheetTab, SheetView},
     views::{
         connection_dialog::{ConnectionDialog, ConnectionOutcome, Tested},
         database::{DatabaseOutcome, Item},
         dialog::Dialog,
         grid::Want,
-        table_view::SheetOutcome,
+        sheet::SheetOutcome,
         toast::ToastKind,
     },
 };
@@ -40,8 +40,8 @@ pub(super) enum DatabaseAsk {
     /// Testing the dialog's settings, at this attempt.
     Test(u64),
     /// Saving the dialog's database.
-    Save(ProjectId),
-    Remove(ProjectId),
+    Save,
+    Remove,
     /// A saved database's settings, to change them.
     Settings(ProjectId),
     /// Trusting the SSH server the dialog's test found.
@@ -49,32 +49,8 @@ pub(super) enum DatabaseAsk {
 }
 
 impl App {
-    /// Sends `request`; its answer is told apart by what it asked.
-    fn ask_database(&mut self, request: DatabaseRequest) {
-        let ask = match &request {
-            DatabaseRequest::Connections { project } => DatabaseAsk::Connections(*project),
-            DatabaseRequest::Tables { project, connection } => {
-                DatabaseAsk::Tables(*project, connection.clone())
-            }
-            DatabaseRequest::Save { project, .. } => DatabaseAsk::Save(*project),
-            DatabaseRequest::Remove { project, .. } => DatabaseAsk::Remove(*project),
-            DatabaseRequest::Settings { project, .. } => DatabaseAsk::Settings(*project),
-            DatabaseRequest::TrustHost { .. } => DatabaseAsk::Trust,
-            DatabaseRequest::Release { .. } | DatabaseRequest::SaveConsole { .. } => {
-                DatabaseAsk::Quiet
-            }
-            // Rows and values are asked by the grids, with what for, a console's text
-            // by its tab and tests by the dialog, with their attempt;
-            // columns come with rows.
-            DatabaseRequest::Test { .. }
-            | DatabaseRequest::Rows { .. }
-            | DatabaseRequest::Count { .. }
-            | DatabaseRequest::Run { .. }
-            | DatabaseRequest::CountRun { .. }
-            | DatabaseRequest::Value { .. }
-            | DatabaseRequest::Console { .. }
-            | DatabaseRequest::Columns { .. } => return,
-        };
+    /// Sends `request`; its answer goes where `ask` says.
+    fn send_database(&mut self, request: DatabaseRequest, ask: DatabaseAsk) {
         // Only the latest answer about the same counts: an earlier one
         // may come later.
         if matches!(ask, DatabaseAsk::Connections(_) | DatabaseAsk::Tables(..)) {
@@ -82,6 +58,42 @@ impl App {
         }
         let id = self.engine.send(Command::Database(request));
         self.database_asks.insert(id, ask);
+    }
+
+    /// Sends `request`, its answer told apart by what it asked.
+    fn ask_database(&mut self, request: DatabaseRequest) {
+        let ask = match &request {
+            DatabaseRequest::Connections { project } => DatabaseAsk::Connections(*project),
+            DatabaseRequest::Tables { project, connection } => {
+                DatabaseAsk::Tables(*project, connection.clone())
+            }
+            DatabaseRequest::Save { .. } => DatabaseAsk::Save,
+            DatabaseRequest::Remove { .. } => DatabaseAsk::Remove,
+            DatabaseRequest::Settings { project, .. } => DatabaseAsk::Settings(*project),
+            DatabaseRequest::TrustHost { .. } => DatabaseAsk::Trust,
+            // What else is asked says what for itself, through
+            // `send_database`: rows by their grid, a console's text by its
+            // tab, a test by its attempt. Sent here, only a failure shows.
+            DatabaseRequest::Release { .. }
+            | DatabaseRequest::SaveConsole { .. }
+            | DatabaseRequest::Test { .. }
+            | DatabaseRequest::Rows { .. }
+            | DatabaseRequest::Count { .. }
+            | DatabaseRequest::Run { .. }
+            | DatabaseRequest::CountRun { .. }
+            | DatabaseRequest::Value { .. }
+            | DatabaseRequest::Console { .. }
+            | DatabaseRequest::Columns { .. } => DatabaseAsk::Quiet,
+        };
+        self.send_database(request, ask);
+    }
+
+    /// Opens or closes the dialog that adds or changes a database. What
+    /// an earlier one asked is not answered to it.
+    fn set_connection_dialog(&mut self, dialog: Option<ConnectionDialog>) {
+        self.database_asks
+            .retain(|_, ask| !matches!(ask, DatabaseAsk::Test(_) | DatabaseAsk::Trust));
+        self.connection_dialog = dialog;
     }
 
     /// Shows the databases of the active project while the Database tool
@@ -98,14 +110,13 @@ impl App {
         }
     }
 
-    /// The sheet's tab shown, if one is: its id, and what it shows, once
-    /// its database is known.
+    /// The tab shown, if it is a table's or a console's.
     pub(super) fn shown_sheet_tab(&self) -> Option<TabId> {
         self.snapshot().active_tab().filter(|tab| tab.sheet().is_some()).map(|tab| tab.id)
     }
 
     /// What the sheet's tab shown shows, if one is shown.
-    pub(super) fn shown_table(&mut self) -> Option<&mut SheetTab> {
+    pub(super) fn shown_sheet(&mut self) -> Option<&mut SheetTab> {
         let tab = self.shown_sheet_tab()?;
         self.sheets.get_mut(tab)
     }
@@ -114,18 +125,12 @@ impl App {
     /// tabs whose databases are known show them; the databases of the
     /// others are asked for.
     pub(super) fn follow_sheets(&mut self) {
-        let database = &self.tools.database;
-        let shown = database.project();
-        let table_info = |project, connection: &str, table: &str| {
-            (shown == Some(project)).then(|| database.table(connection, table).cloned()).flatten()
-        };
-        let followed = self.sheets.follow(&self.workspace, table_info);
+        let followed = self.sheets.follow(&self.workspace);
         for project in followed.ask {
             self.ask_database(DatabaseRequest::Connections { project });
         }
         for (tab, request) in followed.consoles {
-            let id = self.engine.send(Command::Database(request));
-            self.database_asks.insert(id, DatabaseAsk::ConsoleText(tab));
+            self.send_database(request, DatabaseAsk::ConsoleText(tab));
         }
         for tab in followed.gone {
             self.let_go(tab);
@@ -133,15 +138,20 @@ impl App {
         self.request_rows();
     }
 
-    /// Asks for the rows the tab shown is to show.
+    /// Asks for the rows the tab shown is to show, and lets go of the
+    /// cursors no sheet reads any more.
     pub(super) fn request_rows(&mut self) {
-        let Some(shown) = self.shown_table() else { return };
-        let (tab, project) = (shown.id, shown.project);
-        for chunk in shown.view.requests() {
+        let shown = self.shown_sheet_tab();
+        let mut asked = Vec::new();
+        for tab in self.sheets.all_mut() {
+            let requests =
+                if Some(tab.id) == shown { tab.view.requests() } else { tab.view.releases() };
+            asked.extend(requests.into_iter().map(|chunk| (tab.id, tab.project, chunk)));
+        }
+        for (tab, project, chunk) in asked {
             let (generation, want) = (chunk.generation, chunk.want);
             let ask = DatabaseAsk::Rows { project, tab, generation, want };
-            let id = self.engine.send(Command::Database(chunk.request));
-            self.database_asks.insert(id, ask);
+            self.send_database(chunk.request, ask);
         }
     }
 
@@ -187,22 +197,16 @@ impl App {
             }
             (DatabaseAsk::Tables(project, connection), reply) => {
                 let tables = match reply {
-                    DatabaseReply::Tables { tables } => Ok(tables),
+                    DatabaseReply::Tables { tables } => {
+                        self.sheets.tables(project, connection.clone(), tables.clone());
+                        Ok(tables)
+                    }
                     _ => Err(failed.unwrap_or_default()),
                 };
                 self.tools.database.tables(project, &connection, tables);
             }
             (DatabaseAsk::Rows { project, tab, generation, want }, reply) => {
-                match self.sheets.get_mut(tab) {
-                    Some(tab) => tab.view.answer(generation, want, &reply),
-                    // Closed meanwhile: a cursor it opened is let go.
-                    None => {
-                        if let DatabaseReply::Ran { cursor: Some(cursor), .. } = reply {
-                            self.ask_database(DatabaseRequest::Release { project, cursor });
-                        }
-                    }
-                }
-                self.request_rows();
+                self.on_rows(project, tab, (generation, want), &reply);
             }
             (DatabaseAsk::ConsoleText(tab), reply) => {
                 if let Some(SheetView::Console(console)) =
@@ -216,34 +220,28 @@ impl App {
                     }
                 }
             }
-            (DatabaseAsk::Save(_), DatabaseReply::Saved { .. })
-            | (DatabaseAsk::Remove(_), DatabaseReply::Removed) => {
-                self.connection = None;
+            (DatabaseAsk::Save, DatabaseReply::Saved { .. })
+            | (DatabaseAsk::Remove, DatabaseReply::Removed) => {
+                self.set_connection_dialog(None);
                 if let Some(request) = self.tools.database.refresh() {
                     self.ask_database(request);
                 }
             }
-            (DatabaseAsk::Save(_) | DatabaseAsk::Remove(_), _) => {
-                if let (Some(dialog), Some(message)) = (&mut self.connection, failed) {
-                    dialog.failed(message);
+            (DatabaseAsk::Save | DatabaseAsk::Remove, _) => {
+                // Closed meanwhile, the failure shows as a toast.
+                match (&mut self.connection_dialog, failed) {
+                    (Some(dialog), Some(message)) => dialog.failed(message),
+                    (None, Some(message)) => self.toast(message, ToastKind::Error),
+                    (_, None) => {}
                 }
             }
             (DatabaseAsk::Test(attempt), reply) => {
-                if let Some(dialog) = &mut self.connection {
-                    let tested = match reply {
-                        DatabaseReply::Tested { server, millis } => {
-                            Tested::Connected { server, millis }
-                        }
-                        DatabaseReply::UnknownHost { host, port, key, fingerprint } => {
-                            Tested::UnknownHost { host, port, key, fingerprint }
-                        }
-                        _ => Tested::Failed(failed.unwrap_or_default()),
-                    };
-                    dialog.tested(attempt, tested);
+                if let Some(dialog) = &mut self.connection_dialog {
+                    dialog.tested(attempt, tested(reply));
                 }
             }
             (DatabaseAsk::Trust, reply) => {
-                if let Some(dialog) = &mut self.connection {
+                if let Some(dialog) = &mut self.connection_dialog {
                     if let Some(message) = failed {
                         dialog.failed(message);
                     } else if reply == DatabaseReply::Done {
@@ -253,7 +251,7 @@ impl App {
                 }
             }
             (DatabaseAsk::Settings(project), DatabaseReply::Settings { settings }) => {
-                self.connection = Some(ConnectionDialog::edit(project, settings));
+                self.set_connection_dialog(Some(ConnectionDialog::edit(project, settings)));
             }
             (DatabaseAsk::Settings(_) | DatabaseAsk::Quiet, _) => {
                 if let Some(message) = failed {
@@ -262,6 +260,29 @@ impl App {
             }
         }
         true
+    }
+
+    /// What a grid asked, answered: to the tab, or if it closed
+    /// meanwhile, a cursor the answer opened is let go.
+    fn on_rows(
+        &mut self,
+        project: ProjectId,
+        tab: TabId,
+        (generation, want): (u64, Want),
+        reply: &DatabaseReply,
+    ) {
+        match self.sheets.get_mut(tab) {
+            Some(tab) => tab.view.answer(generation, want, reply),
+            None => {
+                if let DatabaseReply::Ran { cursor: Some(cursor), .. }
+                | DatabaseReply::Count { cursor: Some(cursor), .. }
+                | DatabaseReply::Value { cursor: Some(cursor), .. } = reply
+                {
+                    self.ask_database(DatabaseRequest::Release { project, cursor: *cursor });
+                }
+            }
+        }
+        self.request_rows();
     }
 
     /// Keys for the Database tool while it has them; returns whether it
@@ -297,7 +318,7 @@ impl App {
             DatabaseOutcome::Open { connection, table } => self.open_table(&connection, &table),
             DatabaseOutcome::Add => {
                 if let Some(project) = project {
-                    self.connection = Some(ConnectionDialog::new(project));
+                    self.set_connection_dialog(Some(ConnectionDialog::new(project)));
                 }
             }
             DatabaseOutcome::Edit(connection) => {
@@ -348,7 +369,7 @@ impl App {
             "The database itself stays as it is.".into(),
         ];
         let remove = Action::Database { project, action: DatabaseAction::Remove(connection) };
-        self.connection = None;
+        self.set_connection_dialog(None);
         self.dialog = Some(Dialog::confirm("Remove database?", lines, "Remove", remove));
     }
 
@@ -383,7 +404,7 @@ impl App {
         let Some(project) = self.tools.database.project() else { return };
         let Some(info) = self.tools.database.info(connection) else { return };
         if let Some(table) = table {
-            let statement = format!("SELECT * FROM {};", quote(info.kind, table));
+            let statement = format!("SELECT * FROM {};", info.kind.dialect().name(table));
             let console = self
                 .workspace
                 .project(project)
@@ -424,7 +445,7 @@ impl App {
     /// Keys for the dialog that adds a database while it is open; returns
     /// whether it was.
     pub(super) fn on_database_overlay_key(&mut self, key: KeyEvent) -> bool {
-        let Some(dialog) = &mut self.connection else { return false };
+        let Some(dialog) = &mut self.connection_dialog else { return false };
         let outcome = dialog.key(key);
         self.on_connection_outcome(outcome);
         true
@@ -433,25 +454,26 @@ impl App {
     /// Keys for the tab shown in place of the terminals, if one is;
     /// returns whether one was.
     pub(super) fn on_table_key(&mut self, key: KeyEvent) -> bool {
-        let Some(shown) = self.shown_table() else { return false };
+        let Some(shown) = self.shown_sheet() else { return false };
         let outcome = shown.view.key(key);
         self.on_table_outcome(outcome);
         true
     }
 
-    pub(super) fn on_table_press(&mut self, hit: Option<Hit>, double: bool, mouse: MouseEvent) {
-        let Some(hit) = hit else { return };
-        let Some(shown) = self.shown_table() else { return };
+    /// A press on the sheet shown; returns what it holds while the mouse
+    /// moves.
+    pub(super) fn on_sheet_press(
+        &mut self,
+        hit: SheetHit,
+        double: bool,
+        mouse: MouseEvent,
+    ) -> Option<SheetDrag> {
+        let shown = self.shown_sheet()?;
         let at = ratatui::layout::Position::new(mouse.column, mouse.row);
         let extend = mouse.modifiers.contains(KeyModifiers::SHIFT);
-        let outcome = shown.view.click(hit, double, at, extend);
+        let (outcome, drag) = shown.view.press(hit, double, at, extend);
         self.on_table_outcome(outcome);
-    }
-
-    /// A press on the scrollbar of the rows shown: returns how far below
-    /// the thumb's top it holds it.
-    pub(super) fn grab_table(&mut self, row: u16) -> Option<u16> {
-        self.shown_table()?.view.grid_mut()?.grab(row)
+        drag
     }
 
     fn on_table_outcome(&mut self, outcome: SheetOutcome) {
@@ -465,21 +487,22 @@ impl App {
     }
 
     pub(super) fn on_connection_press(&mut self, hit: Option<Hit>) {
-        let Some(dialog) = &mut self.connection else { return };
+        let Some(dialog) = &mut self.connection_dialog else { return };
         let Some(hit) = hit else { return };
         let outcome = dialog.click(hit);
         self.on_connection_outcome(outcome);
     }
 
     fn on_connection_outcome(&mut self, outcome: ConnectionOutcome) {
-        let Some(project) = self.connection.as_ref().map(|dialog| dialog.project) else { return };
+        let Some(project) = self.connection_dialog.as_ref().map(|dialog| dialog.project) else {
+            return;
+        };
         match outcome {
             ConnectionOutcome::None => {}
-            ConnectionOutcome::Cancel => self.connection = None,
+            ConnectionOutcome::Cancel => self.set_connection_dialog(None),
             ConnectionOutcome::Test { settings, attempt } => {
                 let request = DatabaseRequest::Test { project, settings };
-                let id = self.engine.send(Command::Database(request));
-                self.database_asks.insert(id, DatabaseAsk::Test(attempt));
+                self.send_database(request, DatabaseAsk::Test(attempt));
             }
             ConnectionOutcome::Save(settings) => {
                 self.ask_database(DatabaseRequest::Save { project, settings });
@@ -499,21 +522,14 @@ impl App {
     }
 }
 
-/// A table's name in a statement: as it is where it can be, else
-/// quoted as its database quotes names.
-fn quote(kind: protocol::DatabaseKind, name: &str) -> String {
-    let plain = name.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
-        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
-        && !sql::is_keyword(name);
-    if plain {
-        return name.to_owned();
-    }
-    match kind {
-        protocol::DatabaseKind::MySql | protocol::DatabaseKind::MariaDb => {
-            format!("`{}`", name.replace('`', "``"))
+/// What a test of the dialog's settings found.
+fn tested(reply: DatabaseReply) -> Tested {
+    match reply {
+        DatabaseReply::Tested { server, millis } => Tested::Connected { server, millis },
+        DatabaseReply::UnknownHost { host, port, key, fingerprint } => {
+            Tested::UnknownHost { host, port, key, fingerprint }
         }
-        protocol::DatabaseKind::Postgres | protocol::DatabaseKind::Sqlite => {
-            format!("\"{}\"", name.replace('"', "\"\""))
-        }
+        DatabaseReply::Failed { message } => Tested::Failed(message),
+        _ => Tested::Failed(String::new()),
     }
 }

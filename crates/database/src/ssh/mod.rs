@@ -14,7 +14,7 @@ mod config;
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use russh::{
@@ -325,8 +325,8 @@ struct Shared {
     port: u16,
     /// Made when first needed, and again once closed.
     session: tokio::sync::Mutex<Option<Arc<Session>>>,
-    /// What went wrong carrying a connection, since last asked.
-    failure: Mutex<Option<String>>,
+    /// What went wrong carrying a connection last, and when.
+    failure: Mutex<Option<(Instant, String)>>,
 }
 
 impl Tunnel {
@@ -369,10 +369,11 @@ impl Tunnel {
         self.shared.session().await.map(drop)
     }
 
-    /// What went wrong carrying a connection since last asked, if anything.
+    /// What went wrong carrying a connection since `since`, if anything.
     #[must_use]
-    pub fn failure(&self) -> Option<String> {
-        self.shared.failure.lock().unwrap_or_else(PoisonError::into_inner).take()
+    pub fn failure_since(&self, since: Instant) -> Option<String> {
+        let failure = self.shared.failure.lock().unwrap_or_else(PoisonError::into_inner);
+        failure.as_ref().filter(|(at, _)| *at >= since).map(|(_, message)| message.clone())
     }
 }
 
@@ -396,7 +397,8 @@ impl Shared {
     }
 
     fn fail(&self, message: String) {
-        *self.failure.lock().unwrap_or_else(PoisonError::into_inner) = Some(message);
+        *self.failure.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some((Instant::now(), message));
     }
 
     /// Carries `connection` to the database server and back, until either

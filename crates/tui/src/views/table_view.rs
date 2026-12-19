@@ -22,12 +22,13 @@ use ratatui::{
 };
 
 use super::{
-    ViewContext,
-    grid::{self, ChunkRequest, Grid, GridOutcome, Source, Want, fit},
-    put, tab_sheet,
+    ViewContext, fit,
+    grid::{self, Grid, GridOutcome, GridRequest, Source, Want},
+    put,
+    sheet::{self, SheetOutcome},
 };
 use crate::{
-    hit::{Hit, HitMap, TableHit},
+    hit::{Hit, HitMap, SheetHit},
     widgets::TextInput,
 };
 
@@ -42,16 +43,8 @@ enum Focus {
     Order,
 }
 
-/// What a key or a click asks of the interface.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SheetOutcome {
-    None,
-    Copy(String),
-}
-
 #[derive(Debug)]
 pub struct TableViewer {
-    connection: String,
     /// Its database, as listed.
     database: DatabaseConnection,
     /// The table, as its database listed it.
@@ -66,7 +59,6 @@ pub struct TableViewer {
 impl TableViewer {
     #[must_use]
     pub fn new(project: ProjectId, database: DatabaseConnection, info: TableInfo) -> Self {
-        let connection = database.id.clone();
         let source = Source::Table {
             table: info.name.clone(),
             filter: String::new(),
@@ -74,8 +66,7 @@ impl TableViewer {
             estimate: info.rows.filter(|_| info.kind == TableKind::Table),
         };
         Self {
-            grid: Grid::new(project, connection.clone(), source),
-            connection,
+            grid: Grid::new(project, database.id.clone(), source),
             database,
             info,
             filter: TextInput::default(),
@@ -87,7 +78,7 @@ impl TableViewer {
     /// Its database as listed again: its name or where it is may have
     /// changed.
     pub fn listed(&mut self, database: &DatabaseConnection) {
-        if database.id == self.connection {
+        if database.id == self.database.id {
             self.database = database.clone();
         }
     }
@@ -107,7 +98,7 @@ impl TableViewer {
         }
     }
 
-    pub fn requests(&mut self) -> Vec<ChunkRequest> {
+    pub fn requests(&mut self) -> Vec<GridRequest> {
         self.grid.requests()
     }
 
@@ -146,14 +137,10 @@ impl TableViewer {
     }
 
     fn on_grid(&mut self, outcome: GridOutcome) -> SheetOutcome {
-        match outcome {
-            GridOutcome::None => SheetOutcome::None,
-            GridOutcome::Copy(text) => SheetOutcome::Copy(text),
-            GridOutcome::Sorted => {
-                self.order_input = TextInput::new(&written(self.grid.order()));
-                SheetOutcome::None
-            }
+        if outcome == GridOutcome::Sorted {
+            self.order_input = TextInput::new(&written(self.grid.order()));
         }
+        outcome.into()
     }
 
     pub fn key(&mut self, key: KeyEvent) -> SheetOutcome {
@@ -192,19 +179,15 @@ impl TableViewer {
         SheetOutcome::None
     }
 
-    pub fn click(&mut self, hit: Hit, double: bool) -> SheetOutcome {
-        let Hit::Table(hit) = hit else {
-            self.grid.close_value();
-            return SheetOutcome::None;
-        };
+    pub fn click(&mut self, hit: SheetHit, double: bool) -> SheetOutcome {
         if self.grid.showing_value() {
             let outcome = self.grid.click(hit, double);
             return self.on_grid(outcome);
         }
         match hit {
-            TableHit::Reload => self.grid.reload(),
-            TableHit::Filter => self.focus = Focus::Filter,
-            TableHit::Order => self.focus = Focus::Order,
+            SheetHit::Reload => self.grid.reload(),
+            SheetHit::Filter => self.focus = Focus::Filter,
+            SheetHit::Order => self.focus = Focus::Order,
             hit => {
                 self.focus = Focus::Grid;
                 let outcome = self.grid.click(hit, double);
@@ -257,28 +240,15 @@ pub fn render(
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
 ) -> Option<Position> {
-    let main = tab_sheet(tab_card, buf, ctx, hits)?;
-    let toolbar = Rect { height: 1, ..main };
-    let line_y = main.y + 1;
-    // Inside the frame, which stays whole.
-    for x in tab_card.x + 1..tab_card.right().saturating_sub(1) {
-        buf[(x, line_y)].set_symbol("─").set_style(ctx.theme.border);
-    }
-    let footer = Rect { y: main.bottom() - 1, height: 1, ..main };
-    let area = Rect {
-        y: line_y + 1,
-        height: footer.y.saturating_sub(line_y + 1),
-        width: main.width.saturating_sub(1),
-        ..main
-    };
-    let cursor = render_toolbar(viewer, toolbar, buf, ctx, hits);
+    let frame = sheet::frame(tab_card, buf, ctx, hits)?;
+    let cursor = render_toolbar(viewer, frame.toolbar, buf, ctx, hits);
     let keys: &[(&str, &str)] = match viewer.focus {
         Focus::Filter | Focus::Order => &[("Enter", "apply"), ("Tab", "next"), ("Esc", "back")],
         Focus::Grid => &[("Enter", "value"), ("/", "filter"), ("S", "sort"), ("C", "copy")],
     };
-    grid::render(&mut viewer.grid, area, viewer.focus == Focus::Grid, buf, ctx, hits);
-    let footer = super::database::footer_label(&viewer.database, footer, buf, ctx);
-    grid::render_footer(&viewer.grid.position(), footer, keys, None, buf, ctx);
+    grid::render(&mut viewer.grid, frame.body, viewer.focus == Focus::Grid, buf, ctx, hits);
+    let position = viewer.grid.position();
+    sheet::footer(&viewer.database, &position, keys, None, frame.footer, buf, ctx);
     if viewer.grid.showing_value() {
         return None;
     }
@@ -296,7 +266,7 @@ fn render_toolbar(
     let icons = ctx.theme.icons;
     let right = area.right();
     let reload = Rect::new(area.x, area.y, 3, 1);
-    let reload_hit = Hit::Table(TableHit::Reload);
+    let reload_hit = Hit::Sheet(SheetHit::Reload);
     let style = if ctx.hovered(reload_hit) { ctx.theme.hover } else { ctx.theme.button };
     put(buf, reload.x, area.y, &format!(" {} ", icons.sync), style, reload.right());
     hits.add(reload, reload_hit);
@@ -318,7 +288,7 @@ fn render_toolbar(
     };
     hits.add(
         Rect::new(start, area.y, split.saturating_sub(start), 1),
-        Hit::Table(TableHit::Filter),
+        Hit::Sheet(SheetHit::Filter),
     );
 
     let order_start = split + 2;
@@ -331,7 +301,7 @@ fn render_toolbar(
         focused: viewer.focus == Focus::Order,
         applied: parse_order(viewer.order_input.value()).as_deref() == Some(viewer.grid.order()),
     };
-    hits.add(Rect::new(order_start, area.y, right - order_start, 1), Hit::Table(TableHit::Order));
+    hits.add(Rect::new(order_start, area.y, right - order_start, 1), Hit::Sheet(SheetHit::Order));
     let filter_cursor = filter.render(buf, ctx);
     let order_cursor = order.render(buf, ctx);
     filter_cursor.or(order_cursor)

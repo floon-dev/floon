@@ -27,6 +27,16 @@ pub enum DatabaseKind {
 impl DatabaseKind {
     pub const ALL: [Self; 4] = [Self::MySql, Self::MariaDb, Self::Postgres, Self::Sqlite];
 
+    /// How it writes SQL.
+    #[must_use]
+    pub fn dialect(self) -> sql::Dialect {
+        match self {
+            Self::MySql | Self::MariaDb => sql::Dialect::MySql,
+            Self::Postgres => sql::Dialect::Postgres,
+            Self::Sqlite => sql::Dialect::Sqlite,
+        }
+    }
+
     /// Its name, as people write it.
     #[must_use]
     pub fn name(self) -> &'static str {
@@ -297,9 +307,6 @@ pub struct Page {
     pub offset: u64,
     /// More rows follow.
     pub more: bool,
-    /// Whether its rows could be changed here; none can yet.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub writable: bool,
 }
 
 /// Whether a statement may change the database. Only reading is
@@ -421,6 +428,21 @@ impl DatabaseRequest {
             | Self::TrustHost { project, .. } => *project,
         }
     }
+
+    /// The database it reads, if it reads one.
+    #[must_use]
+    pub fn connection(&self) -> Option<&str> {
+        match self {
+            Self::Tables { connection, .. }
+            | Self::Columns { connection, .. }
+            | Self::Rows { connection, .. }
+            | Self::Count { connection, .. }
+            | Self::Run { connection, .. }
+            | Self::CountRun { connection, .. }
+            | Self::Value { connection, .. } => Some(connection),
+            _ => None,
+        }
+    }
 }
 
 /// floon's answer to a [`DatabaseRequest`].
@@ -441,6 +463,9 @@ pub enum DatabaseReply {
     },
     Count {
         rows: u64,
+        /// Of a statement: the cursor its rows are now read from.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cursor: Option<u64>,
     },
     /// Connected: the server and its version, e.g. "MariaDB 11.4.2", and
     /// how long it took.
@@ -466,6 +491,9 @@ pub enum DatabaseReply {
     /// A value whole, as [`DatabaseRequest::Value`] asked.
     Value {
         cell: Cell,
+        /// Of a statement: the cursor its rows are now read from.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cursor: Option<u64>,
     },
     /// Closed, or done without an answer.
     Done,

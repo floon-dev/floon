@@ -241,8 +241,8 @@ pub enum Hit {
     ClearScreenshots,
     /// In the Database tool.
     Database(DatabaseHit),
-    /// In the table viewer.
-    Table(TableHit),
+    /// In a table's or a console's tab.
+    Sheet(SheetHit),
     /// In the dialog that adds or changes a database.
     Connection(ConnectionHit),
 }
@@ -258,9 +258,10 @@ pub enum DatabaseHit {
     Refresh,
 }
 
-/// A part of the table viewer.
+/// A part of a table's or a console's tab: its grid, the value shown
+/// whole over it, and the console's own parts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum TableHit {
+pub enum SheetHit {
     /// Reads the rows again.
     Reload,
     /// A column's name, which sorts by it.
@@ -296,6 +297,21 @@ pub enum TableHit {
     Split,
     /// What the console may do: only read.
     Access,
+}
+
+impl SheetHit {
+    /// Whether it is a part of the value shown whole.
+    #[must_use]
+    pub fn in_value(self) -> bool {
+        matches!(
+            self,
+            Self::Value
+                | Self::ValueScrollbar
+                | Self::ValueRaw(_)
+                | Self::ValueCopy
+                | Self::ValueClose
+        )
+    }
 }
 
 /// A part of the dialog that adds or changes a database.
@@ -495,13 +511,13 @@ impl Hit {
             Self::Divider(_)
             | Self::PanelEdge(_)
             | Self::DiffSplit
-            | Self::Table(TableHit::Split) => "Drag to resize",
+            | Self::Sheet(SheetHit::Split) => "Drag to resize",
             Self::Scrollbar(_)
             | Self::ToolScrollbar
             | Self::DiffScrollbar(_)
             | Self::CommitsScrollbar(_)
             | Self::PickerScrollbar
-            | Self::Table(TableHit::Scrollbar | TableHit::ValueScrollbar | TableHit::Sideways) => "Drag to scroll",
+            | Self::Sheet(SheetHit::Scrollbar | SheetHit::ValueScrollbar | SheetHit::Sideways) => "Drag to scroll",
             Self::CloseTab(_) => "Close tab",
             Self::NewTab => "New tab",
             Self::NewProject => "New project",
@@ -509,13 +525,13 @@ impl Hit {
             Self::ExpandProjects(false) => "Collapse all projects",
             Self::ShowHidden => "Show hidden projects",
             Self::Database(DatabaseHit::Add) => "Add a database",
-            Self::Database(DatabaseHit::Refresh) | Self::Table(TableHit::Reload) => "Read again",
-            Self::Table(TableHit::Header(_)) => "Sort by this column",
-            Self::Table(TableHit::Run) => "Run the statement at the cursor (Alt+Enter)",
-            Self::Table(TableHit::ValueCopy) => "Copy what is shown (C)",
-            Self::Table(TableHit::ValueClose) => "Close (Esc)",
-            Self::Table(TableHit::Clear) => "Clear the text and the results (undo with Ctrl+Z)",
-            Self::Table(TableHit::Access) => "Only statements that read run",
+            Self::Database(DatabaseHit::Refresh) | Self::Sheet(SheetHit::Reload) => "Read again",
+            Self::Sheet(SheetHit::Header(_)) => "Sort by this column",
+            Self::Sheet(SheetHit::Run) => "Run the statement at the cursor (Alt+Enter)",
+            Self::Sheet(SheetHit::ValueCopy) => "Copy what is shown (C)",
+            Self::Sheet(SheetHit::ValueClose) => "Close (Esc)",
+            Self::Sheet(SheetHit::Clear) => "Clear the text and the results (undo with Ctrl+Z)",
+            Self::Sheet(SheetHit::Access) => "Only statements that read run",
             Self::ExpandChanges(true) => "Expand all",
             Self::ExpandChanges(false) => "Collapse all",
             Self::GroupChanges(true) => "Group by folder",
@@ -601,14 +617,14 @@ impl Hit {
             | Self::JoinClose
             | Self::PairClose
             | Self::Database(DatabaseHit::Row(_))
-            | Self::Table(
-                TableHit::Cell(..)
-                | TableHit::Grid
-                | TableHit::Filter
-                | TableHit::Order
-                | TableHit::Value
-                | TableHit::ValueRaw(_)
-                | TableHit::Editor,
+            | Self::Sheet(
+                SheetHit::Cell(..)
+                | SheetHit::Grid
+                | SheetHit::Filter
+                | SheetHit::Order
+                | SheetHit::Value
+                | SheetHit::ValueRaw(_)
+                | SheetHit::Editor,
             )
             // Labelled where they are.
             | Self::Connection(_)

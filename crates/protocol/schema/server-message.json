@@ -1109,6 +1109,15 @@
         {
           "type": "object",
           "properties": {
+            "cursor": {
+              "description": "Of a statement: the cursor its rows are now read from.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
             "rows": {
               "type": "integer",
               "format": "uint64",
@@ -1229,6 +1238,15 @@
           "properties": {
             "cell": {
               "$ref": "#/$defs/Cell"
+            },
+            "cursor": {
+              "description": "Of a statement: the cursor its rows are now read from.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
             },
             "type": {
               "type": "string",
@@ -3164,10 +3182,6 @@
               "$ref": "#/$defs/Cell"
             }
           }
-        },
-        "writable": {
-          "description": "Whether its rows could be changed here; none can yet.",
-          "type": "boolean"
         }
       },
       "required": [

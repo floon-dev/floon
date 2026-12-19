@@ -12,13 +12,28 @@ use protocol::{DatabaseConnection, DatabaseReply, DatabaseRequest, TableInfo, Ta
 use ratatui::layout::Position;
 
 use crate::{
-    hit::Hit,
+    hit::SheetHit,
     views::{
         console_view::Console,
-        grid::{ChunkRequest, Grid, Want},
-        table_view::{SheetOutcome, TableViewer},
+        grid::{Grid, GridRequest, Want},
+        sheet::SheetOutcome,
+        table_view::TableViewer,
     },
 };
+
+/// What a press on a sheet holds while the mouse moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SheetDrag {
+    /// A scrollbar's thumb, held so far into it: the value's while it
+    /// shows, else the rows'.
+    Scrollbar(u16),
+    /// The sideways scrollbar's thumb, held so far into it.
+    Sideways(u16),
+    /// Selecting a console's text.
+    Text,
+    /// The line between a console's text and its results.
+    Split,
+}
 
 /// What a sheet's tab shows: a table, or a database's console.
 #[derive(Debug)]
@@ -29,17 +44,26 @@ pub enum SheetView {
 
 impl SheetView {
     /// The rows shown, while there are some.
-    pub fn grid_mut(&mut self) -> Option<&mut Grid> {
+    fn grid_mut(&mut self) -> Option<&mut Grid> {
         match self {
             Self::Table(viewer) => Some(viewer.grid_mut()),
             Self::Console(console) => console.grid_mut(),
         }
     }
 
-    pub fn requests(&mut self) -> Vec<ChunkRequest> {
+    pub fn requests(&mut self) -> Vec<GridRequest> {
         match self {
             Self::Table(viewer) => viewer.requests(),
             Self::Console(console) => console.requests(),
+        }
+    }
+
+    /// The requests that close cursors no longer read; asked even while
+    /// the tab is not shown.
+    pub fn releases(&mut self) -> Vec<GridRequest> {
+        match self {
+            Self::Table(viewer) => viewer.grid_mut().releases(),
+            Self::Console(console) => console.releases(),
         }
     }
 
@@ -57,10 +81,87 @@ impl SheetView {
         }
     }
 
-    pub fn click(&mut self, hit: Hit, double: bool, at: Position, extend: bool) -> SheetOutcome {
-        match self {
+    /// A press on `hit`, at `at`; `extend` as with Shift held. While a
+    /// value shows whole, a press beside it closes it.
+    pub fn press(
+        &mut self,
+        hit: SheetHit,
+        double: bool,
+        at: Position,
+        extend: bool,
+    ) -> (SheetOutcome, Option<SheetDrag>) {
+        let value = self.grid_mut().is_some_and(|grid| grid.showing_value());
+        if value && !hit.in_value() {
+            self.close_value();
+            return (SheetOutcome::None, None);
+        }
+        let drag = match hit {
+            SheetHit::Scrollbar | SheetHit::ValueScrollbar => {
+                self.grid_mut().and_then(|grid| grid.grab(at.y)).map(SheetDrag::Scrollbar)
+            }
+            SheetHit::Sideways => {
+                self.grid_mut().and_then(|grid| grid.grab_sideways(at.x)).map(SheetDrag::Sideways)
+            }
+            SheetHit::Split if matches!(self, Self::Console(_)) => Some(SheetDrag::Split),
+            _ => None,
+        };
+        if drag.is_some() {
+            return (SheetOutcome::None, drag);
+        }
+        let outcome = match self {
             Self::Table(viewer) => viewer.click(hit, double),
             Self::Console(console) => console.click(hit, double, at, extend),
+        };
+        let text = hit == SheetHit::Editor && matches!(self, Self::Console(_));
+        (outcome, text.then_some(SheetDrag::Text))
+    }
+
+    /// The mouse, held down by `drag`, moved to `at`.
+    pub fn drag(&mut self, drag: SheetDrag, at: Position) {
+        match (drag, self) {
+            (SheetDrag::Scrollbar(grab), view) => {
+                if let Some(grid) = view.grid_mut() {
+                    grid.drag(at.y, grab);
+                }
+            }
+            (SheetDrag::Sideways(grab), view) => {
+                if let Some(grid) = view.grid_mut().filter(|grid| !grid.showing_value()) {
+                    grid.drag_sideways(at.x, grab);
+                }
+            }
+            (SheetDrag::Text, Self::Console(console)) => console.drag_text(at),
+            (SheetDrag::Split, Self::Console(console)) => console.resize(at.y),
+            (SheetDrag::Text | SheetDrag::Split, Self::Table(_)) => {}
+        }
+    }
+
+    /// The wheel turned by `delta` over `hit`: the console's text, the
+    /// columns over the sideways scrollbar, else the rows or the value
+    /// shown whole.
+    pub fn wheel(&mut self, hit: SheetHit, delta: isize) {
+        if let (SheetHit::Editor, Self::Console(console)) = (hit, &mut *self) {
+            console.scroll_text(delta * 3);
+            return;
+        }
+        let Some(grid) = self.grid_mut() else { return };
+        match hit {
+            SheetHit::Sideways if !grid.showing_value() => grid.scroll_sideways(delta),
+            _ => grid.wheel(delta * 3),
+        }
+    }
+
+    /// The wheel turned sideways by `delta`: the columns scroll, unless a
+    /// value shows whole.
+    pub fn wheel_sideways(&mut self, delta: isize) {
+        if let Some(grid) = self.grid_mut().filter(|grid| !grid.showing_value()) {
+            grid.scroll_sideways(delta);
+        }
+    }
+
+    /// Closes the value shown whole, if one is.
+    pub fn close_value(&mut self) {
+        if let Some(grid) = self.grid_mut() {
+            grid.close_value();
         }
     }
 
@@ -81,12 +182,9 @@ impl SheetView {
     }
 
     /// What lets go of what the database holds for it, on closing.
-    pub fn close(&mut self) -> Vec<ChunkRequest> {
+    pub fn close(&mut self) -> Vec<GridRequest> {
         match self {
-            Self::Table(viewer) => {
-                viewer.grid_mut().release();
-                viewer.requests()
-            }
+            Self::Table(viewer) => viewer.grid_mut().close(),
             Self::Console(console) => console.close(),
         }
     }
@@ -113,6 +211,9 @@ pub struct Sheets {
     open: HashMap<TabId, SheetTab>,
     /// The databases of each project, as last listed.
     databases: HashMap<ProjectId, Vec<DatabaseConnection>>,
+    /// The tables of a project's database, as last listed: a table's tab
+    /// estimates its rows from them.
+    tables: HashMap<(ProjectId, String), Vec<TableInfo>>,
     /// Projects whose databases were asked for and have not come yet.
     asked: HashSet<ProjectId>,
     /// Statements to add to a console once its tab shows it.
@@ -133,11 +234,7 @@ pub struct Followed {
 impl Sheets {
     /// Follows the workspace: what closed tabs showed goes, and tabs whose
     /// databases are known show them.
-    pub fn follow(
-        &mut self,
-        workspace: &Workspace,
-        table_info: impl Fn(ProjectId, &str, &str) -> Option<TableInfo>,
-    ) -> Followed {
+    pub fn follow(&mut self, workspace: &Workspace) -> Followed {
         let mut followed = Followed::default();
         let listed: HashSet<TabId> = workspace
             .projects
@@ -165,7 +262,8 @@ impl Sheets {
                 let Some(database) = databases.iter().find(|d| d.id == sheet.connection) else {
                     continue;
                 };
-                let view = make(project.id, database.clone(), sheet, &table_info);
+                let tables = self.tables.get(&(project.id, sheet.connection.clone()));
+                let view = make(project.id, database.clone(), sheet, tables);
                 let mut open = SheetTab { id: tab.id, project: project.id, view };
                 if let SheetView::Console(console) = &mut open.view {
                     followed.consoles.push((tab.id, console.text_request()));
@@ -190,7 +288,15 @@ impl Sheets {
                 tab.view.listed(database);
             }
         }
+        self.tables.retain(|(of, connection), _| {
+            *of != project || databases.iter().any(|database| database.id == *connection)
+        });
         self.databases.insert(project, databases);
+    }
+
+    /// The tables of `connection` of `project`, as listed.
+    pub fn tables(&mut self, project: ProjectId, connection: String, tables: Vec<TableInfo>) {
+        self.tables.insert((project, connection), tables);
     }
 
     /// The databases of `project` could not be listed: asked again when
@@ -230,11 +336,12 @@ fn make(
     project: ProjectId,
     database: DatabaseConnection,
     sheet: &Sheet,
-    table_info: impl Fn(ProjectId, &str, &str) -> Option<TableInfo>,
+    tables: Option<&Vec<TableInfo>>,
 ) -> SheetView {
     match &sheet.table {
         Some(table) => {
-            let info = table_info(project, &sheet.connection, table).unwrap_or_else(|| TableInfo {
+            let listed = tables.into_iter().flatten().find(|info| info.name == *table);
+            let info = listed.cloned().unwrap_or_else(|| TableInfo {
                 name: table.clone(),
                 kind: TableKind::Table,
                 rows: None,
@@ -273,17 +380,16 @@ mod tests {
         let users = workspace.add_sheet(project, sheet(Some("users"))).unwrap();
         let console = workspace.add_sheet(project, sheet(None)).unwrap();
         let mut sheets = Sheets::default();
-        let none = |_: ProjectId, _: &str, _: &str| None;
 
         // The databases are asked for once.
-        let followed = sheets.follow(&workspace, none);
+        let followed = sheets.follow(&workspace);
         assert_eq!(followed.ask, [project]);
-        assert_eq!(sheets.follow(&workspace, none).ask, []);
+        assert_eq!(sheets.follow(&workspace).ask, []);
         assert!(sheets.get(users).is_none());
 
         sheets.prefill(project, "env".into(), "SELECT 1;".into());
         sheets.listed(project, vec![database("shop")]);
-        let followed = sheets.follow(&workspace, none);
+        let followed = sheets.follow(&workspace);
         assert!(matches!(sheets.get(users).map(|tab| &tab.view), Some(SheetView::Table(_))));
         assert_eq!(followed.consoles.len(), 1, "the console asks for its text");
         let Some(SheetView::Console(shown)) = sheets.get_mut(console).map(|tab| &mut tab.view)
@@ -294,7 +400,7 @@ mod tests {
         assert!(shown.save(true).is_some_and(|save| format!("{save:?}").contains("SELECT 1;")));
 
         workspace.remove_tab(users).unwrap();
-        let followed = sheets.follow(&workspace, none);
+        let followed = sheets.follow(&workspace);
         assert_eq!(followed.gone.iter().map(|tab| tab.id).collect::<Vec<_>>(), [users]);
         assert!(sheets.get(users).is_none());
         assert!(sheets.get(console).is_some());
@@ -309,7 +415,7 @@ mod tests {
         let tab = workspace.add_sheet(project, gone).unwrap();
         let mut sheets = Sheets::default();
         sheets.listed(project, vec![database("shop")]);
-        let followed = sheets.follow(&workspace, |_, _, _| None);
+        let followed = sheets.follow(&workspace);
         assert_eq!(followed.ask, []);
         assert!(sheets.get(tab).is_none());
     }

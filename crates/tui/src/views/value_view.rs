@@ -17,7 +17,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent};
 use model::ProjectColor;
-use protocol::{Cell, ColumnInfo};
+use protocol::{Cell, ColumnInfo, DatabaseReply};
 use ratatui::{
     buffer::Buffer,
     layout::{Margin, Rect},
@@ -25,10 +25,11 @@ use ratatui::{
 };
 
 use super::{
-    ViewContext, dialog_buttons, floating_card, grid::grouped, list_scrollbar, put, text_width,
+    ViewContext, dialog_buttons, file_size, floating_card, grouped, list_scrollbar, put,
+    text_width, wrap,
 };
 use crate::{
-    hit::{Hit, HitMap, TableHit},
+    hit::{Hit, HitMap, SheetHit},
     json::{self, Kind, Line},
     widgets::ListScroll,
 };
@@ -43,7 +44,7 @@ pub enum ValueOutcome {
 
 /// The value whole, where a page cut it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Whole {
+enum Whole {
     /// The cell holds it all.
     InCell,
     /// To ask for.
@@ -54,12 +55,15 @@ pub enum Whole {
     Failed(String),
 }
 
-/// The value shown whole: which, how, and how far it is scrolled.
+/// A cell's value shown whole: the cell as it was when opened, whatever
+/// the grid does since; how it is shown, and how far scrolled.
 #[derive(Debug, Clone)]
 pub struct ValueView {
     /// Its row and column.
     at: (usize, usize),
-    pub whole: Whole,
+    cell: Cell,
+    column: ColumnInfo,
+    whole: Whole,
     /// As stored, rather than laid out.
     raw: bool,
     scroll: ListScroll,
@@ -73,13 +77,16 @@ pub struct ValueView {
 }
 
 impl ValueView {
-    /// The value of `row` at `column`; `cut` if its cell holds only its
-    /// start.
+    /// The value of `cell`, at `at`, of `column`; read whole if the cell
+    /// holds only its start.
     #[must_use]
-    pub fn new((row, column): (usize, usize), cut: bool) -> Self {
+    pub fn new(at: (usize, usize), cell: Cell, column: ColumnInfo) -> Self {
+        let whole = if matches!(cell, Cell::Cut { .. }) { Whole::Wanted } else { Whole::InCell };
         Self {
-            at: (row, column),
-            whole: if cut { Whole::Wanted } else { Whole::InCell },
+            at,
+            cell,
+            column,
+            whole,
             raw: false,
             scroll: ListScroll::default(),
             rows: Vec::new(),
@@ -94,12 +101,34 @@ impl ValueView {
         self.at
     }
 
-    /// The value whole, once read.
+    /// Whether the rest of it is to be asked for.
     #[must_use]
-    pub fn read(&self) -> Option<&Cell> {
+    pub fn wants_whole(&self) -> bool {
+        self.whole == Whole::Wanted
+    }
+
+    /// The rest was asked for; or cannot be, for why.
+    pub fn asked(&mut self, asked: Result<(), String>) {
+        self.whole = match asked {
+            Ok(()) => Whole::Asked,
+            Err(why) => Whole::Failed(why),
+        };
+    }
+
+    /// The database answered what was asked: the value whole, or why not.
+    pub fn answered(&mut self, reply: &DatabaseReply) {
+        self.whole = match reply {
+            DatabaseReply::Value { cell, .. } => Whole::Read(cell.clone()),
+            DatabaseReply::Failed { message } => Whole::Failed(message.clone()),
+            _ => return,
+        };
+    }
+
+    /// The value as known: whole once read, else as the cell has it.
+    fn shown_cell(&self) -> &Cell {
         match &self.whole {
-            Whole::Read(cell) => Some(cell),
-            _ => None,
+            Whole::Read(cell) => cell,
+            _ => &self.cell,
         }
     }
 
@@ -116,15 +145,17 @@ impl ValueView {
         }
     }
 
-    /// Whether it shows JSON laid out.
-    fn formatted(&self) -> bool {
-        self.json && !self.raw
-    }
-
     /// What is shown, to copy: laid out as shown, else as stored.
     #[must_use]
-    pub fn shown_text(&self, stored: String) -> String {
-        if self.formatted() { json::text(&self.rows) } else { stored }
+    pub fn copy_text(&self) -> String {
+        if self.json && !self.raw {
+            return json::text(&self.rows);
+        }
+        match self.shown_cell() {
+            Cell::Null => "NULL".to_owned(),
+            Cell::Bytes(size) => format!("{size} bytes"),
+            cell => cell.text().unwrap_or_default().to_owned(),
+        }
     }
 
     pub fn key(&mut self, key: KeyEvent) -> ValueOutcome {
@@ -154,35 +185,39 @@ impl ValueView {
     pub fn drag(&mut self, row: u16, grab: u16) {
         self.scroll.drag(row, grab, self.rows.len());
     }
+
+    /// Lays the value out in rows of `width` columns, unless it is laid
+    /// out so already.
+    fn lay_out(&mut self, width: u16) {
+        let laid = (width, self.raw, matches!(self.whole, Whole::Read(_)));
+        if self.laid == Some(laid) {
+            return;
+        }
+        let (json, rows) = lay_out(self.shown_cell(), width, self.raw);
+        (self.json, self.rows, self.laid) = (json, rows, Some(laid));
+    }
 }
 
 /// From the dialog's edges to its content, its frame included: columns,
 /// rows.
 const PAD: (u16, u16) = (3, 2);
 
-/// Draws `cell` of `column` whole over `body`.
+/// Draws the value whole over `body`.
 pub fn render(
     view: &mut ValueView,
-    cell: &Cell,
-    column: &ColumnInfo,
     body: Rect,
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
 ) {
-    let cell = view.read().cloned().unwrap_or_else(|| cell.clone());
-    let readable = !matches!(cell, Cell::Null | Cell::Bytes(_));
     // As wide as the rows allow up to a comfortable measure; as tall as
     // the text, up to most of the rows, then it scrolls.
     let width = body.width.saturating_sub(8).min(100);
     // The code's room: a column of space each side, and the scrollbar.
     let code_width = width.saturating_sub(2 * PAD.0 + 3);
-    let laid = (code_width, view.raw, view.read().is_some());
-    if view.laid != Some(laid) {
-        lay_out(view, &cell, code_width);
-        view.laid = Some(laid);
-    }
-    let shown = match (&view.whole, &cell) {
+    view.lay_out(code_width);
+    let readable = !matches!(view.shown_cell(), Cell::Null | Cell::Bytes(_));
+    let note = match (&view.whole, view.shown_cell()) {
         (Whole::Failed(why), _) => Some(why.clone()),
         (Whole::Wanted | Whole::Asked, _) => Some("Reading the rest…".to_owned()),
         (_, Cell::Cut { start, chars }) => {
@@ -191,8 +226,7 @@ pub fn render(
         }
         _ => None,
     };
-    let toolbar = view.json || shown.is_some();
-    let note = shown;
+    let toolbar = view.json || note.is_some();
 
     // The frame and padding, the buttons and the toolbar, each with a gap.
     let chrome = 2 * PAD.1 + 2 + if toolbar { 2 } else { 0 };
@@ -204,11 +238,12 @@ pub fn render(
 
     // The column's name on the border, its type beside it.
     let bold = Style::new().add_modifier(Modifier::BOLD);
-    let name = super::truncate(&column.name, usize::from(inner.width / 2));
+    let name = super::truncate(&view.column.name, usize::from(inner.width / 2));
     floating_card(buf, area, (&name, inner.x, bold), ctx.theme.float_border, ctx.theme.surface);
     let type_x = inner.x + text_width(&name) + 1;
-    put(buf, type_x, area.y, &format!("{} ", column.type_name), ctx.theme.muted, inner.right());
-    hits.add(area, Hit::Table(TableHit::Value));
+    let type_name = format!("{} ", view.column.type_name);
+    put(buf, type_x, area.y, &type_name, ctx.theme.muted, inner.right());
+    hits.add(area, Hit::Sheet(SheetHit::Value));
 
     let mut y = inner.y;
     if toolbar {
@@ -235,35 +270,37 @@ pub fn render(
             x = put(buf, x, y, piece, style, text_area.right()).right();
         }
     }
-    let scrollbar = Hit::Table(TableHit::ValueScrollbar);
+    let scrollbar = Hit::Sheet(SheetHit::ValueScrollbar);
     list_scrollbar(&view.scroll, view.rows.len(), scrollbar, buf, ctx, hits);
 
     let buttons = [
-        (Hit::Table(TableHit::ValueCopy), "Copy", false),
-        (Hit::Table(TableHit::ValueClose), "Close", true),
+        (Hit::Sheet(SheetHit::ValueCopy), "Copy", false),
+        (Hit::Sheet(SheetHit::ValueClose), "Close", true),
     ];
     dialog_buttons(&buttons, inner, buf, ctx, hits);
 }
 
-/// Lays `cell` out in rows of `width` columns: JSON on indented lines
-/// unless asked raw, other text as it is.
-fn lay_out(view: &mut ValueView, cell: &Cell, width: u16) {
-    let text = match cell {
-        Cell::Null => "NULL".to_owned(),
-        Cell::Bytes(size) => format!("Binary data, {}", super::grid::bytes(*size)),
-        cell => cell.text().unwrap_or_default().replace('\r', ""),
-    };
-    // Whatever the column's type: MariaDB's JSON reads as a blob.
-    view.json = !matches!(cell, Cell::Null | Cell::Bytes(_)) && json::is_json(&text);
-    let lines = if view.formatted() {
-        json::format(&text)
-    } else {
-        super::grid::wrap(&text, usize::from(width))
+/// `cell` laid out in rows of `width` columns: JSON on indented lines
+/// unless asked `raw`, other text wrapped between words. Whether it is
+/// JSON, whatever its column's type: MariaDB's JSON reads as a blob.
+fn lay_out(cell: &Cell, width: u16, raw: bool) -> (bool, Vec<Line>) {
+    let plain = |text: &str| {
+        wrap(text, usize::from(width))
             .into_iter()
             .map(|line| Line { pieces: vec![(Kind::Other, line)], ..Line::new(0) })
             .collect()
     };
-    view.rows = json::wrap(&lines, usize::from(width));
+    let text = match cell {
+        Cell::Null => return (false, plain("NULL")),
+        Cell::Bytes(size) => return (false, plain(&format!("Binary data, {}", file_size(*size)))),
+        cell => cell.text().unwrap_or_default().replace('\r', ""),
+    };
+    let json = json::is_json(&text);
+    if json && !raw {
+        (json, json::wrap(&json::format(&text), usize::from(width)))
+    } else {
+        (json, plain(&text))
+    }
 }
 
 /// The two ways to show JSON, side by side, the one shown marked.
@@ -276,7 +313,7 @@ fn render_modes(
 ) {
     let mut x = x;
     for (label, as_raw) in [(" Formatted ", false), (" Raw ", true)] {
-        let hit = Hit::Table(TableHit::ValueRaw(as_raw));
+        let hit = Hit::Sheet(SheetHit::ValueRaw(as_raw));
         let style = match (as_raw == raw, ctx.hovered(hit)) {
             (true, _) => ctx.theme.active.add_modifier(Modifier::BOLD),
             (false, true) => ctx.theme.hover,
@@ -305,23 +342,41 @@ fn style(kind: Kind, ctx: &ViewContext<'_>) -> Style {
 mod tests {
     use super::*;
 
-    #[test]
-    fn copies_what_is_laid_out_with_broken_lines_whole() {
-        let mut view = ValueView::new((0, 0), false);
-        let cell = Cell::Text(r#"{"key": "a long text value", "n": [1, 2]}"#.into());
-        lay_out(&mut view, &cell, 16);
-        assert_eq!(
-            view.shown_text(String::new()),
-            "{\n  \"key\": \"a long text value\",\n  \"n\": [\n    1,\n    2\n  ]\n}"
-        );
-        view.show_raw(true);
-        lay_out(&mut view, &cell, 16);
-        assert_eq!(view.shown_text("as stored".into()), "as stored");
+    fn column() -> ColumnInfo {
+        ColumnInfo {
+            name: "meta".into(),
+            type_name: "json".into(),
+            nullable: true,
+            key: false,
+            numeric: false,
+            binary: false,
+            default: None,
+        }
     }
 
     #[test]
-    fn a_cut_value_is_read_whole() {
-        assert_eq!(ValueView::new((3, 1), true).whole, Whole::Wanted);
-        assert_eq!(ValueView::new((3, 1), false).whole, Whole::InCell);
+    fn copies_what_is_laid_out_with_broken_lines_whole() {
+        let cell = Cell::Text(r#"{"key": "a long text value", "n": [1, 2]}"#.into());
+        let mut view = ValueView::new((0, 0), cell, column());
+        view.lay_out(16);
+        assert_eq!(
+            view.copy_text(),
+            "{\n  \"key\": \"a long text value\",\n  \"n\": [\n    1,\n    2\n  ]\n}"
+        );
+        view.show_raw(true);
+        view.lay_out(16);
+        assert_eq!(view.copy_text(), r#"{"key": "a long text value", "n": [1, 2]}"#);
+    }
+
+    #[test]
+    fn a_cut_value_is_read_whole_and_shown_so() {
+        let cut = Cell::Cut { start: "ab".into(), chars: 3 };
+        let mut view = ValueView::new((3, 1), cut, column());
+        assert!(view.wants_whole());
+        view.asked(Ok(()));
+        assert!(!view.wants_whole());
+        view.answered(&DatabaseReply::Value { cell: Cell::Text("abc".into()), cursor: None });
+        assert_eq!(view.copy_text(), "abc");
+        assert!(!ValueView::new((0, 0), Cell::Text("a".into()), column()).wants_whole());
     }
 }

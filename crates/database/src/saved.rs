@@ -279,9 +279,17 @@ impl SavedConnections {
     }
 }
 
+/// An id none had before: one removed is not given again, so nothing
+/// kept for it, as a console's text, passes to another.
 fn next_id(list: &[Saved]) -> String {
     let taken = |id: &str| list.iter().any(|saved| saved.id == id);
-    (1..=list.len() + 1).map(|n| format!("saved-{n}")).find(|id| !taken(id)).expect("a free id")
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let first = now.map_or(0, |now| now.as_millis());
+    // As many tries as there are ids taken, and one more, find a free one.
+    (first..=first + list.len() as u128)
+        .map(|n| format!("saved-{n:x}"))
+        .find(|id| !taken(id))
+        .expect("a free id")
 }
 
 #[cfg(test)]

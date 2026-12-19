@@ -1,4 +1,6 @@
 //! SQLite files, through rusqlite: opened read-only, on a blocking thread.
+//! A statement running longer than [`STATEMENT_LIMIT`] is interrupted,
+//! as the servers stop theirs: the file has one connection.
 
 use std::{
     path::PathBuf,
@@ -7,24 +9,34 @@ use std::{
 };
 
 use futures::{FutureExt, future::BoxFuture};
-use protocol::{CELL_CHARS, Cell, ColumnInfo, Page, RowsQuery, TableInfo, TableKind};
-use rusqlite::{Connection, OpenFlags, types::ValueRef};
+use protocol::{Cell, ColumnInfo, Page, RowsQuery, TableInfo, TableKind};
+use rusqlite::{Connection, InterruptHandle, OpenFlags, types::ValueRef};
 
 use super::{
-    Driver, Result, check_order,
+    Driver, Error, Result, check_order,
     cursor::{self, Started},
-    filter, message, order_by, page, result_column, value_sql, whole_of,
+    filter, long_text, message, order_by, page, result_column, value_sql, whole_of,
 };
 
+/// Longest a statement runs.
+const STATEMENT_LIMIT: Duration = Duration::from_secs(30);
+
 pub(super) struct Sqlite {
+    file: File,
+}
+
+/// The file, and its connection: opened when first asked, one at a time.
+#[derive(Clone)]
+struct File {
     path: PathBuf,
-    /// Opened when first asked; one at a time.
     connection: Arc<Mutex<Option<Connection>>>,
+    /// Stops what the connection runs.
+    interrupt: Arc<Mutex<Option<InterruptHandle>>>,
 }
 
 impl Sqlite {
     pub fn new(path: PathBuf) -> Self {
-        Self { path, connection: Arc::default() }
+        Self { file: File { path, connection: Arc::default(), interrupt: Arc::default() } }
     }
 
     /// Runs `f` with the connection on a blocking thread.
@@ -32,29 +44,44 @@ impl Sqlite {
         &self,
         f: impl FnOnce(&Connection) -> Result<T> + Send + 'static,
     ) -> BoxFuture<'static, Result<T>> {
-        with(self.path.clone(), Arc::clone(&self.connection), f)
+        self.file.with(f)
     }
 }
 
-/// Runs `f` with the connection to `path`, opened if it is not, on a
-/// blocking thread.
-fn with<T: Send + 'static>(
-    path: PathBuf,
-    connection: Arc<Mutex<Option<Connection>>>,
-    f: impl FnOnce(&Connection) -> Result<T> + Send + 'static,
-) -> BoxFuture<'static, Result<T>> {
-    async move {
-        tokio::task::spawn_blocking(move || {
-            let mut connection = connection.lock().unwrap_or_else(PoisonError::into_inner);
-            if connection.is_none() {
-                *connection = Some(open(&path)?);
+impl File {
+    /// Runs `f` with the connection, opened if it is not, on a blocking
+    /// thread; interrupted once it takes too long.
+    fn with<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&Connection) -> Result<T> + Send + 'static,
+    ) -> BoxFuture<'static, Result<T>> {
+        let file = self.clone();
+        async move {
+            let job = tokio::task::spawn_blocking({
+                let file = file.clone();
+                move || {
+                    let mut connection =
+                        file.connection.lock().unwrap_or_else(PoisonError::into_inner);
+                    if connection.is_none() {
+                        let opened = open(&file.path)?;
+                        *file.interrupt.lock().unwrap_or_else(PoisonError::into_inner) =
+                            Some(opened.get_interrupt_handle());
+                        *connection = Some(opened);
+                    }
+                    f(connection.as_ref().expect("opened"))
+                }
+            });
+            if let Ok(done) = tokio::time::timeout(STATEMENT_LIMIT, job).await {
+                return done.map_err(|_| Error::from("Reading the database failed."))?;
             }
-            f(connection.as_ref().expect("opened"))
-        })
-        .await
-        .map_err(|_| "Reading the database failed.".to_owned())?
+            let interrupt = file.interrupt.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(interrupt) = interrupt.as_ref() {
+                interrupt.interrupt();
+            }
+            Err("The statement took too long, and was stopped.".into())
+        }
+        .boxed()
     }
-    .boxed()
 }
 
 /// Reads what `sql` gives: `limit` rows from `offset`, whether more
@@ -93,9 +120,9 @@ fn read_value(connection: &Connection, sql: &str, row: u64, column: usize) -> Re
     let mut statement = connection.prepare(sql).map_err(message)?;
     let mut rows = statement.query([]).map_err(message)?;
     for _ in 0..row {
-        rows.next().map_err(message)?.ok_or("That row is no longer there.")?;
+        rows.next().map_err(message)?.ok_or(Error::NoRow)?;
     }
-    let found = rows.next().map_err(message)?.ok_or("That row is no longer there.")?;
+    let found = rows.next().map_err(message)?.ok_or(Error::NoRow)?;
     Ok(match found.get_ref(column).map_err(message)? {
         ValueRef::Text(bytes) => whole_of(&String::from_utf8_lossy(bytes)),
         value => cell(value),
@@ -104,7 +131,7 @@ fn read_value(connection: &Connection, sql: &str, row: u64, column: usize) -> Re
 
 fn open(path: &std::path::Path) -> Result<Connection> {
     if !path.is_file() {
-        return Err(format!("There is no database file at {}.", path.display()));
+        return Err(format!("There is no database file at {}.", path.display()).into());
     }
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let connection = Connection::open_with_flags(path, flags).map_err(message)?;
@@ -114,7 +141,7 @@ fn open(path: &std::path::Path) -> Result<Connection> {
 }
 
 fn quote(name: &str) -> String {
-    format!("\"{}\"", name.replace('"', "\"\""))
+    sql::Dialect::Sqlite.quote(name)
 }
 
 /// Whether a declared type holds numbers, by SQLite's rules of affinity.
@@ -175,7 +202,7 @@ impl Driver for Sqlite {
                 .collect::<std::result::Result<_, _>>()
                 .map_err(message)?;
             if columns.is_empty() {
-                return Err(format!("There is no table {table}."));
+                return Err(Error::NoTable(table));
             }
             Ok(columns)
         })
@@ -243,7 +270,7 @@ impl Driver for Sqlite {
             // Prepared: more than one statement is refused.
             let mut statement = connection.prepare(&sql).map_err(message)?;
             let mut rows = statement.query(rusqlite::params_from_iter(&values)).map_err(message)?;
-            let row = rows.next().map_err(message)?.ok_or("That row is no longer there.")?;
+            let row = rows.next().map_err(message)?.ok_or(Error::NoRow)?;
             let text: Option<String> = row.get(0).map_err(message)?;
             Ok(text.map_or(Cell::Null, |text| whole_of(&text)))
         })
@@ -251,7 +278,7 @@ impl Driver for Sqlite {
 
     fn run<'a>(&'a self, sql: &'a str) -> BoxFuture<'a, Result<Started>> {
         let sql = sql.to_owned();
-        let (path, connection) = (self.path.clone(), Arc::clone(&self.connection));
+        let file = self.file.clone();
         // Prepared: more than one statement is refused; the connection
         // is read-only, so nothing it runs changes the file.
         let prepared = self.with({
@@ -259,33 +286,29 @@ impl Driver for Sqlite {
             move |connection| {
                 let statement = connection.prepare(&sql).map_err(message)?;
                 let names = statement.column_names().map(str::to_owned).collect();
-                Ok::<Vec<String>, String>(names)
+                Ok::<Vec<String>, Error>(names)
             }
         });
         async move {
             let names = prepared.await?;
             if names.is_empty() {
-                let changed = with(path, connection, move |connection| {
-                    connection.execute(&sql, []).map_err(message)
-                })
-                .await?;
+                let changed = file
+                    .with(move |connection| Ok(connection.execute(&sql, []).map_err(message)?))
+                    .await?;
                 return Ok(Started::Done { changed: changed as u64 });
             }
-            let columns = names.iter().map(|name| result_column(name, "")).collect();
+            // Its values say what they are, whatever the column's type.
+            let columns = names.iter().map(|name| result_column(name, "", &[], &[])).collect();
             let read = {
-                let (sql, path, connection) = (sql.clone(), path.clone(), Arc::clone(&connection));
+                let (sql, file) = (sql.clone(), file.clone());
                 move |offset, limit| {
                     let sql = sql.clone();
-                    with(path.clone(), Arc::clone(&connection), move |connection| {
-                        read_statement(connection, &sql, offset, limit)
-                    })
+                    file.with(move |connection| read_statement(connection, &sql, offset, limit))
                 }
             };
             let value = move |row, column| {
                 let sql = sql.clone();
-                with(path.clone(), Arc::clone(&connection), move |connection| {
-                    read_value(connection, &sql, row, column)
-                })
+                file.with(move |connection| read_value(connection, &sql, row, column))
             };
             let cursor = cursor::reread(columns, read, value);
             Ok(Started::Rows(cursor))
@@ -303,7 +326,7 @@ impl Driver for Sqlite {
     }
 
     fn close(&self) -> BoxFuture<'_, ()> {
-        let connection = Arc::clone(&self.connection);
+        let connection = Arc::clone(&self.file.connection);
         async move {
             let _ = tokio::task::spawn_blocking(move || {
                 connection.lock().unwrap_or_else(PoisonError::into_inner).take();
@@ -319,16 +342,7 @@ fn cell(value: ValueRef<'_>) -> Cell {
         ValueRef::Null => Cell::Null,
         ValueRef::Integer(number) => Cell::Number(number.to_string()),
         ValueRef::Real(number) => Cell::Number(number.to_string()),
-        ValueRef::Text(bytes) => {
-            let text = String::from_utf8_lossy(bytes);
-            let chars = text.chars().count();
-            if chars > CELL_CHARS {
-                let start = text.chars().take(CELL_CHARS).collect();
-                Cell::Cut { start, chars: chars as u64 }
-            } else {
-                Cell::Text(text.into_owned())
-            }
-        }
+        ValueRef::Text(bytes) => long_text(&String::from_utf8_lossy(bytes)),
         ValueRef::Blob(bytes) => Cell::Bytes(bytes.len() as u64),
     }
 }

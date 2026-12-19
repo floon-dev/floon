@@ -1,6 +1,7 @@
 //! The database a project's `.env` names: `DB_*` as Laravel has them, or
 //! a URL in `DB_URL` or `DATABASE_URL`. Read again every time it is used,
-//! so that floon never keeps a copy of the secrets in it.
+//! so that an edit counts at once; its password is kept only while the
+//! database is open, in memory, never written elsewhere.
 
 use std::{
     collections::HashMap,

@@ -1,15 +1,18 @@
-//! Drivers: what reads a kind of database. Each answers the same three
-//! questions, so that what asks them does not care which database it is;
+//! Drivers: what reads a kind of database. Each answers the questions of
+//! [`Driver`], so that what asks them does not care which database it is;
 //! another kind of database is another driver.
 //!
-//! Rows are read in a read-only transaction, as one prepared statement:
-//! a filter typed by the user can neither change data nor run a second
-//! statement. Long values are cut by the database itself, so that a page
-//! of rows stays small whatever the table holds.
+//! Rows are read in a read-only transaction, as one prepared statement,
+//! of a filter checked to only read: what the user types can neither
+//! change data nor run a second statement. A page holds the start of each
+//! long value: the servers cut it themselves; SQLite, a local file, is
+//! cut as read.
 
 pub mod cursor;
+mod error;
 mod mysql;
 mod postgres;
+mod server;
 mod sqlite;
 
 use std::sync::Arc;
@@ -21,7 +24,7 @@ use protocol::{
 
 use crate::target::{Place, Target};
 
-pub type Result<T> = std::result::Result<T, String>;
+pub use error::{Error, Result};
 
 /// Reads one database.
 pub trait Driver: Send + Sync {
@@ -67,10 +70,10 @@ pub trait Driver: Send + Sync {
 pub fn open(target: &Target) -> Result<Arc<dyn Driver>> {
     Ok(match (&target.place, target.kind) {
         (Place::Server(server), DatabaseKind::MySql | DatabaseKind::MariaDb) => {
-            Arc::new(mysql::MySql::new(server))
+            Arc::new(server::ServerDriver::<mysql::MySql>::new(server))
         }
         (Place::Server(server), DatabaseKind::Postgres) => {
-            Arc::new(postgres::Postgres::new(server))
+            Arc::new(server::ServerDriver::<postgres::Postgres>::new(server))
         }
         (Place::File(path), DatabaseKind::Sqlite) => Arc::new(sqlite::Sqlite::new(path.clone())),
         _ => return Err("This database is not set up right.".into()),
@@ -85,8 +88,7 @@ fn whole_cell(text: String, chars: u64) -> Cell {
 
 /// `text` read whole, cut at [`VALUE_CHARS`].
 fn whole_of(text: &str) -> Cell {
-    let chars = text.chars().count() as u64;
-    whole_cell(text.chars().take(VALUE_CHARS).collect(), chars)
+    whole_cell(text.chars().take(VALUE_CHARS).collect(), text.chars().count() as u64)
 }
 
 /// The statement that reads `selected`, a value's text and length, of
@@ -139,120 +141,21 @@ fn text_cell(start: Option<String>, chars: Option<i64>) -> Cell {
     if chars > CELL_CHARS as u64 { Cell::Cut { start, chars } } else { Cell::Text(start) }
 }
 
-/// Starts `sql` on a server: prepared first, which checks that it is one
-/// statement and tells its columns; then run in a transaction begun with
-/// `begin`, as text, its rows turned into cells by `cells`.
-async fn run_on<DB>(
-    pool: &sqlx::Pool<DB>,
-    begin: &'static str,
-    sql: &str,
-    cells: fn(&DB::Row, &[ColumnInfo]) -> cursor::Row,
-    changed: fn(&DB::QueryResult) -> u64,
-) -> Result<cursor::Started>
-where
-    DB: sqlx::Database,
-    for<'c> &'c mut DB::Connection: sqlx::Executor<'c, Database = DB>,
-{
-    use futures::TryStreamExt;
-    use sqlx::{AssertSqlSafe, Column, Executor, Row, SqlSafeStr, Statement, TypeInfo};
-    let columns: Vec<ColumnInfo> = {
-        let mut connection = pool.acquire().await.map_err(sql_message)?;
-        let sql = AssertSqlSafe(sql.to_owned()).into_sql_str();
-        let prepared = (&mut *connection).prepare(sql).await.map_err(sql_message)?;
-        prepared
-            .columns()
-            .iter()
-            .map(|column| result_column(column.name(), column.type_info().name()))
-            .collect()
-    };
-    if columns.is_empty() {
-        // MySQL names no columns for some statements that give rows, as
-        // `EXPLAIN`: the first row names them.
-        let mut transaction = pool.begin_with(begin).await.map_err(sql_message)?;
-        let mut changed_rows = 0;
-        let mut named = Vec::new();
-        {
-            let mut results =
-                sqlx::raw_sql(AssertSqlSafe(sql.to_owned())).fetch_many(&mut *transaction);
-            while let Some(result) = results.try_next().await.map_err(sql_message)? {
-                match result {
-                    sqlx::Either::Left(done) => changed_rows += changed(&done),
-                    sqlx::Either::Right(row) => {
-                        named = row
-                            .columns()
-                            .iter()
-                            .map(|column| result_column(column.name(), column.type_info().name()))
-                            .collect();
-                        break;
-                    }
-                }
-            }
-        }
-        transaction.rollback().await.map_err(sql_message)?;
-        if named.is_empty() {
-            return Ok(cursor::Started::Done { changed: changed_rows });
-        }
-        let cursor = cursor::server(pool.clone(), begin, sql.to_owned(), named, cells);
-        return Ok(cursor::Started::Rows(cursor));
-    }
-    let cursor = cursor::server(pool.clone(), begin, sql.to_owned(), columns, cells);
-    Ok(cursor::Started::Rows(cursor))
-}
-
 /// A column of what a statement gives, by its type's name as the
-/// database says it.
-fn result_column(name: &str, type_name: &str) -> ColumnInfo {
+/// database says it, of those it names `numbers` and `bytes`.
+fn result_column(name: &str, type_name: &str, numbers: &[&str], bytes: &[&str]) -> ColumnInfo {
     let lower = type_name.to_ascii_lowercase();
     let base = lower.split([' ', '(']).next().unwrap_or_default();
     ColumnInfo {
         name: name.to_owned(),
-        numeric: NUMBERS.contains(&base),
-        binary: BYTES.contains(&base),
+        numeric: numbers.contains(&base),
+        binary: bytes.contains(&base),
         type_name: lower,
         nullable: true,
         key: false,
         default: None,
     }
 }
-
-/// Types of numbers, as MySQL, PostgreSQL and SQLite name them.
-const NUMBERS: [&str; 22] = [
-    "tinyint",
-    "smallint",
-    "mediumint",
-    "int",
-    "integer",
-    "bigint",
-    "decimal",
-    "numeric",
-    "float",
-    "double",
-    "real",
-    "year",
-    "int2",
-    "int4",
-    "int8",
-    "float4",
-    "float8",
-    "oid",
-    "money",
-    "serial",
-    "bigserial",
-    "boolean",
-];
-
-/// Types of binary data.
-const BYTES: [&str; 9] = [
-    "binary",
-    "varbinary",
-    "tinyblob",
-    "blob",
-    "mediumblob",
-    "longblob",
-    "bit",
-    "geometry",
-    "bytea",
-];
 
 /// A value a statement gave, as text or bytes. A column said to be binary
 /// may hold text: MySQL says so of every column of a `_bin` collation,
@@ -271,12 +174,12 @@ fn result_cell(value: &[u8], column: &ColumnInfo) -> Cell {
     long_text(&text)
 }
 
-/// Text, cut at [`CELL_CHARS`] with its length kept.
 /// Whether `text` reads as text: no controls but line breaks and tabs.
 fn is_text(text: &str) -> bool {
     !text.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
 }
 
+/// Text, cut at [`CELL_CHARS`] with its length kept.
 fn long_text(text: &str) -> Cell {
     match text.char_indices().nth(CELL_CHARS) {
         Some((cut, _)) => {
@@ -289,7 +192,7 @@ fn long_text(text: &str) -> Cell {
 /// Checks the columns to sort by, which go into SQL as names.
 fn check_order<'a>(columns: &[ColumnInfo], order: &'a [Order]) -> Result<&'a [Order]> {
     match order.iter().find(|order| !columns.iter().any(|column| column.name == order.column)) {
-        Some(order) => Err(format!("There is no column {}.", order.column)),
+        Some(order) => Err(Error::NoColumn(order.column.clone())),
         None => Ok(order),
     }
 }
@@ -311,7 +214,7 @@ fn order_by(table: &str, order: &[Order], quote: fn(&str) -> String) -> String {
     format!(" ORDER BY {}", terms.join(", "))
 }
 
-/// `WHERE (…)` for the user's filter.
+/// `WHERE (…)` for the user's filter, checked before to only read.
 fn filter(filter: &str) -> String {
     let filter = filter.trim().trim_end_matches(';');
     if filter.is_empty() { String::new() } else { format!(" WHERE ({filter})") }
@@ -326,14 +229,7 @@ fn key(columns: &[ColumnInfo]) -> Vec<usize> {
 fn page(columns: &[ColumnInfo], mut rows: Vec<Vec<Cell>>, query: &RowsQuery) -> Page {
     let more = rows.len() > query.limit as usize;
     rows.truncate(query.limit as usize);
-    Page {
-        columns: columns.to_vec(),
-        key: key(columns),
-        rows,
-        offset: query.offset,
-        more,
-        writable: false,
-    }
+    Page { columns: columns.to_vec(), key: key(columns), rows, offset: query.offset, more }
 }
 
 /// What went wrong with a server, said plainly where it is a usual
@@ -382,11 +278,18 @@ mod tests {
 
     #[test]
     fn text_said_to_be_binary_shows_as_text() {
-        let blob = result_column("meta_data", "BLOB");
+        let blob = result_column("meta_data", "BLOB", &[], &["blob"]);
         let json = br#"{"a": [1, 2]}"#;
         assert_eq!(result_cell(json, &blob), Cell::Text(r#"{"a": [1, 2]}"#.into()));
         assert_eq!(result_cell(b"\x89PNG\r\n\x1a\n", &blob), Cell::Bytes(8));
         assert_eq!(result_cell(b"a\0b", &blob), Cell::Bytes(3));
+    }
+
+    #[test]
+    fn types_by_their_base_name() {
+        let column = result_column("n", "BIGINT UNSIGNED", &["bigint"], &[]);
+        assert!(column.numeric && !column.binary);
+        assert!(result_column("p", "POINT", &[], &["point"]).binary);
     }
 
     #[test]

@@ -11,7 +11,9 @@ use ratatui::{
     style::{Modifier, Style},
 };
 
-use super::{ViewContext, centered, floating_card, placement::Offset, put, text_width, truncate};
+use super::{
+    ViewContext, centered, floating_card, placement::Offset, put, text_width, truncate, wrap,
+};
 use crate::{
     actions::Action,
     hit::{DialogButton, Hit, HitMap, Movable},
@@ -30,30 +32,6 @@ const NOTICE_WIDTH: usize = 60;
 
 /// Columns kept for what is wrong with a branch name typed.
 const NAME_ERROR_WIDTH: u16 = 56;
-
-/// `line` in lines of at most `width` columns, broken between words; a
-/// leading indent is kept on each.
-pub(super) fn wrap(line: &str, width: usize) -> Vec<String> {
-    let indent: String = line.chars().take_while(|c| *c == ' ').collect();
-    let mut lines = Vec::new();
-    let mut current = String::new();
-    for word in line.split_whitespace() {
-        let next = if current.is_empty() {
-            format!("{indent}{word}")
-        } else {
-            format!("{current} {word}")
-        };
-        if usize::from(text_width(&next)) > width && !current.is_empty() {
-            lines.push(std::mem::replace(&mut current, format!("{indent}{word}")));
-        } else {
-            current = next;
-        }
-    }
-    if !current.is_empty() || lines.is_empty() {
-        lines.push(current);
-    }
-    lines.into_iter().map(|line| truncate(&line, width)).collect()
-}
 
 /// What confirming a dialog does.
 #[derive(Debug, Clone, PartialEq)]

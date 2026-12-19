@@ -9,7 +9,7 @@ use ratatui::{
     style::{Modifier, Style},
 };
 
-use super::{ViewContext, centered, dialog::wrap, dialog_buttons, floating_card, put, text_width};
+use super::{ViewContext, centered, dialog_buttons, floating_card, put, text_width, wrap};
 use crate::hit::{Hit, HitMap};
 
 /// Columns and rows between the frame and the content.

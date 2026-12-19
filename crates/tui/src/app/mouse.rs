@@ -12,11 +12,11 @@ use screen::{MouseAction, MouseButton, MouseInput, Scroll};
 use super::{App, Drag};
 use crate::{
     actions::{self, Action},
-    hit::{DialogButton, GitCount, Hit, Movable, PaneButton, ShellButton, TableHit},
+    hit::{DialogButton, GitCount, Hit, Movable, PaneButton, SheetHit, ShellButton},
     input::{modifiers, mouse_button},
     pointer::Pointer,
     selection::Selection,
-    sheets::SheetView,
+    sheets::SheetDrag,
     views::{
         changes::Part, commits_dialog::CommitsDialog, empty::Starters, menu::Menu, picker::Picker,
         placement::Offset,
@@ -61,7 +61,7 @@ impl App {
             // Shift turns the wheel sideways, as in browsers.
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
                 if mouse.modifiers.contains(KeyModifiers::SHIFT)
-                    && (self.diff.is_some() || matches!(hit, Some(Hit::Table(_)))) =>
+                    && (self.diff.is_some() || matches!(hit, Some(Hit::Sheet(_)))) =>
             {
                 let up = mouse.kind == MouseEventKind::ScrollUp;
                 self.on_sideways_wheel(if up { -1 } else { 1 }, hit);
@@ -83,15 +83,15 @@ impl App {
     /// A wheel turned sideways scrolls the diff viewer's lines, or the
     /// columns of the table under the pointer.
     fn on_sideways_wheel(&mut self, delta: isize, hit: Option<Hit>) {
-        if self.dialog.is_some() || self.connection.is_some() {
+        if self.dialog.is_some() || self.connection_dialog.is_some() {
             return;
         }
         if let Some(viewer) = &mut self.diff {
             viewer.scroll_sideways(delta * 6);
-        } else if matches!(hit, Some(Hit::Table(_)))
-            && let Some(grid) = self.shown_table().and_then(|tab| tab.view.grid_mut())
+        } else if matches!(hit, Some(Hit::Sheet(_)))
+            && let Some(tab) = self.shown_sheet()
         {
-            grid.scroll_sideways(delta);
+            tab.view.wheel_sideways(delta);
         }
     }
 
@@ -99,7 +99,7 @@ impl App {
     /// tabs on the title bar, the projects, or a terminal. Under other
     /// overlays nothing scrolls.
     fn on_wheel(&mut self, delta: isize, hit: Option<Hit>, mouse: MouseEvent) {
-        if self.dialog.is_none() && self.connection.is_none() {
+        if self.dialog.is_none() && self.connection_dialog.is_none() {
             if let Some(viewer) = &mut self.diff {
                 viewer.wheel(mouse.column, delta * 3);
                 return;
@@ -108,22 +108,9 @@ impl App {
                 push.scroll(Position::new(mouse.column, mouse.row), delta);
                 return;
             }
-            if hit == Some(Hit::Table(TableHit::Editor))
-                && let Some(SheetView::Console(console)) =
-                    self.shown_table().map(|tab| &mut tab.view)
-            {
-                console.scroll_text(delta * 3);
-                return;
-            }
-            if hit == Some(Hit::Table(TableHit::Sideways))
-                && let Some(grid) = self.shown_table().and_then(|tab| tab.view.grid_mut())
-            {
-                grid.scroll_sideways(delta);
-                return;
-            }
-            if matches!(hit, Some(Hit::Table(_))) {
-                if let Some(grid) = self.shown_table().and_then(|tab| tab.view.grid_mut()) {
-                    grid.wheel(delta * 3);
+            if let Some(Hit::Sheet(part)) = hit {
+                if let Some(tab) = self.shown_sheet() {
+                    tab.view.wheel(part, delta);
                     self.request_rows();
                 }
                 return;
@@ -219,9 +206,15 @@ impl App {
                 _ => false,
             };
         }
-        if self.connection.is_some() {
+        if self.connection_dialog.is_some() {
             self.on_connection_press(hit);
             return false;
+        }
+        // A press beside the sheet shown closes the value it shows whole.
+        if !matches!(hit, Some(Hit::Sheet(_)))
+            && let Some(tab) = self.shown_sheet()
+        {
+            tab.view.close_value();
         }
         if self.phone.is_some() {
             self.on_phone_press(hit);
@@ -498,25 +491,8 @@ impl App {
                 self.on_database_press(hit, double);
                 return false;
             }
-            Hit::Table(TableHit::Scrollbar | TableHit::ValueScrollbar) => {
-                self.drag = self.grab_table(mouse.row).map(|grab| Drag::TableScrollbar { grab });
-                return false;
-            }
-            Hit::Table(TableHit::Sideways) => {
-                let grid = self.shown_table().and_then(|tab| tab.view.grid_mut());
-                let grab = grid.and_then(|grid| grid.grab_sideways(mouse.column));
-                self.drag = grab.map(|grab| Drag::TableSideways { grab });
-                return false;
-            }
-            Hit::Table(TableHit::Split) => {
-                self.drag = Some(Drag::ConsoleSplit);
-                return false;
-            }
-            Hit::Table(part) => {
-                self.on_table_press(Some(hit), double, mouse);
-                if part == TableHit::Editor {
-                    self.drag = Some(Drag::ConsoleText);
-                }
+            Hit::Sheet(part) => {
+                self.drag = self.on_sheet_press(part, double, mouse).map(Drag::Sheet);
                 return false;
             }
             Hit::MenuItem(_)
@@ -757,25 +733,10 @@ impl App {
                     viewer.drag(pane, Position::new(mouse.column, mouse.row), grab);
                 }
             }
-            Some(Drag::TableScrollbar { grab }) => {
-                if let Some(grid) = self.shown_table().and_then(|tab| tab.view.grid_mut()) {
-                    grid.drag(mouse.row, grab);
-                }
-                self.request_rows();
-            }
-            Some(Drag::TableSideways { grab }) => {
-                if let Some(grid) = self.shown_table().and_then(|tab| tab.view.grid_mut()) {
-                    grid.drag_sideways(mouse.column, grab);
-                }
-            }
-            Some(drag @ (Drag::ConsoleText | Drag::ConsoleSplit)) => {
-                if let Some(SheetView::Console(console)) =
-                    self.shown_table().map(|tab| &mut tab.view)
-                {
-                    match drag {
-                        Drag::ConsoleSplit => console.resize(mouse.row),
-                        _ => console.drag_text(Position::new(mouse.column, mouse.row)),
-                    }
+            Some(Drag::Sheet(drag)) => {
+                if let Some(tab) = self.shown_sheet() {
+                    tab.view.drag(drag, Position::new(mouse.column, mouse.row));
+                    self.request_rows();
                 }
             }
             Some(Drag::DiffSplit) => {
@@ -1005,11 +966,10 @@ impl App {
             (Some(Drag::Divider { divider, .. }), _) => axis(divider.axis),
             (Some(Drag::Panel(panel)), _) => side(panel.side),
             (Some(Drag::DiffSplit), _) | (None, Some(Hit::DiffSplit)) => Pointer::ResizeColumns,
-            (Some(Drag::Select | Drag::ConsoleText), _)
-            | (None, Some(Hit::Table(TableHit::Editor))) => Pointer::Text,
-            (Some(Drag::ConsoleSplit), _) | (None, Some(Hit::Table(TableHit::Split))) => {
-                Pointer::ResizeRows
-            }
+            (Some(Drag::Select | Drag::Sheet(SheetDrag::Text)), _)
+            | (None, Some(Hit::Sheet(SheetHit::Editor))) => Pointer::Text,
+            (Some(Drag::Sheet(SheetDrag::Split)), _)
+            | (None, Some(Hit::Sheet(SheetHit::Split))) => Pointer::ResizeRows,
             (
                 Some(
                     Drag::Move { .. }
@@ -1029,8 +989,7 @@ impl App {
                     | Drag::Scrollbar { .. }
                     | Drag::ToolScrollbar { .. }
                     | Drag::DiffScrollbar { .. }
-                    | Drag::TableScrollbar { .. }
-                    | Drag::TableSideways { .. }
+                    | Drag::Sheet(SheetDrag::Scrollbar(_) | SheetDrag::Sideways(_))
                     | Drag::CommitsScrollbar { .. }
                     | Drag::PickerScrollbar { .. },
                 ),

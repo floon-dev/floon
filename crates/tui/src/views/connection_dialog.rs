@@ -30,7 +30,7 @@ use ratatui::{
     style::{Modifier, Style},
 };
 
-use super::{ViewContext, buttons_ending, centered, dialog::wrap, floating_card, put, round_ends};
+use super::{ViewContext, buttons_ending, centered, floating_card, put, round_ends, wrap};
 use crate::{
     hit::{ConnectionField, ConnectionHit, Hit, HitMap},
     widgets::TextInput,
@@ -138,6 +138,28 @@ pub struct ConnectionDialog {
     focus: ConnectionField,
     status: Status,
     attempts: u64,
+}
+
+/// The text field of `field` in `dialog`, if it is one; with `mut`, to
+/// change.
+macro_rules! input_of {
+    ($dialog:expr, $field:expr $(, $mut:tt)?) => {
+        match $field {
+            ConnectionField::Type | ConnectionField::Via | ConnectionField::SshAuth => None,
+            ConnectionField::Name => Some(&$($mut)? $dialog.name),
+            ConnectionField::Host => Some(&$($mut)? $dialog.host),
+            ConnectionField::Port => Some(&$($mut)? $dialog.port),
+            ConnectionField::Database => Some(&$($mut)? $dialog.database),
+            ConnectionField::File => Some(&$($mut)? $dialog.file),
+            ConnectionField::User => Some(&$($mut)? $dialog.user),
+            ConnectionField::Password => Some(&$($mut)? $dialog.password),
+            ConnectionField::SshHost => Some(&$($mut)? $dialog.ssh_host),
+            ConnectionField::SshPort => Some(&$($mut)? $dialog.ssh_port),
+            ConnectionField::SshUser => Some(&$($mut)? $dialog.ssh_user),
+            ConnectionField::KeyFile => Some(&$($mut)? $dialog.key_file),
+            ConnectionField::SshSecret => Some(&$($mut)? $dialog.ssh_secret),
+        }
+    };
 }
 
 impl ConnectionDialog {
@@ -286,39 +308,11 @@ impl ConnectionDialog {
     }
 
     fn input(&self, field: ConnectionField) -> Option<&TextInput> {
-        Some(match field {
-            ConnectionField::Type | ConnectionField::Via | ConnectionField::SshAuth => return None,
-            ConnectionField::Name => &self.name,
-            ConnectionField::Host => &self.host,
-            ConnectionField::Port => &self.port,
-            ConnectionField::Database => &self.database,
-            ConnectionField::File => &self.file,
-            ConnectionField::User => &self.user,
-            ConnectionField::Password => &self.password,
-            ConnectionField::SshHost => &self.ssh_host,
-            ConnectionField::SshPort => &self.ssh_port,
-            ConnectionField::SshUser => &self.ssh_user,
-            ConnectionField::KeyFile => &self.key_file,
-            ConnectionField::SshSecret => &self.ssh_secret,
-        })
+        input_of!(self, field)
     }
 
     fn input_mut(&mut self, field: ConnectionField) -> Option<&mut TextInput> {
-        Some(match field {
-            ConnectionField::Type | ConnectionField::Via | ConnectionField::SshAuth => return None,
-            ConnectionField::Name => &mut self.name,
-            ConnectionField::Host => &mut self.host,
-            ConnectionField::Port => &mut self.port,
-            ConnectionField::Database => &mut self.database,
-            ConnectionField::File => &mut self.file,
-            ConnectionField::User => &mut self.user,
-            ConnectionField::Password => &mut self.password,
-            ConnectionField::SshHost => &mut self.ssh_host,
-            ConnectionField::SshPort => &mut self.ssh_port,
-            ConnectionField::SshUser => &mut self.ssh_user,
-            ConnectionField::KeyFile => &mut self.key_file,
-            ConnectionField::SshSecret => &mut self.ssh_secret,
-        })
+        input_of!(self, field, mut)
     }
 
     /// Edits the focused field with `edit`; a test's result no longer
@@ -460,8 +454,10 @@ impl ConnectionDialog {
     }
 
     pub fn key(&mut self, key: KeyEvent) -> ConnectionOutcome {
+        // While saving or trusting, it can only be closed.
         if matches!(self.status, Status::Saving | Status::Trusting) {
-            return ConnectionOutcome::None;
+            let close = key.code == KeyCode::Esc;
+            return if close { ConnectionOutcome::Cancel } else { ConnectionOutcome::None };
         }
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
@@ -502,7 +498,8 @@ impl ConnectionDialog {
 
     pub fn click(&mut self, hit: Hit) -> ConnectionOutcome {
         if matches!(self.status, Status::Saving | Status::Trusting) {
-            return ConnectionOutcome::None;
+            let close = matches!(hit, Hit::Connection(ConnectionHit::Cancel) | Hit::Backdrop);
+            return if close { ConnectionOutcome::Cancel } else { ConnectionOutcome::None };
         }
         match hit {
             Hit::Connection(ConnectionHit::Field(field)) => self.focus = field,

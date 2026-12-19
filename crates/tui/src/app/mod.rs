@@ -159,18 +159,8 @@ enum Drag {
     },
     /// Moving the line between the diff viewer's files and diff.
     DiffSplit,
-    /// Moving the scrollbar thumb of the table shown.
-    TableScrollbar {
-        grab: u16,
-    },
-    /// Moving the sideways scrollbar thumb of the table shown.
-    TableSideways {
-        grab: u16,
-    },
-    /// Selecting text of the console shown.
-    ConsoleText,
-    /// Moving the line between the console's text and its results.
-    ConsoleSplit,
+    /// Held on the table or console shown.
+    Sheet(crate::sheets::SheetDrag),
     /// Moving a scrollbar thumb of the diff viewer.
     DiffScrollbar {
         pane: DiffPane,
@@ -313,7 +303,7 @@ struct App {
     /// What the tabs of tables and consoles show.
     sheets: crate::sheets::Sheets,
     /// The dialog that adds or changes a database, when open.
-    connection: Option<crate::views::connection_dialog::ConnectionDialog>,
+    connection_dialog: Option<crate::views::connection_dialog::ConnectionDialog>,
     /// Requests about databases not answered yet, and what each was for.
     database_asks: HashMap<protocol::RequestId, database::DatabaseAsk>,
     /// The whole screen as last drawn.
@@ -409,7 +399,7 @@ impl App {
             diff: None,
             diff_files_width: None,
             sheets: crate::sheets::Sheets::default(),
-            connection: None,
+            connection_dialog: None,
             database_asks: HashMap::new(),
             screen: Rect::default(),
             selection: None,
@@ -545,7 +535,7 @@ impl App {
                 }
                 () = tokio::time::sleep_until((drawn_at + SPINNER_FRAME).into()), if self.agent_working()
                 || self.tools.changes.is_busy()
-                || self.connection.as_ref().is_some_and(crate::views::connection_dialog::ConnectionDialog::is_busy)
+                || self.connection_dialog.as_ref().is_some_and(crate::views::connection_dialog::ConnectionDialog::is_busy)
                 || crate::views::status_bar::busy(self.update.as_ref()) => {
                     needs_draw = true;
                 }
@@ -887,9 +877,9 @@ impl App {
                 settings.paste(&text);
                 dialog.error = None;
             }
-        } else if let Some(dialog) = &mut self.connection {
+        } else if let Some(dialog) = &mut self.connection_dialog {
             dialog.paste(&text);
-        } else if let Some(tab) = self.shown_table() {
+        } else if let Some(tab) = self.shown_sheet() {
             tab.view.paste(&text);
             self.keep_console_text(false);
         } else if self.phone.is_some() {

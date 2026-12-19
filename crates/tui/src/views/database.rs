@@ -21,7 +21,7 @@ use ratatui::{
     style::{Modifier, Style},
 };
 
-use super::{ViewContext, fill_rounded, list_scrollbar, put, text_width, truncate};
+use super::{ViewContext, fill_rounded, list_scrollbar, put, truncate};
 use crate::{
     hit::{DatabaseHit, Hit, HitMap},
     widgets::ListScroll,
@@ -132,14 +132,13 @@ impl DatabaseView {
         }
         // Asked again, the tree stays while it comes, and keeps what is
         // open.
-        let again = self.project == project && matches!(self.connections, Some(Load::Ready(_)));
+        let keep = self.project == project && matches!(self.connections, Some(Load::Ready(_)));
         self.project = project;
-        let project = project?;
-        if !again {
-            self.connections = Some(Load::Asked);
+        if !keep {
+            self.connections = project.map(|_| Load::Asked);
             self.rebuild();
         }
-        Some(DatabaseRequest::Connections { project })
+        Some(DatabaseRequest::Connections { project: project? })
     }
 
     /// Asks again for what is shown: the databases, then the tables of
@@ -238,15 +237,6 @@ impl DatabaseView {
     #[must_use]
     pub fn info(&self, id: &str) -> Option<&DatabaseConnection> {
         self.connection(id).map(|connection| &connection.info)
-    }
-
-    /// A table of connection `id`, as listed.
-    #[must_use]
-    pub fn table(&self, id: &str, table: &str) -> Option<&TableInfo> {
-        match &self.connection(id)?.tables {
-            Some(Load::Ready(tables)) => tables.iter().find(|listed| listed.name == table),
-            _ => None,
-        }
     }
 
     /// What row `index` is, for its context menu; it is selected.
@@ -599,56 +589,6 @@ pub fn render(
         put(buf, area.x + 1, y, "None found in .env.", ctx.theme.muted, area.right());
     }
     list_scrollbar(&view.scroll, total, Hit::ToolScrollbar, buf, ctx, hits);
-}
-
-/// The database a table or console is of, at the right of its footer
-/// `area`: what it is, its name and where it is, as much as fits in a
-/// third. Returns the rest of the footer.
-pub fn footer_label(
-    database: &DatabaseConnection,
-    area: Rect,
-    buf: &mut Buffer,
-    ctx: &ViewContext<'_>,
-) -> Rect {
-    let icon = ctx.theme.icons.database;
-    let kind = database.kind.name();
-    let detail = Some(database.detail.as_str()).filter(|detail| !detail.is_empty());
-    // `◎ MySQL · shop 127.0.0.1`: what it is goes first, then where, then
-    // the name is cut short.
-    let width = |kind: Option<&str>, name: &str, detail: Option<&str>| {
-        text_width(icon)
-            + 1
-            + kind.map_or(0, |kind| text_width(kind) + 3)
-            + text_width(name)
-            + detail.map_or(0, |detail| text_width(detail) + 1)
-    };
-    let room = area.width / 3;
-    let name = &database.name;
-    let fitting = [(Some(kind), detail), (None, detail), (None, None)]
-        .into_iter()
-        .find(|(kind, detail)| width(*kind, name, *detail) <= room);
-    let (kind, name, detail) = if let Some((kind, detail)) = fitting {
-        (kind, name.clone(), detail)
-    } else {
-        let fits = usize::from(room.saturating_sub(text_width(icon) + 1));
-        if fits < 4 {
-            return area;
-        }
-        (None, truncate(name, fits), None)
-    };
-    let right = area.right().saturating_sub(1);
-    let start = right.saturating_sub(width(kind, &name, detail));
-    let text = ctx.theme.secondary;
-    let mut x = put(buf, start, area.y, icon, Style::new().fg(ctx.theme.accent), right).right() + 1;
-    if let Some(kind) = kind {
-        x = put(buf, x, area.y, kind, text, right).right();
-        x = put(buf, x, area.y, " · ", ctx.theme.muted, right).right();
-    }
-    x = put(buf, x, area.y, &name, text, right).right();
-    if let Some(detail) = detail {
-        put(buf, x + 1, area.y, detail, ctx.theme.muted, right);
-    }
-    Rect { width: start.saturating_sub(area.x + 2), ..area }
 }
 
 #[cfg(test)]
