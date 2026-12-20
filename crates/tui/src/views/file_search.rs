@@ -188,33 +188,63 @@ pub fn render_field(
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
 ) {
-    let outside = ctx.theme.bar_color();
     let typing = focused && search.active;
-    if typing || search.showing() {
-        fill_rounded(buf, row, ctx.theme.active, outside);
-    } else if ctx.hovered(Hit::FileSearch) {
-        fill_rounded(buf, row, ctx.theme.hover, outside);
-    }
-    hits.add(row, Hit::FileSearch);
-    let right = row.right().saturating_sub(1);
-    put(buf, row.x + 1, row.y, ctx.theme.icons.search, ctx.theme.muted, right);
-    let text = Rect { x: row.x + 3, width: row.width.saturating_sub(4), ..row };
-    // How many match, on the right.
     let count = search.showing().then(|| count_label(search)).flatten();
-    let count_width = count.as_deref().map_or(0, |count| text_width(count) + 1);
-    if let Some(count) = &count {
-        let x = text.right().saturating_sub(text_width(count));
-        put(buf, x, row.y, count, ctx.theme.muted, right);
-    }
-    let field = Rect { width: text.width.saturating_sub(count_width), ..text };
-    search.cursor = None;
-    if search.input.value().is_empty() {
-        let hint = if typing { "Type to find files" } else { "Search files" };
-        put(buf, field.x, field.y, hint, ctx.theme.muted, field.right());
-        search.cursor = typing.then(|| Position::new(field.x, field.y));
-    } else {
-        let cursor = search.input.render(field, buf, Style::new());
-        search.cursor = typing.then_some(cursor);
+    let field = SearchField {
+        input: &search.input,
+        hint: if typing { "Type to find files" } else { "Search files" },
+        count: count.as_deref(),
+        typing,
+        hit: Hit::FileSearch,
+    };
+    search.cursor = field.render(row, buf, ctx, hits);
+}
+
+/// A field that searches a tool's tree, on the tree's first row: lit
+/// while it has the keys or holds a query.
+pub struct SearchField<'a> {
+    pub input: &'a TextInput,
+    /// What it is for, while empty.
+    pub hint: &'a str,
+    /// How many match, on the right.
+    pub count: Option<&'a str>,
+    /// Whether it has the keys.
+    pub typing: bool,
+    pub hit: Hit,
+}
+
+impl SearchField<'_> {
+    /// Draws it on `row`; returns where its cursor is while it has the
+    /// keys.
+    pub fn render(
+        &self,
+        row: Rect,
+        buf: &mut Buffer,
+        ctx: &ViewContext<'_>,
+        hits: &mut HitMap,
+    ) -> Option<Position> {
+        let outside = ctx.theme.bar_color();
+        if self.typing || !self.input.value().trim().is_empty() {
+            fill_rounded(buf, row, ctx.theme.active, outside);
+        } else if ctx.hovered(self.hit) {
+            fill_rounded(buf, row, ctx.theme.hover, outside);
+        }
+        hits.add(row, self.hit);
+        let right = row.right().saturating_sub(1);
+        put(buf, row.x + 1, row.y, ctx.theme.icons.search, ctx.theme.muted, right);
+        let text = Rect { x: row.x + 3, width: row.width.saturating_sub(4), ..row };
+        let count_width = self.count.map_or(0, |count| text_width(count) + 1);
+        if let Some(count) = self.count {
+            let x = text.right().saturating_sub(text_width(count));
+            put(buf, x, row.y, count, ctx.theme.muted, right);
+        }
+        let field = Rect { width: text.width.saturating_sub(count_width), ..text };
+        if self.input.value().is_empty() {
+            put(buf, field.x, field.y, self.hint, ctx.theme.muted, field.right());
+            return self.typing.then(|| Position::new(field.x, field.y));
+        }
+        let cursor = self.input.render(field, buf, Style::new());
+        self.typing.then_some(cursor)
     }
 }
 

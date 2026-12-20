@@ -305,6 +305,10 @@ impl App {
             Hit::Database(DatabaseHit::Refresh) => {
                 self.tools.database.refresh().map_or(DatabaseOutcome::None, DatabaseOutcome::Ask)
             }
+            Hit::Database(DatabaseHit::Filter) => {
+                self.tools.database.filtering = true;
+                DatabaseOutcome::None
+            }
             _ => DatabaseOutcome::None,
         };
         self.on_database_outcome(outcome);

@@ -573,6 +573,9 @@ impl App {
         if !matches!(hit, Hit::FileSearch | Hit::FileMatch(_) | Hit::ToolScrollbar) {
             self.tools.files.search.active = false;
         }
+        if hit != Hit::Database(crate::hit::DatabaseHit::Filter) {
+            self.tools.database.filtering = false;
+        }
     }
 
     /// A press in the file browser: on an entry of the tree, below it, in

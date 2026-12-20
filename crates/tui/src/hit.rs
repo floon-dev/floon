@@ -256,6 +256,8 @@ pub enum DatabaseHit {
     Add,
     /// Reads the list again.
     Refresh,
+    /// The field that filters the tree.
+    Filter,
 }
 
 /// A part of a table's or a console's tab: its grid, the value shown
@@ -562,6 +564,7 @@ impl Hit {
             Self::DiffFold(_, Unfold::Up) => "Show 20 more lines up",
             Self::DiffFold(_, Unfold::All) => "Show hidden lines · A for the whole file",
             Self::FileSearch => "Find files by name",
+            Self::Database(DatabaseHit::Filter) => "Filter tables by name",
             Self::Branch(_) => "Switch branch",
             Self::FetchBranches => "Fetch, for the remotes' latest branches",
             Self::BranchHistory(_) => "Commit history · Ctrl+L",

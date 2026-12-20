@@ -44,6 +44,9 @@ impl ToolViews {
         if !self.files.focused {
             self.files.search.active = false;
         }
+        if !self.database.focused {
+            self.database.filtering = false;
+        }
     }
 
     /// The list `tool` shows: how it is scrolled, and how many rows it has.
@@ -61,7 +64,13 @@ impl ToolViews {
     /// Where a text cursor shows, while a tool's field has the keys.
     #[must_use]
     pub fn cursor(&self) -> Option<Position> {
-        self.files.search.cursor.filter(|_| self.files.focused).or(self.changes.text_cursor())
+        let database = self.database.cursor.filter(|_| self.database.focused);
+        self.files
+            .search
+            .cursor
+            .filter(|_| self.files.focused)
+            .or(database)
+            .or(self.changes.text_cursor())
     }
 }
 

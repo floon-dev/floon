@@ -11,20 +11,27 @@
 //!     › ▭ views 1
 //! › ◎ analytics
 //! ```
+//!
+//! A field above the tree filters it by name, as the file browser's does:
+//! typing while the tree has the keys starts it. It looks through the
+//! tables already listed; a database not opened yet shows if its name
+//! matches, and opened, its tables are filtered too.
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use model::ProjectId;
 use protocol::{ConnectionSource, DatabaseConnection, DatabaseRequest, TableInfo, TableKind};
 use ratatui::{
     buffer::Buffer,
-    layout::Rect,
+    layout::{Position, Rect},
     style::{Modifier, Style},
 };
 
-use super::{ViewContext, fill_rounded, list_scrollbar, put, truncate};
+use super::{
+    ViewContext, file_search::SearchField, fill_rounded, list_scrollbar, put, text_width, truncate,
+};
 use crate::{
     hit::{DatabaseHit, Hit, HitMap},
-    widgets::ListScroll,
+    widgets::{ListScroll, TextInput},
 };
 
 /// Columns each level of the tree is indented by.
@@ -117,6 +124,12 @@ pub struct DatabaseView {
     rows: Vec<Row>,
     selected: usize,
     pub scroll: ListScroll,
+    /// What the tree is filtered by.
+    filter: TextInput,
+    /// Whether keys go to the filter.
+    pub filtering: bool,
+    /// Where the filter's cursor was drawn while it has the keys.
+    pub cursor: Option<Position>,
 }
 
 impl DatabaseView {
@@ -274,32 +287,23 @@ impl DatabaseView {
         }
     }
 
+    /// The filter as typed, in lower case; empty while there is none.
+    fn query(&self) -> String {
+        self.filter.value().trim().to_lowercase()
+    }
+
     fn rebuild(&mut self) {
         let selected = self.rows.get(self.selected).copied();
+        let query = self.query();
         let mut rows = Vec::new();
         for (index, connection) in self.list().iter().enumerate() {
-            rows.push(Row::Connection(index));
-            if !connection.expanded {
-                continue;
-            }
-            match &connection.tables {
-                Some(Load::Ready(tables)) if !tables.is_empty() => {
-                    for kind in [TableKind::Table, TableKind::View] {
-                        let mut of_kind =
-                            tables.iter().enumerate().filter(|(_, table)| table.kind == kind);
-                        if of_kind.clone().next().is_none() {
-                            continue;
-                        }
-                        rows.push(Row::Folder(index, kind));
-                        if connection.folder_open(kind) {
-                            rows.extend(of_kind.by_ref().map(|(at, _)| Row::Table(index, at)));
-                        }
-                    }
-                }
-                _ => rows.push(Row::Note(index)),
+            if query.is_empty() {
+                rows.extend(tree_rows(index, connection));
+            } else {
+                rows.extend(filtered_rows(index, connection, &query));
             }
         }
-        if matches!(self.connections, Some(Load::Ready(_))) && rows.is_empty() {
+        if matches!(self.connections, Some(Load::Ready(_))) && rows.is_empty() && query.is_empty() {
             rows.push(Row::Add);
         }
         self.rows = rows;
@@ -344,6 +348,10 @@ impl DatabaseView {
 
     /// Opens or closes a folder of a connection.
     fn toggle_folder(&mut self, index: usize, kind: TableKind, open: Option<bool>) {
+        // Filtered, a folder shows what matches in it.
+        if !self.query().is_empty() {
+            return;
+        }
         let Some(Load::Ready(list)) = &mut self.connections else { return };
         let Some(connection) = list.get_mut(index) else { return };
         let folder = match kind {
@@ -410,6 +418,9 @@ impl DatabaseView {
     }
 
     pub fn key(&mut self, key: KeyEvent) -> DatabaseOutcome {
+        if self.filter_key(key) {
+            return DatabaseOutcome::None;
+        }
         let last = self.rows.len().saturating_sub(1);
         let current = self.rows.get(self.selected).copied();
         match key.code {
@@ -453,6 +464,62 @@ impl DatabaseView {
         DatabaseOutcome::None
     }
 
+    /// Whether `key` is the filter's: typing starts it; while it has the
+    /// keys, it edits it, but for moving through the tree and opening;
+    /// Esc empties it.
+    fn filter_key(&mut self, key: KeyEvent) -> bool {
+        let typed = matches!(key.code, KeyCode::Char(_))
+            && !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        let filtered = !self.filter.value().is_empty();
+        match key.code {
+            KeyCode::Esc if self.filtering || filtered => {
+                self.clear_filter();
+                return true;
+            }
+            KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown | KeyCode::Enter => {
+                return false;
+            }
+            _ if typed || (self.filtering && key.code != KeyCode::Tab) => {}
+            KeyCode::Backspace if filtered => {}
+            _ => return false,
+        }
+        let before = self.filter.value().to_owned();
+        if !self.filter.handle_key(key) {
+            return false;
+        }
+        self.filtering = true;
+        if self.filter.value() != before {
+            self.filtered();
+        }
+        true
+    }
+
+    /// Empties the filter: the tree shows whole again.
+    pub fn clear_filter(&mut self) {
+        self.filter = TextInput::default();
+        self.filtering = false;
+        self.filtered();
+    }
+
+    /// Pastes into the filter.
+    pub fn paste(&mut self, text: &str) {
+        self.filtering = true;
+        self.filter.insert(text.trim());
+        self.filtered();
+    }
+
+    /// The filter changed: the tree shows what matches, the first match
+    /// selected.
+    fn filtered(&mut self) {
+        self.rebuild();
+        let query = self.query();
+        if !query.is_empty() {
+            let first = self.rows.iter().position(|row| matches!(row, Row::Table(..)));
+            self.selected = first.unwrap_or(0);
+        }
+        self.scroll.reveal();
+    }
+
     /// A click on row `index`: a database or folder folds open or shut; a
     /// table opens on a double click.
     pub fn click(&mut self, index: usize, double: bool) -> DatabaseOutcome {
@@ -465,6 +532,78 @@ impl DatabaseView {
     }
 }
 
+/// The rows of `connection`, at `index`, unfiltered: its folders, as they
+/// are open, once it is.
+fn tree_rows(index: usize, connection: &Connection) -> Vec<Row> {
+    let mut rows = vec![Row::Connection(index)];
+    if !connection.expanded {
+        return rows;
+    }
+    match &connection.tables {
+        Some(Load::Ready(tables)) if !tables.is_empty() => {
+            for kind in [TableKind::Table, TableKind::View] {
+                let mut of_kind = tables.iter().enumerate().filter(|(_, table)| table.kind == kind);
+                if of_kind.clone().next().is_none() {
+                    continue;
+                }
+                rows.push(Row::Folder(index, kind));
+                if connection.folder_open(kind) {
+                    rows.extend(of_kind.by_ref().map(|(at, _)| Row::Table(index, at)));
+                }
+            }
+        }
+        _ => rows.push(Row::Note(index)),
+    }
+    rows
+}
+
+/// The rows of `connection` filtered by `query`: the tables and views that
+/// match, in open folders; else the database itself if its name matches,
+/// or while its tables load.
+fn filtered_rows(index: usize, connection: &Connection, query: &str) -> Vec<Row> {
+    let mut rows = vec![Row::Connection(index)];
+    let named = connection.info.name.to_lowercase().contains(query);
+    let Some(Load::Ready(tables)) = &connection.tables else {
+        if connection.expanded {
+            rows.push(Row::Note(index));
+        } else if !named {
+            rows.clear();
+        }
+        return rows;
+    };
+    for kind in [TableKind::Table, TableKind::View] {
+        let matching: Vec<Row> = tables
+            .iter()
+            .enumerate()
+            .filter(|(_, table)| shown(table, kind, query))
+            .map(|(at, _)| Row::Table(index, at))
+            .collect();
+        if !matching.is_empty() {
+            rows.push(Row::Folder(index, kind));
+            rows.extend(matching);
+        }
+    }
+    if rows.len() == 1 && !named {
+        rows.clear();
+    }
+    rows
+}
+
+/// Whether `table` is of `kind` and matches `query`, if there is one.
+fn shown(table: &TableInfo, kind: TableKind, query: &str) -> bool {
+    table.kind == kind && (query.is_empty() || table.name.to_lowercase().contains(query))
+}
+
+/// Where `query`, in lower case, is in `name`: the byte range to mark, if
+/// lower case keeps the name's length.
+fn found_in(name: &str, query: &str) -> Option<std::ops::Range<usize>> {
+    let lower = name.to_lowercase();
+    if query.is_empty() || lower.len() != name.len() {
+        return None;
+    }
+    lower.find(query).map(|start| start..start + query.len())
+}
+
 /// Why there are no databases to show yet, if there are none.
 fn not_listed<'a>(view: &'a DatabaseView, ctx: &ViewContext<'_>) -> Option<(&'a str, Style)> {
     match &view.connections {
@@ -475,6 +614,30 @@ fn not_listed<'a>(view: &'a DatabaseView, ctx: &ViewContext<'_>) -> Option<(&'a 
     }
 }
 
+/// The filter, on the tree's first row, and how many tables match.
+fn render_filter(
+    view: &mut DatabaseView,
+    row: Rect,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
+    let query = view.query();
+    let typing = view.focused && view.filtering;
+    let count = (!query.is_empty())
+        .then(|| view.rows.iter().filter(|row| matches!(row, Row::Table(..))).count())
+        .filter(|count| *count > 0)
+        .map(|count| count.to_string());
+    let field = SearchField {
+        input: &view.filter,
+        hint: if typing { "Type to filter tables" } else { "Filter tables" },
+        count: count.as_deref(),
+        typing,
+        hit: Hit::Database(DatabaseHit::Filter),
+    };
+    view.cursor = field.render(row, buf, ctx, hits);
+}
+
 pub fn render(
     view: &mut DatabaseView,
     area: Rect,
@@ -483,105 +646,26 @@ pub fn render(
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
 ) {
+    if area.height < 2 {
+        return;
+    }
+    render_filter(view, Rect { height: 1, ..area }, buf, ctx, hits);
+    let query = view.query();
+    let area = Rect { y: area.y + 1, height: area.height - 1, ..area };
+    let track = Rect { y: track.y + 1, height: track.height.saturating_sub(1), ..track };
     if let Some((text, style)) = not_listed(view, ctx) {
         let text = truncate(text, usize::from(area.width.saturating_sub(2)));
         put(buf, area.x + 1, area.y, &text, style, area.right());
         return;
     }
+    if !query.is_empty() && view.rows.is_empty() {
+        put(buf, area.x + 1, area.y, "Nothing matches", ctx.theme.muted, area.right());
+        return;
+    }
     let total = view.rows.len();
     let first = view.scroll.layout(area.height, track, total, Some(view.selected));
-    let outside = ctx.theme.surface_color();
-    let icons = ctx.theme.icons;
-    for (y, (index, row)) in (area.y..area.bottom()).zip(view.rows.iter().enumerate().skip(first)) {
-        let line = Rect::new(area.x, y, area.width, 1);
-        let right = line.right().saturating_sub(1);
-        let hit = Hit::Database(DatabaseHit::Row(index));
-        let is_selected = index == view.selected;
-        if is_selected && view.focused {
-            fill_rounded(buf, line, ctx.theme.highlight, outside);
-        } else if is_selected {
-            fill_rounded(buf, line, ctx.theme.highlight_dim, outside);
-        } else if ctx.hovered(hit) {
-            fill_rounded(buf, line, ctx.theme.hover, outside);
-        }
-        hits.add(line, hit);
-        // A row of the tree at `level`: its fold arrow, if it folds, its
-        // icon and its name, and what follows the name.
-        let mut node = |level: u16,
-                        open: Option<bool>,
-                        (icon, icon_style): (&str, Style),
-                        name: &str,
-                        style: Style,
-                        detail: Option<&str>| {
-            let x = line.x + 1 + level * INDENT;
-            if let Some(open) = open {
-                let arrow = if open { icons.expanded } else { icons.collapsed };
-                put(buf, x, y, arrow, ctx.theme.muted, right);
-            }
-            // On the focused highlight, an accent icon would vanish.
-            let icon_style = if is_selected && view.focused { Style::new() } else { icon_style };
-            put(buf, x + 2, y, icon, icon_style, right);
-            let name_x = x + 4;
-            let name = truncate(name, usize::from(right.saturating_sub(name_x)));
-            let drawn = put(buf, name_x, y, &name, style, right);
-            // Cut short before the name is, and left out where only a
-            // stub of it would fit.
-            let x = drawn.right() + 1;
-            let room = usize::from(right.saturating_sub(x));
-            if let Some(detail) = detail.filter(|_| room >= 4) {
-                put(buf, x, y, &truncate(detail, room), ctx.theme.muted, right);
-            }
-        };
-        match *row {
-            Row::Connection(index) => {
-                let connection = &view.list()[index];
-                let icon = (icons.database, Style::new().fg(ctx.theme.accent));
-                let style = Style::new().add_modifier(Modifier::BOLD);
-                let info = &connection.info;
-                let detail = Some(info.detail.as_str()).filter(|detail| !detail.is_empty());
-                node(0, Some(connection.expanded), icon, &info.name, style, detail);
-            }
-            Row::Folder(index, kind) => {
-                let connection = &view.list()[index];
-                let Some(Load::Ready(tables)) = &connection.tables else { continue };
-                let count = tables.iter().filter(|table| table.kind == kind).count().to_string();
-                let name = match kind {
-                    TableKind::Table => "tables",
-                    TableKind::View => "views",
-                };
-                let icon = (icons.folder, Style::new().fg(ctx.theme.accent));
-                let open = Some(connection.folder_open(kind));
-                node(1, open, icon, name, Style::new(), Some(&count));
-            }
-            Row::Table(connection, table) => {
-                let Some(Load::Ready(tables)) = &view.list()[connection].tables else { continue };
-                let table = &tables[table];
-                let icon = match table.kind {
-                    TableKind::Table => icons.table,
-                    TableKind::View => icons.view,
-                };
-                node(2, None, (icon, ctx.theme.secondary), &table.name, Style::new(), None);
-            }
-            Row::Note(connection) => {
-                let (text, style) = match &view.list()[connection].tables {
-                    Some(Load::Failed(error)) => (error.clone(), Style::new().fg(ctx.theme.danger)),
-                    Some(Load::Ready(_)) => ("No tables".to_owned(), ctx.theme.muted),
-                    _ => ("Loading…".to_owned(), ctx.theme.muted),
-                };
-                let x = line.x + 1 + INDENT + 2;
-                let text = truncate(&text, usize::from(right.saturating_sub(x)));
-                put(buf, x, y, &text, style, right);
-            }
-            Row::Add => {
-                let style = if ctx.hovered(hit) || is_selected {
-                    Style::new().fg(ctx.theme.accent)
-                } else {
-                    ctx.theme.muted
-                };
-                let icon = put(buf, line.x + 1, y, icons.add, style, right);
-                put(buf, icon.right() + 1, y, "Add a database…", style, right);
-            }
-        }
+    for (y, index) in (area.y..area.bottom()).zip(first..total) {
+        render_row(view, index, Rect::new(area.x, y, area.width, 1), &query, buf, ctx, hits);
     }
     // Where the project's .env names none: why, under the button.
     if view.list().is_empty() && total + 2 < usize::from(area.height) {
@@ -589,6 +673,121 @@ pub fn render(
         put(buf, area.x + 1, y, "None found in .env.", ctx.theme.muted, area.right());
     }
     list_scrollbar(&view.scroll, total, Hit::ToolScrollbar, buf, ctx, hits);
+}
+
+/// Row `index` of the tree on `line`.
+fn render_row(
+    view: &DatabaseView,
+    index: usize,
+    line: Rect,
+    query: &str,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
+    let row = &view.rows[index];
+    let y = line.y;
+    let outside = ctx.theme.surface_color();
+    let icons = ctx.theme.icons;
+    let right = line.right().saturating_sub(1);
+    let hit = Hit::Database(DatabaseHit::Row(index));
+    let is_selected = index == view.selected;
+    if is_selected && view.focused {
+        fill_rounded(buf, line, ctx.theme.highlight, outside);
+    } else if is_selected {
+        fill_rounded(buf, line, ctx.theme.highlight_dim, outside);
+    } else if ctx.hovered(hit) {
+        fill_rounded(buf, line, ctx.theme.hover, outside);
+    }
+    hits.add(line, hit);
+    // A row of the tree at `level`: its fold arrow, if it folds, its
+    // icon and its name, and what follows the name.
+    let mut node = |level: u16,
+                    open: Option<bool>,
+                    (icon, icon_style): (&str, Style),
+                    name: &str,
+                    style: Style,
+                    detail: Option<&str>| {
+        // Folders are named by kind, not by what is filtered.
+        let found = found_in(name, query).filter(|_| level != 1);
+        let x = line.x + 1 + level * INDENT;
+        if let Some(open) = open {
+            let arrow = if open { icons.expanded } else { icons.collapsed };
+            put(buf, x, y, arrow, ctx.theme.muted, right);
+        }
+        // On the focused highlight, an accent icon would vanish.
+        let icon_style = if is_selected && view.focused { Style::new() } else { icon_style };
+        put(buf, x + 2, y, icon, icon_style, right);
+        let name_x = x + 4;
+        let name = truncate(name, usize::from(right.saturating_sub(name_x)));
+        let drawn = put(buf, name_x, y, &name, style, right);
+        // What matches the filter, marked where it is not cut off.
+        if let Some(found) = found.filter(|found| found.end <= name.len()) {
+            let x = name_x + text_width(&name[..found.start]);
+            let mark = Style::new().fg(ctx.theme.accent).add_modifier(Modifier::BOLD);
+            put(buf, x, y, &name[found], style.patch(mark), right);
+        }
+        // Cut short before the name is, and left out where only a
+        // stub of it would fit.
+        let x = drawn.right() + 1;
+        let room = usize::from(right.saturating_sub(x));
+        if let Some(detail) = detail.filter(|_| room >= 4) {
+            put(buf, x, y, &truncate(detail, room), ctx.theme.muted, right);
+        }
+    };
+    match *row {
+        Row::Connection(at) => {
+            let connection = &view.list()[at];
+            let icon = (icons.database, Style::new().fg(ctx.theme.accent));
+            let style = Style::new().add_modifier(Modifier::BOLD);
+            let info = &connection.info;
+            let detail = Some(info.detail.as_str()).filter(|detail| !detail.is_empty());
+            // Filtered, it shows open where its tables match.
+            let open = connection.expanded
+                || view.rows.get(index + 1).is_some_and(|next| !matches!(next, Row::Connection(_)));
+            node(0, Some(open), icon, &info.name, style, detail);
+        }
+        Row::Folder(index, kind) => {
+            let connection = &view.list()[index];
+            let Some(Load::Ready(tables)) = &connection.tables else { return };
+            let count = tables.iter().filter(|table| shown(table, kind, query)).count().to_string();
+            let name = match kind {
+                TableKind::Table => "tables",
+                TableKind::View => "views",
+            };
+            let icon = (icons.folder, Style::new().fg(ctx.theme.accent));
+            let open = Some(connection.folder_open(kind) || !query.is_empty());
+            node(1, open, icon, name, Style::new(), Some(&count));
+        }
+        Row::Table(connection, table) => {
+            let Some(Load::Ready(tables)) = &view.list()[connection].tables else { return };
+            let table = &tables[table];
+            let icon = match table.kind {
+                TableKind::Table => icons.table,
+                TableKind::View => icons.view,
+            };
+            node(2, None, (icon, ctx.theme.secondary), &table.name, Style::new(), None);
+        }
+        Row::Note(connection) => {
+            let (text, style) = match &view.list()[connection].tables {
+                Some(Load::Failed(error)) => (error.clone(), Style::new().fg(ctx.theme.danger)),
+                Some(Load::Ready(_)) => ("No tables".to_owned(), ctx.theme.muted),
+                _ => ("Loading…".to_owned(), ctx.theme.muted),
+            };
+            let x = line.x + 1 + INDENT + 2;
+            let text = truncate(&text, usize::from(right.saturating_sub(x)));
+            put(buf, x, y, &text, style, right);
+        }
+        Row::Add => {
+            let style = if ctx.hovered(hit) || is_selected {
+                Style::new().fg(ctx.theme.accent)
+            } else {
+                ctx.theme.muted
+            };
+            let icon = put(buf, line.x + 1, y, icons.add, style, right);
+            put(buf, icon.right() + 1, y, "Add a database…", style, right);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -675,5 +874,45 @@ mod tests {
         let asks = view.connections(project, Ok(vec![info("a"), info("b")]));
         assert_eq!(asks.len(), 1);
         assert_eq!(view.rows.len(), 4, "the tables stay while asked again");
+    }
+
+    #[test]
+    fn typing_filters_the_tables_listed_and_esc_shows_all_again() {
+        let mut view = DatabaseView::default();
+        let project = ProjectId::new();
+        view.show(Some(project), false);
+        view.connections(project, Ok(vec![info("shop"), info("blog")]));
+        view.key(KeyEvent::from(KeyCode::Right));
+        let listed = vec![
+            table("users", TableKind::Table),
+            table("orders", TableKind::Table),
+            table("user_names", TableKind::View),
+        ];
+        view.tables(project, "shop", Ok(listed));
+        for c in "USER".chars() {
+            assert_eq!(view.key(KeyEvent::from(KeyCode::Char(c))), DatabaseOutcome::None);
+        }
+        // Matches in open folders, the first selected; "blog" is left out.
+        let expected = vec![
+            Row::Connection(0),
+            Row::Folder(0, TableKind::Table),
+            Row::Table(0, 0),
+            Row::Folder(0, TableKind::View),
+            Row::Table(0, 2),
+        ];
+        assert_eq!(view.rows, expected);
+        assert_eq!(view.selected, 2);
+        let opened = view.key(KeyEvent::from(KeyCode::Enter));
+        let expected = DatabaseOutcome::Open { connection: "shop".into(), table: "users".into() };
+        assert_eq!(opened, expected);
+        // A database not opened shows by its name.
+        view.clear_filter();
+        view.paste("blo");
+        assert_eq!(view.rows, [Row::Connection(1)]);
+        view.key(KeyEvent::from(KeyCode::Char('x')));
+        assert_eq!(view.rows, []);
+        view.key(KeyEvent::from(KeyCode::Esc));
+        assert_eq!(view.rows.len(), 6, "the tree as it was");
+        assert_eq!(found_in("Users", "ser"), Some(1..4));
     }
 }

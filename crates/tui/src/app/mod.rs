@@ -900,6 +900,8 @@ impl App {
         } else if self.tools.files.focused && self.tools.files.search.active {
             self.tools.files.search.paste(&text);
             self.send_file_query();
+        } else if self.tools.database.focused && self.tools.database.filtering {
+            self.tools.database.paste(&text);
         } else if self.menu.is_some() {
             // Nothing to paste into.
         } else if self.guest.visiting.is_some() {
