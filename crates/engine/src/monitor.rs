@@ -107,6 +107,18 @@ pub(crate) fn observe(processes: &mut Processes, targets: &Targets) -> Observati
     }
 }
 
+/// Seconds after an agent let go of its session in which what is written
+/// to it is still its own: an agent writes as it exits, after its program
+/// is seen gone, as Claude Code writes what it cost.
+const RELEASED: u64 = 30;
+
+/// Now, in seconds since the Unix epoch.
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
 /// The saved session an agent works on.
 #[derive(Debug, Clone)]
 struct Assigned {
@@ -123,6 +135,10 @@ pub(crate) struct Monitor {
     /// The session of each agent; kept, so that two agents in one folder
     /// don't swap sessions from one observation to the next.
     assigned: HashMap<PaneId, Assigned>,
+    /// When each session an agent worked on was let go of, as its pane
+    /// closed or it moved on: another agent takes it only once it is
+    /// written to well after, as when continued there.
+    released: HashMap<String, u64>,
     /// The question last answered in each pane, and until when the agent
     /// may still show it.
     answered: HashMap<PaneId, (String, Instant)>,
@@ -170,7 +186,10 @@ impl Monitor {
     /// Forgets a pane whose terminal ended.
     pub(crate) fn forget(&mut self, pane: PaneId) {
         self.turns.forget(pane);
-        self.assigned.remove(&pane);
+        // Its session is let go of: no other agent takes it for its own.
+        if let Some(assigned) = self.assigned.remove(&pane) {
+            self.released.insert(assigned.id, unix_now());
+        }
         self.answered.remove(&pane);
         self.observation.programs.remove(&pane);
     }
@@ -183,7 +202,7 @@ impl Monitor {
         terminals: &Terminals,
         now: Instant,
     ) -> Activity {
-        let mut session_ids = self.session_ids(workspace, saved);
+        let mut session_ids = self.session_ids(workspace, saved, unix_now());
         let observation = &self.observation;
         // Panes closed since the observation are left out.
         let panes = observation
@@ -261,14 +280,23 @@ impl Monitor {
     /// session nobody works on shows up in its folder: agents start one
     /// when the user clears or switches the conversation. When several
     /// agents could take it, the one whose session went quiet longest does.
+    /// `now` is in seconds since the Unix epoch.
     fn session_ids(
         &mut self,
         workspace: &Workspace,
         saved: &AgentSessions,
+        now: u64,
     ) -> HashMap<PaneId, String> {
         let programs = &self.observation.programs;
+        let released = &mut self.released;
         self.assigned.retain(|pane, assigned| {
-            programs.get(pane).is_some_and(|p| p.agent.is_some() && p.started == assigned.started)
+            let kept = programs
+                .get(pane)
+                .is_some_and(|p| p.agent.is_some() && p.started == assigned.started);
+            if !kept {
+                released.insert(assigned.id.clone(), now);
+            }
+            kept
         });
         for (pane, program) in programs.iter().filter(|(_, program)| program.agent.is_some()) {
             if let Some(id) = &program.session
@@ -305,11 +333,17 @@ impl Monitor {
                 .filter(|session| Some(session.agent) == program.agent && session.cwd == info.cwd)
                 .filter(|session| session.updated + 2 >= program.started)
                 .filter(|session| updated.is_none_or(|current| session.updated > current))
+                .filter(|session| {
+                    self.released.get(&session.id).is_none_or(|at| session.updated > at + RELEASED)
+                })
                 .find(|session| !claimed.contains(&session.id));
             if let Some(session) = newer {
                 claimed.insert(session.id.clone());
+                self.released.remove(&session.id);
                 let assigned = Assigned { started: program.started, id: session.id.clone() };
-                self.assigned.insert(pane, assigned);
+                if let Some(before) = self.assigned.insert(pane, assigned) {
+                    self.released.insert(before.id, now);
+                }
             }
         }
         self.assigned.iter().map(|(pane, assigned)| (*pane, assigned.id.clone())).collect()
@@ -370,14 +404,14 @@ mod tests {
         let mut monitor = Monitor::default();
         monitor.observation.programs = HashMap::from([(first, claude(100)), (second, claude(120))]);
 
-        let ids = monitor.session_ids(&workspace, &saved);
+        let ids = monitor.session_ids(&workspace, &saved, 1000);
         // The older agent chose first: the latest session.
         assert_eq!(ids[&first], "b");
         assert_eq!(ids[&second], "a");
 
         // Session "a" is written to and becomes the latest: nobody swaps.
         saved.projects.insert(project, vec![session("a", "/src", 300), session("b", "/src", 250)]);
-        let ids = monitor.session_ids(&workspace, &saved);
+        let ids = monitor.session_ids(&workspace, &saved, 1000);
         assert_eq!((ids[&first].as_str(), ids[&second].as_str()), ("b", "a"));
 
         // The first agent's conversation is cleared: it starts session
@@ -386,13 +420,59 @@ mod tests {
             project,
             vec![session("a", "/src", 330), session("c", "/src", 320), session("b", "/src", 250)],
         );
-        let ids = monitor.session_ids(&workspace, &saved);
+        let ids = monitor.session_ids(&workspace, &saved, 1000);
         assert_eq!((ids[&first].as_str(), ids[&second].as_str()), ("c", "a"));
 
         // A new program in the pane chooses again.
         monitor.observation.programs.insert(first, claude(400));
-        let ids = monitor.session_ids(&workspace, &saved);
+        let ids = monitor.session_ids(&workspace, &saved, 1000);
         assert!(!ids.contains_key(&first), "no session changed since it started");
+    }
+
+    #[test]
+    fn a_session_let_go_of_is_not_taken_by_another_agent() {
+        let mut workspace = Workspace::default();
+        let project = workspace.add_project(None, "/src".into());
+        let first = workspace.panes().next().unwrap().id;
+        let tab = workspace.add_tab(project, None).unwrap();
+        let second = workspace.find_tab(tab).unwrap().1.first_pane().unwrap();
+        let tab = workspace.add_tab(project, None).unwrap();
+        let third = workspace.find_tab(tab).unwrap().1.first_pane().unwrap();
+        // Times before now: the pane is closed now.
+        let t = unix_now() - 1000;
+        let sessions = |c: Option<u64>| {
+            let mut sessions = vec![session("b", "/src", t + 200), session("a", "/src", t + 150)];
+            sessions.extend(c.map(|c| session("c", "/src", c)));
+            sessions
+        };
+
+        let mut saved = AgentSessions::default();
+        saved.projects.insert(project, sessions(None));
+        let mut monitor = Monitor::default();
+        monitor.observation.programs =
+            HashMap::from([(first, claude(t + 100)), (second, claude(t + 120))]);
+        let ids = monitor.session_ids(&workspace, &saved, t + 210);
+        assert_eq!((ids[&first].as_str(), ids[&second].as_str()), ("b", "a"));
+
+        // A third agent starts session "c".
+        monitor.observation.programs.insert(third, claude(t + 300));
+        saved.projects.insert(project, sessions(Some(t + 310)));
+        assert_eq!(monitor.session_ids(&workspace, &saved, t + 310)[&third], "c");
+
+        // Its tab is closed: the others keep theirs, though "c" is newer,
+        // and written to as the agent exits.
+        monitor.forget(third);
+        let now = t + 1000;
+        let ids = monitor.session_ids(&workspace, &saved, now);
+        assert_eq!((ids[&first].as_str(), ids[&second].as_str()), ("b", "a"));
+        saved.projects.insert(project, sessions(Some(now + 5)));
+        let ids = monitor.session_ids(&workspace, &saved, now + 10);
+        assert_eq!((ids[&first].as_str(), ids[&second].as_str()), ("b", "a"));
+
+        // Continued in the second agent, written to well after: it is its.
+        saved.projects.insert(project, sessions(Some(now + 100)));
+        let ids = monitor.session_ids(&workspace, &saved, now + 100);
+        assert_eq!((ids[&first].as_str(), ids[&second].as_str()), ("b", "c"));
     }
 
     #[test]
@@ -405,12 +485,12 @@ mod tests {
         let mut monitor = Monitor::default();
         let named = Program { session: Some("old".into()), ..claude(100) };
         monitor.observation.programs = HashMap::from([(pane, named)]);
-        assert_eq!(monitor.session_ids(&workspace, &saved)[&pane], "old");
+        assert_eq!(monitor.session_ids(&workspace, &saved, 1000)[&pane], "old");
 
         // Resumed, then switched to another conversation.
         saved
             .projects
             .insert(project, vec![session("new", "/src", 200), session("old", "/src", 150)]);
-        assert_eq!(monitor.session_ids(&workspace, &saved)[&pane], "new");
+        assert_eq!(monitor.session_ids(&workspace, &saved, 1000)[&pane], "new");
     }
 }
