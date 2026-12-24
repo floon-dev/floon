@@ -24,7 +24,7 @@ use ratatui::{
 use super::{CHUNK, Grid, GridOutcome};
 use crate::{
     hit::{Hit, HitMap, SheetHit},
-    views::{ViewContext, centered, dialog_buttons, floating_card, put, text_width, truncate},
+    views::{ViewContext, centered, floating_card, put, text_width, truncate},
     widgets::{CodeEditor, Decoration, EditorOutcome, EditorStyle, TextInput},
 };
 
@@ -80,6 +80,15 @@ pub(super) enum Load {
     Asked,
     /// Not to be had: only its start is known, which is never set.
     Failed,
+}
+
+/// What a cell's menu offers.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CellChoices {
+    /// The table its value refers to, to go to.
+    pub follows: Option<String>,
+    pub edit: bool,
+    pub null: bool,
 }
 
 impl Load {
@@ -163,6 +172,31 @@ impl Grid {
             Some(id) => Ok((id, info.clone())),
             None => note("The row's key is not known whole: it can't be edited.".into()),
         }
+    }
+
+    /// Selects the cell at `row` and `column`, and says what its menu
+    /// offers: the table its value refers to, if it does; whether it can
+    /// be edited, and set to NULL.
+    pub fn cell_choices(&mut self, row: usize, column: usize) -> CellChoices {
+        self.row = row;
+        self.column = column;
+        let follows = match self.reference() {
+            Some(GridOutcome::Follow { table, .. }) => Some(table),
+            _ => None,
+        };
+        let edit = self.editing.is_some() && self.to_change().is_ok();
+        let null = edit && self.columns.get(column).is_some_and(|column| column.nullable);
+        CellChoices { follows, edit, null }
+    }
+
+    /// Edits the selected value in the larger editor.
+    pub fn edit_selected(&mut self) -> GridOutcome {
+        self.begin_edit(None, true)
+    }
+
+    /// Sets the selected value to NULL.
+    pub fn null_selected(&mut self) -> GridOutcome {
+        self.set_null()
     }
 
     /// Holds `value` for `info` of the row `id`, the selected one.
@@ -277,10 +311,13 @@ impl Grid {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+        // Most terminals send Ctrl+Enter and Shift+Enter as Enter: Alt+Enter
+        // and Shift+F2 are the keys that reach it everywhere.
         Some(match key.code {
-            KeyCode::Enter | KeyCode::Char('s') if ctrl => GridOutcome::Submit,
+            KeyCode::Enter if alt || ctrl => GridOutcome::Submit,
+            KeyCode::Char('s') if ctrl => GridOutcome::Submit,
             KeyCode::Enter if !editable => return None,
-            KeyCode::Enter if shift => self.begin_edit(None, true),
+            KeyCode::Enter | KeyCode::F(2) if shift => self.begin_edit(None, true),
             KeyCode::Enter | KeyCode::F(2) => self.begin_edit(None, false),
             KeyCode::Char('n' | 'N') if ctrl && alt => self.set_null(),
             KeyCode::Char('z') if ctrl => {
@@ -451,7 +488,10 @@ impl Grid {
                     return GridOutcome::None;
                 }
                 match key.code {
-                    KeyCode::Enter | KeyCode::Char('s') if ctrl => {
+                    KeyCode::Enter if alt || ctrl => {
+                        self.commit_edit();
+                    }
+                    KeyCode::Char('s') if ctrl => {
                         self.commit_edit();
                     }
                     _ => {
@@ -465,7 +505,13 @@ impl Grid {
                 }
             }
             EditorKind::Line(input) => match key.code {
-                KeyCode::Enter if shift => {
+                // Set, and all submitted.
+                KeyCode::Enter if alt || ctrl => {
+                    if self.commit_edit() {
+                        return GridOutcome::Submit;
+                    }
+                }
+                KeyCode::Enter | KeyCode::F(2) if shift => {
                     editor.kind = EditorKind::full(input.value(), Load::Done);
                 }
                 KeyCode::Enter => {
@@ -805,6 +851,10 @@ pub(super) fn render_line(
 
 /// Draws the editor of its own over the rows in `area`, titled by its
 /// column and its type; returns where the cursor is.
+/// Around the text of the larger editor: the frame, what the column is
+/// and a line apart; then what to say, a line apart and the buttons.
+const CHROME: u16 = 7;
+
 pub(super) fn render_full(
     editor: &mut CellEditor,
     column: &ColumnInfo,
@@ -813,23 +863,26 @@ pub(super) fn render_full(
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
 ) -> Option<Position> {
-    let width = area.width.saturating_sub(8).min(100);
-    let height = (area.height * 3 / 4).max(9).min(area.height);
-    let card = centered(area, width, height);
+    let typed = editor.touched;
+    let EditorKind::Full { editor: text, error, load } = &mut editor.kind else { return None };
+    let value = text.text();
+    let lines = value.lines().count().max(1);
+    let longest = value.lines().map(text_width).max().unwrap_or(0);
+    let max_rows = (area.height * 3 / 4).saturating_sub(CHROME).max(3);
+    let rows = u16::try_from(lines + 1).unwrap_or(u16::MAX).clamp(3, max_rows);
+    let gutter = u16::try_from(lines.to_string().len() + 3).unwrap_or(6);
+    let fits = longest.saturating_add(gutter + 6);
+    let width = fits.clamp(60, 100).min(area.width.saturating_sub(4));
+    let card = centered(area, width, (rows + CHROME).min(area.height));
     let inner = card.inner(Margin::new(2, 1));
     let bold = Style::new().add_modifier(Modifier::BOLD);
     let name = truncate(&column.name, usize::from(inner.width / 2));
     floating_card(buf, card, (&name, inner.x, bold), ctx.theme.float_border, ctx.theme.surface);
-    let type_x = inner.x + text_width(&name) + 1;
-    put(buf, type_x, card.y, &format!("{} ", column.type_name), ctx.theme.muted, inner.right());
     hits.add(card, Hit::Sheet(SheetHit::EditorText));
-    let typed = editor.touched;
-    let EditorKind::Full { editor: text, error, load } = &mut editor.kind else { return None };
-    // The text on an inset, a line for what to say and one for the
-    // buttons below it.
-    let inset = Rect { height: inner.height.saturating_sub(3), ..inner };
+    put(buf, inner.x, inner.y, &about(column), ctx.theme.muted, inner.right());
+    // The text on an inset.
+    let inset = Rect { y: inner.y + 2, height: rows, ..inner };
     buf.set_style(inset, ctx.theme.group);
-    let text_area = inset.inner(Margin::new(0, 0));
     let cursor = if load.typable(typed) {
         let style = EditorStyle {
             text: Style::new(),
@@ -839,40 +892,132 @@ pub(super) fn render_full(
             current_line: Style::new(),
         };
         let decoration = Decoration { styles: &[], marked: None, note: None };
-        text.render(text_area, buf, &style, &decoration)
+        let cursor = text.render(inset, buf, &style, &decoration);
+        if value.is_empty() {
+            let x = inset.x + gutter;
+            put(buf, x, inset.y, "Empty text", ctx.theme.muted, inset.right());
+        }
+        cursor
     } else {
         if *load != Load::Failed {
-            let (x, y) = (text_area.x + 1, text_area.y);
-            put(buf, x, y, "Reading the rest…", ctx.theme.muted, text_area.right());
+            put(buf, inset.x + 1, inset.y, "Reading the rest…", ctx.theme.muted, inset.right());
         }
         None
     };
+    // What to say: why not, or whether it changed; and how long it is.
     let say_y = inset.bottom();
+    let length = value.chars().count();
+    let (count, over) = match limit(&column.type_name) {
+        Some(limit) => (format!("{length} / {limit}"), length > limit),
+        None if column.numeric || column.binary => (String::new(), false),
+        None => (format!("{length} characters"), false),
+    };
+    let count_style = if over { Style::new().fg(ctx.theme.danger) } else { ctx.theme.muted };
+    let count_x = inner.right().saturating_sub(text_width(&count));
+    put(buf, count_x, say_y, &count, count_style, inner.right());
+    let room = count_x.saturating_sub(2);
     match error {
-        Some(error) => {
-            put(buf, inner.x, say_y, error, Style::new().fg(ctx.theme.danger), inner.right())
-        }
-        None => put(
-            buf,
-            inner.x,
-            say_y,
-            "Ctrl+Enter sets it · Esc cancels",
-            ctx.theme.muted,
-            inner.right(),
-        ),
+        Some(error) => put(buf, inner.x, say_y, error, Style::new().fg(ctx.theme.danger), room),
+        None if over => put(buf, inner.x, say_y, "Longer than the column holds", count_style, room),
+        None if typed => put(buf, inner.x, say_y, "Edited", ctx.theme.secondary, room),
+        None => put(buf, inner.x, say_y, "Unchanged", ctx.theme.muted, room),
     };
-    let null = if column.nullable {
-        Some((Hit::Sheet(SheetHit::EditorNull), "Set NULL", false))
-    } else {
-        None
-    };
-    let buttons: Vec<(Hit, &str, bool)> = null
-        .into_iter()
-        .chain([
-            (Hit::Sheet(SheetHit::EditorCancel), "Cancel", false),
-            (Hit::Sheet(SheetHit::EditorApply), "Set", true),
-        ])
-        .collect();
-    dialog_buttons(&buttons, inner, buf, ctx, hits);
+    let row = inner.bottom().saturating_sub(1);
+    if column.nullable {
+        let hit = Hit::Sheet(SheetHit::EditorNull);
+        button((hit, "Set NULL", None, false), (inner.x, row), buf, ctx, hits);
+    }
+    let set = (Hit::Sheet(SheetHit::EditorApply), "Set", Some("Alt+Enter"), true);
+    let set_x = inner.right().saturating_sub(button_width(set.1, set.2));
+    button(set, (set_x, row), buf, ctx, hits);
+    let cancel = (Hit::Sheet(SheetHit::EditorCancel), "Cancel", Some("Esc"), false);
+    let cancel_x = set_x.saturating_sub(button_width(cancel.1, cancel.2) + 2);
+    button(cancel, (cancel_x, row), buf, ctx, hits);
     cursor
+}
+
+/// What `column` is, on one line: its type, whether it may be NULL, what
+/// it refers to and its default.
+fn about(column: &ColumnInfo) -> String {
+    let mut parts = vec![column.type_name.clone()];
+    if column.key {
+        parts.push("primary key".into());
+    }
+    parts.push(if column.nullable { "NULL allowed" } else { "NOT NULL" }.into());
+    if let Some(refers) = &column.refers {
+        parts.push(format!("→ {}.{}", refers.table, refers.column));
+    }
+    if let Some(default) = &column.default {
+        parts.push(format!("default {default}"));
+    }
+    parts.join(" · ")
+}
+
+/// How many characters a column of `type_name` holds, where its type says,
+/// as `varchar(255)` or `character varying(40)`.
+fn limit(type_name: &str) -> Option<usize> {
+    let lower = type_name.to_ascii_lowercase();
+    let texts = ["varchar", "char", "character varying", "character", "nvarchar", "nchar"];
+    let (kind, rest) = lower.split_once('(')?;
+    if !texts.contains(&kind.trim()) {
+        return None;
+    }
+    rest.split_once(')')?.0.trim().parse().ok()
+}
+
+fn button_width(label: &str, key: Option<&str>) -> u16 {
+    text_width(label) + 2 + key.map_or(0, |key| text_width(key) + 2)
+}
+
+/// A button: what it does, its label, the key that does the same, and
+/// whether it is the one to press; at `x` of `row`.
+fn button(
+    (hit, label, key, primary): (Hit, &str, Option<&str>, bool),
+    (x, row): (u16, u16),
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
+    let style = match (primary, ctx.hovered(hit)) {
+        (true, true) => ctx.theme.filled_hover(ctx.theme.accent),
+        (true, false) => ctx.theme.selected,
+        (false, true) => ctx.theme.hover,
+        (false, false) => ctx.theme.button,
+    };
+    let end = x + button_width(label, key);
+    let label_area = put(buf, x, row, &format!(" {label} "), style, end);
+    let mut area = label_area;
+    if let Some(key) = key {
+        let dim = style.add_modifier(Modifier::DIM);
+        let key_area = put(buf, label_area.right(), row, &format!("{key}  "), dim, end);
+        area.width += key_area.width;
+    }
+    hits.add(area, hit);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_columns_length_is_read_from_its_type() {
+        assert_eq!(limit("varchar(255)"), Some(255));
+        assert_eq!(limit("character varying(40)"), Some(40));
+        assert_eq!(limit("CHAR( 2 )"), Some(2));
+        assert_eq!(limit("text"), None);
+        assert_eq!(limit("decimal(10,2)"), None);
+    }
+
+    #[test]
+    fn a_column_is_said_on_one_line() {
+        let column = ColumnInfo {
+            name: "group_id".into(),
+            type_name: "bigint".into(),
+            nullable: true,
+            refers: Some(protocol::ForeignKey { table: "groups".into(), column: "id".into() }),
+            default: Some("0".into()),
+            ..ColumnInfo::default()
+        };
+        assert_eq!(about(&column), "bigint · NULL allowed · → groups.id · default 0");
+    }
 }

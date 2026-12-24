@@ -1107,6 +1107,17 @@ impl App {
                 let cwd = self.tools.files.root_containing(path).or(Some(&row.repository));
                 actions::change_menu(path, *status == FileStatus::Deleted, cwd)
             }
+            Hit::Sheet(crate::hit::SheetHit::Cell(row, column)) => {
+                let Some(shown) = self.shown_sheet() else { return };
+                let tab = shown.id;
+                let Some(choices) = shown.view.cell_choices(row, column) else { return };
+                let entries =
+                    actions::cell_menu(tab, choices.follows.as_deref(), choices.edit, choices.null);
+                if entries.is_empty() {
+                    return;
+                }
+                entries
+            }
             Hit::Database(crate::hit::DatabaseHit::Row(index)) => {
                 let Some(entries) = self.database_menu(index) else { return };
                 entries

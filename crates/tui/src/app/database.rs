@@ -525,10 +525,18 @@ impl App {
                 let lines = vec![message, "It can't be undone.".into()];
                 self.dialog = Some(Dialog::confirm(title, lines, label, go));
             }
-            SheetOutcome::Preview(statements) => {
+            SheetOutcome::Preview { statements, dialect } => {
                 let submit = Action::Sheet { tab, action: SheetAction::Submit };
-                let lines = previewed(&statements);
-                self.dialog = Some(Dialog::offer("Submit changes?", &lines, "Submit", submit));
+                let (shown, more) = previewed(&statements);
+                let sql = (shown.as_slice(), more, dialect);
+                let dialog = Dialog::offer_sql(
+                    "Submit changes?",
+                    "In one transaction:",
+                    sql,
+                    "Submit",
+                    submit,
+                );
+                self.dialog = Some(dialog);
             }
             SheetOutcome::Follow { table, filter } => {
                 if let (Some(project), Some((connection, _))) = (project, database) {
@@ -630,10 +638,9 @@ impl App {
 
     /// Does what a dialog agreed to of the sheet of `tab`.
     pub(super) fn on_sheet_action(&mut self, tab: TabId, action: SheetAction) {
-        if let Some(open) = self.sheets.get_mut(tab) {
-            open.view.act(action);
-        }
-        self.request_rows();
+        let Some(open) = self.sheets.get_mut(tab) else { return };
+        let outcome = open.view.act(action);
+        self.on_sheet_outcome(tab, outcome);
     }
 
     pub(super) fn on_connection_press(&mut self, hit: Option<Hit>) {
@@ -673,12 +680,11 @@ impl App {
 }
 
 /// The statements submitting would run, as the dialog lists them.
-fn previewed(statements: &[String]) -> Vec<String> {
+fn previewed(statements: &[String]) -> (Vec<String>, Option<String>) {
     /// Statements shown, and characters of one.
     const MOST: usize = 8;
     const CHARS: usize = 220;
-    let mut lines = vec!["In one transaction:".to_owned()];
-    lines.extend(statements.iter().take(MOST).map(|sql| {
+    let shown = statements.iter().take(MOST).map(|sql| {
         // Of a long one, its start and its end: which row it is of.
         let sql = sql.replace(['\n', '\r', '\t'], " ");
         let chars = sql.chars().count();
@@ -688,11 +694,10 @@ fn previewed(statements: &[String]) -> Vec<String> {
         let start: String = sql.chars().take(CHARS * 2 / 3).collect();
         let end: String = sql.chars().skip(chars - CHARS / 3).collect();
         format!("{start} … {end};")
-    }));
-    if statements.len() > MOST {
-        lines.push(format!("… and {} more.", statements.len() - MOST));
-    }
-    lines
+    });
+    let more =
+        (statements.len() > MOST).then(|| format!("… and {} more.", statements.len() - MOST));
+    (shown.collect(), more)
 }
 
 /// What a test of the dialog's settings found.
@@ -716,10 +721,10 @@ mod tests {
         let long = format!("UPDATE t SET bio = '{}' WHERE id = 7", "é\n".repeat(500));
         let mut statements = vec!["DELETE FROM t WHERE id = 1".to_owned(); 9];
         statements[0] = long;
-        let lines = previewed(&statements);
-        assert_eq!(lines.len(), 10);
-        assert!(lines[1].starts_with("UPDATE t SET bio = 'é é"), "{}", lines[1]);
-        assert!(lines[1].ends_with("' WHERE id = 7;"), "{}", lines[1]);
-        assert_eq!(lines[9], "… and 1 more.");
+        let (shown, more) = previewed(&statements);
+        assert_eq!(shown.len(), 8);
+        assert!(shown[0].starts_with("UPDATE t SET bio = 'é é"), "{}", shown[0]);
+        assert!(shown[0].ends_with("' WHERE id = 7;"), "{}", shown[0]);
+        assert_eq!(more.as_deref(), Some("… and 1 more."));
     }
 }

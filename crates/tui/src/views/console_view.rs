@@ -32,9 +32,9 @@ use protocol::{
 use ratatui::{
     buffer::Buffer,
     layout::{Position, Rect},
-    style::{Modifier, Style},
+    style::Style,
 };
-use sql::{Dialect, StatementKind, TokenKind};
+use sql::{Dialect, StatementKind};
 
 use super::{
     ViewContext,
@@ -152,6 +152,8 @@ pub struct Console {
     transaction: Option<u64>,
     /// Rows changed in it.
     uncommitted: u64,
+    /// A statement ran in it: until one does, it holds nothing to commit.
+    holds: bool,
     /// Beginning one, to run the statements queued once it is.
     beginning: bool,
     /// Ending it: committing if true, else rolling back.
@@ -190,9 +192,10 @@ impl Console {
             queue: VecDeque::new(),
             log: Vec::new(),
             shown: Shown::Output,
-            mode: Mode::Auto,
+            mode: Mode::Manual,
             transaction: None,
             uncommitted: 0,
+            holds: false,
             beginning: false,
             ending: None,
             pending: Vec::new(),
@@ -382,12 +385,22 @@ impl Console {
         if self.queue.is_empty() {
             return;
         }
-        if self.mode == Mode::Manual && self.transaction.is_none() {
+        // A manual transaction begins with the first statement that may
+        // change something; what only reads before it runs as in Auto.
+        let writes = self.queue.front().is_some_and(|(sql, _)| self.writes(sql));
+        if self.mode == Mode::Manual && self.transaction.is_none() && writes {
             self.begin();
             return;
         }
         let Some((sql, range)) = self.queue.pop_front() else { return };
         self.run_one(sql, range, false);
+    }
+
+    /// Whether `sql` may change something: it does not only read.
+    fn writes(&self, sql: &str) -> bool {
+        sql::statements(sql, self.dialect())
+            .iter()
+            .any(|statement| statement.kind != StatementKind::Read)
     }
 
     /// Runs `sql`, at `range` of the text; `confirmed` once the user
@@ -401,9 +414,7 @@ impl Console {
             confirmed,
             transaction: self.transaction,
         };
-        let once = sql::statements(&sql, self.dialect())
-            .iter()
-            .any(|statement| statement.kind != StatementKind::Read);
+        let once = self.writes(&sql);
         let source = Source::Statement { statement, cursor: None, once };
         match &mut self.grid {
             Some(grid) => grid.set_source(source),
@@ -614,7 +625,11 @@ impl Console {
         let failed = matches!(state, RunState::Failed(_));
         self.set_state(state);
         if !failed {
+            self.holds = self.transaction.is_some();
             self.run_next();
+        } else if self.transaction.is_some() && !self.holds {
+            // Begun for a statement that failed: there is nothing in it.
+            self.end(false);
         }
         SheetOutcome::None
     }
@@ -636,6 +651,7 @@ impl Console {
                 self.beginning = false;
                 self.transaction = Some(*transaction);
                 self.uncommitted = 0;
+                self.holds = false;
                 self.log("BEGIN".into(), RunState::Done { changed: 0, millis: 0 });
                 self.run_next();
             }
@@ -742,6 +758,8 @@ impl Console {
         match hit {
             SheetHit::Run => self.run(),
             SheetHit::Clear => self.clear(),
+            // Not while it runs: its answer goes to the line it logged.
+            SheetHit::ClearOutput if !self.is_running() => self.log.clear(),
             SheetHit::Access => return SheetOutcome::SetWritable(!self.database.writable),
             SheetHit::Transaction => return self.switch_mode(),
             SheetHit::Commit => self.end(true),
@@ -885,17 +903,7 @@ fn render_text(
         .tokens
         .1
         .iter()
-        .filter_map(|token| {
-            let style = match token.kind {
-                TokenKind::Keyword => colour(ProjectColor::Orange),
-                TokenKind::Text => colour(ProjectColor::Green),
-                TokenKind::Number => colour(ProjectColor::Cyan),
-                TokenKind::Parameter | TokenKind::Quoted => colour(ProjectColor::Violet),
-                TokenKind::Comment => ctx.theme.muted.add_modifier(Modifier::ITALIC),
-                TokenKind::Word | TokenKind::Semicolon | TokenKind::Symbol => return None,
-            };
-            Some((token.range.clone(), style))
-        })
+        .filter_map(|token| Some((token.range.clone(), sheet::sql_style(token.kind, ctx)?)))
         .collect();
     let marked = console.chosen().map(|(_, range)| (range, Style::new().fg(ctx.theme.accent)));
     // The outcome, after the statement it was of, while it is there.
@@ -968,6 +976,14 @@ fn render_results(
         let tab = put(buf, x, area.y, label, style, area.right());
         hits.add(tab, hit);
         x = tab.right() + 1;
+    }
+    if console.shown == Shown::Output && !console.log.is_empty() {
+        let hit = Hit::Sheet(SheetHit::ClearOutput);
+        let style = if ctx.hovered(hit) { ctx.theme.hover } else { ctx.theme.secondary };
+        let label = " Clear ";
+        let x = area.right().saturating_sub(text_width(label) + 1);
+        let clear = put(buf, x, area.y, label, style, area.right());
+        hits.add(clear, hit);
     }
     let body = Rect { y: area.y + 1, height: area.height - 1, ..area };
     if console.shows_rows() {
@@ -1197,7 +1213,47 @@ mod tests {
         let database = DatabaseConnection { writable: true, ..database() };
         let mut console = Console::new(ProjectId::new(), database);
         console.loaded(Some("delete from logs;\nupdate users set a = 1 where id = 1;".into()));
+        // Each statement committed as it runs: the tests of manual
+        // transactions switch.
+        console.mode = Mode::Auto;
         console
+    }
+
+    #[test]
+    fn a_transaction_whose_first_statement_failed_is_rolled_back() {
+        let mut console = writable();
+        console.mode = Mode::Manual;
+        console.editor.set_text("selec * from users;");
+        console.key(key(KeyCode::Enter, KeyModifiers::ALT));
+        let asked = console.requests();
+        console.answer(asked[0].generation, Want::Begin, &DatabaseReply::Began { transaction: 4 });
+        let (asked, _) = running(&mut console);
+        let failed = DatabaseReply::Failed { message: "Syntax.".into() };
+        console.answer(asked.generation, asked.want, &failed);
+        let asked = console.requests();
+        let end = asked.iter().find(|asked| asked.want == Want::End).expect("rolled back");
+        let rollback = DatabaseRequest::Rollback { project: console.project, transaction: 4 };
+        assert_eq!(end.request, rollback);
+        console.answer(end.generation, Want::End, &DatabaseReply::Done);
+        assert_eq!(console.uncommitted(), None);
+        // One that ran something stays open after a failure.
+        console.editor.set_text("update users set a = 1 where id = 1;\nselec;");
+        console.editor.select(0..console.editor.text().len());
+        console.key(key(KeyCode::Enter, KeyModifiers::ALT));
+        let asked = console.requests();
+        console.answer(asked[0].generation, Want::Begin, &DatabaseReply::Began { transaction: 5 });
+        let (asked, _) = running(&mut console);
+        console.answer(asked.generation, asked.want, &done(1));
+        let (asked, _) = running(&mut console);
+        console.answer(asked.generation, asked.want, &failed);
+        assert!(console.requests().iter().all(|asked| asked.want != Want::End));
+        assert_eq!(console.uncommitted().as_deref(), Some("1 row not committed"));
+    }
+
+    #[test]
+    fn a_console_commits_only_when_told() {
+        let database = DatabaseConnection { writable: true, ..database() };
+        assert_eq!(Console::new(ProjectId::new(), database).mode, Mode::Manual);
     }
 
     fn done(changed: u64) -> DatabaseReply {
@@ -1277,6 +1333,39 @@ mod tests {
         assert!(console.queue.is_empty(), "the rest does not run");
         assert_eq!(console.log.len(), 2);
         assert_eq!(console.shown, Shown::Output);
+    }
+
+    #[test]
+    fn a_manual_transaction_begins_with_what_changes_and_not_with_what_reads() {
+        let mut console = writable();
+        console.click(SheetHit::Transaction, false, Position::default(), false);
+        console.editor.set_text("select 1;\nupdate users set a = 1 where id = 1;");
+        console.editor.place_at(0);
+        console.key(key(KeyCode::Enter, KeyModifiers::ALT));
+        // It reads: no transaction, nothing to commit.
+        let (asked, statement) = running(&mut console);
+        assert_eq!(statement.transaction, None);
+        assert_eq!(console.uncommitted(), None);
+        console.answer(asked.generation, asked.want, &done(0));
+        // It changes: one begins first.
+        console.editor.place_at(console.editor.text().len());
+        console.key(key(KeyCode::Enter, KeyModifiers::ALT));
+        let asked = console.requests();
+        assert!(matches!(asked[0].request, DatabaseRequest::Begin { .. }), "{asked:?}");
+    }
+
+    #[test]
+    fn what_ran_is_cleared_and_the_text_stays() {
+        let mut console = writable();
+        console.editor.place_at(console.editor.text().len());
+        console.key(key(KeyCode::Enter, KeyModifiers::ALT));
+        let (asked, _) = running(&mut console);
+        console.click(SheetHit::ClearOutput, false, Position::default(), false);
+        assert_eq!(console.log.len(), 1, "not while it runs");
+        console.answer(asked.generation, asked.want, &done(1));
+        console.click(SheetHit::ClearOutput, false, Position::default(), false);
+        assert_eq!(console.log.len(), 0);
+        assert!(console.editor.text().contains("update users"));
     }
 
     #[test]

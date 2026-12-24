@@ -2,17 +2,34 @@
 //! place of the terminals, the rule under the toolbar, the footer with
 //! their keys, rows and database, and what they ask of the interface.
 
+use model::ProjectColor;
 use protocol::DatabaseConnection;
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
     style::{Modifier, Style},
 };
+use sql::TokenKind;
 
 use super::{
     ViewContext, card, grid::GridOutcome, pill, pill_width, put, text_width, truncate, widen,
 };
 use crate::hit::{Hit, HitMap, SheetHit};
+
+/// How SQL's words of `kind` are coloured, wherever SQL shows; none for
+/// those in the text's own colour.
+#[must_use]
+pub fn sql_style(kind: TokenKind, ctx: &ViewContext<'_>) -> Option<Style> {
+    let colour = |color| Style::new().fg(ctx.theme.project_color(color));
+    Some(match kind {
+        TokenKind::Keyword => colour(ProjectColor::Orange),
+        TokenKind::Text => colour(ProjectColor::Green),
+        TokenKind::Number => colour(ProjectColor::Cyan),
+        TokenKind::Parameter | TokenKind::Quoted => colour(ProjectColor::Violet),
+        TokenKind::Comment => ctx.theme.muted.add_modifier(Modifier::ITALIC),
+        TokenKind::Word | TokenKind::Semicolon | TokenKind::Symbol => return None,
+    })
+}
 
 /// What a key, a click or an answer in a sheet asks of the interface.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,8 +43,12 @@ pub enum SheetOutcome {
     /// The database asks before it runs this: agreed, the sheet is given
     /// [`SheetAction::Confirmed`](crate::actions::SheetAction).
     Confirm(String),
-    /// The statements submitting would run, to show first.
-    Preview(Vec<String>),
+    /// The statements submitting would run, written in `dialect`, to show
+    /// first.
+    Preview {
+        statements: Vec<String>,
+        dialect: sql::Dialect,
+    },
     /// To open the rows of `table` where `filter` holds.
     Follow {
         table: String,

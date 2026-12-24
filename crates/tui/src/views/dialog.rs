@@ -1,7 +1,10 @@
 //! Modal dialogs: rename, new project, new files, new branches,
 //! confirmations.
 
-use std::path::{Path, PathBuf};
+use std::{
+    ops::Range,
+    path::{Path, PathBuf},
+};
 
 use model::{ProjectId, Target};
 use protocol::{Branches, EntryKind};
@@ -10,9 +13,10 @@ use ratatui::{
     layout::{Margin, Position, Rect},
     style::{Modifier, Style},
 };
+use sql::TokenKind;
 
 use super::{
-    ViewContext, centered, floating_card, placement::Offset, put, text_width, truncate, wrap,
+    ViewContext, centered, floating_card, placement::Offset, put, sheet, text_width, truncate, wrap,
 };
 use crate::{
     actions::Action,
@@ -65,6 +69,9 @@ pub enum OnConfirm {
 }
 
 /// An open dialog.
+/// The words of a line of SQL, where they are in it.
+pub type SqlWords = Vec<(Range<usize>, TokenKind)>;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Dialog {
     pub title: String,
@@ -79,6 +86,8 @@ pub struct Dialog {
     pub on_confirm: OnConfirm,
     /// How far it was dragged from the middle of the screen.
     pub offset: Offset,
+    /// The lines that are SQL, by their index: the words of each to colour.
+    pub sql: Vec<(usize, SqlWords)>,
 }
 
 impl Dialog {
@@ -93,6 +102,7 @@ impl Dialog {
             confirm_label: "Rename".into(),
             danger: false,
             offset: Offset::default(),
+            sql: Vec::new(),
             on_confirm: OnConfirm::Rename(target),
         }
     }
@@ -108,6 +118,7 @@ impl Dialog {
             confirm_label: "Create".into(),
             danger: false,
             offset: Offset::default(),
+            sql: Vec::new(),
             on_confirm: OnConfirm::CreateProject,
         }
     }
@@ -125,6 +136,7 @@ impl Dialog {
             confirm_label: "Save".into(),
             danger: false,
             offset: Offset::default(),
+            sql: Vec::new(),
             on_confirm: OnConfirm::ProjectSettings(project.id),
         }
     }
@@ -155,6 +167,7 @@ impl Dialog {
             confirm_label: confirm_label.into(),
             danger: true,
             offset: Offset::default(),
+            sql: Vec::new(),
             on_confirm: OnConfirm::Perform(action),
         }
     }
@@ -170,6 +183,48 @@ impl Dialog {
     pub fn offer(title: &str, lines: &[String], confirm_label: &str, action: Action) -> Self {
         let lines = lines.iter().flat_map(|line| wrap(line, NOTICE_WIDTH)).collect();
         Self::ask(title, lines, confirm_label, action)
+    }
+
+    /// Offers to run `statements` of `dialect`, coloured as SQL is, each
+    /// apart, after `lead` and before `after`. Long ones wrap.
+    #[must_use]
+    pub fn offer_sql(
+        title: &str,
+        lead: &str,
+        (statements, after, dialect): (&[String], Option<String>, sql::Dialect),
+        confirm_label: &str,
+        action: Action,
+    ) -> Self {
+        let mut lines = wrap(lead, NOTICE_WIDTH);
+        let mut coloured = Vec::new();
+        for statement in statements {
+            lines.push(String::new());
+            let tokens = sql::tokens(statement, dialect);
+            // Each line where it is in the statement: wrapping leaves out
+            // only the spaces where it breaks.
+            let mut from = 0;
+            for line in wrap(statement, NOTICE_WIDTH) {
+                let start = statement[from..].find(line.as_str()).map_or(from, |at| from + at);
+                let end = start + line.len();
+                let words = tokens
+                    .iter()
+                    .filter(|token| token.range.start < end && token.range.end > start)
+                    .map(|token| {
+                        let range =
+                            token.range.start.max(start) - start..token.range.end.min(end) - start;
+                        (range, token.kind)
+                    })
+                    .collect();
+                coloured.push((lines.len(), words));
+                lines.push(line);
+                from = end;
+            }
+        }
+        if let Some(after) = after {
+            lines.push(String::new());
+            lines.extend(wrap(&after, NOTICE_WIDTH));
+        }
+        Self { sql: coloured, ..Self::ask(title, lines, confirm_label, action) }
     }
 
     /// Tells something, e.g. why an operation is not carried out; only
@@ -189,6 +244,7 @@ impl Dialog {
             confirm_label: "Join".into(),
             danger: false,
             offset: Offset::default(),
+            sql: Vec::new(),
             on_confirm: OnConfirm::JoinLink,
         }
     }
@@ -216,6 +272,7 @@ impl Dialog {
             confirm_label: "OK".into(),
             danger: false,
             offset: Offset::default(),
+            sql: Vec::new(),
             on_confirm: OnConfirm::Close,
         }
     }
@@ -244,6 +301,7 @@ impl Dialog {
             confirm_label: "Create".into(),
             danger: false,
             offset: Offset::default(),
+            sql: Vec::new(),
             on_confirm: OnConfirm::NewEntry { folder: folder.to_owned(), kind },
         }
     }
@@ -267,6 +325,7 @@ impl Dialog {
             confirm_label: "Rename".into(),
             danger: false,
             offset: Offset::default(),
+            sql: Vec::new(),
             on_confirm: OnConfirm::RenameEntry(path.to_owned()),
         }
     }
@@ -291,6 +350,7 @@ impl Dialog {
             confirm_label: "Create".into(),
             danger: false,
             offset: Offset::default(),
+            sql: Vec::new(),
             on_confirm: OnConfirm::NewBranch {
                 repository: repository.to_owned(),
                 branches: Box::new(branches),
@@ -438,6 +498,15 @@ pub fn render(
         // In a table, the other lines head groups of keys.
         let style = if column > 0 { ctx.theme.heading } else { Style::new() };
         put(buf, inner.x, y, &truncate(line, usize::from(inner.width)), style, inner.right());
+        let words = dialog.sql.iter().find(|(index, _)| *index == at).map(|(_, words)| words);
+        for (range, kind) in words.into_iter().flatten() {
+            let (Some(word), Some(style)) = (line.get(range.clone()), sheet::sql_style(*kind, ctx))
+            else {
+                continue;
+            };
+            let x = inner.x + text_width(&line[..range.start]);
+            put(buf, x, y, word, style, inner.right());
+        }
         y += 1;
     }
 
@@ -495,6 +564,33 @@ pub fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn statements_offered_stand_apart_coloured_as_sql_where_they_wrap() {
+        let statements = [
+            "UPDATE `companies` SET `name` = 'Allaoui Graphic Machineryy' WHERE `id` = 1;"
+                .to_owned(),
+            "DELETE FROM `t` WHERE `id` = 2;".to_owned(),
+        ];
+        let sql = (statements.as_slice(), None, sql::Dialect::MySql);
+        let dialog =
+            Dialog::offer_sql("Submit?", "In one transaction:", sql, "Submit", Action::Quit);
+        assert_eq!(dialog.lines[0], "In one transaction:");
+        assert_eq!(dialog.lines[1], "", "a line before each");
+        assert_eq!(dialog.lines[4], "");
+        assert_eq!(dialog.lines[5], "DELETE FROM `t` WHERE `id` = 2;");
+        // The text that wraps is text on both lines.
+        let kinds = |index: usize| {
+            let (_, words) = dialog.sql.iter().find(|(at, _)| *at == index).unwrap();
+            let line = &dialog.lines[index];
+            words.iter().map(|(range, kind)| (&line[range.clone()], *kind)).collect::<Vec<_>>()
+        };
+        assert_eq!(dialog.lines[2], "UPDATE `companies` SET `name` = 'Allaoui Graphic");
+        assert!(kinds(2).contains(&("UPDATE", TokenKind::Keyword)));
+        assert!(kinds(2).contains(&("'Allaoui Graphic", TokenKind::Text)));
+        assert!(kinds(3).contains(&("Machineryy'", TokenKind::Text)), "{:?}", kinds(3));
+        assert!(kinds(3).contains(&("WHERE", TokenKind::Keyword)));
+    }
 
     #[test]
     fn notices_wrap_long_lines_and_keep_indents() {

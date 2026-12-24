@@ -293,6 +293,8 @@ pub enum SheetHit {
     Run,
     /// Empties the console's text and its results.
     Clear,
+    /// Empties the list of what ran.
+    ClearOutput,
     /// The console's text.
     Editor,
     /// The line between the console's text and its results.
@@ -578,9 +580,10 @@ impl Hit {
             Self::Sheet(SheetHit::ValueCopy) => "Copy what is shown (C)",
             Self::Sheet(SheetHit::ValueClose) => "Close (Esc)",
             Self::Sheet(SheetHit::Clear) => "Clear the text and the results (undo with Ctrl+Z)",
+            Self::Sheet(SheetHit::ClearOutput) => "Clear the list of what ran",
             Self::Sheet(SheetHit::Access) => "Allow changes to this database, or only reading",
-            Self::Sheet(SheetHit::EditorFull) => "Edit in a larger editor · Shift+Enter",
-            Self::Sheet(SheetHit::Submit) => "Make the changes · Ctrl+Enter",
+            Self::Sheet(SheetHit::EditorFull) => "Edit in a larger editor · Shift+F2",
+            Self::Sheet(SheetHit::Submit) => "Make the changes · Alt+Enter",
             Self::Sheet(SheetHit::Preview) => "Show the statements they would run",
             Self::Sheet(SheetHit::Revert) => "Let go of all changes",
             Self::Sheet(SheetHit::AddRow) => "Add a row · Insert",

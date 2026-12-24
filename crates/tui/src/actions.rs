@@ -161,6 +161,34 @@ pub enum SheetAction {
     Confirmed,
     /// Submit the changes held.
     Submit,
+    /// Open the row the selected value refers to.
+    Follow,
+    /// Edit the selected value in the larger editor.
+    Edit,
+    /// Set the selected value to NULL.
+    SetNull,
+}
+
+/// The menu of a table's cell: going where its value refers to, if it
+/// does, to the table `follows`; editing it, and setting it to NULL,
+/// where it may be.
+#[must_use]
+pub fn cell_menu(tab: TabId, follows: Option<&str>, edit: bool, null: bool) -> Vec<MenuEntry> {
+    let act = |action| Action::Sheet { tab, action };
+    let mut entries = Vec::new();
+    if let Some(table) = follows {
+        entries.push(
+            MenuEntry::new(&format!("Go to {table}"), act(SheetAction::Follow)).shortcut("Ctrl+B"),
+        );
+    }
+    if edit {
+        let entry = MenuEntry::new("Edit…", act(SheetAction::Edit)).shortcut("Shift+F2");
+        entries.push(if follows.is_some() { entry.divided() } else { entry });
+    }
+    if null {
+        entries.push(MenuEntry::new("Set NULL", act(SheetAction::SetNull)).shortcut("Ctrl+Alt+N"));
+    }
+    entries
 }
 
 /// What a menu of the Database tool is about.

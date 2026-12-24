@@ -16,7 +16,7 @@ use crate::{
     hit::SheetHit,
     views::{
         console_view::Console,
-        grid::{Grid, GridRequest, Want},
+        grid::{CellChoices, Grid, GridRequest, Want},
         sheet::SheetOutcome,
         table_view::TableViewer,
     },
@@ -90,10 +90,22 @@ impl SheetView {
     }
 
     /// What the user agreed to, asked in a dialog.
-    pub fn act(&mut self, action: SheetAction) {
+    pub fn act(&mut self, action: SheetAction) -> SheetOutcome {
         match self {
             Self::Table(viewer) => viewer.act(action),
-            Self::Console(console) => console.act(action),
+            Self::Console(console) => {
+                console.act(action);
+                SheetOutcome::None
+            }
+        }
+    }
+
+    /// Selects the cell at `row` and `column`, and says what its menu
+    /// offers; a console's rows offer nothing.
+    pub fn cell_choices(&mut self, row: usize, column: usize) -> Option<CellChoices> {
+        match self {
+            Self::Table(viewer) => Some(viewer.grid_mut().cell_choices(row, column)),
+            Self::Console(_) => None,
         }
     }
 

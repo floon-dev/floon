@@ -20,6 +20,8 @@
 
 mod edit;
 
+pub use edit::CellChoices;
+
 use std::collections::{BTreeMap, HashSet};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -711,7 +713,7 @@ impl Grid {
     }
 
     /// The row the selected value refers to, to open; or why not.
-    fn follow(&self) -> GridOutcome {
+    pub fn follow(&self) -> GridOutcome {
         if let Some(follow) = self.reference() {
             return follow;
         }

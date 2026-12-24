@@ -204,15 +204,27 @@ impl TableViewer {
     }
 
     /// What the user agreed to, asked in a dialog.
-    pub fn act(&mut self, action: SheetAction) {
+    pub fn act(&mut self, action: SheetAction) -> SheetOutcome {
         match action {
-            SheetAction::Submit => {
-                self.submit(false);
-            }
+            SheetAction::Submit => self.submit(false),
             SheetAction::Confirmed if self.submitting == Submitting::Asked => {
                 self.submitting = Submitting::Wanted { confirmed: true, preview: false };
+                SheetOutcome::None
             }
-            SheetAction::Confirmed => {}
+            SheetAction::Confirmed => SheetOutcome::None,
+            SheetAction::Follow => {
+                let outcome = self.grid.follow();
+                self.on_grid(outcome)
+            }
+            SheetAction::Edit => {
+                self.focus = Focus::Grid;
+                let outcome = self.grid.edit_selected();
+                self.on_grid(outcome)
+            }
+            SheetAction::SetNull => {
+                let outcome = self.grid.null_selected();
+                self.on_grid(outcome)
+            }
         }
     }
 
@@ -229,7 +241,8 @@ impl TableViewer {
         self.grid.set_sent(false);
         match reply {
             DatabaseReply::Edited { statements, .. } if preview => {
-                SheetOutcome::Preview(statements.clone())
+                let dialect = self.database.kind.dialect();
+                SheetOutcome::Preview { statements: statements.clone(), dialect }
             }
             DatabaseReply::Edited { statements, millis } => {
                 self.grid.submitted();
@@ -481,13 +494,13 @@ pub fn render(
     let null = viewer.grid.selected_nullable().then_some(("Ctrl+Alt+N", "NULL"));
     let keys: Vec<(&str, &str)> = match viewer.focus {
         Focus::Filter | Focus::Order => vec![("Enter", "apply"), ("Tab", "next"), ("Esc", "back")],
-        Focus::Grid if viewer.grid.is_editing() => [("Enter", "set"), ("Shift+Enter", "larger")]
+        Focus::Grid if viewer.grid.is_editing() => [("Enter", "set"), ("Shift+F2", "larger")]
             .into_iter()
             .chain(null)
             .chain([("Esc", "cancel")])
             .collect(),
         Focus::Grid if changed => vec![
-            ("Ctrl+Enter", "submit"),
+            ("Alt+Enter", "submit"),
             ("Ctrl+Z", "undo"),
             ("Enter", "edit"),
             ("Ins", "add row"),
@@ -701,6 +714,7 @@ mod tests {
     use protocol::{Cell, ColumnChange, ColumnInfo, ForeignKey, Page, Value};
 
     use super::*;
+    use crate::views::grid::CellChoices;
 
     fn viewer() -> TableViewer {
         let mut viewer = editable();
@@ -803,6 +817,38 @@ mod tests {
     }
 
     #[test]
+    fn a_cells_menu_offers_what_its_column_allows() {
+        let mut viewer = with_rows();
+        let choices = |viewer: &mut TableViewer, row, column| viewer.grid.cell_choices(row, column);
+        // A key that refers, NULL allowed: to go to, edit, NULL.
+        let refers = CellChoices { follows: Some("groups".into()), edit: true, null: true };
+        assert_eq!(choices(&mut viewer, 0, 3), refers);
+        // NOT NULL: no NULL.
+        let name = CellChoices { follows: None, edit: true, null: false };
+        assert_eq!(choices(&mut viewer, 1, 1), name);
+        assert_eq!(viewer.grid.selected(), (1, 1), "it selects the cell");
+        // Read only: only going.
+        viewer.listed(&DatabaseConnection { writable: false, ..viewer.database.clone() });
+        let only_going = CellChoices { follows: Some("groups".into()), edit: false, null: false };
+        assert_eq!(choices(&mut viewer, 0, 3), only_going);
+    }
+
+    #[test]
+    fn the_menus_actions_go_to_edit_and_set_null() {
+        let mut viewer = with_rows();
+        viewer.grid.cell_choices(0, 3);
+        let SheetOutcome::Follow { table, .. } = viewer.act(SheetAction::Follow) else { panic!() };
+        assert_eq!(table, "groups");
+        viewer.act(SheetAction::Edit);
+        assert!(viewer.grid.editing_full(), "the larger editor");
+        viewer.key(KeyEvent::from(KeyCode::Esc));
+        assert!(!viewer.grid.editing_full());
+        viewer.act(SheetAction::SetNull);
+        assert_eq!(viewer.grid.shown_cell(0, 3), Some(Cell::Null));
+        assert!(viewer.has_changes());
+    }
+
+    #[test]
     fn rows_are_added_and_deleted_and_null_is_set() {
         let mut viewer = with_rows();
         // NULL where the column takes it, and not where it does not.
@@ -867,7 +913,8 @@ mod tests {
         assert!(matches!(asked.request, DatabaseRequest::Edit { preview: true, .. }));
         let shown = DatabaseReply::Edited { statements: vec!["DELETE …".into()], millis: 0 };
         let outcome = viewer.answer(asked.generation, asked.want, &shown);
-        assert_eq!(outcome, SheetOutcome::Preview(vec!["DELETE …".into()]));
+        let statements = vec!["DELETE …".into()];
+        assert_eq!(outcome, SheetOutcome::Preview { statements, dialect: sql::Dialect::MySql });
         assert!(viewer.has_changes(), "previewed, nothing made");
         viewer.act(SheetAction::Submit);
         let asked = sent(&mut viewer);
@@ -956,6 +1003,34 @@ mod tests {
         typed(&mut viewer, "!");
         viewer.key(enter);
         assert_eq!(viewer.grid.shown_cell(0, 2), Some(Cell::Text(format!("{whole}!"))));
+    }
+
+    #[test]
+    fn the_keys_that_reach_it_in_any_terminal_submit_and_open_the_larger_editor() {
+        // Typed, then Alt+Enter: set, and submitted at once.
+        let mut viewer = with_rows();
+        viewer.key(KeyEvent::from(KeyCode::Right));
+        typed(&mut viewer, "Ann");
+        viewer.key(key(KeyCode::Enter, KeyModifiers::ALT));
+        assert!(!viewer.grid.is_editing());
+        let asked = sent(&mut viewer);
+        assert!(matches!(asked.request, DatabaseRequest::Edit { .. }));
+        // Held, then Alt+Enter in the grid.
+        let mut viewer = with_rows();
+        viewer.key(KeyEvent::from(KeyCode::Right));
+        typed(&mut viewer, "Ann");
+        viewer.key(KeyEvent::from(KeyCode::Enter));
+        viewer.key(key(KeyCode::Enter, KeyModifiers::ALT));
+        sent(&mut viewer);
+        // Shift+F2 opens the larger editor; Alt+Enter sets its value.
+        let mut viewer = with_rows();
+        viewer.key(KeyEvent::from(KeyCode::Right));
+        viewer.key(key(KeyCode::F(2), KeyModifiers::SHIFT));
+        assert!(viewer.grid.editing_full());
+        typed(&mut viewer, "!");
+        viewer.key(key(KeyCode::Enter, KeyModifiers::ALT));
+        assert!(!viewer.grid.is_editing());
+        assert_eq!(viewer.grid.shown_cell(0, 1), Some(Cell::Text("User 1!".into())));
     }
 
     #[test]
