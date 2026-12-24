@@ -260,7 +260,7 @@ speak the same protocol.
 
 A release fails when its schemas differ from the previous release's while
 neither number was raised (`scripts/check-protocol.sh`, run by the release
-workflow).
+workflow). Descriptions do not count: they may change on their own.
 
 ## Not there yet
 

@@ -361,8 +361,6 @@ pub enum Command {
     Shutdown,
 }
 
-/// A change of the sender's [`View`](model::View): what it shows, not
-/// what the workspace contains.
 /// A file that comes with a prompt.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Attachment {
@@ -372,6 +370,8 @@ pub struct Attachment {
     pub data: String,
 }
 
+/// A change of the sender's [`View`](model::View): what it shows, not
+/// what the workspace contains.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case", tag = "action")]
 pub enum ViewCommand {

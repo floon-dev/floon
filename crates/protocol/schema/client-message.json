@@ -127,7 +127,7 @@
       "minimum": 0
     },
     "Attachment": {
-      "description": "A change of the sender's [`View`](model::View): what it shows, not\nwhat the workspace contains.\nA file that comes with a prompt.",
+      "description": "A file that comes with a prompt.",
       "type": "object",
       "properties": {
         "data": {
@@ -3282,6 +3282,7 @@
       ]
     },
     "ViewCommand": {
+      "description": "A change of the sender's [`View`](model::View): what it shows, not\nwhat the workspace contains.",
       "oneOf": [
         {
           "type": "object",
