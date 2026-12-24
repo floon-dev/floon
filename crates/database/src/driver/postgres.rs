@@ -9,7 +9,7 @@ use sqlx::{
     postgres::{PgConnectOptions, PgPoolOptions, PgRow},
 };
 
-use super::{cursor, result_row, server::Dialect};
+use super::{MOST_CONNECTIONS, cursor, result_row, server::Dialect};
 use crate::target::Server;
 
 pub(super) struct Postgres;
@@ -28,13 +28,29 @@ impl Dialect for Postgres {
          NOT a.attnotnull, \
          EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = a.attrelid \
            AND i.indisprimary AND a.attnum = ANY(i.indkey)), \
-         pg_get_expr(d.adbin, d.adrelid), t.typcategory = 'N', t.typname = 'bytea' \
+         pg_get_expr(d.adbin, d.adrelid), t.typcategory = 'N', t.typname = 'bytea', \
+         a.attgenerated <> '', a.attidentity <> '', \
+         CASE WHEN t.typtype = 'd' THEN (WITH RECURSIVE base AS ( \
+           SELECT t.typbasetype AS oid UNION ALL \
+           SELECT b.typbasetype FROM pg_type b JOIN base USING (oid) WHERE b.typtype = 'd') \
+           SELECT format_type(b.oid, -1) FROM pg_type b JOIN base USING (oid) \
+           WHERE b.typtype <> 'd') END \
          FROM pg_attribute a JOIN pg_type t ON t.oid = a.atttypid \
          LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum \
          WHERE a.attrelid = (SELECT c.oid FROM pg_class c \
            JOIN pg_namespace n ON n.oid = c.relnamespace \
            WHERE n.nspname = current_schema() AND c.relname = $1) \
          AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum";
+    const FOREIGN: &'static str = "SELECT a.attname::text, r.relname::text, ra.attname::text \
+         FROM pg_constraint c \
+         CROSS JOIN LATERAL unnest(c.conkey, c.confkey) AS k(attnum, refnum) \
+         JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum \
+         JOIN pg_class r ON r.oid = c.confrelid \
+         JOIN pg_attribute ra ON ra.attrelid = c.confrelid AND ra.attnum = k.refnum \
+         WHERE c.contype = 'f' AND c.conrelid = (SELECT c.oid FROM pg_class c \
+           JOIN pg_namespace n ON n.oid = c.relnamespace \
+           WHERE n.nspname = current_schema() AND c.relname = $1) \
+         ORDER BY c.conname, a.attnum";
     const VERSION: &'static str = "SHOW server_version";
     const NUMBERS: &'static [&'static str] = &[
         "smallint", "integer", "bigint", "int2", "int4", "int8", "float4", "float8", "real",
@@ -58,7 +74,7 @@ impl Dialect for Postgres {
             options = options.database(&server.database);
         }
         PgPoolOptions::new()
-            .max_connections(5)
+            .max_connections(MOST_CONNECTIONS)
             .min_connections(0)
             .acquire_timeout(Duration::from_secs(5))
             .idle_timeout(Duration::from_secs(300))
@@ -79,11 +95,19 @@ impl Dialect for Postgres {
         Ok(ColumnInfo {
             name: row.try_get(0)?,
             type_name: row.try_get(1)?,
+            over: row.try_get(9)?,
             nullable: row.try_get(2)?,
             key: row.try_get(3)?,
             default: row.try_get(4)?,
             numeric: row.try_get(5)?,
             binary: row.try_get(6)?,
+            refers: None,
+            generated: row.try_get(7)?,
+            // An identity, or a serial: its default takes the next number.
+            auto: row.try_get::<bool, _>(8)?
+                || row
+                    .try_get::<Option<String>, _>(4)?
+                    .is_some_and(|default| default.starts_with("nextval(")),
         })
     }
 
@@ -95,13 +119,31 @@ impl Dialect for Postgres {
         format!("({expression})::int8")
     }
 
-    /// Text, cast to the key's own type, so that its index finds the row.
-    fn parameter(index: usize, key: &ColumnInfo) -> String {
-        format!("${index}::text::{}", key.type_name)
+    /// Text, cast to the column's own type, so that an index finds it; but
+    /// of any length: a cast to `varchar(5)` cuts what is longer without a
+    /// word, where writing it to the column fails; one to a domain does so
+    /// too, unless cast to the type it is over.
+    fn parameter(index: usize, column: &ColumnInfo) -> String {
+        format!("${index}::text::{}", any_length(column.over.as_ref().unwrap_or(&column.type_name)))
+    }
+
+    /// By the bytes of its text, whatever the column's collation.
+    fn still(index: usize, column: &ColumnInfo) -> String {
+        let text = Self::text(&Self::SQL.quote(&column.name));
+        format!("{text} COLLATE \"C\" = ${index}::text")
+    }
+
+    /// It prepares every statement.
+    fn is_unprepared(_: &sqlx::Error) -> bool {
+        false
     }
 
     fn limit(parameters: usize) -> String {
         format!("LIMIT ${} OFFSET ${}", parameters + 1, parameters + 2)
+    }
+
+    fn changed(result: &sqlx::postgres::PgQueryResult) -> u64 {
+        result.rows_affected()
     }
 
     /// "PostgreSQL 16.4" of "16.4 (Debian 16.4-1.pgdg120+2)".
@@ -134,5 +176,54 @@ impl Dialect for Postgres {
             }
         }
         Ok(row)
+    }
+}
+
+/// The type `name`, as `format_type` writes it, without the length or the
+/// precision it is declared with: `character varying(5)[]` is `character
+/// varying[]`. `character` and `bit` alone are of one character and one
+/// bit: their kind of any length is named otherwise.
+fn any_length(name: &str) -> String {
+    let (mut kept, mut depth, mut quoted) = (String::new(), 0_u32, false);
+    for c in name.chars() {
+        match c {
+            '"' => quoted = !quoted,
+            '(' if !quoted => depth += 1,
+            _ => {}
+        }
+        if depth == 0 {
+            kept.push(c);
+        }
+        if c == ')' && !quoted {
+            depth = depth.saturating_sub(1);
+        }
+    }
+    let (base, array) = kept.split_at(kept.find('[').unwrap_or(kept.len()));
+    match base {
+        "character" => format!("bpchar{array}"),
+        "bit" => format!("varbit{array}"),
+        _ => kept,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_type_of_any_length() {
+        for (name, any) in [
+            ("bigint", "bigint"),
+            ("character varying(5)", "character varying"),
+            ("character varying(5)[]", "character varying[]"),
+            ("character(5)", "bpchar"),
+            ("bit(4)[]", "varbit[]"),
+            ("numeric(12,4)", "numeric"),
+            ("timestamp(3) without time zone", "timestamp without time zone"),
+            ("\"char\"", "\"char\""),
+            ("shop.\"odd (type)\"", "shop.\"odd (type)\""),
+        ] {
+            assert_eq!(any_length(name), any);
+        }
     }
 }

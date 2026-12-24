@@ -101,12 +101,17 @@
   ],
   "$defs": {
     "Access": {
-      "description": "Whether a statement may change the database. Only reading is\nallowed yet; changing rows comes with its own mode, chosen by the user.",
+      "description": "Whether a statement may change the database.",
       "oneOf": [
         {
           "description": "Runs in a read-only transaction, and only statements that read.",
           "type": "string",
           "const": "read_only"
+        },
+        {
+          "description": "May change the database, where the user allowed it: a statement\nthat writes runs once, and is never run again to read its rows.",
+          "type": "string",
+          "const": "read_write"
         }
       ]
     },
@@ -165,6 +170,32 @@
       "enum": [
         "first",
         "second"
+      ]
+    },
+    "ColumnChange": {
+      "description": "A column's new value, and the value it had when read, if known\nwhole: the change is made only while it still has that value.",
+      "type": "object",
+      "properties": {
+        "column": {
+          "type": "string"
+        },
+        "value": {
+          "$ref": "#/$defs/Value"
+        },
+        "was": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Value"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "column",
+        "value"
       ]
     },
     "Command": {
@@ -1804,6 +1835,137 @@
             "port",
             "key"
           ]
+        },
+        {
+          "description": "Allows changing a database, or makes it read only again. Kept on\nthis computer, for where the database is now: once its settings\npoint elsewhere, it is read only again.",
+          "type": "object",
+          "properties": {
+            "connection": {
+              "type": "string"
+            },
+            "project": {
+              "$ref": "#/$defs/ProjectId"
+            },
+            "type": {
+              "type": "string",
+              "const": "set_writable"
+            },
+            "writable": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type",
+            "project",
+            "connection",
+            "writable"
+          ]
+        },
+        {
+          "description": "Begins a transaction that statements run in, kept open until\ncommitted or rolled back, or left unused for half an hour.",
+          "type": "object",
+          "properties": {
+            "connection": {
+              "type": "string"
+            },
+            "project": {
+              "$ref": "#/$defs/ProjectId"
+            },
+            "type": {
+              "type": "string",
+              "const": "begin"
+            }
+          },
+          "required": [
+            "type",
+            "project",
+            "connection"
+          ]
+        },
+        {
+          "description": "Commits a transaction begun, ending it.",
+          "type": "object",
+          "properties": {
+            "project": {
+              "$ref": "#/$defs/ProjectId"
+            },
+            "transaction": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "commit"
+            }
+          },
+          "required": [
+            "type",
+            "project",
+            "transaction"
+          ]
+        },
+        {
+          "description": "Rolls a transaction back, ending it.",
+          "type": "object",
+          "properties": {
+            "project": {
+              "$ref": "#/$defs/ProjectId"
+            },
+            "transaction": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "rollback"
+            }
+          },
+          "required": [
+            "type",
+            "project",
+            "transaction"
+          ]
+        },
+        {
+          "description": "Changes a table's rows, all in one transaction: all are made, or\nnone. Each update or delete is to find its one row.",
+          "type": "object",
+          "properties": {
+            "changes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/RowChange"
+              }
+            },
+            "confirmed": {
+              "type": "boolean"
+            },
+            "connection": {
+              "type": "string"
+            },
+            "preview": {
+              "description": "Only says the statements it would run, as\n[`DatabaseReply::Edited`], running none.",
+              "type": "boolean"
+            },
+            "project": {
+              "$ref": "#/$defs/ProjectId"
+            },
+            "table": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "edit"
+            }
+          },
+          "required": [
+            "type",
+            "project",
+            "connection",
+            "table",
+            "changes"
+          ]
         }
       ]
     },
@@ -2846,6 +3008,124 @@
       "format": "uint64",
       "minimum": 0
     },
+    "RowChange": {
+      "description": "A change to a table's rows.",
+      "oneOf": [
+        {
+          "description": "Sets columns of the row found by `key`.",
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              }
+            },
+            "set": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ColumnChange"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "update"
+            }
+          },
+          "required": [
+            "type",
+            "key",
+            "set"
+          ]
+        },
+        {
+          "description": "Adds a row of these values; the columns left out take their\ndefaults.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "insert"
+            },
+            "values": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/Value"
+                  }
+                ]
+              }
+            }
+          },
+          "required": [
+            "type",
+            "values"
+          ]
+        },
+        {
+          "description": "Deletes the row found by `key`, only while its columns in `was`\nstill hold the values read.",
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "delete"
+            },
+            "was": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/Value"
+                  }
+                ]
+              }
+            }
+          },
+          "required": [
+            "type",
+            "key"
+          ]
+        }
+      ]
+    },
     "RowsQuery": {
       "description": "Which rows of a table to read.",
       "type": "object",
@@ -3010,9 +3290,22 @@
           "$ref": "#/$defs/Access",
           "default": "read_only"
         },
+        "confirmed": {
+          "description": "The user agreed to what [`DatabaseReply::Confirm`] asked of it.",
+          "type": "boolean"
+        },
         "sql": {
           "description": "One statement: more are refused.",
           "type": "string"
+        },
+        "transaction": {
+          "description": "Runs in this transaction, begun with [`DatabaseRequest::Begin`]:\nits changes wait there for a commit.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
         }
       },
       "required": [
@@ -3199,6 +3492,40 @@
         "incoming",
         "behind",
         "ahead"
+      ]
+    },
+    "Value": {
+      "description": "A value to write.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "null"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "As text: the database reads it as the column's type.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "text"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ]
+        }
       ]
     },
     "ValueOf": {

@@ -176,6 +176,11 @@ impl App {
                         Cow::Owned(format!("{text} · {}", crate::keys::label(key)))
                     })
                 }
+                // A column's type, and what it refers to.
+                Hit::Sheet(crate::hit::SheetHit::Header(index)) => {
+                    let tab = self.shown_sheet_tab()?;
+                    self.sheets.get(tab)?.view.column_hint(index).map(Cow::Owned)
+                }
                 Hit::Sessions(project)
                     if self.sync.versions(project).iter().any(|version| version.newer) =>
                 {

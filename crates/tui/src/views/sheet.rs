@@ -9,23 +9,67 @@ use ratatui::{
     style::{Modifier, Style},
 };
 
-use super::{ViewContext, card, grid::GridOutcome, put, text_width, truncate, widen};
-use crate::hit::{Hit, HitMap};
+use super::{
+    ViewContext, card, grid::GridOutcome, pill, pill_width, put, text_width, truncate, widen,
+};
+use crate::hit::{Hit, HitMap, SheetHit};
 
-/// What a key or a click in a sheet asks of the interface.
+/// What a key, a click or an answer in a sheet asks of the interface.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SheetOutcome {
     None,
     Copy(String),
+    /// To say in passing, as why a value can't be edited.
+    Note(String),
+    /// To allow changes to its database, or only reading.
+    SetWritable(bool),
+    /// The database asks before it runs this: agreed, the sheet is given
+    /// [`SheetAction::Confirmed`](crate::actions::SheetAction).
+    Confirm(String),
+    /// The statements submitting would run, to show first.
+    Preview(Vec<String>),
+    /// To open the rows of `table` where `filter` holds.
+    Follow {
+        table: String,
+        filter: String,
+    },
 }
 
 impl From<GridOutcome> for SheetOutcome {
     fn from(outcome: GridOutcome) -> Self {
         match outcome {
             GridOutcome::Copy(text) => Self::Copy(text),
-            GridOutcome::None | GridOutcome::Sorted => Self::None,
+            GridOutcome::Note(text) => Self::Note(text),
+            // The sheet does what these ask.
+            GridOutcome::None
+            | GridOutcome::Sorted
+            | GridOutcome::Submit
+            | GridOutcome::Follow { .. } => Self::None,
         }
     }
+}
+
+/// Whether `database` may be changed, at `(x, y)`: a button that toggles
+/// it. Returns where it is.
+pub fn access(
+    database: &DatabaseConnection,
+    (x, y): (u16, u16),
+    end: u16,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) -> Rect {
+    let icons = ctx.theme.icons;
+    let hit = Hit::Sheet(SheetHit::Access);
+    let (label, style) = if database.writable {
+        (format!(" {} Changes allowed ", icons.edit), Style::new().fg(ctx.theme.attention))
+    } else {
+        (format!(" {} Read only ", icons.lock), ctx.theme.muted)
+    };
+    let style = if ctx.hovered(hit) { ctx.theme.hover } else { style };
+    let area = put(buf, x, y, &label, style, end);
+    hits.add(area, hit);
+    area
 }
 
 /// The parts of a sheet's frame.
@@ -76,7 +120,14 @@ pub fn footer(
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
 ) {
-    let area = database_label(database, area, buf, ctx);
+    let mut area = database_label(database, area, buf, ctx);
+    // A production database stands out.
+    if database.production {
+        let label = "PRODUCTION";
+        let x = area.right().saturating_sub(pill_width(label) + 1);
+        pill(buf, x, area.y, label, ctx.theme.tint(ctx.theme.danger), area.right());
+        area.width = x.saturating_sub(area.x + 1);
+    }
     keys_and_position(position, area, keys, status, buf, ctx);
 }
 

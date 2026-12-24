@@ -297,11 +297,56 @@ pub enum SheetHit {
     Editor,
     /// The line between the console's text and its results.
     Split,
-    /// What the console may do: only read.
+    /// Whether the database may be changed: toggles it.
     Access,
+    /// The value being edited: its text, the button to edit it in an
+    /// editor of its own, an enum's choice, and the editor's buttons.
+    EditorText,
+    EditorFull,
+    EditorChoice(usize),
+    EditorNull,
+    EditorCancel,
+    EditorApply,
+    /// The bar of the changes held: submits them, shows what would run,
+    /// lets go of them.
+    Submit,
+    Preview,
+    Revert,
+    /// The failure of a change: selects its row, shows its statement,
+    /// closes it.
+    FocusFailed,
+    FailedDetails,
+    DismissFailed,
+    /// The table's rows: adds one, marks the selected to delete.
+    AddRow,
+    DeleteRow,
+    /// Confirms what the database asked before it ran.
+    Confirm,
+    /// The console's transaction: automatic or manual, committed, rolled
+    /// back.
+    Transaction,
+    Commit,
+    Rollback,
+    /// The console's results: what ran, or the rows of the last.
+    Output,
+    Result,
 }
 
 impl SheetHit {
+    /// Whether it is a part of the value being edited.
+    #[must_use]
+    pub fn in_editor(self) -> bool {
+        matches!(
+            self,
+            Self::EditorText
+                | Self::EditorFull
+                | Self::EditorChoice(_)
+                | Self::EditorNull
+                | Self::EditorCancel
+                | Self::EditorApply
+        )
+    }
+
     /// Whether it is a part of the value shown whole.
     #[must_use]
     pub fn in_value(self) -> bool {
@@ -533,7 +578,16 @@ impl Hit {
             Self::Sheet(SheetHit::ValueCopy) => "Copy what is shown (C)",
             Self::Sheet(SheetHit::ValueClose) => "Close (Esc)",
             Self::Sheet(SheetHit::Clear) => "Clear the text and the results (undo with Ctrl+Z)",
-            Self::Sheet(SheetHit::Access) => "Only statements that read run",
+            Self::Sheet(SheetHit::Access) => "Allow changes to this database, or only reading",
+            Self::Sheet(SheetHit::EditorFull) => "Edit in a larger editor · Shift+Enter",
+            Self::Sheet(SheetHit::Submit) => "Make the changes · Ctrl+Enter",
+            Self::Sheet(SheetHit::Preview) => "Show the statements they would run",
+            Self::Sheet(SheetHit::Revert) => "Let go of all changes",
+            Self::Sheet(SheetHit::AddRow) => "Add a row · Insert",
+            Self::Sheet(SheetHit::DeleteRow) => "Delete the selected row · Delete",
+            Self::Sheet(SheetHit::Transaction) => "Auto: each statement is committed. Manual: you commit",
+            Self::Sheet(SheetHit::Commit) => "Commit the transaction",
+            Self::Sheet(SheetHit::Rollback) => "Undo the transaction's changes",
             Self::ExpandChanges(true) => "Expand all",
             Self::ExpandChanges(false) => "Collapse all",
             Self::GroupChanges(true) => "Group by folder",
@@ -627,7 +681,18 @@ impl Hit {
                 | SheetHit::Order
                 | SheetHit::Value
                 | SheetHit::ValueRaw(_)
-                | SheetHit::Editor,
+                | SheetHit::Editor
+                | SheetHit::EditorText
+                | SheetHit::EditorChoice(_)
+                | SheetHit::EditorNull
+                | SheetHit::EditorCancel
+                | SheetHit::EditorApply
+                | SheetHit::FocusFailed
+                | SheetHit::FailedDetails
+                | SheetHit::DismissFailed
+                | SheetHit::Confirm
+                | SheetHit::Output
+                | SheetHit::Result,
             )
             // Labelled where they are.
             | Self::Connection(_)

@@ -8,7 +8,7 @@ use protocol::{Command, DatabaseReply, DatabaseRequest, RequestId};
 
 use super::App;
 use crate::{
-    actions::{self, Action, DatabaseAction, DatabaseItem},
+    actions::{self, Action, DatabaseAction, DatabaseItem, SheetAction},
     hit::{DatabaseHit, Hit, SheetHit},
     sheets::{SheetDrag, SheetTab, SheetView},
     views::{
@@ -46,6 +46,8 @@ pub(super) enum DatabaseAsk {
     Settings(ProjectId),
     /// Trusting the SSH server the dialog's test found.
     Trust,
+    /// Allowing changes to a database of a project, or only reading.
+    Writable(ProjectId),
 }
 
 impl App {
@@ -71,6 +73,7 @@ impl App {
             DatabaseRequest::Remove { .. } => DatabaseAsk::Remove,
             DatabaseRequest::Settings { project, .. } => DatabaseAsk::Settings(*project),
             DatabaseRequest::TrustHost { .. } => DatabaseAsk::Trust,
+            DatabaseRequest::SetWritable { project, .. } => DatabaseAsk::Writable(*project),
             // What else is asked says what for itself, through
             // `send_database`: rows by their grid, a console's text by its
             // tab, a test by its attempt. Sent here, only a failure shows.
@@ -83,7 +86,11 @@ impl App {
             | DatabaseRequest::CountRun { .. }
             | DatabaseRequest::Value { .. }
             | DatabaseRequest::Console { .. }
-            | DatabaseRequest::Columns { .. } => DatabaseAsk::Quiet,
+            | DatabaseRequest::Columns { .. }
+            | DatabaseRequest::Begin { .. }
+            | DatabaseRequest::Commit { .. }
+            | DatabaseRequest::Rollback { .. }
+            | DatabaseRequest::Edit { .. } => DatabaseAsk::Quiet,
         };
         self.send_database(request, ask);
     }
@@ -250,10 +257,13 @@ impl App {
                     }
                 }
             }
+            (DatabaseAsk::Writable(project), DatabaseReply::Done) => {
+                self.ask_database(DatabaseRequest::Connections { project });
+            }
             (DatabaseAsk::Settings(project), DatabaseReply::Settings { settings }) => {
                 self.set_connection_dialog(Some(ConnectionDialog::edit(project, settings)));
             }
-            (DatabaseAsk::Settings(_) | DatabaseAsk::Quiet, _) => {
+            (DatabaseAsk::Settings(_) | DatabaseAsk::Quiet | DatabaseAsk::Writable(_), _) => {
                 if let Some(message) = failed {
                     self.toast(message, ToastKind::Error);
                 }
@@ -272,7 +282,11 @@ impl App {
         reply: &DatabaseReply,
     ) {
         match self.sheets.get_mut(tab) {
-            Some(tab) => tab.view.answer(generation, want, reply),
+            Some(open) => {
+                let outcome = open.view.answer(generation, want, reply);
+                self.on_sheet_outcome(tab, outcome);
+                return;
+            }
             None => {
                 if let DatabaseReply::Ran { cursor: Some(cursor), .. }
                 | DatabaseReply::Count { cursor: Some(cursor), .. }
@@ -340,6 +354,10 @@ impl App {
 
     /// Does what a menu of the Database tool chose.
     pub(super) fn on_database_action(&mut self, project: ProjectId, action: DatabaseAction) {
+        if let DatabaseAction::SetWritable { connection, writable } = action {
+            self.ask_database(DatabaseRequest::SetWritable { project, connection, writable });
+            return;
+        }
         // The tool shows the active project's databases.
         if self.tools.database.project() != Some(project) {
             return;
@@ -363,6 +381,7 @@ impl App {
                 self.ask_database(DatabaseRequest::Remove { project, connection });
                 DatabaseOutcome::None
             }
+            DatabaseAction::SetWritable { .. } => DatabaseOutcome::None,
         };
         self.on_database_outcome(outcome);
     }
@@ -459,8 +478,9 @@ impl App {
     /// returns whether one was.
     pub(super) fn on_table_key(&mut self, key: KeyEvent) -> bool {
         let Some(shown) = self.shown_sheet() else { return false };
+        let tab = shown.id;
         let outcome = shown.view.key(key);
-        self.on_table_outcome(outcome);
+        self.on_sheet_outcome(tab, outcome);
         true
     }
 
@@ -473,21 +493,147 @@ impl App {
         mouse: MouseEvent,
     ) -> Option<SheetDrag> {
         let shown = self.shown_sheet()?;
+        let tab = shown.id;
         let at = ratatui::layout::Position::new(mouse.column, mouse.row);
         let extend = mouse.modifiers.contains(KeyModifiers::SHIFT);
         let (outcome, drag) = shown.view.press(hit, double, at, extend);
-        self.on_table_outcome(outcome);
+        self.on_sheet_outcome(tab, outcome);
         drag
     }
 
-    fn on_table_outcome(&mut self, outcome: SheetOutcome) {
+    /// Does what the sheet of `tab` asked; then asks for what it wants.
+    fn on_sheet_outcome(&mut self, tab: TabId, outcome: SheetOutcome) {
+        let project = self.sheets.get(tab).map(|open| open.project);
+        let database = self.sheet_database(tab);
         match outcome {
-            SheetOutcome::None => self.request_rows(),
+            SheetOutcome::None => {}
             SheetOutcome::Copy(text) => {
                 self.perform(Action::CopyText(text));
             }
+            SheetOutcome::Note(text) => self.toast(text, ToastKind::Info),
+            SheetOutcome::SetWritable(writable) => {
+                if let (Some(project), Some((connection, name))) = (project, database) {
+                    self.ask_to_set_writable(project, connection, &name, writable);
+                }
+            }
+            SheetOutcome::Confirm(message) => {
+                let go = Action::Sheet { tab, action: SheetAction::Confirmed };
+                let table =
+                    matches!(self.sheets.get(tab).map(|t| &t.view), Some(SheetView::Table(_)));
+                let (title, label) =
+                    if table { ("Submit changes?", "Submit") } else { ("Run it?", "Run") };
+                let lines = vec![message, "It can't be undone.".into()];
+                self.dialog = Some(Dialog::confirm(title, lines, label, go));
+            }
+            SheetOutcome::Preview(statements) => {
+                let submit = Action::Sheet { tab, action: SheetAction::Submit };
+                let lines = previewed(&statements);
+                self.dialog = Some(Dialog::offer("Submit changes?", &lines, "Submit", submit));
+            }
+            SheetOutcome::Follow { table, filter } => {
+                if let (Some(project), Some((connection, _))) = (project, database) {
+                    self.follow_reference(project, &connection, &table, filter);
+                }
+            }
         }
+        self.request_rows();
         self.keep_console_text(false);
+    }
+
+    /// The database a sheet's tab is of: its id and its name.
+    fn sheet_database(&self, tab: TabId) -> Option<(String, String)> {
+        let open = self.sheets.get(tab)?;
+        let sheet =
+            self.workspace.project(open.project)?.tabs.iter().find(|t| t.id == tab)?.sheet()?;
+        Some((sheet.connection.clone(), sheet.database.clone()))
+    }
+
+    /// Allows changes to a database, asking first; or only reading.
+    fn ask_to_set_writable(
+        &mut self,
+        project: ProjectId,
+        connection: String,
+        name: &str,
+        writable: bool,
+    ) {
+        let uncommitted = self.sheets.uncommitted(project, &connection);
+        let action = Action::Database {
+            project,
+            action: DatabaseAction::SetWritable { connection, writable },
+        };
+        if !writable {
+            match uncommitted {
+                Some(rows) => {
+                    let lines = vec![format!("{rows}: the transaction is rolled back.")];
+                    self.dialog = Some(Dialog::confirm("Only read?", lines, "Roll back", action));
+                }
+                None => {
+                    self.perform(action);
+                }
+            }
+            return;
+        }
+        let lines = vec![
+            format!("Statements may change “{name}”; its rows can be edited."),
+            "Statements that destroy data ask first.".into(),
+        ];
+        self.dialog = Some(Dialog::confirm("Allow changes?", lines, "Allow changes", action));
+    }
+
+    /// Opens `table` of `connection` where `filter` holds: the row a value
+    /// refers to.
+    fn follow_reference(
+        &mut self,
+        project: ProjectId,
+        connection: &str,
+        table: &str,
+        filter: String,
+    ) {
+        let open = self
+            .workspace
+            .project(project)
+            .into_iter()
+            .flat_map(|project| &project.tabs)
+            .find(|tab| {
+                tab.sheet().is_some_and(|s| {
+                    s.connection == connection && s.table.as_deref() == Some(table)
+                })
+            })
+            .map(|tab| tab.id);
+        match open.and_then(|tab| self.sheets.get_mut(tab)).map(|tab| &mut tab.view) {
+            Some(SheetView::Table(viewer)) => viewer.filter_by(&filter),
+            _ => {
+                self.sheets.filter_on_open(
+                    project,
+                    connection.to_owned(),
+                    table.to_owned(),
+                    filter,
+                );
+            }
+        }
+        let Some(database) = self.sheet_database_name(project, connection) else { return };
+        let sheet =
+            Sheet { connection: connection.to_owned(), database, table: Some(table.to_owned()) };
+        self.engine.send(Command::OpenSheet { project, sheet });
+    }
+
+    /// The name of database `connection` of `project`, as a tab of it has.
+    fn sheet_database_name(&self, project: ProjectId, connection: &str) -> Option<String> {
+        self.workspace
+            .project(project)?
+            .tabs
+            .iter()
+            .filter_map(|tab| tab.sheet())
+            .find(|sheet| sheet.connection == connection)
+            .map(|sheet| sheet.database.clone())
+    }
+
+    /// Does what a dialog agreed to of the sheet of `tab`.
+    pub(super) fn on_sheet_action(&mut self, tab: TabId, action: SheetAction) {
+        if let Some(open) = self.sheets.get_mut(tab) {
+            open.view.act(action);
+        }
+        self.request_rows();
     }
 
     pub(super) fn on_connection_press(&mut self, hit: Option<Hit>) {
@@ -526,6 +672,29 @@ impl App {
     }
 }
 
+/// The statements submitting would run, as the dialog lists them.
+fn previewed(statements: &[String]) -> Vec<String> {
+    /// Statements shown, and characters of one.
+    const MOST: usize = 8;
+    const CHARS: usize = 220;
+    let mut lines = vec!["In one transaction:".to_owned()];
+    lines.extend(statements.iter().take(MOST).map(|sql| {
+        // Of a long one, its start and its end: which row it is of.
+        let sql = sql.replace(['\n', '\r', '\t'], " ");
+        let chars = sql.chars().count();
+        if chars <= CHARS {
+            return format!("{sql};");
+        }
+        let start: String = sql.chars().take(CHARS * 2 / 3).collect();
+        let end: String = sql.chars().skip(chars - CHARS / 3).collect();
+        format!("{start} … {end};")
+    }));
+    if statements.len() > MOST {
+        lines.push(format!("… and {} more.", statements.len() - MOST));
+    }
+    lines
+}
+
 /// What a test of the dialog's settings found.
 fn tested(reply: DatabaseReply) -> Tested {
     match reply {
@@ -535,5 +704,22 @@ fn tested(reply: DatabaseReply) -> Tested {
         }
         DatabaseReply::Failed { message } => Tested::Failed(message),
         _ => Tested::Failed(String::new()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_preview_shows_which_row_a_long_statement_is_of() {
+        let long = format!("UPDATE t SET bio = '{}' WHERE id = 7", "é\n".repeat(500));
+        let mut statements = vec!["DELETE FROM t WHERE id = 1".to_owned(); 9];
+        statements[0] = long;
+        let lines = previewed(&statements);
+        assert_eq!(lines.len(), 10);
+        assert!(lines[1].starts_with("UPDATE t SET bio = 'é é"), "{}", lines[1]);
+        assert!(lines[1].ends_with("' WHERE id = 7;"), "{}", lines[1]);
+        assert_eq!(lines[9], "… and 1 more.");
     }
 }

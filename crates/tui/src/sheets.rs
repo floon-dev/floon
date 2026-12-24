@@ -12,6 +12,7 @@ use protocol::{DatabaseConnection, DatabaseReply, DatabaseRequest, TableInfo, Ta
 use ratatui::layout::Position;
 
 use crate::{
+    actions::SheetAction,
     hit::SheetHit,
     views::{
         console_view::Console,
@@ -67,11 +68,44 @@ impl SheetView {
         }
     }
 
-    pub fn answer(&mut self, generation: u64, want: Want, reply: &DatabaseReply) {
+    /// What was asked, answered; says what the interface is to do.
+    pub fn answer(&mut self, generation: u64, want: Want, reply: &DatabaseReply) -> SheetOutcome {
         match self {
             Self::Table(viewer) => viewer.answer(generation, want, reply),
             Self::Console(console) => console.answer(generation, want, reply),
         }
+    }
+
+    /// What closing it would lose, in words: changes not submitted, or
+    /// not committed.
+    #[must_use]
+    pub fn unsaved(&self) -> Option<String> {
+        match self {
+            Self::Table(viewer) if viewer.has_changes() => {
+                Some(format!("{}, not submitted.", viewer.changes()))
+            }
+            Self::Table(_) => None,
+            Self::Console(console) => console.uncommitted().map(|rows| format!("{rows}.")),
+        }
+    }
+
+    /// What the user agreed to, asked in a dialog.
+    pub fn act(&mut self, action: SheetAction) {
+        match self {
+            Self::Table(viewer) => viewer.act(action),
+            Self::Console(console) => console.act(action),
+        }
+    }
+
+    /// The column at `index` of the rows shown, as its header's hint:
+    /// what it refers to.
+    #[must_use]
+    pub fn column_hint(&self, index: usize) -> Option<String> {
+        let grid = match self {
+            Self::Table(viewer) => viewer.grid(),
+            Self::Console(console) => console.grid()?,
+        };
+        grid.column_hint(index)
     }
 
     pub fn key(&mut self, key: KeyEvent) -> SheetOutcome {
@@ -107,6 +141,13 @@ impl SheetView {
         };
         if drag.is_some() {
             return (SheetOutcome::None, drag);
+        }
+        // In the larger editor of a value, the cursor goes where pressed.
+        if hit == SheetHit::EditorText
+            && let Some(grid) = self.grid_mut().filter(|grid| grid.editing_full())
+        {
+            grid.press_editor(at, extend);
+            return (SheetOutcome::None, None);
         }
         let outcome = match self {
             Self::Table(viewer) => viewer.click(hit, double),
@@ -218,6 +259,9 @@ pub struct Sheets {
     asked: HashSet<ProjectId>,
     /// Statements to add to a console once its tab shows it.
     prefill: HashMap<(ProjectId, String), String>,
+    /// Filters to apply to a table once its tab shows it: of a project,
+    /// a database and a table.
+    filters: HashMap<(ProjectId, String, String), String>,
 }
 
 /// What [`Sheets::follow`] found to do.
@@ -265,12 +309,21 @@ impl Sheets {
                 let tables = self.tables.get(&(project.id, sheet.connection.clone()));
                 let view = make(project.id, database.clone(), sheet, tables);
                 let mut open = SheetTab { id: tab.id, project: project.id, view };
-                if let SheetView::Console(console) = &mut open.view {
-                    followed.consoles.push((tab.id, console.text_request()));
-                    if let Some(statement) =
-                        self.prefill.remove(&(project.id, sheet.connection.clone()))
-                    {
-                        console.add(&statement);
+                match &mut open.view {
+                    SheetView::Console(console) => {
+                        followed.consoles.push((tab.id, console.text_request()));
+                        if let Some(statement) =
+                            self.prefill.remove(&(project.id, sheet.connection.clone()))
+                        {
+                            console.add(&statement);
+                        }
+                    }
+                    SheetView::Table(viewer) => {
+                        let table = sheet.table.clone().unwrap_or_default();
+                        let key = (project.id, sheet.connection.clone(), table);
+                        if let Some(filter) = self.filters.remove(&key) {
+                            viewer.filter_by(&filter);
+                        }
                     }
                 }
                 self.open.insert(tab.id, open);
@@ -316,13 +369,40 @@ impl Sheets {
         self.prefill.insert((project, connection), statement);
     }
 
+    /// Filters `table` of `connection` by `filter` once its tab shows it.
+    pub fn filter_on_open(
+        &mut self,
+        project: ProjectId,
+        connection: String,
+        table: String,
+        filter: String,
+    ) {
+        self.filters.insert((project, connection, table), filter);
+    }
+
     pub fn get_mut(&mut self, id: TabId) -> Option<&mut SheetTab> {
         self.open.get_mut(&id)
     }
 
-    #[cfg(test)]
-    fn get(&self, id: TabId) -> Option<&SheetTab> {
+    pub fn get(&self, id: TabId) -> Option<&SheetTab> {
         self.open.get(&id)
+    }
+
+    /// What closing the sheets would lose, in words, each.
+    pub fn unsaved(&self) -> impl Iterator<Item = String> {
+        self.open.values().filter_map(|tab| tab.view.unsaved())
+    }
+
+    /// Whether a console of database `connection` of `project` has a
+    /// transaction open: the rows it changed, in words.
+    #[must_use]
+    pub fn uncommitted(&self, project: ProjectId, connection: &str) -> Option<String> {
+        self.open.values().find_map(|tab| match &tab.view {
+            SheetView::Console(console) if console.is_of(project, connection) => {
+                console.uncommitted()
+            }
+            _ => None,
+        })
     }
 
     /// Every sheet shown, to keep the consoles' texts.
@@ -366,6 +446,8 @@ mod tests {
             source: ConnectionSource::Saved,
             target: String::new(),
             detail: ".env".into(),
+            writable: false,
+            production: false,
         }
     }
 

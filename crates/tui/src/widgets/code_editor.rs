@@ -95,6 +95,9 @@ pub struct CodeEditor {
     area: Rect,
     /// Scrolled by the wheel: the cursor need not show.
     scrolled: bool,
+    /// Tabs and control characters stay in the text, as in a value of a
+    /// database; else tabs become spaces, as in code.
+    exact: bool,
 }
 
 impl Default for CodeEditor {
@@ -112,21 +115,39 @@ impl Default for CodeEditor {
             version: 0,
             area: Rect::default(),
             scrolled: false,
+            exact: false,
         }
     }
 }
 
 impl CodeEditor {
+    /// An editor of `text` to the last character: untouched, it gives
+    /// back the same.
+    #[must_use]
+    pub fn exact(text: &str) -> Self {
+        let mut editor = Self { exact: true, ..Self::default() };
+        editor.set_text(text);
+        editor
+    }
+
     #[must_use]
     pub fn text(&self) -> String {
         self.lines.join("\n")
     }
 
+    fn split_lines(&self, text: &str) -> Vec<String> {
+        if self.exact {
+            return text.split('\n').map(str::to_owned).collect();
+        }
+        let text = text.replace("\r\n", "\n").replace('\t', "    ");
+        text.split('\n').map(str::to_owned).collect()
+    }
+
     /// Replaces the text, the cursor at its end; undo forgets.
     pub fn set_text(&mut self, text: &str) {
         let version = self.version;
-        *self = Self::default();
-        self.lines = split_lines(text);
+        *self = Self { exact: self.exact, ..Self::default() };
+        self.lines = self.split_lines(text);
         self.cursor = self.end();
         self.version = version + 1;
     }
@@ -284,7 +305,8 @@ impl CodeEditor {
     }
 
     /// Inserts text at the cursor, in place of the selection: typed or
-    /// pasted. Tabs become spaces, other control characters go.
+    /// pasted. Tabs become spaces, other control characters go, unless
+    /// the text is kept exact.
     pub fn insert(&mut self, text: &str) {
         let typed = text.chars().count() == 1 && !text.contains(char::is_whitespace);
         self.remember(if typed && self.selected().is_none() { Edit::Typing } else { Edit::Other });
@@ -293,8 +315,11 @@ impl CodeEditor {
 
     fn put(&mut self, text: &str) {
         self.delete_selection();
-        let text = text.replace("\r\n", "\n").replace('\r', "\n").replace('\t', "    ");
-        let text: String = text.chars().filter(|c| *c == '\n' || !c.is_control()).collect();
+        let mut text = text.replace("\r\n", "\n").replace('\r', "\n");
+        if !self.exact {
+            text = text.replace('\t', "    ");
+        }
+        text.retain(|c| matches!(c, '\n' | '\t') || !c.is_control());
         let at = self.byte(self.cursor);
         let tail = self.lines[self.cursor.line].split_off(at);
         let mut pieces = text.split('\n');
@@ -773,7 +798,13 @@ impl CodeEditor {
                     if selection.is_some_and(|(start, end)| start <= point && point < end) {
                         cell_style = cell_style.patch(style.selection);
                     }
-                    if column >= self.left {
+                    if c == '\t' {
+                        // As the spaces it takes, those scrolled past not.
+                        for _ in self.left.max(column)..column + w {
+                            buf[(x, y)].set_char(' ').set_style(cell_style);
+                            x += 1;
+                        }
+                    } else if column >= self.left && w > 0 {
                         buf[(x, y)].set_char(c).set_style(cell_style);
                         x += u16::try_from(w).unwrap_or(0);
                     }
@@ -805,13 +836,10 @@ impl CodeEditor {
     }
 }
 
-fn split_lines(text: &str) -> Vec<String> {
-    let text = text.replace("\r\n", "\n").replace('\t', "    ");
-    text.split('\n').map(str::to_owned).collect()
-}
-
+/// Columns `c` takes: a tab four, wherever it is; a control character
+/// none.
 fn width(c: char) -> usize {
-    c.width().unwrap_or(0)
+    if c == '\t' { 4 } else { c.width().unwrap_or(0) }
 }
 
 fn is_word(c: char) -> bool {
@@ -894,6 +922,20 @@ mod tests {
         assert_eq!(editor.cursor, Point { line: 1, column: 0 });
         editor.insert("x\r\ny");
         assert_eq!(editor.text(), "é1\nx\nyab");
+    }
+
+    #[test]
+    fn an_exact_text_keeps_its_tabs_and_line_ends() {
+        let text = "a\tb\r\nc\u{1}\n";
+        let mut editor = CodeEditor::exact(text);
+        assert_eq!(editor.text(), text);
+        editor.insert("x\ty");
+        assert_eq!(editor.text(), format!("{text}x\ty"));
+        let area = Rect::new(0, 0, 20, 4);
+        let mut buf = Buffer::empty(area);
+        editor.render(area, &mut buf, &EditorStyle::default(), &Decoration::default());
+        let line: String = (5..12).map(|x| buf[(x, 0)].symbol().to_owned()).collect();
+        assert_eq!(line, "a    b ");
     }
 
     #[test]

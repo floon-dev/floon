@@ -738,6 +738,10 @@
       "description": "A column of a table.",
       "type": "object",
       "properties": {
+        "auto": {
+          "description": "Filled by the database when a new row leaves it out, as an\nauto-increment or an identity.",
+          "type": "boolean"
+        },
         "binary": {
           "description": "Holds binary data: shown as its size.",
           "type": "boolean"
@@ -747,6 +751,10 @@
             "string",
             "null"
           ]
+        },
+        "generated": {
+          "description": "Computed by the database from other columns: never written.",
+          "type": "boolean"
         },
         "key": {
           "description": "Part of the primary key.",
@@ -761,6 +769,24 @@
         "numeric": {
           "description": "Holds numbers: shown right-aligned.",
           "type": "boolean"
+        },
+        "over": {
+          "description": "The type its type is made over, of a type of the user's own, as a\nPostgreSQL domain.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "refers": {
+          "description": "Refers to a row of another table.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ForeignKey"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "type_name": {
           "description": "Its type as the database writes it, e.g. `varchar(255)`.",
@@ -1004,12 +1030,20 @@
           "description": "What it is called: the database's name, or the one the user gave.",
           "type": "string"
         },
+        "production": {
+          "description": "Its project runs in production, as its `.env` says: every change\nasks first.",
+          "type": "boolean"
+        },
         "source": {
           "$ref": "#/$defs/ConnectionSource"
         },
         "target": {
           "description": "Where it is, e.g. `root@127.0.0.1:3306/shop`, or a file's path.",
           "type": "string"
+        },
+        "writable": {
+          "description": "The user allowed changing it: statements that write run, and its\ntables' rows can be edited. Read only until then.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -1319,6 +1353,113 @@
             "port",
             "key",
             "fingerprint"
+          ]
+        },
+        {
+          "description": "It needs the user's word first: `message` says what it does, to\nask; asked again with `confirmed`, it is done.",
+          "type": "object",
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "confirm"
+            }
+          },
+          "required": [
+            "type",
+            "message"
+          ]
+        },
+        {
+          "description": "A transaction begun, to run statements in.",
+          "type": "object",
+          "properties": {
+            "transaction": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "began"
+            }
+          },
+          "required": [
+            "type",
+            "transaction"
+          ]
+        },
+        {
+          "description": "The transaction is no longer open, and why: rolled back, as after\nhalf an hour unused, or ended by a statement run in it.",
+          "type": "object",
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "transaction_over"
+            }
+          },
+          "required": [
+            "type",
+            "message"
+          ]
+        },
+        {
+          "description": "The rows changed, by these statements, as a person would write\nthem, in so many milliseconds; or, previewed, what would run.",
+          "type": "object",
+          "properties": {
+            "millis": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "statements": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "edited"
+            }
+          },
+          "required": [
+            "type",
+            "statements",
+            "millis"
+          ]
+        },
+        {
+          "description": "The changes failed at `change`, by its index, and none was made.",
+          "type": "object",
+          "properties": {
+            "change": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "message": {
+              "type": "string"
+            },
+            "statement": {
+              "description": "The statement that failed, as a person would write it.",
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "edit_failed"
+            }
+          },
+          "required": [
+            "type",
+            "change",
+            "message",
+            "statement"
           ]
         },
         {
@@ -2473,6 +2614,22 @@
       "required": [
         "name",
         "kind"
+      ]
+    },
+    "ForeignKey": {
+      "description": "The column of another table a column refers to, by a foreign key.",
+      "type": "object",
+      "properties": {
+        "column": {
+          "type": "string"
+        },
+        "table": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "table",
+        "column"
       ]
     },
     "Found": {
@@ -4733,9 +4890,12 @@
       "description": "What running a statement gave.",
       "oneOf": [
         {
-          "description": "Rows, a page of them.",
+          "description": "Rows, a page of them. `cut` when the statement gave more rows than\nwere kept, as of one that ran once: there are none to read after\nthe last.",
           "type": "object",
           "properties": {
+            "cut": {
+              "type": "boolean"
+            },
             "page": {
               "$ref": "#/$defs/Page"
             },

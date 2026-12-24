@@ -14,10 +14,15 @@
 //! ╰───────────────────────────────────────────────────────────────────╯
 //! ```
 //!
-//! Only statements that read run: the database refuses the others, and
-//! the console says so. Its text is kept on this computer, per database.
+//! While its database is read only, only statements that read run: the
+//! others are refused, and the console says so. Once changes are allowed,
+//! every statement runs, and those that destroy data ask first. Several
+//! statements selected run one after the other, until one fails; what ran
+//! is logged in the Output, the rows of the last in the Result. In a
+//! manual transaction, nothing is kept until committed. Its text is kept
+//! on this computer, per database.
 
-use std::{ops::Range, time::Instant};
+use std::{collections::VecDeque, ops::Range, time::Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use model::{ProjectColor, ProjectId};
@@ -29,15 +34,16 @@ use ratatui::{
     layout::{Position, Rect},
     style::{Modifier, Style},
 };
-use sql::{Dialect, TokenKind};
+use sql::{Dialect, StatementKind, TokenKind};
 
 use super::{
     ViewContext,
     grid::{self, Grid, GridRequest, Source, Want},
     grouped, put,
     sheet::{self, SheetOutcome},
-    wrap,
+    text_width, took, truncate, wrap,
 };
+use crate::actions::SheetAction;
 use crate::{
     hit::{Hit, HitMap, SheetHit},
     widgets::{CodeEditor, Decoration, EditorOutcome, EditorStyle},
@@ -70,10 +76,42 @@ struct Run {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum RunState {
     Running(Instant),
-    Rows { millis: u64 },
-    Done { changed: u64, millis: u64 },
+    Rows {
+        millis: u64,
+    },
+    Done {
+        changed: u64,
+        millis: u64,
+    },
     Failed(String),
+    /// The database asks first, saying this.
+    Confirm(String),
 }
+
+/// A line of the Output: what ran, or what was done, and how it went.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Logged {
+    sql: String,
+    state: RunState,
+}
+
+/// What the results show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shown {
+    Output,
+    Rows,
+}
+
+/// How statements are committed: each as it runs, or together by the
+/// user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Auto,
+    Manual,
+}
+
+/// Lines of the Output kept.
+const LOGGED: usize = 200;
 
 #[derive(Debug)]
 pub struct Console {
@@ -104,6 +142,24 @@ pub struct Console {
     /// Where the line between the editor and the results was drawn, and
     /// the area they share.
     split: Option<(u16, Rect)>,
+    /// Statements to run once the one running is done, in order.
+    queue: VecDeque<Choice>,
+    /// What ran, the last last.
+    log: Vec<Logged>,
+    shown: Shown,
+    mode: Mode,
+    /// The manual transaction, once begun.
+    transaction: Option<u64>,
+    /// Rows changed in it.
+    uncommitted: u64,
+    /// Beginning one, to run the statements queued once it is.
+    beginning: bool,
+    /// Ending it: committing if true, else rolling back.
+    ending: Option<bool>,
+    /// Requests of its own to send: to begin a transaction or end it.
+    pending: Vec<GridRequest>,
+    /// Asked of the database's transactions, to tell apart old answers.
+    generation: u64,
 }
 
 /// What decides the statement chosen: the text's version, the cursor and
@@ -131,6 +187,16 @@ impl Console {
             saved: (0, Instant::now()),
             prefill: None,
             split: None,
+            queue: VecDeque::new(),
+            log: Vec::new(),
+            shown: Shown::Output,
+            mode: Mode::Auto,
+            transaction: None,
+            uncommitted: 0,
+            beginning: false,
+            ending: None,
+            pending: Vec::new(),
+            generation: 0,
         }
     }
 
@@ -139,7 +205,18 @@ impl Console {
     pub fn listed(&mut self, database: &DatabaseConnection) {
         if database.id == self.database.id {
             self.database = database.clone();
+            // Read only from now on, the engine rolled it back.
+            if !database.writable && self.transaction.is_some() {
+                let message = "Read only: the transaction was rolled back.";
+                self.log("ROLLBACK".into(), RunState::Failed(message.into()));
+                self.transaction_over();
+            }
         }
+    }
+
+    #[must_use]
+    pub fn grid(&self) -> Option<&Grid> {
+        self.grid.as_ref().filter(|_| self.shows_rows())
     }
 
     #[must_use]
@@ -236,6 +313,26 @@ impl Console {
         }
     }
 
+    /// The statements to run: each of those selected, else the one at
+    /// the cursor.
+    fn chosen_all(&mut self) -> Vec<Choice> {
+        let text = self.editor.text();
+        if let Some(range) = self.editor.selection() {
+            let selected = &text[range.clone()];
+            let statements: Vec<Choice> = sql::statements(selected, self.dialect())
+                .into_iter()
+                .map(|statement| {
+                    let at = range.start + statement.range.start..range.start + statement.range.end;
+                    (text[at.clone()].to_owned(), at)
+                })
+                .collect();
+            if statements.len() > 1 {
+                return statements;
+            }
+        }
+        self.chosen().into_iter().collect()
+    }
+
     fn find_chosen(&self) -> Option<Choice> {
         let text = self.editor.text();
         if let Some(range) = self.editor.selection() {
@@ -250,14 +347,64 @@ impl Console {
         Some((text[statement.range.clone()].to_owned(), statement.range))
     }
 
-    /// Runs the statement chosen.
+    /// Runs the statements chosen, one after the other.
     fn run(&mut self) {
-        let Some((sql, range)) = self.chosen() else {
+        let chosen = self.chosen_all();
+        if chosen.is_empty() {
             self.drop_results();
             return;
+        }
+        if self.beginning || self.ending.is_some() || self.is_running() {
+            return;
+        }
+        self.decline();
+        self.queue = chosen.into();
+        self.run_next();
+    }
+
+    /// Whether a statement runs.
+    fn is_running(&self) -> bool {
+        matches!(self.run.as_ref().map(|run| &run.state), Some(RunState::Running(_)))
+    }
+
+    /// The statement that waits to be confirmed, if one does, is not run,
+    /// nor those after it: something else was asked for since.
+    fn decline(&mut self) {
+        if matches!(self.run.as_ref().map(|run| &run.state), Some(RunState::Confirm(_))) {
+            self.set_state(RunState::Failed("Not run.".into()));
+            self.queue.clear();
+        }
+    }
+
+    /// Runs the next statement queued; in a manual transaction not begun
+    /// yet, begins it first.
+    fn run_next(&mut self) {
+        if self.queue.is_empty() {
+            return;
+        }
+        if self.mode == Mode::Manual && self.transaction.is_none() {
+            self.begin();
+            return;
+        }
+        let Some((sql, range)) = self.queue.pop_front() else { return };
+        self.run_one(sql, range, false);
+    }
+
+    /// Runs `sql`, at `range` of the text; `confirmed` once the user
+    /// agreed to what the database asked.
+    fn run_one(&mut self, sql: String, range: Range<usize>, confirmed: bool) {
+        // The engine decides what may run: while the database is read
+        // only, it refuses what writes, and says how to allow it.
+        let statement = Statement {
+            sql: sql.clone(),
+            access: Access::ReadWrite,
+            confirmed,
+            transaction: self.transaction,
         };
-        let statement = Statement { sql: sql.clone(), access: Access::ReadOnly };
-        let source = Source::Statement { statement, cursor: None };
+        let once = sql::statements(&sql, self.dialect())
+            .iter()
+            .any(|statement| statement.kind != StatementKind::Read);
+        let source = Source::Statement { statement, cursor: None, once };
         match &mut self.grid {
             Some(grid) => grid.set_source(source),
             None => {
@@ -265,7 +412,102 @@ impl Console {
             }
         }
         let state = RunState::Running(Instant::now());
+        if !confirmed {
+            self.log(sql.clone(), state.clone());
+        } else if let Some(last) = self.log.last_mut() {
+            last.state = state.clone();
+        }
         self.run = Some(Run { sql, range, version: self.editor.version(), state });
+    }
+
+    fn log(&mut self, sql: String, state: RunState) {
+        if self.log.len() >= LOGGED {
+            self.log.remove(0);
+        }
+        self.log.push(Logged { sql, state });
+    }
+
+    /// The transaction is no longer open.
+    fn transaction_over(&mut self) {
+        // It was to run in it.
+        self.decline();
+        self.transaction = None;
+        self.uncommitted = 0;
+        self.ending = None;
+    }
+
+    /// The rows changed and not committed, in words, while a transaction
+    /// is open.
+    #[must_use]
+    pub fn uncommitted(&self) -> Option<String> {
+        self.transaction?;
+        Some(match self.uncommitted {
+            1 => "1 row not committed".to_owned(),
+            n => format!("{n} rows not committed"),
+        })
+    }
+
+    /// Whether it is the console of database `connection` of `project`.
+    #[must_use]
+    pub fn is_of(&self, project: ProjectId, connection: &str) -> bool {
+        self.project == project && self.database.id == connection
+    }
+
+    /// A request of the console's own, for its transaction.
+    fn own(&mut self, want: Want, request: DatabaseRequest) {
+        self.generation += 1;
+        self.pending.push(GridRequest { generation: self.generation, want, request });
+    }
+
+    fn begin(&mut self) {
+        self.beginning = true;
+        let request =
+            DatabaseRequest::Begin { project: self.project, connection: self.database.id.clone() };
+        self.own(Want::Begin, request);
+    }
+
+    /// Commits the transaction, or rolls it back.
+    fn end(&mut self, commit: bool) {
+        let Some(transaction) = self.transaction.filter(|_| self.ending.is_none()) else { return };
+        if self.is_running() {
+            return;
+        }
+        self.decline();
+        self.ending = Some(commit);
+        let project = self.project;
+        let request = if commit {
+            DatabaseRequest::Commit { project, transaction }
+        } else {
+            DatabaseRequest::Rollback { project, transaction }
+        };
+        self.own(Want::End, request);
+    }
+
+    /// Statements commit as they run, or once committed; while a
+    /// transaction is open, it stays.
+    fn switch_mode(&mut self) -> SheetOutcome {
+        if self.transaction.is_some() {
+            return SheetOutcome::Note("Commit or roll back first.".into());
+        }
+        self.decline();
+        self.mode = match self.mode {
+            Mode::Auto => Mode::Manual,
+            Mode::Manual => Mode::Auto,
+        };
+        SheetOutcome::None
+    }
+
+    /// What the user agreed to, asked in a dialog.
+    pub fn act(&mut self, action: SheetAction) {
+        if action != SheetAction::Confirmed {
+            return;
+        }
+        if let Some(run) = &self.run
+            && let RunState::Confirm(_) = run.state
+        {
+            let (sql, range) = (run.sql.clone(), run.range.clone());
+            self.run_one(sql, range, true);
+        }
     }
 
     /// Empties the text, undoably, and the results.
@@ -276,9 +518,15 @@ impl Console {
         self.focus = Focus::Editor;
     }
 
-    /// Lets go of the last run and its rows.
+    /// Lets go of the last run and its rows, and of what is logged.
     fn drop_results(&mut self) {
+        if self.is_running() {
+            return;
+        }
         self.run = None;
+        self.queue.clear();
+        self.log.clear();
+        self.shown = Shown::Output;
         if let Some(mut grid) = self.grid.take() {
             self.released.extend(grid.close());
         }
@@ -286,6 +534,11 @@ impl Console {
 
     /// Whether the results show rows.
     fn shows_rows(&self) -> bool {
+        self.shown == Shown::Rows && self.has_rows()
+    }
+
+    /// Whether the last statement gave rows.
+    fn has_rows(&self) -> bool {
         matches!(&self.run, Some(Run { state: RunState::Rows { .. }, .. }))
     }
 
@@ -293,6 +546,7 @@ impl Console {
     /// or shows rows, its rows.
     pub fn requests(&mut self) -> Vec<GridRequest> {
         let mut wanted = std::mem::take(&mut self.released);
+        wanted.append(&mut self.pending);
         let reading = matches!(
             self.run.as_ref().map(|run| &run.state),
             Some(RunState::Running(_) | RunState::Rows { .. })
@@ -303,12 +557,38 @@ impl Console {
         wanted
     }
 
-    pub fn answer(&mut self, generation: u64, want: Want, reply: &DatabaseReply) {
-        let Some(grid) = &mut self.grid else { return };
+    pub fn answer(&mut self, generation: u64, want: Want, reply: &DatabaseReply) -> SheetOutcome {
+        match want {
+            Want::Begin | Want::End if generation == self.generation => {
+                self.transaction_answer(want, reply);
+                return SheetOutcome::None;
+            }
+            Want::Begin | Want::End => return SheetOutcome::None,
+            _ => {}
+        }
+        let Some(grid) = &mut self.grid else { return SheetOutcome::None };
         let first = want == Want::Chunk(0) && generation == grid.generation();
+        if !first {
+            grid.answer(generation, want, reply);
+            return SheetOutcome::None;
+        }
+        // Asked first: not the grid's to show.
+        if let DatabaseReply::Confirm { message } = reply {
+            self.set_state(RunState::Confirm(message.clone()));
+            self.shown = Shown::Output;
+            return SheetOutcome::Confirm(message.clone());
+        }
+        // Ended by the statement, or before it: what follows is not run,
+        // as it would be in none.
+        if let DatabaseReply::TransactionOver { message } = reply {
+            self.set_state(RunState::Failed(message.clone()));
+            self.transaction_over();
+            self.queue.clear();
+            self.shown = Shown::Output;
+            return SheetOutcome::None;
+        }
         grid.answer(generation, want, reply);
-        let Some(run) = self.run.as_mut().filter(|_| first) else { return };
-        run.state = match reply {
+        let state = match reply {
             DatabaseReply::Ran { result, millis, .. } => match &**result {
                 StatementResult::Rows { .. } => RunState::Rows { millis: *millis },
                 StatementResult::Done { changed } => {
@@ -316,8 +596,75 @@ impl Console {
                 }
             },
             DatabaseReply::Failed { message } => RunState::Failed(message.clone()),
-            _ => return,
+            _ => return SheetOutcome::None,
         };
+        match &state {
+            RunState::Rows { .. } => self.shown = Shown::Rows,
+            RunState::Done { changed, .. } => {
+                self.shown = Shown::Output;
+                if self.transaction.is_some() {
+                    self.uncommitted += changed;
+                }
+            }
+            _ => {
+                self.shown = Shown::Output;
+                self.queue.clear();
+            }
+        }
+        let failed = matches!(state, RunState::Failed(_));
+        self.set_state(state);
+        if !failed {
+            self.run_next();
+        }
+        SheetOutcome::None
+    }
+
+    /// The state of the statement running, and of its line in the Output.
+    fn set_state(&mut self, state: RunState) {
+        if let Some(last) = self.log.last_mut() {
+            last.state = state.clone();
+        }
+        if let Some(run) = &mut self.run {
+            run.state = state;
+        }
+    }
+
+    /// The transaction begun, or ended; or why not.
+    fn transaction_answer(&mut self, want: Want, reply: &DatabaseReply) {
+        match (want, reply) {
+            (Want::Begin, DatabaseReply::Began { transaction }) => {
+                self.beginning = false;
+                self.transaction = Some(*transaction);
+                self.uncommitted = 0;
+                self.log("BEGIN".into(), RunState::Done { changed: 0, millis: 0 });
+                self.run_next();
+            }
+            (Want::End, DatabaseReply::Done) => {
+                let sql = if self.ending == Some(true) { "COMMIT" } else { "ROLLBACK" };
+                self.log(sql.into(), RunState::Done { changed: 0, millis: 0 });
+                self.transaction_over();
+            }
+            (_, reply) => {
+                let message = match reply {
+                    DatabaseReply::Failed { message }
+                    | DatabaseReply::TransactionOver { message } => message.clone(),
+                    _ => "The database answered something else.".into(),
+                };
+                let sql = match (want, self.ending) {
+                    (Want::Begin, _) => "BEGIN",
+                    (_, Some(true)) => "COMMIT",
+                    _ => "ROLLBACK",
+                };
+                self.log(sql.into(), RunState::Failed(message));
+                self.shown = Shown::Output;
+                self.queue.clear();
+                self.beginning = false;
+                // Not ended, it is rolled back all the same.
+                if want == Want::End {
+                    self.transaction_over();
+                }
+            }
+        }
     }
 
     /// The requests that close cursors no longer read.
@@ -327,9 +674,17 @@ impl Console {
         released
     }
 
-    /// Lets go of what the database holds for it.
+    /// Lets go of what the database holds for it: an open transaction
+    /// is rolled back.
     pub fn close(&mut self) -> Vec<GridRequest> {
-        self.drop_results();
+        if let Some(transaction) = self.transaction.take() {
+            let request = DatabaseRequest::Rollback { project: self.project, transaction };
+            self.released.push(GridRequest { generation: 0, want: Want::Release, request });
+        }
+        self.run = None;
+        if let Some(mut grid) = self.grid.take() {
+            self.released.extend(grid.close());
+        }
         std::mem::take(&mut self.released)
     }
 
@@ -387,6 +742,13 @@ impl Console {
         match hit {
             SheetHit::Run => self.run(),
             SheetHit::Clear => self.clear(),
+            SheetHit::Access => return SheetOutcome::SetWritable(!self.database.writable),
+            SheetHit::Transaction => return self.switch_mode(),
+            SheetHit::Commit => self.end(true),
+            SheetHit::Rollback => self.end(false),
+            SheetHit::Confirm => self.act(SheetAction::Confirmed),
+            SheetHit::Output => self.shown = Shown::Output,
+            SheetHit::Result if self.has_rows() => self.shown = Shown::Rows,
             SheetHit::Editor => {
                 self.focus = Focus::Editor;
                 if double {
@@ -395,7 +757,7 @@ impl Console {
                     self.editor.press(at.x, at.y, extend);
                 }
             }
-            SheetHit::Split | SheetHit::Access => {}
+            SheetHit::Split | SheetHit::Result => {}
             hit => {
                 if self.shows_rows() {
                     self.focus = Focus::Results;
@@ -426,17 +788,6 @@ impl Console {
     }
 }
 
-/// A duration, short: "36 ms", "1.2 s".
-fn took(millis: u64) -> String {
-    if millis < 1000 {
-        format!("{millis} ms")
-    } else {
-        #[expect(clippy::cast_precision_loss, reason = "a time, shown short")]
-        let seconds = millis as f64 / 1000.0;
-        format!("{seconds:.1} s")
-    }
-}
-
 /// Draws the console in the tab card, in place of the terminals; returns
 /// where the cursor is while the text has the keys.
 pub fn render(
@@ -447,7 +798,7 @@ pub fn render(
     hits: &mut HitMap,
 ) -> Option<Position> {
     let frame = sheet::frame(tab_card, buf, ctx, hits)?;
-    render_toolbar(frame.toolbar, buf, ctx, hits);
+    render_toolbar(console, frame.toolbar, buf, ctx, hits);
     // The text and the results share what is between.
     let shared = frame.body;
     let most = shared.height.saturating_sub(LEAST + 1).max(LEAST);
@@ -470,25 +821,49 @@ pub fn render(
     cursor.filter(|_| console.focus == Focus::Editor && !value)
 }
 
-/// Run, Clear, and the access the console has.
-fn render_toolbar(area: Rect, buf: &mut Buffer, ctx: &ViewContext<'_>, hits: &mut HitMap) {
+/// Run, Clear, whether the database may be changed, and how statements
+/// are committed: with a manual transaction open, its buttons and the
+/// rows it changed.
+fn render_toolbar(
+    console: &Console,
+    area: Rect,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
     let icons = ctx.theme.icons;
-    let run_hit = Hit::Sheet(SheetHit::Run);
-    let green = ctx.theme.project_color(ProjectColor::Green);
-    let label = format!(" {} Run ", icons.run);
-    let run = put(buf, area.x, area.y, &label, Style::new().fg(green), area.right());
-    if ctx.hovered(run_hit) {
-        buf.set_style(run, ctx.theme.hover);
+    let right = area.right();
+    let button =
+        |label: &str, hit: SheetHit, style: Style, x: u16, buf: &mut Buffer, hits: &mut HitMap| {
+            let hit = Hit::Sheet(hit);
+            let style = if ctx.hovered(hit) { ctx.theme.hover } else { style };
+            let area = put(buf, x, area.y, label, style, right);
+            hits.add(area, hit);
+            area
+        };
+    let green = Style::new().fg(ctx.theme.project_color(ProjectColor::Green));
+    let run = button(&format!(" {} Run ", icons.run), SheetHit::Run, green, area.x, buf, hits);
+    let clear = button(" Clear ", SheetHit::Clear, ctx.theme.secondary, run.right() + 1, buf, hits);
+    let x = put(buf, clear.right() + 1, area.y, "│", ctx.theme.border, right).right();
+    let access = sheet::access(&console.database, (x, area.y), right, buf, ctx, hits);
+    let x = put(buf, access.right(), area.y, "│", ctx.theme.border, right).right();
+    let mode = match console.mode {
+        Mode::Auto => " Tx: Auto ",
+        Mode::Manual => " Tx: Manual ",
+    };
+    let mode = button(mode, SheetHit::Transaction, ctx.theme.secondary, x, buf, hits);
+    if console.transaction.is_some() {
+        let commit = button(" Commit ", SheetHit::Commit, green, mode.right() + 1, buf, hits);
+        let red = Style::new().fg(ctx.theme.danger);
+        let rollback = button(" Rollback ", SheetHit::Rollback, red, commit.right() + 1, buf, hits);
+        let pending = match console.uncommitted {
+            0 => "Nothing changed yet".to_owned(),
+            1 => "1 row not committed".to_owned(),
+            n => format!("{} rows not committed", grouped(n)),
+        };
+        let style = Style::new().fg(ctx.theme.attention);
+        put(buf, rollback.right() + 2, area.y, &pending, style, right);
     }
-    hits.add(run, run_hit);
-    let clear_hit = Hit::Sheet(SheetHit::Clear);
-    let clear_style = if ctx.hovered(clear_hit) { ctx.theme.hover } else { ctx.theme.secondary };
-    let clear = put(buf, run.right() + 1, area.y, " Clear ", clear_style, area.right());
-    hits.add(clear, clear_hit);
-    let x = put(buf, clear.right() + 1, area.y, "│", ctx.theme.border, area.right()).right() + 1;
-    let access = format!("{} Read only", icons.lock);
-    let access = put(buf, x, area.y, &access, ctx.theme.muted, area.right());
-    hits.add(access, Hit::Sheet(SheetHit::Access));
 }
 
 /// The text, coloured, the statement to run marked in the gutter and the
@@ -536,6 +911,9 @@ fn render_text(
                 (format!("✓ {}", took(*millis)), colour(ProjectColor::Green))
             }
             RunState::Failed(_) => ("✗ failed".to_owned(), Style::new().fg(ctx.theme.danger)),
+            RunState::Confirm(_) => {
+                ("? asks first".to_owned(), Style::new().fg(ctx.theme.attention))
+            }
         };
         Some((end, mark, style))
     });
@@ -554,14 +932,14 @@ fn render_text(
     let cursor = console.editor.render(area, buf, &style, &decoration);
     if console.editor.is_empty() && console.loaded {
         let x = area.x + 5;
-        let hint = "Write SQL here; Alt+Enter runs the statement at the cursor.";
+        let hint = "Write SQL here; Alt+Enter runs the statement at the cursor, or those selected.";
         put(buf, x, area.y, hint, ctx.theme.muted, area.right());
     }
     cursor
 }
 
-/// What the last run gave: its rows, how many it changed, or what went
-/// wrong; before any, how to run one.
+/// The Output and, once a statement gave rows, the Result, as tabs:
+/// what ran, each with how it went, the last at the bottom; or the rows.
 fn render_results(
     console: &mut Console,
     area: Rect,
@@ -569,37 +947,116 @@ fn render_results(
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
 ) {
-    let focused = console.focus == Focus::Results;
-    let lines = |buf: &mut Buffer, lines: &[String], style: Style| {
-        let width = usize::from(area.width.saturating_sub(4));
-        let wrapped: Vec<String> = lines.iter().flat_map(|line| wrap(line, width)).collect();
-        for (y, line) in (area.y + 1..area.bottom()).zip(&wrapped) {
-            put(buf, area.x + 2, y, line, style, area.right());
+    if area.height < 2 {
+        return;
+    }
+    let mut x = area.x + 1;
+    let tabs = [
+        (" Output ", SheetHit::Output, Shown::Output),
+        (" Result ", SheetHit::Result, Shown::Rows),
+    ];
+    for (label, hit, shown) in tabs {
+        if shown == Shown::Rows && !console.has_rows() {
+            continue;
         }
-    };
-    match console.run.as_ref().map(|run| &run.state) {
-        None => {
-            let hint = "Read only: statements that would change the database are refused.";
-            lines(buf, &[hint.to_owned()], ctx.theme.muted);
+        let hit = Hit::Sheet(hit);
+        let style = match (console.shown == shown, ctx.hovered(hit)) {
+            (true, _) => ctx.theme.active,
+            (false, true) => ctx.theme.hover,
+            (false, false) => ctx.theme.muted,
+        };
+        let tab = put(buf, x, area.y, label, style, area.right());
+        hits.add(tab, hit);
+        x = tab.right() + 1;
+    }
+    let body = Rect { y: area.y + 1, height: area.height - 1, ..area };
+    if console.shows_rows() {
+        let focused = console.focus == Focus::Results;
+        if let Some(grid) = &mut console.grid {
+            grid::render(grid, body, focused, buf, ctx, hits);
         }
-        Some(RunState::Running(_)) => lines(buf, &["Running…".to_owned()], ctx.theme.muted),
-        Some(RunState::Done { changed, millis }) => {
-            let rows = match changed {
-                0 => "Done".to_owned(),
-                1 => "1 row changed".to_owned(),
-                n => format!("{} rows changed", grouped(*n)),
-            };
-            lines(buf, &[format!("{rows}, in {}.", took(*millis))], ctx.theme.secondary);
+        return;
+    }
+    render_output(console, body, buf, ctx, hits);
+}
+
+/// What ran, the last lines that fit; before anything, what may run.
+fn render_output(
+    console: &Console,
+    area: Rect,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
+    let width = usize::from(area.width.saturating_sub(4));
+    if console.log.is_empty() {
+        let hint = if console.database.writable {
+            "Changes are allowed: statements that destroy data ask first."
+        } else {
+            "Read only: statements that would change the database are refused."
+        };
+        for (y, line) in (area.y..area.bottom()).zip(wrap(hint, width)) {
+            put(buf, area.x + 2, y, &line, ctx.theme.muted, area.right());
         }
-        Some(RunState::Failed(message)) => {
-            lines(buf, std::slice::from_ref(message), Style::new().fg(ctx.theme.danger));
-        }
-        Some(RunState::Rows { .. }) => {
-            if let Some(grid) = &mut console.grid {
-                grid::render(grid, area, focused, buf, ctx, hits);
+        return;
+    }
+    let prompt = format!("{}> ", console.database.name);
+    let accent = Style::new().fg(ctx.theme.accent);
+    // Each statement on its line, how it went on the next.
+    let mut lines: Vec<OutputLine> = Vec::new();
+    for logged in &console.log {
+        let sql = one_line(&logged.sql);
+        let room = width.saturating_sub(text_width(&prompt).into());
+        lines.push((vec![(prompt.clone(), accent), (truncate(&sql, room), Style::new())], None));
+        let green = Style::new().fg(ctx.theme.project_color(ProjectColor::Green));
+        let red = Style::new().fg(ctx.theme.danger);
+        let (outcome, style, hit) = match &logged.state {
+            RunState::Running(_) => ("Running…".to_owned(), ctx.theme.muted, None),
+            RunState::Rows { millis } => {
+                (format!("✓ Rows in Result · {}", took(*millis)), green, None)
             }
+            RunState::Done { changed, millis } => {
+                let what = match changed {
+                    0 if *millis == 0 => "✓ Done".to_owned(),
+                    0 => format!("✓ Done · {}", took(*millis)),
+                    1 => format!("✓ 1 row changed · {}", took(*millis)),
+                    n => format!("✓ {} rows changed · {}", grouped(*n), took(*millis)),
+                };
+                (what, green, None)
+            }
+            RunState::Failed(message) => (format!("✗ {message}"), red, None),
+            RunState::Confirm(message) => {
+                let style = Style::new().fg(ctx.theme.attention);
+                (format!("? {message}"), style, Some(Hit::Sheet(SheetHit::Confirm)))
+            }
+        };
+        for (index, line) in wrap(&outcome, width.saturating_sub(10)).into_iter().enumerate() {
+            let hit = hit.filter(|_| index == 0);
+            lines.push((vec![(format!("  {line}"), style)], hit));
         }
     }
+    let rows = usize::from(area.height);
+    let first = lines.len().saturating_sub(rows);
+    for (y, (pieces, hit)) in (area.y..area.bottom()).zip(lines.iter().skip(first)) {
+        let mut x = area.x + 2;
+        for (text, style) in pieces {
+            x = put(buf, x, y, text, *style, area.right()).right();
+        }
+        // The one asked about runs once agreed.
+        if let Some(hit) = hit {
+            let style = if ctx.hovered(*hit) { ctx.theme.hover } else { ctx.theme.button };
+            let button = put(buf, x + 2, y, " Run anyway ", style, area.right());
+            hits.add(button, *hit);
+        }
+    }
+}
+
+/// A line of the Output: its pieces, and what a button on it does.
+type OutputLine = (Vec<(String, Style)>, Option<Hit>);
+
+/// A statement on one line: its lines joined by spaces.
+fn one_line(sql: &str) -> String {
+    sql.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn render_footer(console: &Console, area: Rect, buf: &mut Buffer, ctx: &ViewContext<'_>) {
@@ -638,6 +1095,8 @@ mod tests {
             source: protocol::ConnectionSource::Saved,
             target: String::new(),
             detail: ".env".into(),
+            writable: false,
+            production: false,
         }
     }
 
@@ -669,6 +1128,7 @@ mod tests {
                 numeric: true,
                 binary: false,
                 default: None,
+                ..ColumnInfo::default()
             }],
             key: Vec::new(),
             rows: vec![vec![Cell::Number("1".into())]],
@@ -677,7 +1137,7 @@ mod tests {
         };
         let reply = DatabaseReply::Ran {
             cursor: Some(3),
-            result: Arc::new(StatementResult::Rows { page }),
+            result: Arc::new(StatementResult::Rows { page, cut: false }),
             millis: 4,
         };
         console.answer(asked[0].generation, asked[0].want, &reply);
@@ -731,5 +1191,137 @@ mod tests {
         assert_eq!(text, "");
         console.key(key(KeyCode::Char('z'), KeyModifiers::CONTROL));
         assert_eq!(console.editor.text(), "select 1;\n\nSELECT * FROM `users`;");
+    }
+
+    fn writable() -> Console {
+        let database = DatabaseConnection { writable: true, ..database() };
+        let mut console = Console::new(ProjectId::new(), database);
+        console.loaded(Some("delete from logs;\nupdate users set a = 1 where id = 1;".into()));
+        console
+    }
+
+    fn done(changed: u64) -> DatabaseReply {
+        DatabaseReply::Ran {
+            cursor: None,
+            result: Arc::new(StatementResult::Done { changed }),
+            millis: 2,
+        }
+    }
+
+    /// The statement the console runs now.
+    fn running(console: &mut Console) -> (GridRequest, Statement) {
+        let asked = console.requests();
+        let run =
+            asked.into_iter().find(|asked| matches!(asked.request, DatabaseRequest::Run { .. }));
+        let run = run.expect("runs");
+        let DatabaseRequest::Run { statement, .. } = &run.request else { unreachable!() };
+        let statement = statement.clone();
+        (run, statement)
+    }
+
+    #[test]
+    fn writes_run_once_allowed_and_what_destroys_asks_first() {
+        let mut console = writable();
+        console.editor.place_at(0);
+        console.key(key(KeyCode::Enter, KeyModifiers::ALT));
+        let (asked, statement) = running(&mut console);
+        assert_eq!(statement.access, Access::ReadWrite);
+        assert!(!statement.confirmed);
+        let ask = DatabaseReply::Confirm { message: "It deletes every row of logs.".into() };
+        let outcome = console.answer(asked.generation, asked.want, &ask);
+        assert_eq!(outcome, SheetOutcome::Confirm("It deletes every row of logs.".into()));
+        console.act(SheetAction::Confirmed);
+        let (asked, statement) = running(&mut console);
+        assert!(statement.confirmed);
+        console.answer(asked.generation, asked.want, &done(3));
+        assert_eq!(console.log.len(), 1, "one line, confirmed or not");
+        assert_eq!(console.log[0].state, RunState::Done { changed: 3, millis: 2 });
+    }
+
+    #[test]
+    fn a_statement_not_confirmed_does_not_hold_up_the_next() {
+        let mut console = writable();
+        console.editor.place_at(0);
+        console.key(key(KeyCode::F(5), KeyModifiers::NONE));
+        let (asked, _) = running(&mut console);
+        let ask = DatabaseReply::Confirm { message: "It deletes every row.".into() };
+        console.answer(asked.generation, asked.want, &ask);
+        // The dialog was closed; another statement runs.
+        console.editor.place_at(console.editor.text().len());
+        console.key(key(KeyCode::F(5), KeyModifiers::NONE));
+        let (_, statement) = running(&mut console);
+        assert!(statement.sql.starts_with("update users"), "{statement:?}");
+        assert_eq!(console.log[0].state, RunState::Failed("Not run.".into()));
+        // Agreed to late, the first is not run any more.
+        console.act(SheetAction::Confirmed);
+        assert_eq!(console.log.len(), 2);
+        assert_eq!(console.requests(), Vec::new());
+    }
+
+    #[test]
+    fn statements_selected_run_in_turn_until_one_fails() {
+        let mut console = writable();
+        console.loaded(None);
+        console
+            .editor
+            .set_text("update a set x = 1 where id = 1;\nbad;\nupdate b set y = 2 where id = 2;");
+        console.editor.select(0..console.editor.text().len());
+        console.key(key(KeyCode::F(5), KeyModifiers::NONE));
+        let (asked, statement) = running(&mut console);
+        assert_eq!(statement.sql, "update a set x = 1 where id = 1");
+        console.answer(asked.generation, asked.want, &done(1));
+        let (asked, statement) = running(&mut console);
+        assert_eq!(statement.sql, "bad");
+        let failed = DatabaseReply::Failed { message: "Syntax error.".into() };
+        console.answer(asked.generation, asked.want, &failed);
+        assert!(console.queue.is_empty(), "the rest does not run");
+        assert_eq!(console.log.len(), 2);
+        assert_eq!(console.shown, Shown::Output);
+    }
+
+    #[test]
+    fn a_manual_transaction_begins_first_and_is_committed_or_rolled_back() {
+        let mut console = writable();
+        console.click(SheetHit::Transaction, false, Position::default(), false);
+        assert_eq!(console.mode, Mode::Manual);
+        console.editor.place_at(console.editor.text().len());
+        console.key(key(KeyCode::Enter, KeyModifiers::ALT));
+        let asked = console.requests();
+        assert!(matches!(asked[0].request, DatabaseRequest::Begin { .. }), "{asked:?}");
+        console.answer(asked[0].generation, Want::Begin, &DatabaseReply::Began { transaction: 9 });
+        let (asked, statement) = running(&mut console);
+        assert_eq!(statement.transaction, Some(9));
+        console.answer(asked.generation, asked.want, &done(1));
+        assert_eq!(console.uncommitted, 1);
+        // Open, it stays manual.
+        let outcome = console.click(SheetHit::Transaction, false, Position::default(), false);
+        assert_eq!(outcome, SheetOutcome::Note("Commit or roll back first.".into()));
+        console.click(SheetHit::Commit, false, Position::default(), false);
+        let asked = console.requests();
+        let commit = asked.iter().find(|asked| asked.want == Want::End).expect("commit");
+        assert_eq!(
+            commit.request,
+            DatabaseRequest::Commit { project: console.project, transaction: 9 }
+        );
+        console.answer(commit.generation, Want::End, &DatabaseReply::Done);
+        assert_eq!(console.transaction, None);
+        assert_eq!(console.log.last().map(|logged| logged.sql.as_str()), Some("COMMIT"));
+        // One the server ended is no longer there to commit.
+        console.key(key(KeyCode::Enter, KeyModifiers::ALT));
+        let asked = console.requests();
+        console.answer(asked[0].generation, Want::Begin, &DatabaseReply::Began { transaction: 5 });
+        assert_eq!(console.uncommitted().as_deref(), Some("0 rows not committed"));
+        let (asked, _) = running(&mut console);
+        let over = DatabaseReply::TransactionOver { message: "Rolled back.".into() };
+        console.answer(asked.generation, asked.want, &over);
+        assert_eq!(console.uncommitted(), None);
+        assert_eq!(console.run.as_ref().unwrap().state, RunState::Failed("Rolled back.".into()));
+        // Closed with one open, it is rolled back.
+        console.key(key(KeyCode::Enter, KeyModifiers::ALT));
+        let asked = console.requests();
+        console.answer(asked[0].generation, Want::Begin, &DatabaseReply::Began { transaction: 10 });
+        let closing = console.close();
+        assert!(closing.iter().any(|asked| asked.request
+            == DatabaseRequest::Rollback { project: console.project, transaction: 10 }));
     }
 }

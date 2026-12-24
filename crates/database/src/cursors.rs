@@ -15,6 +15,10 @@ use crate::{driver::cursor::Cursor, open::Opened};
 /// Most cursors open at once.
 const MAX_CURSORS: usize = 6;
 
+/// Most cursors open of one database: each holds one of its connections,
+/// and the rest are for reading tables and for changes.
+pub(crate) const MAX_OF_ONE: usize = 3;
+
 pub(crate) struct Cursors {
     open: Mutex<HashMap<u64, Kept>>,
     next: AtomicU64,
@@ -53,9 +57,17 @@ impl Cursors {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let cursor = Arc::new(cursor);
         let mut open = self.lock();
-        if open.len() >= MAX_CURSORS
-            && let Some(oldest) = open.iter().min_by_key(|(_, kept)| kept.used).map(|(id, _)| *id)
-        {
+        let of_one = open.values().filter(|kept| Arc::ptr_eq(&kept.database, database)).count();
+        let oldest = if of_one >= MAX_OF_ONE {
+            open.iter()
+                .filter(|(_, kept)| Arc::ptr_eq(&kept.database, database))
+                .min_by_key(|(_, kept)| kept.used)
+        } else if open.len() >= MAX_CURSORS {
+            open.iter().min_by_key(|(_, kept)| kept.used)
+        } else {
+            None
+        };
+        if let Some(oldest) = oldest.map(|(id, _)| *id) {
             open.remove(&oldest);
         }
         let kept = Kept {

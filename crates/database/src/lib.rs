@@ -5,6 +5,10 @@
 //! who asks, so that any interface can browse through floon's engine.
 //! Each database is opened once and kept, with the columns of its tables,
 //! until its settings change: a page of rows costs one query.
+//!
+//! What may change a database is decided here, never by an interface:
+//! only those the user allowed, by [`policy`], and what destroys data
+//! once the user confirmed it.
 
 mod consoles;
 mod cursors;
@@ -15,6 +19,8 @@ mod policy;
 mod saved;
 mod ssh;
 mod target;
+mod transactions;
+mod writable;
 
 use std::{
     future::Future,
@@ -24,8 +30,8 @@ use std::{
 };
 
 use protocol::{
-    ConnectionSource, DatabaseConnection, DatabaseReply, DatabaseRequest, Page, RowsQuery,
-    Statement, StatementResult, ValueOf,
+    ConnectionSource, DatabaseConnection, DatabaseReply, DatabaseRequest, Page, RowChange,
+    RowsQuery, Statement, StatementResult, ValueOf,
 };
 
 pub use crate::target::{Hop, HopAuth, Place, Server, Target};
@@ -33,12 +39,16 @@ use crate::{
     consoles::Consoles,
     cursors::Cursors,
     driver::{
-        Error,
-        cursor::{Cursor, Started},
+        Error, Ran, Writes,
+        cursor::{self, Cursor, Started},
+        edit,
     },
     open::{Open, Opened},
+    policy::{Allowed, Checked},
     saved::SavedConnections,
     ssh::SshError,
+    transactions::Transactions,
+    writable::Writable,
 };
 
 /// The id of the database a project's `.env` names.
@@ -50,12 +60,19 @@ const TIMEOUT: Duration = Duration::from_secs(40);
 /// Most rows a page has.
 pub const MAX_ROWS: u32 = 5_000;
 
+// However many results and transactions are open of a database, there is
+// a connection to read a table with, and one to edit it.
+const _: () =
+    assert!(cursors::MAX_OF_ONE + transactions::MOST + 2 <= driver::MOST_CONNECTIONS as usize);
+
 /// The databases of every project, open or not.
 pub struct Databases {
     saved: SavedConnections,
     consoles: Consoles,
     open: Open,
     cursors: Cursors,
+    writable: Writable,
+    transactions: Transactions,
 }
 
 /// What a statement gave, read through a cursor.
@@ -73,16 +90,18 @@ impl std::fmt::Debug for Databases {
 }
 
 impl Databases {
-    /// Saves connections in `file`, and the consoles' texts beside it;
-    /// only in memory without one.
+    /// Saves connections in `file`, and beside it the consoles' texts
+    /// and the databases allowed changing; only in memory without one.
     #[must_use]
     pub fn new(file: Option<PathBuf>) -> Self {
-        let consoles = file.as_ref().map(|file| file.with_file_name("database-consoles.json"));
+        let beside = |name| file.as_ref().map(|file| file.with_file_name(name));
         Self {
+            consoles: Consoles::new(beside("database-consoles.json")),
+            writable: Writable::new(beside("database-writable.json")),
             saved: SavedConnections::new(file),
-            consoles: Consoles::new(consoles),
             open: Open::default(),
             cursors: Cursors::default(),
+            transactions: Transactions::default(),
         }
     }
 
@@ -98,6 +117,8 @@ impl Databases {
         };
         let failed = match tokio::time::timeout(TIMEOUT, self.reply(root, request)).await {
             Ok(Ok(reply)) => return reply,
+            Ok(Err(Error::Confirm(message))) => return DatabaseReply::Confirm { message },
+            Ok(Err(Error::Over(message))) => return DatabaseReply::TransactionOver { message },
             Ok(Err(err)) => err.to_string(),
             Err(_) => "The database did not answer.".to_owned(),
         };
@@ -155,6 +176,7 @@ impl Databases {
             DatabaseRequest::Remove { connection, .. } => {
                 self.saved.remove(root, &connection)?;
                 self.close(root, &connection);
+                self.writable.set(root, &connection, "", false)?;
                 // Its console's text goes with it.
                 self.consoles.save(root, &connection, String::new())?;
                 DatabaseReply::Removed
@@ -168,7 +190,7 @@ impl Databases {
             }
             DatabaseRequest::CountRun { connection, statement, cursor, .. } => {
                 let counted = self
-                    .through(root, &connection, &statement, cursor, |cursor| async move {
+                    .through(root, &connection, &statement, cursor, false, |cursor| async move {
                         cursor.count().await
                     })
                     .await?;
@@ -193,6 +215,107 @@ impl Databases {
                 self.consoles.save(root, &connection, text)?;
                 DatabaseReply::Done
             }
+            request @ (DatabaseRequest::SetWritable { .. }
+            | DatabaseRequest::Begin { .. }
+            | DatabaseRequest::Commit { .. }
+            | DatabaseRequest::Rollback { .. }
+            | DatabaseRequest::Edit { .. }) => self.change(root, request).await?,
+        })
+    }
+
+    /// Answers what changes a database, or allows it.
+    async fn change(&self, root: &Path, request: DatabaseRequest) -> driver::Result<DatabaseReply> {
+        Ok(match request {
+            DatabaseRequest::SetWritable { connection, writable, .. } => {
+                let target = self.target(root, &connection)?;
+                self.writable.set(root, &connection, &where_is(&target), writable)?;
+                // Read only from now on: what waits for a commit too.
+                if !writable && let Some(opened) = self.open.get(root, &connection) {
+                    self.transactions.close_of(&opened);
+                }
+                DatabaseReply::Done
+            }
+            DatabaseRequest::Begin { connection, .. } => {
+                let opened = self.ready(root, &connection).await?;
+                policy::check_writes(self.allowed(root, &connection, &opened.target))?;
+                let transaction = self.transactions.begin(&opened).await?;
+                DatabaseReply::Began { transaction }
+            }
+            DatabaseRequest::Commit { transaction, .. } => {
+                self.transactions.end(transaction, true).await?;
+                DatabaseReply::Done
+            }
+            DatabaseRequest::Rollback { transaction, .. } => {
+                self.transactions.end(transaction, false).await?;
+                DatabaseReply::Done
+            }
+            DatabaseRequest::Edit { connection, table, changes, confirmed, preview, .. } => {
+                let asked = Asked { confirmed, preview };
+                self.edit(root, &connection, &table, &changes, asked).await?
+            }
+            _ => return Err("It changes nothing.".into()),
+        })
+    }
+
+    /// What the user allowed of the connection `id`, at `target`.
+    fn allowed(&self, root: &Path, id: &str, target: &Target) -> Allowed {
+        Allowed {
+            writes: self.writable.allows(root, id, &where_is(target)),
+            production: id == ENV_CONNECTION && env::production(root),
+        }
+    }
+
+    /// Makes `changes` to `table`, all in one transaction, or none; or
+    /// only says how, previewed.
+    async fn edit(
+        &self,
+        root: &Path,
+        connection: &str,
+        table: &str,
+        changes: &[RowChange],
+        asked: Asked,
+    ) -> driver::Result<DatabaseReply> {
+        let start = Instant::now();
+        let opened = self.ready(root, connection).await?;
+        let allowed = self.allowed(root, connection, &opened.target);
+        policy::check_edit(allowed, asked.confirmed || asked.preview)?;
+        if changes.is_empty() {
+            return Err("Nothing to change.".into());
+        }
+        // As the table is now: it may have changed since it was read.
+        let columns = opened.read_columns(table).await?;
+        let writer = opened.driver.writer();
+        let statements = changes
+            .iter()
+            .map(|change| edit::statement(writer, table, &columns, change))
+            .collect::<driver::Result<Vec<_>>>()?;
+        if asked.preview {
+            let statements = statements.into_iter().map(|bound| bound.shown).collect();
+            return Ok(DatabaseReply::Edited { statements, millis: 0 });
+        }
+        let mut transaction = opened.driver.begin(Writes::Edits).await?;
+        for (index, bound) in statements.iter().enumerate() {
+            let failed = match transaction.run(&bound.sql, &bound.values).await {
+                Ok(ran) if bound.one_row && ran.changed == 0 => {
+                    "The row changed or is gone since it was read: reload to see it.".to_owned()
+                }
+                Ok(ran) if bound.one_row && ran.changed > 1 => {
+                    format!("It would change {} rows: its key finds more than one.", ran.changed)
+                }
+                Ok(_) => continue,
+                Err(err) => err.to_string(),
+            };
+            let _ = transaction.rollback().await;
+            return Ok(DatabaseReply::EditFailed {
+                change: index,
+                message: failed,
+                statement: bound.shown.clone(),
+            });
+        }
+        transaction.commit().await?;
+        Ok(DatabaseReply::Edited {
+            statements: statements.into_iter().map(|bound| bound.shown).collect(),
+            millis: millis_since(start),
         })
     }
 
@@ -209,12 +332,15 @@ impl Databases {
     ) -> driver::Result<DatabaseReply> {
         let start = Instant::now();
         let limit = limit.clamp(1, MAX_ROWS);
+        // Only a first run, of no cursor yet: a cursor gone is never run
+        // again for a statement that writes.
+        let first = cursor.is_none() && offset == 0;
         let ran = self
-            .through(root, connection, statement, cursor, |cursor| async move {
+            .through(root, connection, statement, cursor, first, |cursor| async move {
                 cursor.page(offset, limit).await
             })
             .await?;
-        let millis = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let millis = millis_since(start);
         Ok(match ran {
             Through::Done { changed } => DatabaseReply::Ran {
                 cursor: None,
@@ -224,7 +350,7 @@ impl Databases {
             Through::Read { id, cursor, read: (rows, more) } => {
                 let columns = cursor.columns.clone();
                 let page = Page { columns, key: Vec::new(), rows, offset, more };
-                let result = Arc::new(StatementResult::Rows { page });
+                let result = Arc::new(StatementResult::Rows { page, cut: cursor.cut });
                 DatabaseReply::Ran { cursor: Some(id), result, millis }
             }
         })
@@ -251,7 +377,7 @@ impl Databases {
             }
         }
         let version = driver.version().await;
-        let millis = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let millis = millis_since(start);
         driver.close().await;
         // What went wrong in the tunnel says more than the driver can.
         let failure = tunnel.as_ref().and_then(|tunnel| tunnel.failure_since(start));
@@ -261,12 +387,15 @@ impl Databases {
 
     /// Runs `statement`, checked, and reads what `read` reads of it: from
     /// `cursor` while it is open, else from a cursor started again, kept.
+    /// A statement that writes, or runs in a transaction, runs only when
+    /// `first` asked, never again: its rows are read from memory.
     async fn through<T, F, R>(
         &self,
         root: &Path,
         connection: &str,
         statement: &Statement,
         cursor: Option<u64>,
+        first: bool,
         read: F,
     ) -> driver::Result<Through<T>>
     where
@@ -274,16 +403,40 @@ impl Databases {
         R: Future<Output = driver::Result<T>>,
     {
         let opened = self.opened(root, connection)?;
-        let sql = policy::checked(opened.target.kind.dialect(), statement)?;
+        let allowed = self.allowed(root, connection, &opened.target);
+        let Checked { sql, writes, alone } =
+            policy::checked(opened.target.kind.dialect(), statement, allowed)?;
+        let once = writes || statement.transaction.is_some();
         opened.ready().await?;
         if let Some(id) = cursor
             && let Some(open) = self.cursors.get(&opened, &sql, id)
         {
             match read(Arc::clone(&open)).await {
-                // Closed meanwhile: started again.
-                Err(Error::Gone) => {}
+                // Closed meanwhile: started again, if it may be.
+                Err(Error::Gone) if !once => {}
+                Err(Error::Gone) => return Err(ROWS_GONE.into()),
                 read => return Ok(Through::Read { id, cursor: open, read: read? }),
             }
+        }
+        if once {
+            if !first {
+                return Err(ROWS_GONE.into());
+            }
+            let ran = if alone {
+                opened.driver.run_alone(&sql).await?
+            } else {
+                self.run_once(&opened, &sql, statement.transaction).await?
+            };
+            // What it did may change the tables listed, and their columns.
+            if writes {
+                opened.forget_columns();
+            }
+            if ran.columns.is_empty() {
+                return Ok(Through::Done { changed: ran.changed });
+            }
+            let (id, cursor) = self.cursors.keep(&opened, sql, cursor::fixed(ran));
+            let read = read(Arc::clone(&cursor)).await?;
+            return Ok(Through::Read { id, cursor, read });
         }
         match opened.driver.run(&sql).await? {
             Started::Done { changed } => Ok(Through::Done { changed }),
@@ -291,6 +444,30 @@ impl Databases {
                 let (id, cursor) = self.cursors.keep(&opened, sql, cursor);
                 let read = read(Arc::clone(&cursor)).await?;
                 Ok(Through::Read { id, cursor, read })
+            }
+        }
+    }
+
+    /// Runs `sql` once: in `transaction`, or in one of its own, committed
+    /// if it succeeds.
+    async fn run_once(
+        &self,
+        opened: &Arc<Opened>,
+        sql: &str,
+        transaction: Option<u64>,
+    ) -> driver::Result<Ran> {
+        if let Some(transaction) = transaction {
+            return self.transactions.run(transaction, opened, sql).await;
+        }
+        let mut transaction = opened.driver.begin(Writes::Statements).await?;
+        match transaction.run(sql, &[]).await {
+            Ok(ran) => {
+                transaction.commit().await?;
+                Ok(ran)
+            }
+            Err(err) => {
+                let _ = transaction.rollback().await;
+                Err(err)
             }
         }
     }
@@ -322,7 +499,7 @@ impl Databases {
             }
             ValueOf::Result { statement, cursor, row, column } => {
                 let found = self
-                    .through(root, connection, &statement, cursor, |cursor| async move {
+                    .through(root, connection, &statement, cursor, false, |cursor| async move {
                         cursor.value(row, column).await
                     })
                     .await?;
@@ -340,6 +517,10 @@ impl Databases {
     fn connections(&self, root: &Path) -> Vec<DatabaseConnection> {
         let from_env = env::discover(root).map(|target| {
             let file = env::file(root);
+            let allowed = target
+                .as_ref()
+                .map(|target| self.allowed(root, ENV_CONNECTION, target))
+                .unwrap_or_default();
             let (name, kind, target) = match target {
                 Ok(target) => (target.database_name(), target.kind, target.describe()),
                 Err(message) => (".env".into(), protocol::DatabaseKind::MySql, message),
@@ -354,11 +535,15 @@ impl Databases {
                 source: ConnectionSource::Env { file },
                 target,
                 detail,
+                writable: allowed.writes,
+                production: allowed.production,
             }
         });
         let saved = self.saved.of(root).into_iter().map(|saved| {
             let target = saved.target(root);
             DatabaseConnection {
+                writable: self.allowed(root, &saved.id, &target).writes,
+                production: false,
                 id: saved.id,
                 name: saved.name,
                 kind: saved.kind,
@@ -389,6 +574,7 @@ impl Databases {
         let (opened, replaced) = self.open.open(root, id, self.target(root, id)?)?;
         if let Some(old) = replaced {
             self.cursors.close_of(&old);
+            self.transactions.close_of(&old);
             old.close();
         }
         Ok(opened)
@@ -404,7 +590,29 @@ impl Databases {
     fn close(&self, root: &Path, id: &str) {
         if let Some(opened) = self.open.remove(root, id) {
             self.cursors.close_of(&opened);
+            self.transactions.close_of(&opened);
             opened.close();
         }
     }
+}
+
+/// What the user asked of an edit.
+#[derive(Debug, Clone, Copy)]
+struct Asked {
+    /// Agreed to what it asked first.
+    confirmed: bool,
+    /// Only to see what would run.
+    preview: bool,
+}
+
+/// Said of the rows of a statement that ran once, no longer kept.
+const ROWS_GONE: &str = "Its rows are no longer open: run it again to see them.";
+
+/// Where `target` is, as the databases allowed changing keep it.
+fn where_is(target: &Target) -> String {
+    format!("{} {}", target.kind.name(), target.describe())
+}
+
+fn millis_since(start: Instant) -> u64 {
+    u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
 }

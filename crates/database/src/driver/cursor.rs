@@ -15,7 +15,7 @@ use protocol::{Cell, ColumnInfo};
 use sqlx::{AssertSqlSafe, Database, Executor, Pool};
 use tokio::sync::{mpsc, oneshot};
 
-use super::{Error, Result, sql_message};
+use super::{Error, Ran, Result, sql_message};
 
 /// How long a cursor waits to be asked again.
 const IDLE: Duration = Duration::from_secs(120);
@@ -24,7 +24,7 @@ const IDLE: Duration = Duration::from_secs(120);
 const TAIL: usize = 1_000;
 
 /// Bytes of whole long values kept with them; the oldest let go first.
-const WHOLE_BYTES: usize = 32 << 20;
+pub(super) const WHOLE_BYTES: usize = 32 << 20;
 
 /// What a statement started.
 #[derive(Debug)]
@@ -39,6 +39,8 @@ pub enum Started {
 #[derive(Debug)]
 pub struct Cursor {
     pub columns: Vec<ColumnInfo>,
+    /// Rows after its last were given, and not kept.
+    pub cut: bool,
     wants: mpsc::Sender<Want>,
 }
 
@@ -62,7 +64,7 @@ enum Answer {
 /// A row read: its cells, and the whole text of those cut, up to
 /// [`VALUE_CHARS`].
 #[derive(Debug, Default)]
-pub(super) struct Row {
+pub struct Row {
     pub cells: Vec<Cell>,
     pub whole: Vec<(usize, String)>,
 }
@@ -79,7 +81,7 @@ impl Row {
         }
     }
 
-    fn whole_bytes(&self) -> usize {
+    pub(super) fn whole_bytes(&self) -> usize {
         self.whole.iter().map(|(_, text)| text.len()).sum()
     }
 }
@@ -345,7 +347,7 @@ where
             None => return Ok(Started::Done { changed: 0 }),
         },
     };
-    Ok(Started::Rows(Cursor { columns, wants: sender }))
+    Ok(Started::Rows(Cursor { columns, cut: false, wants: sender }))
 }
 
 struct Stream<'a, S, R> {
@@ -401,7 +403,38 @@ pub(super) fn reread(
             let _ = want.reply.send(answer);
         }
     });
-    Cursor { columns, wants: sender }
+    Cursor { columns, cut: false, wants: sender }
+}
+
+/// A cursor of rows read already, as a statement that wrote gave them:
+/// read from memory, never by running it again.
+pub(crate) fn fixed(ran: Ran) -> Cursor {
+    let Ran { columns, rows, cut, .. } = ran;
+    let rows = std::sync::Arc::new(rows);
+    let read = {
+        let rows = std::sync::Arc::clone(&rows);
+        move |offset: u64, limit: Option<u32>| {
+            let total = rows.len() as u64;
+            let start = usize::try_from(offset).unwrap_or(usize::MAX).min(rows.len());
+            let end =
+                limit.map_or(start, |limit| start.saturating_add(limit as usize).min(rows.len()));
+            let page: Vec<Vec<Cell>> =
+                rows[start..end].iter().map(|row| row.cells.clone()).collect();
+            let more = end < rows.len();
+            Box::pin(async move { Ok((page, more, total)) }) as BoxFuture<'static, _>
+        }
+    };
+    let value = move |row: u64, column: usize| {
+        let found = usize::try_from(row)
+            .ok()
+            .and_then(|row| rows.get(row))
+            .ok_or(Error::NoRow)
+            .and_then(|row| {
+                row.whole_cell(column).ok_or("Too much to keep whole: read this row alone.".into())
+            });
+        Box::pin(async move { found }) as BoxFuture<'static, _>
+    };
+    Cursor { cut, ..reread(columns, read, value) }
 }
 
 #[cfg(test)]

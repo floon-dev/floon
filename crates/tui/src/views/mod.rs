@@ -59,4 +59,4 @@ pub use draw::{
 /// Text of the pills and headings for agents asking the user something.
 pub const NEEDS_YOU: &str = "Needs you";
 
-pub use text::{ago, display_path, file_size, fit, grouped, text_width, truncate, wrap};
+pub use text::{ago, display_path, file_size, fit, grouped, text_width, took, truncate, wrap};

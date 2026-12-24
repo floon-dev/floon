@@ -804,6 +804,8 @@ mod tests {
             source: ConnectionSource::Saved,
             target: String::new(),
             detail: String::new(),
+            writable: false,
+            production: false,
         }
     }
 

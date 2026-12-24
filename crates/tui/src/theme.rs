@@ -453,6 +453,8 @@ pub struct Icons {
     pub run: &'static str,
     pub console: &'static str,
     pub lock: &'static str,
+    /// What may be changed.
+    pub edit: &'static str,
     pub sort_up: &'static str,
     pub sort_down: &'static str,
     /// Whether project badges are letter tiles of the icon font.
@@ -495,6 +497,7 @@ impl Icons {
         run: "▶",
         console: "⌨",
         lock: "⚿",
+        edit: "✎",
         sort_up: "↑",
         sort_down: "↓",
         letter_tiles: false,
@@ -534,6 +537,7 @@ impl Icons {
         run: "\u{f500}",            // oct-play
         console: "\u{f44f}",        // oct-code
         lock: "\u{f456}",           // oct-lock
+        edit: "\u{f448}",           // oct-pencil
         sort_up: "\u{f519}",        // oct-sort_asc
         sort_down: "\u{f51a}",      // oct-sort_desc
         letter_tiles: true,
@@ -605,6 +609,7 @@ mod tests {
             run,
             console,
             lock,
+            edit,
             sort_up,
             sort_down,
             letter_tiles: _,
@@ -641,6 +646,7 @@ mod tests {
             run,
             console,
             lock,
+            edit,
             sort_up,
             sort_down,
         ];

@@ -1,20 +1,26 @@
 //! A table's rows in a tab of the middle area, as an IDE shows them: a
-//! filter and an order above the [grid](super::grid).
+//! filter and an order above the [grid](super::grid), and, once its
+//! database allows changes, its rows edited in place: the changes are
+//! held, and made together when submitted, or none.
 //!
 //! ```text
 //! ╭────────╯ ▦ users × ╰─────────────────────────────────────────────╮
-//! │ ↻ │ ▿ WHERE  status = 'paid'          │ ⇅ ORDER BY  id DESC, name │
+//! │ ↻ │ ✎ Changes allowed │ + − │ ▿ WHERE  status = 'paid' │ ⇅ ORDER BY │
 //! │──────────────────────────────────────────────────────────────────│
 //! │    │ ⚷ id ↓ │ name       │ email               │ bio              │
+//! │  + │        │ Ann        │ <null>              │ <null>           │
 //! │  1 │      1 │ User 1     │ user1@example.com   │ Bio of user 1…   ┃
-//! │                                                                  │
-//! │ Enter value  / filter   1–37 of ~190,480   ◎ MySQL · shop .env │
+//! │ ● 2 rows changed          Preview   Revert   Submit              │
+//! │ Enter edit  Ins add   1–37 of ~190,480   ◎ MySQL · shop .env     │
 //! ╰──────────────────────────────────────────────────────────────────╯
 //! ```
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use edits::RowId;
 use model::ProjectId;
-use protocol::{DatabaseConnection, DatabaseReply, Order, TableInfo, TableKind};
+use protocol::{
+    DatabaseConnection, DatabaseReply, DatabaseRequest, Order, RowChange, TableInfo, TableKind,
+};
 use ratatui::{
     buffer::Buffer,
     layout::{Position, Rect},
@@ -22,11 +28,13 @@ use ratatui::{
 };
 
 use super::{
-    ViewContext, fit,
+    ViewContext, buttons_ending, fit,
     grid::{self, Grid, GridOutcome, GridRequest, Source, Want},
     put,
     sheet::{self, SheetOutcome},
+    took, wrap,
 };
+use crate::actions::SheetAction;
 use crate::{
     hit::{Hit, HitMap, SheetHit},
     widgets::TextInput,
@@ -43,8 +51,39 @@ enum Focus {
     Order,
 }
 
+/// Why the changes submitted were not made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Failure {
+    message: String,
+    /// The statement that failed, as written, if one did.
+    statement: Option<String>,
+    /// Whether the statement shows.
+    details: bool,
+    /// The row it was of, if it shows.
+    row: Option<RowId>,
+}
+
+/// Where submitting the changes is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Submitting {
+    No,
+    /// To send: confirmed, or only previewed.
+    Wanted {
+        confirmed: bool,
+        preview: bool,
+    },
+    /// Sent: the rows of each change, in order, to find a failed one by.
+    Sent {
+        rows: Vec<RowId>,
+        preview: bool,
+    },
+    /// The database asked first: once agreed, they are sent again.
+    Asked,
+}
+
 #[derive(Debug)]
 pub struct TableViewer {
+    project: ProjectId,
     /// Its database, as listed.
     database: DatabaseConnection,
     /// The table, as its database listed it.
@@ -54,6 +93,8 @@ pub struct TableViewer {
     order_input: TextInput,
     grid: Grid,
     focus: Focus,
+    submitting: Submitting,
+    failure: Option<Failure>,
 }
 
 impl TableViewer {
@@ -65,22 +106,35 @@ impl TableViewer {
             order: Vec::new(),
             estimate: info.rows.filter(|_| info.kind == TableKind::Table),
         };
+        let mut grid = Grid::new(project, database.id.clone(), source);
+        grid.set_editable(info.kind, database.writable);
         Self {
-            grid: Grid::new(project, database.id.clone(), source),
+            project,
+            grid,
             database,
             info,
             filter: TextInput::default(),
             order_input: TextInput::default(),
             focus: Focus::Grid,
+            submitting: Submitting::No,
+            failure: None,
         }
     }
 
     /// Its database as listed again: its name or where it is may have
-    /// changed.
+    /// changed, and whether it may be changed.
     pub fn listed(&mut self, database: &DatabaseConnection) {
         if database.id == self.database.id {
             self.database = database.clone();
+            self.grid.set_editable(self.info.kind, database.writable);
         }
+    }
+
+    /// Shows the rows where `filter` holds.
+    pub fn filter_by(&mut self, filter: &str) {
+        self.filter = TextInput::new(filter);
+        self.apply_filter();
+        self.focus = Focus::Grid;
     }
 
     #[must_use]
@@ -88,8 +142,17 @@ impl TableViewer {
         &mut self.grid
     }
 
-    /// Pastes into the field with the keys, else into the filter.
+    #[must_use]
+    pub fn grid(&self) -> &Grid {
+        &self.grid
+    }
+
+    /// Pastes into the value being edited, else into the field with the
+    /// keys, else into the filter.
     pub fn paste(&mut self, text: &str) {
+        if self.focus == Focus::Grid && self.grid.paste(text) {
+            return;
+        }
         if self.focus == Focus::Order {
             self.order_input.insert(text);
         } else {
@@ -99,11 +162,123 @@ impl TableViewer {
     }
 
     pub fn requests(&mut self) -> Vec<GridRequest> {
-        self.grid.requests()
+        let mut requests = self.grid.requests();
+        requests.extend(self.edit_request());
+        requests
     }
 
-    pub fn answer(&mut self, generation: u64, want: Want, reply: &DatabaseReply) {
-        self.grid.answer(generation, want, reply);
+    /// The changes held, to make or to preview, once wanted.
+    fn edit_request(&mut self) -> Option<GridRequest> {
+        let Submitting::Wanted { confirmed, preview } = self.submitting else { return None };
+        let (rows, changes): (Vec<RowId>, Vec<RowChange>) = self.grid.changes().into_iter().unzip();
+        if changes.is_empty() {
+            self.submitting = Submitting::No;
+            return None;
+        }
+        self.submitting = Submitting::Sent { rows, preview };
+        self.grid.set_sent(true);
+        let request = DatabaseRequest::Edit {
+            project: self.project,
+            connection: self.database.id.clone(),
+            table: self.info.name.clone(),
+            changes,
+            confirmed,
+            preview,
+        };
+        let want = if preview { Want::Preview } else { Want::Edit };
+        Some(GridRequest { generation: self.grid.generation(), want, request })
+    }
+
+    /// Submits the changes held, or shows what would run first.
+    fn submit(&mut self, preview: bool) -> SheetOutcome {
+        if matches!(self.submitting, Submitting::Sent { .. }) {
+            return SheetOutcome::None;
+        }
+        if self.grid.edits().is_none_or(edits::Edits::is_empty) && !self.grid.is_editing() {
+            return SheetOutcome::Note("No changes to submit.".into());
+        }
+        self.failure = None;
+        self.grid.dismiss_failure();
+        self.submitting = Submitting::Wanted { confirmed: false, preview };
+        SheetOutcome::None
+    }
+
+    /// What the user agreed to, asked in a dialog.
+    pub fn act(&mut self, action: SheetAction) {
+        match action {
+            SheetAction::Submit => {
+                self.submit(false);
+            }
+            SheetAction::Confirmed if self.submitting == Submitting::Asked => {
+                self.submitting = Submitting::Wanted { confirmed: true, preview: false };
+            }
+            SheetAction::Confirmed => {}
+        }
+    }
+
+    pub fn answer(&mut self, generation: u64, want: Want, reply: &DatabaseReply) -> SheetOutcome {
+        if !matches!(want, Want::Edit | Want::Preview) {
+            self.grid.answer(generation, want, reply);
+            return SheetOutcome::None;
+        }
+        let Submitting::Sent { rows, preview } =
+            std::mem::replace(&mut self.submitting, Submitting::No)
+        else {
+            return SheetOutcome::None;
+        };
+        self.grid.set_sent(false);
+        match reply {
+            DatabaseReply::Edited { statements, .. } if preview => {
+                SheetOutcome::Preview(statements.clone())
+            }
+            DatabaseReply::Edited { statements, millis } => {
+                self.grid.submitted();
+                let changes = match statements.len() {
+                    1 => "1 change".to_owned(),
+                    n => format!("{n} changes"),
+                };
+                SheetOutcome::Note(format!("Saved {changes} in {}.", took(*millis)))
+            }
+            DatabaseReply::Confirm { message } => {
+                self.submitting = Submitting::Asked;
+                SheetOutcome::Confirm(message.clone())
+            }
+            DatabaseReply::EditFailed { change, message, statement } => {
+                let row = rows.get(*change).cloned();
+                if let Some(row) = &row {
+                    self.grid.failed_at(row, message.clone());
+                }
+                let statement = Some(statement.clone()).filter(|statement| !statement.is_empty());
+                self.failure =
+                    Some(Failure { message: message.clone(), statement, details: false, row });
+                SheetOutcome::None
+            }
+            DatabaseReply::Failed { message } => {
+                self.failure = Some(Failure {
+                    message: message.clone(),
+                    statement: None,
+                    details: false,
+                    row: None,
+                });
+                SheetOutcome::None
+            }
+            _ => SheetOutcome::None,
+        }
+    }
+
+    /// Whether changes are held: the tab asks before it closes.
+    #[must_use]
+    pub fn has_changes(&self) -> bool {
+        self.grid.edits().is_some_and(|edits| !edits.is_empty())
+    }
+
+    /// How many rows the changes held are of, in words.
+    #[must_use]
+    pub fn changes(&self) -> String {
+        match self.grid.edits().map_or(0, edits::Edits::rows) {
+            1 => "1 row changed".to_owned(),
+            n => format!("{n} rows changed"),
+        }
     }
 
     fn applied_filter(&self) -> &str {
@@ -137,10 +312,22 @@ impl TableViewer {
     }
 
     fn on_grid(&mut self, outcome: GridOutcome) -> SheetOutcome {
-        if outcome == GridOutcome::Sorted {
-            self.order_input = TextInput::new(&written(self.grid.order()));
+        match outcome {
+            GridOutcome::Sorted => {
+                self.order_input = TextInput::new(&written(self.grid.order()));
+                SheetOutcome::None
+            }
+            GridOutcome::Submit => self.submit(false),
+            GridOutcome::Follow { table, column, value, number } => {
+                let dialect = self.database.kind.dialect();
+                let value = if number { value } else { dialect.literal(&value) };
+                SheetOutcome::Follow {
+                    table,
+                    filter: format!("{} = {value}", dialect.name(&column)),
+                }
+            }
+            outcome => outcome.into(),
         }
-        outcome.into()
     }
 
     pub fn key(&mut self, key: KeyEvent) -> SheetOutcome {
@@ -166,10 +353,18 @@ impl TableViewer {
                     self.order_input.handle_key(key);
                 }
             },
+            // Where rows can be edited, typing edits: the fields are
+            // Ctrl+F's.
             Focus::Grid => match key.code {
-                KeyCode::Char('/' | 'f') if !ctrl => self.focus = Focus::Filter,
-                KeyCode::Char('f') if ctrl => self.focus = Focus::Filter,
-                KeyCode::Char('o') if !ctrl => self.focus = Focus::Order,
+                KeyCode::Char('/' | 'f') if !ctrl && !self.editable() => {
+                    self.focus = Focus::Filter;
+                }
+                KeyCode::Char('f') if ctrl && !self.grid.is_editing() => self.focus = Focus::Filter,
+                KeyCode::Char('o') if !ctrl && !self.editable() => self.focus = Focus::Order,
+                KeyCode::Esc if self.failure.is_some() && !self.grid.is_editing() => {
+                    self.failure = None;
+                    self.grid.dismiss_failure();
+                }
                 _ => {
                     let outcome = self.grid.key(key);
                     return self.on_grid(outcome);
@@ -188,6 +383,37 @@ impl TableViewer {
             SheetHit::Reload => self.grid.reload(),
             SheetHit::Filter => self.focus = Focus::Filter,
             SheetHit::Order => self.focus = Focus::Order,
+            SheetHit::Access => return SheetOutcome::SetWritable(!self.database.writable),
+            SheetHit::Submit => return self.submit(false),
+            SheetHit::Preview => return self.submit(true),
+            SheetHit::Revert if matches!(self.submitting, Submitting::Sent { .. }) => {}
+            SheetHit::Revert => {
+                self.failure = None;
+                self.grid.revert();
+            }
+            SheetHit::AddRow => {
+                self.focus = Focus::Grid;
+                let outcome = self.grid.key(KeyEvent::from(KeyCode::Insert));
+                return self.on_grid(outcome);
+            }
+            SheetHit::DeleteRow => {
+                self.focus = Focus::Grid;
+                let outcome = self.grid.key(KeyEvent::from(KeyCode::Delete));
+                return self.on_grid(outcome);
+            }
+            SheetHit::FocusFailed => {
+                self.focus = Focus::Grid;
+                self.grid.focus_failed();
+            }
+            SheetHit::FailedDetails => {
+                if let Some(failure) = &mut self.failure {
+                    failure.details = !failure.details;
+                }
+            }
+            SheetHit::DismissFailed => {
+                self.failure = None;
+                self.grid.dismiss_failure();
+            }
             hit => {
                 self.focus = Focus::Grid;
                 let outcome = self.grid.click(hit, double);
@@ -195,6 +421,14 @@ impl TableViewer {
             }
         }
         SheetOutcome::None
+    }
+}
+
+impl TableViewer {
+    /// Whether its rows can be edited now: its database allows it, and
+    /// it is a table with a primary key.
+    fn editable(&self) -> bool {
+        self.grid.can_edit()
     }
 }
 
@@ -232,7 +466,7 @@ fn written(order: &[Order]) -> String {
 }
 
 /// Draws the viewer in the tab card, in place of the terminals; returns
-/// where the cursor is while a field has the keys.
+/// where the cursor is while a field or a value has the keys.
 pub fn render(
     viewer: &mut TableViewer,
     tab_card: Rect,
@@ -242,17 +476,130 @@ pub fn render(
 ) -> Option<Position> {
     let frame = sheet::frame(tab_card, buf, ctx, hits)?;
     let cursor = render_toolbar(viewer, frame.toolbar, buf, ctx, hits);
-    let keys: &[(&str, &str)] = match viewer.focus {
-        Focus::Filter | Focus::Order => &[("Enter", "apply"), ("Tab", "next"), ("Esc", "back")],
-        Focus::Grid => &[("Enter", "value"), ("/", "filter"), ("S", "sort"), ("C", "copy")],
+    let changed = viewer.has_changes();
+    // NULL only where the selected column takes it.
+    let null = viewer.grid.selected_nullable().then_some(("Ctrl+Alt+N", "NULL"));
+    let keys: Vec<(&str, &str)> = match viewer.focus {
+        Focus::Filter | Focus::Order => vec![("Enter", "apply"), ("Tab", "next"), ("Esc", "back")],
+        Focus::Grid if viewer.grid.is_editing() => [("Enter", "set"), ("Shift+Enter", "larger")]
+            .into_iter()
+            .chain(null)
+            .chain([("Esc", "cancel")])
+            .collect(),
+        Focus::Grid if changed => vec![
+            ("Ctrl+Enter", "submit"),
+            ("Ctrl+Z", "undo"),
+            ("Enter", "edit"),
+            ("Ins", "add row"),
+            ("Del", "delete"),
+        ],
+        Focus::Grid if viewer.editable() => [("Enter", "edit")]
+            .into_iter()
+            .chain(null)
+            .chain([("Ins", "add row"), ("Del", "delete"), ("Ctrl+F", "filter")])
+            .collect(),
+        Focus::Grid => vec![("Enter", "value"), ("/", "filter"), ("S", "sort"), ("C", "copy")],
     };
-    grid::render(&mut viewer.grid, frame.body, viewer.focus == Focus::Grid, buf, ctx, hits);
+    // Below the rows: the changes held, and why they were not made.
+    let mut body = frame.body;
+    let failure_rows = viewer
+        .failure
+        .as_ref()
+        .map_or(0, |failure| 1 + u16::try_from(details(failure, body.width).len()).unwrap_or(0));
+    let bar_rows = u16::from(changed) + failure_rows;
+    body.height = body.height.saturating_sub(bar_rows);
+    let grid_cursor =
+        grid::render(&mut viewer.grid, body, viewer.focus == Focus::Grid, buf, ctx, hits);
+    let mut y = body.bottom();
+    if let Some(failure) = &viewer.failure {
+        y = render_failure(failure, Rect::new(body.x, y, body.width, failure_rows), buf, ctx, hits);
+    }
+    if bar_rows > failure_rows {
+        render_changes(viewer, Rect::new(body.x, y, body.width, 1), buf, ctx, hits);
+    }
     let position = viewer.grid.position();
-    sheet::footer(&viewer.database, &position, keys, None, frame.footer, buf, ctx);
+    sheet::footer(&viewer.database, &position, &keys, None, frame.footer, buf, ctx);
     if viewer.grid.showing_value() {
         return None;
     }
-    cursor
+    grid_cursor.or(cursor)
+}
+
+/// The changes held: how many, and the buttons that submit them, show
+/// what would run, or let go of them.
+fn render_changes(
+    viewer: &TableViewer,
+    area: Rect,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
+    buf.set_style(area, ctx.theme.wash(ctx.theme.accent, 0.12));
+    let text = match &viewer.submitting {
+        Submitting::Sent { preview: false, .. } | Submitting::Wanted { preview: false, .. } => {
+            "Submitting…".to_owned()
+        }
+        // Asked, it shows them too: the dialog may be declined.
+        _ => viewer.changes(),
+    };
+    let dot = put(buf, area.x + 1, area.y, "●", Style::new().fg(ctx.theme.accent), area.right());
+    let end = put(buf, dot.right() + 1, area.y, &text, ctx.theme.secondary, area.right()).right();
+    let buttons = [
+        (Hit::Sheet(SheetHit::Preview), "Preview", false),
+        (Hit::Sheet(SheetHit::Revert), "Revert", false),
+        (Hit::Sheet(SheetHit::Submit), "Submit", true),
+    ];
+    let right = area.right().saturating_sub(1);
+    if right > end + 32 {
+        buttons_ending(&buttons, (right, area.y), 2, buf, ctx, hits);
+    }
+}
+
+/// Why the changes were not made, and its statement if asked; returns
+/// the row below it.
+fn render_failure(
+    failure: &Failure,
+    area: Rect,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) -> u16 {
+    buf.set_style(area, ctx.theme.wash(ctx.theme.danger, 0.16));
+    let red = Style::new().fg(ctx.theme.danger);
+    let mark = put(buf, area.x + 1, area.y, "✗", red, area.right());
+    let mut buttons = Vec::new();
+    if failure.row.is_some() {
+        buttons.push((Hit::Sheet(SheetHit::FocusFailed), "Show row", false));
+    }
+    let label = if failure.details { "Hide" } else { "Details" };
+    buttons.push((Hit::Sheet(SheetHit::FailedDetails), label, false));
+    buttons.push((Hit::Sheet(SheetHit::DismissFailed), "×", false));
+    let right = area.right().saturating_sub(1);
+    let start = buttons_ending(&buttons, (right, area.y), 2, buf, ctx, hits);
+    let message = fit(&failure.message, start.saturating_sub(mark.right() + 3));
+    put(buf, mark.right() + 1, area.y, &message, Style::new(), start.saturating_sub(2));
+    let mut y = area.y + 1;
+    for (line, style) in details(failure, area.width) {
+        if y >= area.bottom() {
+            break;
+        }
+        put(buf, area.x + 3, y, &line, style.unwrap_or(ctx.theme.muted), area.right());
+        y += 1;
+    }
+    y
+}
+
+/// What the failure's details show, wrapped to `width`: the whole
+/// message, then the statement that failed, muted.
+fn details(failure: &Failure, width: u16) -> Vec<(String, Option<Style>)> {
+    if !failure.details {
+        return Vec::new();
+    }
+    let width = usize::from(width.saturating_sub(4));
+    let message = wrap(&failure.message, width).into_iter().map(|line| (line, Some(Style::new())));
+    let statement =
+        failure.statement.iter().flat_map(|sql| wrap(sql, width)).map(|line| (line, None));
+    message.chain(statement).take(8).collect()
 }
 
 /// Reload, then the filter and the order, side by side.
@@ -271,6 +618,22 @@ fn render_toolbar(
     put(buf, reload.x, area.y, &format!(" {} ", icons.sync), style, reload.right());
     hits.add(reload, reload_hit);
     put(buf, reload.right() + 1, area.y, "│", ctx.theme.border, right);
+    // Whether the rows may be changed, and where they can be, the
+    // buttons that add a row and delete one.
+    let access =
+        sheet::access(&viewer.database, (reload.right() + 2, area.y), right, buf, ctx, hits);
+    let mut end = access.right();
+    if viewer.editable() {
+        for (label, hit) in [(icons.add, SheetHit::AddRow), ("−", SheetHit::DeleteRow)] {
+            let hit = Hit::Sheet(hit);
+            let style = if ctx.hovered(hit) { ctx.theme.hover } else { ctx.theme.button };
+            let button = put(buf, end + 1, area.y, &format!(" {label} "), style, right);
+            hits.add(button, hit);
+            end = button.right();
+        }
+    }
+    put(buf, end + 1, area.y, "│", ctx.theme.border, right);
+    let reload = Rect { width: end.saturating_sub(area.x), ..reload };
 
     // The order takes two fifths, at least what it needs.
     let split = right.saturating_sub((area.width * 2 / 5).max(32));
@@ -333,11 +696,362 @@ impl Field<'_> {
 
 #[cfg(test)]
 mod tests {
-    use protocol::DatabaseRequest;
+    use std::sync::Arc;
+
+    use protocol::{Cell, ColumnChange, ColumnInfo, ForeignKey, Page, Value};
 
     use super::*;
 
     fn viewer() -> TableViewer {
+        let mut viewer = editable();
+        viewer.listed(&DatabaseConnection { writable: false, ..viewer.database.clone() });
+        viewer
+    }
+
+    fn key(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
+        KeyEvent::new(code, modifiers)
+    }
+
+    fn typed(viewer: &mut TableViewer, text: &str) {
+        for c in text.chars() {
+            viewer.key(KeyEvent::from(KeyCode::Char(c)));
+        }
+    }
+
+    /// A viewer of `users` whose database allows changes, its first rows
+    /// read: id, name (NOT NULL), bio, and `group_id` that refers to
+    /// groups.id.
+    fn with_rows() -> TableViewer {
+        let mut viewer = editable();
+        let column = |name: &str, nullable: bool| ColumnInfo {
+            name: name.into(),
+            type_name: "varchar(20)".into(),
+            nullable,
+            ..ColumnInfo::default()
+        };
+        let columns = vec![
+            ColumnInfo { key: true, numeric: true, auto: true, ..column("id", false) },
+            column("name", false),
+            column("bio", true),
+            ColumnInfo {
+                refers: Some(ForeignKey { table: "groups".into(), column: "id".into() }),
+                numeric: true,
+                ..column("group_id", true)
+            },
+        ];
+        let rows = (1..=3)
+            .map(|n| {
+                vec![
+                    Cell::Number(n.to_string()),
+                    Cell::Text(format!("User {n}")),
+                    Cell::Null,
+                    Cell::Number("7".into()),
+                ]
+            })
+            .collect();
+        let page = Page { columns, key: vec![0], rows, offset: 0, more: false };
+        let asked = viewer.requests();
+        let reply = DatabaseReply::Rows { page: Arc::new(page) };
+        viewer.answer(asked[0].generation, asked[0].want, &reply);
+        viewer
+    }
+
+    /// The request of the changes sent.
+    fn sent(viewer: &mut TableViewer) -> GridRequest {
+        let asked = viewer.requests();
+        asked
+            .into_iter()
+            .find(|asked| matches!(asked.want, Want::Edit | Want::Preview))
+            .expect("sent")
+    }
+
+    #[test]
+    fn a_value_typed_is_held_and_made_on_submit() {
+        let mut viewer = with_rows();
+        // Row 1, name.
+        viewer.key(KeyEvent::from(KeyCode::Right));
+        typed(&mut viewer, "Ann");
+        assert!(viewer.grid.is_editing(), "typing edits");
+        viewer.key(KeyEvent::from(KeyCode::Enter));
+        assert!(viewer.has_changes());
+        assert_eq!(viewer.grid.shown_cell(0, 1), Some(Cell::Text("Ann".into())));
+        viewer.key(KeyEvent::from(KeyCode::Down));
+        viewer.key(KeyEvent::from(KeyCode::Down));
+        viewer.key(key(KeyCode::Enter, KeyModifiers::CONTROL));
+        let asked = sent(&mut viewer);
+        let DatabaseRequest::Edit { changes, confirmed: false, preview: false, table, .. } =
+            &asked.request
+        else {
+            panic!("{asked:?}")
+        };
+        assert_eq!(table, "users");
+        let set = vec![ColumnChange {
+            column: "name".into(),
+            value: Value::Text("Ann".into()),
+            was: Some(Value::Text("User 1".into())),
+        }];
+        assert_eq!(changes, &[RowChange::Update { key: vec![("id".into(), "1".into())], set }]);
+        // Sent once, however often asked.
+        assert!(viewer.requests().iter().all(|asked| asked.want != Want::Edit));
+        let before = viewer.grid.generation();
+        let made = DatabaseReply::Edited { statements: vec!["UPDATE …".into()], millis: 4 };
+        let outcome = viewer.answer(asked.generation, asked.want, &made);
+        assert_eq!(outcome, SheetOutcome::Note("Saved 1 change in 4 ms.".into()));
+        assert!(!viewer.has_changes());
+        assert!(viewer.grid.generation() > before, "read again");
+        assert_eq!(viewer.grid.selected(), (2, 1), "where it was");
+    }
+
+    #[test]
+    fn rows_are_added_and_deleted_and_null_is_set() {
+        let mut viewer = with_rows();
+        // NULL where the column takes it, and not where it does not.
+        viewer.key(KeyEvent::from(KeyCode::Right));
+        let null = key(KeyCode::Char('n'), KeyModifiers::CONTROL | KeyModifiers::ALT);
+        assert_eq!(viewer.key(null), SheetOutcome::Note("name is NOT NULL.".into()));
+        viewer.key(KeyEvent::from(KeyCode::Right));
+        viewer.key(KeyEvent::from(KeyCode::Down));
+        viewer.key(null);
+        assert_eq!(viewer.grid.shown_cell(1, 2), Some(Cell::Null));
+        // The bio of row 2 was NULL already: nothing is held.
+        assert!(!viewer.has_changes());
+        // Row 3 to delete; a row added, at the top, its name typed.
+        viewer.key(KeyEvent::from(KeyCode::Down));
+        viewer.key(KeyEvent::from(KeyCode::Delete));
+        viewer.key(KeyEvent::from(KeyCode::Insert));
+        assert_eq!(viewer.grid.selected().0, 0);
+        typed(&mut viewer, "New");
+        viewer.key(KeyEvent::from(KeyCode::Enter));
+        viewer.click(SheetHit::Submit, false);
+        let asked = sent(&mut viewer);
+        let DatabaseRequest::Edit { changes, .. } = &asked.request else { panic!() };
+        assert_eq!(
+            changes,
+            &[
+                RowChange::Delete {
+                    key: vec![("id".into(), "3".into())],
+                    // Only while as read.
+                    was: vec![
+                        ("id".into(), Value::Text("3".into())),
+                        ("name".into(), Value::Text("User 3".into())),
+                        ("bio".into(), Value::Null),
+                        ("group_id".into(), Value::Text("7".into())),
+                    ],
+                },
+                RowChange::Insert { values: vec![("name".into(), Value::Text("New".into()))] },
+            ]
+        );
+        // The insert failed: its row shows why.
+        let failed = DatabaseReply::EditFailed {
+            change: 1,
+            message: "Field 'x' has no default.".into(),
+            statement: "INSERT INTO users …".into(),
+        };
+        viewer.answer(asked.generation, asked.want, &failed);
+        let failure = viewer.failure.clone().expect("failure");
+        assert_eq!(failure.row, Some(RowId::New(1)));
+        assert!(viewer.has_changes(), "the changes stay");
+        // Undone, one after the other.
+        viewer.key(key(KeyCode::Char('z'), KeyModifiers::CONTROL));
+        viewer.key(key(KeyCode::Char('z'), KeyModifiers::CONTROL));
+        viewer.key(key(KeyCode::Char('z'), KeyModifiers::CONTROL));
+        assert!(!viewer.has_changes());
+    }
+
+    #[test]
+    fn the_database_asks_first_and_submit_waits_for_the_user() {
+        let mut viewer = with_rows();
+        viewer.key(KeyEvent::from(KeyCode::Delete));
+        viewer.click(SheetHit::Preview, false);
+        let asked = sent(&mut viewer);
+        assert!(matches!(asked.request, DatabaseRequest::Edit { preview: true, .. }));
+        let shown = DatabaseReply::Edited { statements: vec!["DELETE …".into()], millis: 0 };
+        let outcome = viewer.answer(asked.generation, asked.want, &shown);
+        assert_eq!(outcome, SheetOutcome::Preview(vec!["DELETE …".into()]));
+        assert!(viewer.has_changes(), "previewed, nothing made");
+        viewer.act(SheetAction::Submit);
+        let asked = sent(&mut viewer);
+        let ask = DatabaseReply::Confirm { message: "This project runs in production.".into() };
+        let outcome = viewer.answer(asked.generation, asked.want, &ask);
+        assert_eq!(outcome, SheetOutcome::Confirm("This project runs in production.".into()));
+        assert!(viewer.requests().iter().all(|asked| asked.want != Want::Edit), "waits");
+        viewer.act(SheetAction::Confirmed);
+        let asked = sent(&mut viewer);
+        assert!(matches!(asked.request, DatabaseRequest::Edit { confirmed: true, .. }));
+    }
+
+    #[test]
+    fn a_boolean_is_toggled_in_the_way_its_database_keeps_it() {
+        for (numeric, yes) in [(true, "1"), (false, "true")] {
+            let mut viewer = with_rows();
+            let generation = viewer.grid.generation();
+            let mut columns = viewer.grid.columns().to_vec();
+            columns[1] = ColumnInfo { type_name: "boolean".into(), numeric, ..columns[1].clone() };
+            let row = vec![Cell::Number("1".into()), Cell::Null, Cell::Null, Cell::Null];
+            let page = Page { columns, key: vec![0], rows: vec![row], offset: 0, more: false };
+            let reply = DatabaseReply::Rows { page: Arc::new(page) };
+            viewer.answer(generation, Want::Chunk(0), &reply);
+            viewer.key(KeyEvent::from(KeyCode::Right));
+            viewer.key(KeyEvent::from(KeyCode::Char(' ')));
+            let shown = viewer.grid.shown_cell(0, 1).unwrap();
+            assert_eq!(shown.text(), Some(yes));
+        }
+    }
+
+    #[test]
+    fn a_value_only_looked_at_is_not_changed() {
+        let mut viewer = with_rows();
+        // The bio of row 1 is NULL: opened and closed, it stays so.
+        viewer.key(KeyEvent::from(KeyCode::Right));
+        viewer.key(KeyEvent::from(KeyCode::Right));
+        viewer.key(KeyEvent::from(KeyCode::Enter));
+        assert!(viewer.grid.is_editing());
+        viewer.key(KeyEvent::from(KeyCode::Enter));
+        assert!(!viewer.grid.is_editing());
+        assert!(!viewer.has_changes());
+        // Typed and deleted again, it is the empty text.
+        viewer.key(KeyEvent::from(KeyCode::Char('x')));
+        viewer.key(KeyEvent::from(KeyCode::Backspace));
+        viewer.key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(viewer.grid.shown_cell(0, 2), Some(Cell::Text(String::new())));
+    }
+
+    /// `with_rows`, the bio of row 1 long: its editor open, the value
+    /// whole asked for.
+    fn with_a_long_value() -> (TableViewer, GridRequest) {
+        let mut viewer = with_rows();
+        let generation = viewer.grid.generation();
+        let columns = viewer.grid.columns().to_vec();
+        let bio = Cell::Cut { start: "The start".into(), chars: 5000 };
+        let row = vec![Cell::Number("1".into()), Cell::Text("A".into()), bio, Cell::Null];
+        let page = Page { columns, key: vec![0], rows: vec![row], offset: 0, more: false };
+        viewer.answer(generation, Want::Chunk(0), &DatabaseReply::Rows { page: Arc::new(page) });
+        viewer.key(KeyEvent::from(KeyCode::Right));
+        viewer.key(KeyEvent::from(KeyCode::Right));
+        viewer.key(KeyEvent::from(KeyCode::Enter));
+        let asked = viewer.requests().into_iter().find(|asked| asked.want == Want::Value(0, 2));
+        (viewer, asked.expect("asks for the whole"))
+    }
+
+    #[test]
+    fn the_start_of_a_long_value_is_never_set_for_all_of_it() {
+        let enter = key(KeyCode::Enter, KeyModifiers::CONTROL);
+        let gone = DatabaseReply::Failed { message: "The row is gone.".into() };
+        let cell = Cell::Cut { start: "The start".into(), chars: 2_000_000 };
+        for reply in [gone, DatabaseReply::Value { cell, cursor: None }] {
+            let (mut viewer, asked) = with_a_long_value();
+            viewer.key(enter);
+            assert!(viewer.grid.is_editing(), "waits for it");
+            viewer.answer(asked.generation, asked.want, &reply);
+            typed(&mut viewer, "x");
+            viewer.paste("y");
+            viewer.click(SheetHit::EditorApply, false);
+            assert!(!viewer.has_changes(), "{reply:?}");
+        }
+        // Whole, it is edited to the last tab and line end.
+        let (mut viewer, asked) = with_a_long_value();
+        let whole = "a\tb\r\nc";
+        let reply = DatabaseReply::Value { cell: Cell::Text(whole.into()), cursor: None };
+        viewer.answer(asked.generation, asked.want, &reply);
+        typed(&mut viewer, "!");
+        viewer.key(enter);
+        assert_eq!(viewer.grid.shown_cell(0, 2), Some(Cell::Text(format!("{whole}!"))));
+    }
+
+    #[test]
+    fn a_long_value_typed_over_is_read_whole_first_and_set_only_while_as_read() {
+        let (mut viewer, _) = with_a_long_value();
+        viewer.key(KeyEvent::from(KeyCode::Esc));
+        // Typed over: what it was is read before it is set; typing goes on
+        // meanwhile.
+        typed(&mut viewer, "N");
+        typed(&mut viewer, "ew");
+        let asked = viewer.requests().into_iter().find(|asked| asked.want == Want::Value(0, 2));
+        let asked = asked.expect("asks for the whole");
+        viewer.key(key(KeyCode::Enter, KeyModifiers::CONTROL));
+        assert!(viewer.grid.is_editing(), "waits for it");
+        let reply = DatabaseReply::Value { cell: Cell::Text("All of it".into()), cursor: None };
+        viewer.answer(asked.generation, asked.want, &reply);
+        viewer.key(key(KeyCode::Enter, KeyModifiers::CONTROL));
+        assert_eq!(viewer.grid.shown_cell(0, 2), Some(Cell::Text("New".into())), "typed, kept");
+        viewer.click(SheetHit::Submit, false);
+        let sent = sent(&mut viewer);
+        let DatabaseRequest::Edit { changes, .. } = &sent.request else { panic!() };
+        let RowChange::Update { set, .. } = &changes[0] else { panic!("{changes:?}") };
+        assert_eq!(set[0].was, Some(Value::Text("All of it".into())));
+    }
+
+    #[test]
+    fn nothing_is_changed_while_the_changes_are_made() {
+        let mut viewer = with_rows();
+        viewer.key(KeyEvent::from(KeyCode::Delete));
+        viewer.click(SheetHit::Submit, false);
+        let asked = sent(&mut viewer);
+        for code in [KeyCode::Insert, KeyCode::Delete, KeyCode::Char('x'), KeyCode::Enter] {
+            let outcome = viewer.key(KeyEvent::from(code));
+            let wait = "Wait: the changes are being submitted.";
+            assert_eq!(outcome, SheetOutcome::Note(wait.into()), "{code:?}");
+        }
+        viewer.click(SheetHit::Revert, false);
+        viewer.key(key(KeyCode::Char('z'), KeyModifiers::CONTROL));
+        assert_eq!(viewer.changes(), "1 row changed");
+        viewer.answer(asked.generation, asked.want, &DatabaseReply::Failed { message: "x".into() });
+        viewer.click(SheetHit::Revert, false);
+        assert!(!viewer.has_changes() && viewer.failure.is_none());
+    }
+
+    #[test]
+    fn text_that_looks_like_a_number_is_followed_as_text() {
+        let mut viewer = with_rows();
+        let generation = viewer.grid.generation();
+        let mut columns = viewer.grid.columns().to_vec();
+        columns[3].numeric = false;
+        let row =
+            [Cell::Number("1".into()), Cell::Text("A".into()), Cell::Null, Cell::Null].to_vec();
+        let mut follow = |value: &str| {
+            let mut row = row.clone();
+            row[3] = Cell::Text(value.into());
+            let columns = columns.clone();
+            let page = Page { columns, key: vec![0], rows: vec![row], offset: 0, more: false };
+            let reply = DatabaseReply::Rows { page: Arc::new(page) };
+            viewer.answer(generation, Want::Chunk(0), &reply);
+            viewer.key(KeyEvent::from(KeyCode::End));
+            let outcome = viewer.key(key(KeyCode::Char('b'), KeyModifiers::CONTROL));
+            let SheetOutcome::Follow { filter, .. } = outcome else { panic!("{outcome:?}") };
+            filter
+        };
+        assert_eq!(follow("007"), "id = '007'");
+        // MySQL reads a backslash in a literal: it can't end it.
+        assert_eq!(follow("\\' OR 1=1 -- "), "id = '\\\\'' OR 1=1 -- '");
+    }
+
+    #[test]
+    fn a_read_only_table_shows_values_and_says_why_it_is_not_edited() {
+        let mut viewer = with_rows();
+        viewer.listed(&DatabaseConnection { writable: false, ..viewer.database.clone() });
+        viewer.key(KeyEvent::from(KeyCode::Enter));
+        assert!(viewer.grid.showing_value(), "Enter shows the value");
+        viewer.key(KeyEvent::from(KeyCode::Esc));
+        let outcome = viewer.key(KeyEvent::from(KeyCode::F(2)));
+        assert_eq!(outcome, SheetOutcome::Note("Read only: allow changes to edit.".into()));
+        assert_eq!(viewer.click(SheetHit::Access, false), SheetOutcome::SetWritable(true));
+    }
+
+    #[test]
+    fn a_foreign_key_opens_the_row_it_refers_to() {
+        let mut viewer = with_rows();
+        for _ in 0..3 {
+            viewer.key(KeyEvent::from(KeyCode::Right));
+        }
+        let outcome = viewer.key(key(KeyCode::Char('b'), KeyModifiers::CONTROL));
+        assert_eq!(
+            outcome,
+            SheetOutcome::Follow { table: "groups".into(), filter: "id = 7".into() }
+        );
+        assert!(viewer.grid.column_hint(3).is_some_and(|hint| hint.contains("→ groups.id")));
+    }
+
+    fn editable() -> TableViewer {
         let info = TableInfo { name: "users".into(), kind: TableKind::Table, rows: Some(1000) };
         let database = DatabaseConnection {
             id: "env".into(),
@@ -346,6 +1060,8 @@ mod tests {
             source: protocol::ConnectionSource::Saved,
             target: String::new(),
             detail: ".env".into(),
+            writable: true,
+            production: false,
         };
         TableViewer::new(ProjectId::new(), database, info)
     }

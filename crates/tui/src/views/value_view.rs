@@ -351,6 +351,7 @@ mod tests {
             numeric: false,
             binary: false,
             default: None,
+            ..ColumnInfo::default()
         }
     }
 

@@ -29,6 +29,18 @@ impl Dialect {
         }
     }
 
+    /// `text` as a literal of text, as a person writes it: exactly that
+    /// text wherever it is put, as in a filter. What floon writes itself
+    /// binds its values instead.
+    #[must_use]
+    pub fn literal(self, text: &str) -> String {
+        let text = text.replace('\'', "''");
+        match self {
+            Self::MySql => format!("'{}'", text.replace('\\', "\\\\")),
+            Self::Postgres | Self::Sqlite => format!("'{text}'"),
+        }
+    }
+
     /// `name` as a person writes it: as it is where it can be, else
     /// quoted.
     #[must_use]
@@ -87,6 +99,17 @@ pub struct Statement {
     /// semicolon after it.
     pub range: Range<usize>,
     pub kind: StatementKind,
+    /// Destroys what can't be had back by a mistake: drops or empties a
+    /// table, drops a column, or deletes or updates every row, having no
+    /// `WHERE`.
+    pub destructive: bool,
+    /// Commits the transaction it runs in without a word, as MySQL does
+    /// for a statement that changes a table's definition: nothing before
+    /// it can be rolled back any more, and what follows is in none.
+    pub commits: bool,
+    /// Refuses to run in a transaction, as `VACUUM` does: it runs on its
+    /// own, and can't be rolled back.
+    pub alone: bool,
 }
 
 /// The words SQL gives meaning to, upper case, sorted.
@@ -263,7 +286,12 @@ impl Lexer<'_> {
         let mysql = self.dialect == Dialect::MySql;
         let postgres = self.dialect == Dialect::Postgres;
         match c {
-            '-' if self.byte(1) == Some(b'-') => self.line_comment(),
+            // To MySQL `1--1` is a sum: a comment only before a space.
+            '-' if self.byte(1) == Some(b'-')
+                && (!mysql || self.byte(2).is_none_or(|b| b <= b' ')) =>
+            {
+                self.line_comment()
+            }
             '#' if mysql => self.line_comment(),
             // MySQL runs what is in `/*! … */` and `/*M! … */`: code.
             '/' if mysql && self.executable_comment() => TokenKind::Symbol,
@@ -454,21 +482,144 @@ pub fn statements(text: &str, dialect: Dialect) -> Vec<Statement> {
     for token in &tokens {
         match token.kind {
             TokenKind::Semicolon => {
-                statements.extend(statement(text, &words));
+                statements.extend(statement(text, &words, dialect));
                 words.clear();
             }
             TokenKind::Comment => {}
             _ => words.push(token),
         }
     }
-    statements.extend(statement(text, &words));
+    statements.extend(statement(text, &words, dialect));
     statements
 }
 
-fn statement(text: &str, tokens: &[&Token]) -> Option<Statement> {
+fn statement(text: &str, tokens: &[&Token], dialect: Dialect) -> Option<Statement> {
     let first = tokens.first()?;
     let last = tokens.last()?;
-    Some(Statement { range: first.range.start..last.range.end, kind: kind(text, tokens) })
+    let kind = kind(text, tokens);
+    Some(Statement {
+        range: first.range.start..last.range.end,
+        kind,
+        destructive: destructive(text, tokens),
+        commits: dialect == Dialect::MySql && commits(text, tokens, kind),
+        alone: alone(text, tokens, dialect),
+    })
+}
+
+/// Whether the statement of `tokens` refuses to run in a transaction, by
+/// the words it starts with: MySQL refuses none, but commits instead.
+fn alone(text: &str, tokens: &[&Token], dialect: Dialect) -> bool {
+    let words: Vec<String> = tokens.iter().take(4).filter_map(|token| word(text, token)).collect();
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    match dialect {
+        Dialect::MySql => false,
+        Dialect::Sqlite => matches!(words.as_slice(), ["VACUUM", ..]),
+        Dialect::Postgres => matches!(
+            words.as_slice(),
+            ["VACUUM", ..]
+                | ["ALTER", "SYSTEM", ..]
+                | ["CREATE" | "DROP", "DATABASE" | "TABLESPACE" | "SUBSCRIPTION", ..]
+                | ["CREATE", "UNIQUE", "INDEX", "CONCURRENTLY"]
+                | ["CREATE" | "DROP", "INDEX", "CONCURRENTLY", ..]
+                | ["REINDEX", _, "CONCURRENTLY", ..]
+                | ["REINDEX", "DATABASE" | "SYSTEM", ..]
+        ),
+    }
+}
+
+/// The word `token` is, upper case, if it is one.
+fn word(text: &str, token: &Token) -> Option<String> {
+    matches!(token.kind, TokenKind::Keyword | TokenKind::Word)
+        .then(|| text[token.range.clone()].to_ascii_uppercase())
+}
+
+/// Whether MySQL commits the transaction the statement of `tokens` runs
+/// in, by the words it starts with. What a procedure it calls does is not
+/// known from them.
+fn commits(text: &str, tokens: &[&Token], kind: StatementKind) -> bool {
+    let words: Vec<String> = tokens.iter().filter_map(|token| word(text, token)).collect();
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    match words.as_slice() {
+        // Of a temporary table, which only the session sees.
+        []
+        | ["CREATE" | "DROP", "TEMPORARY", ..]
+        | ["CREATE", "OR", "REPLACE", "TEMPORARY", ..] => false,
+        // MariaDB's `ANALYZE UPDATE …` runs what it explains.
+        ["ANALYZE", next, ..] => matches!(*next, "TABLE" | "LOCAL" | "NO_WRITE_TO_BINLOG"),
+        // `@@autocommit` is no word, but a parameter.
+        ["SET", ..] => tokens.iter().any(|token| {
+            let token = text[token.range.clone()].trim_start_matches('@');
+            token.eq_ignore_ascii_case("autocommit") || token.eq_ignore_ascii_case("password")
+        }),
+        ["LOAD", "INDEX", ..] => true,
+        [first, ..] => {
+            kind == StatementKind::Schema
+                || matches!(
+                    *first,
+                    "TRUNCATE"
+                        | "OPTIMIZE"
+                        | "REPAIR"
+                        | "CHECK"
+                        | "FLUSH"
+                        | "CACHE"
+                        | "RESET"
+                        | "INSTALL"
+                        | "UNINSTALL"
+                )
+        }
+    }
+}
+
+/// Whether the statement of `tokens` destroys data at a stroke.
+fn destructive(text: &str, tokens: &[&Token]) -> bool {
+    // The words of each pair of parentheses apart, those outside first: a
+    // `WHERE` counts only for the `DELETE` or `UPDATE` beside it.
+    let mut open = vec![Vec::new()];
+    let mut closed = Vec::new();
+    for token in tokens {
+        match &text[token.range.clone()] {
+            "(" => open.push(Vec::new()),
+            ")" if open.len() > 1 => closed.extend(open.pop()),
+            _ => {
+                if let (Some(words), Some(word)) = (open.last_mut(), word(text, token)) {
+                    words.push(word);
+                }
+            }
+        }
+    }
+    closed.extend(open.drain(1..));
+    let top = &open[0];
+    let has = |word: &str| top.iter().any(|top| top == word);
+    match top.first().map(String::as_str) {
+        Some("DROP" | "TRUNCATE") => true,
+        Some("ALTER") => has("DROP") || has("TRUNCATE"),
+        // MariaDB drops the table there was.
+        Some("CREATE") => {
+            top.starts_with(&["CREATE", "OR", "REPLACE"].map(str::to_owned)) && has("TABLE")
+        }
+        Some("DELETE" | "UPDATE") => !has("WHERE"),
+        // These run a statement in them: `WITH d AS (DELETE FROM t …)`,
+        // `WITH … DELETE FROM t`, `EXPLAIN ANALYZE DELETE FROM t`.
+        Some("WITH" | "EXPLAIN" | "ANALYZE" | "DESCRIBE" | "DESC") => {
+            changes_every_row(top)
+                || closed.iter().any(|words| {
+                    matches!(words.first().map(String::as_str), Some("DELETE" | "UPDATE"))
+                        && changes_every_row(words)
+                })
+        }
+        _ => false,
+    }
+}
+
+/// Whether the `DELETE` or `UPDATE` in `words`, if there is one, has no
+/// `WHERE` after it; `FOR UPDATE` and `ON CONFLICT DO UPDATE` are none.
+fn changes_every_row(words: &[String]) -> bool {
+    let at = (0..words.len()).rev().find(|at| {
+        let before = at.checked_sub(1).map(|before| words[before].as_str());
+        matches!(words[*at].as_str(), "DELETE" | "UPDATE")
+            && !matches!(before, Some("FOR" | "DO" | "KEY" | "ON"))
+    });
+    at.is_some_and(|at| !words[at..].iter().any(|word| word == "WHERE"))
 }
 
 /// The statement to run with the cursor at byte `at`: the one it is in,
@@ -503,10 +654,6 @@ const READ_PRAGMAS: &[&str] = &[
 
 /// What the statement of `tokens` does.
 fn kind(text: &str, tokens: &[&Token]) -> StatementKind {
-    let word = |token: &&Token| {
-        matches!(token.kind, TokenKind::Keyword | TokenKind::Word)
-            .then(|| text[token.range.clone()].to_ascii_uppercase())
-    };
     // The words outside parentheses; a statement may start with one, as
     // `(SELECT …) UNION (SELECT …)`.
     let mut depth = 0_i32;
@@ -519,7 +666,7 @@ fn kind(text: &str, tokens: &[&Token]) -> StatementKind {
             ")" => depth -= 1,
             _ => {}
         }
-        if let Some(word) = word(token) {
+        if let Some(word) = word(text, token) {
             if first.is_none() {
                 first = Some(word.clone());
             }
@@ -560,9 +707,9 @@ fn kind(text: &str, tokens: &[&Token]) -> StatementKind {
         "CREATE" | "ALTER" | "DROP" | "RENAME" | "COMMENT" | "GRANT" | "REVOKE" => {
             StatementKind::Schema
         }
-        "BEGIN" | "START" | "COMMIT" | "ROLLBACK" | "SAVEPOINT" | "RELEASE" | "END" | "LOCK"
-        | "UNLOCK" => StatementKind::Transaction,
-        "SET" if has(&["TRANSACTION"]) => StatementKind::Transaction,
+        "BEGIN" | "START" | "COMMIT" | "ROLLBACK" | "ABORT" | "SAVEPOINT" | "RELEASE" | "END"
+        | "LOCK" | "UNLOCK" | "XA" => StatementKind::Transaction,
+        "PREPARE" | "SET" if has(&["TRANSACTION"]) => StatementKind::Transaction,
         _ => StatementKind::Other,
     }
 }
@@ -626,7 +773,9 @@ mod tests {
         );
         assert_eq!(kind("update t set a = 1"), StatementKind::Change);
         assert_eq!(kind("drop table t"), StatementKind::Schema);
-        assert_eq!(kind("commit"), StatementKind::Transaction);
+        for text in ["commit", "abort", "prepare transaction 'x'", "xa end 'x'"] {
+            assert_eq!(kind(text), StatementKind::Transaction, "{text}");
+        }
         assert_eq!(kind("set transaction read write"), StatementKind::Transaction);
         assert_eq!(kind("call p()"), StatementKind::Other);
         assert_eq!(kind("pragma user_version = 3"), StatementKind::Other);
@@ -641,6 +790,110 @@ mod tests {
         );
         assert_eq!(kind("(select * into outfile '/x' from t)"), StatementKind::Change);
         assert_eq!(kind("select * from (select 1) as a"), StatementKind::Read);
+    }
+
+    #[test]
+    fn tells_what_destroys_data() {
+        let destroys = |text: &str| statements(text, Dialect::MySql)[0].destructive;
+        assert!(destroys("drop table users"));
+        assert!(destroys("TRUNCATE orders"));
+        assert!(destroys("delete from users"));
+        assert!(destroys("update users set admin = 1"));
+        assert!(destroys("alter table users drop column bio"));
+        assert!(destroys("with x as (select 1) delete from t"));
+        assert!(!destroys("delete from users where id = 3"));
+        assert!(!destroys("update users set a = (select 1 where 1) where id = 2"));
+        assert!(!destroys("alter table users add column bio text"));
+        assert!(!destroys("insert into t values (1)"));
+        assert!(!destroys("select * from t"));
+        assert!(destroys("update t set a = (select b from c where d)"), "the WHERE is inside");
+        // Inside another statement.
+        assert!(destroys("with d as (delete from t returning *) select * from d where id = 1"));
+        assert!(!destroys("with d as (delete from t where id = 1 returning *) select * from d"));
+        assert!(destroys("explain analyze delete from t"));
+        assert!(destroys("explain (analyze) update t set a = 1"));
+        assert!(destroys("analyze delete from t"), "MariaDB runs it");
+        assert!(!destroys("analyze table t"));
+        assert!(!destroys(
+            "with x as (select 1) insert into t select 1 on conflict do update set a = 1"
+        ));
+        assert!(!destroys("with x as (select 1) select * from t for update"));
+        // Drops what there was.
+        assert!(destroys("create or replace table t (id int)"));
+        assert!(!destroys("create or replace view v as select 1"));
+        assert!(destroys("alter table t truncate partition p0"));
+    }
+
+    #[test]
+    fn tells_what_refuses_a_transaction() {
+        let alone = |text: &str, dialect| statements(text, dialect)[0].alone;
+        for text in [
+            "vacuum",
+            "VACUUM (ANALYZE) t",
+            "create database d",
+            "drop database if exists d",
+            "create index concurrently i on t (a)",
+            "create unique index concurrently i on t (a)",
+            "drop index concurrently i",
+            "reindex table concurrently t",
+            "reindex database d",
+            "alter system set work_mem = '8MB'",
+            "create tablespace s location '/x'",
+        ] {
+            assert!(alone(text, Dialect::Postgres), "{text}");
+        }
+        for text in ["create index i on t (a)", "reindex table t", "alter table t add a int"] {
+            assert!(!alone(text, Dialect::Postgres), "{text}");
+        }
+        assert!(alone("vacuum", Dialect::Sqlite));
+        assert!(!alone("create table t (a)", Dialect::Sqlite));
+        assert!(!alone("optimize table t", Dialect::MySql));
+    }
+
+    #[test]
+    fn tells_what_commits_in_mysql() {
+        let commits = |text: &str| statements(text, Dialect::MySql)[0].commits;
+        for text in [
+            "create table t (id int)",
+            "alter table t add a int",
+            "drop table t",
+            "truncate t",
+            "rename table a to b",
+            "analyze table t",
+            "optimize table t",
+            "grant select on t to u",
+            "set autocommit = 1",
+            "set @@session.autocommit = 1",
+            "set @@autocommit = 1",
+        ] {
+            assert!(commits(text), "{text}");
+        }
+        for text in [
+            "insert into t values (1)",
+            "delete from t",
+            "create temporary table t (id int)",
+            "drop temporary table t",
+            "analyze update t set a = 1",
+            "set @a = 1",
+            "select 1",
+        ] {
+            assert!(!commits(text), "{text}");
+        }
+        assert!(!statements("drop table t", Dialect::Postgres)[0].commits);
+    }
+
+    #[test]
+    fn a_mysql_comment_needs_a_space() {
+        let text = "select 1 --1 into outfile '/tmp/x'\nfrom t";
+        assert_eq!(statements(text, Dialect::MySql)[0].kind, StatementKind::Change);
+        assert_eq!(statements(text, Dialect::Postgres)[0].kind, StatementKind::Read);
+        assert_eq!(texts("select 1 -- 1\n; select 2 --", Dialect::MySql), ["select 1", "select 2"]);
+    }
+
+    #[test]
+    fn a_literal_is_the_text() {
+        assert_eq!(Dialect::MySql.literal("it's a\\b"), "'it''s a\\\\b'");
+        assert_eq!(Dialect::Postgres.literal("it's a\\b"), "'it''s a\\b'");
     }
 
     #[test]

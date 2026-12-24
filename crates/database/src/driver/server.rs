@@ -2,16 +2,16 @@
 //! PostgreSQL. What differs between them, the SQL of their catalogs and
 //! how they write a few things, is their [`Dialect`].
 
-use futures::{FutureExt, future::BoxFuture};
-use protocol::{CELL_CHARS, Cell, ColumnInfo, Page, RowsQuery, TableInfo, VALUE_CHARS};
+use futures::{FutureExt, TryStreamExt, future::BoxFuture};
+use protocol::{CELL_CHARS, Cell, ColumnInfo, ForeignKey, Page, RowsQuery, TableInfo, VALUE_CHARS};
 use sqlx::{
-    AssertSqlSafe, ColumnIndex, Database, Decode, Encode, Executor, IntoArguments, Pool, Row, Type,
-    query::Query,
+    AssertSqlSafe, ColumnIndex, Connection, Database, Decode, Either, Encode, Executor,
+    IntoArguments, Pool, Row, Type, query::Query,
 };
 
 use super::{
-    Driver, Error, Result, check_order, cursor, filter, order_by, page, result_column, sql_message,
-    text_cell, value_sql, whole_cell,
+    Driver, Error, Ran, Result, Transaction, Writes, check_order, cursor, edit, filter, order_by,
+    page, result_column, sql_message, text_cell, value_sql, whole_cell,
 };
 use crate::target::Server;
 
@@ -26,6 +26,9 @@ pub(super) trait Dialect: Send + Sync + 'static {
     const TABLES: &'static str;
     /// The columns of a table, named by its one parameter.
     const COLUMNS: &'static str;
+    /// The foreign keys of a table, named by its one parameter: each
+    /// column's name, and the table and column it refers to.
+    const FOREIGN: &'static str;
     /// Its version, as it says it.
     const VERSION: &'static str;
     /// Its types of numbers, and of binary data, by their base names.
@@ -46,11 +49,27 @@ pub(super) trait Dialect: Send + Sync + 'static {
     fn integer(expression: &str) -> String;
 
     /// The placeholder of the `index`th parameter, from 1, a value of
-    /// `key` given as text.
-    fn parameter(index: usize, key: &ColumnInfo) -> String;
+    /// `column` given as text.
+    fn parameter(index: usize, column: &ColumnInfo) -> String;
+
+    /// The condition that a key's `column` is the `index`th parameter.
+    fn is(index: usize, column: &ColumnInfo) -> String {
+        format!("{} = {}", Self::SQL.quote(&column.name), Self::parameter(index, column))
+    }
+
+    /// The condition that `column` still holds the `index`th parameter,
+    /// the text it was read as: byte by byte.
+    fn still(index: usize, column: &ColumnInfo) -> String;
+
+    /// Whether `err` says that the server can't prepare a statement, which
+    /// then runs as it is.
+    fn is_unprepared(err: &sqlx::Error) -> bool;
 
     /// The limit and offset of a page, its last two parameters.
     fn limit(parameters: usize) -> String;
+
+    /// Rows a statement changed, as its result says.
+    fn changed(result: &<Self::Db as Database>::QueryResult) -> u64;
 
     /// "MySQL 8.4.0" of what [`Self::VERSION`] gives.
     fn server(version: &str) -> String;
@@ -157,6 +176,7 @@ where
     <D::Db as Database>::Arguments: IntoArguments<D::Db>,
     i64: Type<D::Db> + for<'t> Encode<'t, D::Db> + for<'r> Decode<'r, D::Db>,
     String: Type<D::Db> + for<'t> Encode<'t, D::Db> + for<'r> Decode<'r, D::Db>,
+    Option<String>: Type<D::Db> + for<'t> Encode<'t, D::Db>,
     usize: ColumnIndex<<D::Db as Database>::Row>,
 {
     fn tables(&self) -> BoxFuture<'_, Result<Vec<TableInfo>>> {
@@ -177,8 +197,22 @@ where
             if rows.is_empty() {
                 return Err(Error::NoTable(table.to_owned()));
             }
-            let columns = rows.iter().map(D::column).collect::<sqlx::Result<_>>();
-            Ok(columns.map_err(sql_message)?)
+            let mut columns: Vec<ColumnInfo> =
+                rows.iter().map(D::column).collect::<sqlx::Result<_>>().map_err(sql_message)?;
+            let foreign = bound::<D>(sqlx::query(D::FOREIGN), &[table])
+                .fetch_all(&self.pool)
+                .await
+                .map_err(sql_message)?;
+            for row in &foreign {
+                let (name, table, column): (String, String, String) =
+                    (row.try_get(0), row.try_get(1), row.try_get(2))
+                        .try_into_all()
+                        .map_err(sql_message)?;
+                if let Some(found) = columns.iter_mut().find(|found| found.name == name) {
+                    found.refers.get_or_insert(ForeignKey { table, column });
+                }
+            }
+            Ok(columns)
         }
         .boxed()
     }
@@ -197,7 +231,7 @@ where
                 selected.join(", "),
                 quote::<D>(table),
                 filter(&query.filter),
-                order_by(table, order, quote::<D>),
+                order_by(table, &order, quote::<D>),
                 D::limit(0),
             );
             let mut transaction = self.pool.begin_with(D::READ_ONLY).await.map_err(sql_message)?;
@@ -246,7 +280,7 @@ where
     ) -> BoxFuture<'a, Result<Cell>> {
         async move {
             let selected = cut::<D>(&quote::<D>(&column.name), VALUE_CHARS);
-            let sql = value_sql(table, key, &selected, quote::<D>, D::parameter)?;
+            let sql = value_sql(table, key, &selected, quote::<D>, D::is)?;
             let values: Vec<&str> = key.iter().map(|(_, value)| value.as_str()).collect();
             let mut transaction = self.pool.begin_with(D::READ_ONLY).await.map_err(sql_message)?;
             // Bound values make it a prepared statement: one statement only.
@@ -286,6 +320,33 @@ where
         .boxed()
     }
 
+    fn begin(&self, writes: Writes) -> BoxFuture<'_, Result<Box<dyn Transaction>>> {
+        async move {
+            let mut connection = self.pool.acquire().await.map_err(sql_message)?;
+            if writes == Writes::Statements {
+                connection.close_on_drop();
+            }
+            let transaction =
+                sqlx::Transaction::begin(connection, None).await.map_err(sql_message)?;
+            Ok(Box::new(ServerTransaction::<D> { transaction }) as Box<dyn Transaction>)
+        }
+        .boxed()
+    }
+
+    fn run_alone<'a>(&'a self, sql: &'a str) -> BoxFuture<'a, Result<Ran>> {
+        async move {
+            let mut connection = self.pool.acquire().await.map_err(sql_message)?;
+            // It may change its session, as any statement of the user's.
+            connection.close_on_drop();
+            run_text::<D>(&mut connection, sql).await
+        }
+        .boxed()
+    }
+
+    fn writer(&self) -> edit::Writer {
+        edit::Writer { dialect: D::SQL, parameter: D::parameter, is: D::is, still: D::still }
+    }
+
     fn version(&self) -> BoxFuture<'_, Result<String>> {
         async move {
             let row = sqlx::query(D::VERSION).fetch_one(&self.pool).await.map_err(sql_message)?;
@@ -298,4 +359,144 @@ where
     fn close(&self) -> BoxFuture<'_, ()> {
         self.pool.close().boxed()
     }
+}
+
+/// Three values of a row, read or the first error.
+trait TryIntoAll<A, B, C> {
+    fn try_into_all(self) -> sqlx::Result<(A, B, C)>;
+}
+
+impl<A, B, C> TryIntoAll<A, B, C> for (sqlx::Result<A>, sqlx::Result<B>, sqlx::Result<C>) {
+    fn try_into_all(self) -> sqlx::Result<(A, B, C)> {
+        Ok((self.0?, self.1?, self.2?))
+    }
+}
+
+/// A transaction on one of the server's connections.
+struct ServerTransaction<D: Dialect> {
+    transaction: sqlx::Transaction<'static, D::Db>,
+}
+
+impl<D: Dialect> Transaction for ServerTransaction<D>
+where
+    for<'c> &'c mut <D::Db as Database>::Connection: Executor<'c, Database = D::Db>,
+    <D::Db as Database>::Arguments: IntoArguments<D::Db>,
+    Option<String>: Type<D::Db> + for<'t> Encode<'t, D::Db>,
+    usize: ColumnIndex<<D::Db as Database>::Row>,
+{
+    fn run<'a>(
+        &'a mut self,
+        sql: &'a str,
+        values: &'a [protocol::Value],
+    ) -> BoxFuture<'a, Result<Ran>> {
+        async move {
+            if values.is_empty() {
+                return run_text::<D>(&mut self.transaction, sql).await;
+            }
+            // Bound values make it a prepared statement: one statement.
+            let mut query = sqlx::query(AssertSqlSafe(sql.to_owned()));
+            for value in values {
+                query = query.bind(match value {
+                    protocol::Value::Null => None,
+                    protocol::Value::Text(text) => Some(text.clone()),
+                });
+            }
+            collect::<D, _>(&mut self.transaction, query)
+                .await
+                .map_err(|err| sql_message(err).into())
+        }
+        .boxed()
+    }
+
+    fn step<'a>(&'a mut self, sql: &'a str) -> BoxFuture<'a, Result<Ran>> {
+        async move {
+            // In a savepoint of its own: PostgreSQL gives up a transaction
+            // whole once a statement in it fails, and then answers its
+            // commit as if it were done. A savepoint that is gone after
+            // tells that the transaction ended.
+            let mut step = self
+                .transaction
+                .begin()
+                .await
+                .map_err(|err| Error::Over(format!("{OVER} {}", sql_message(err))))?;
+            match run_text::<D>(&mut step, sql).await {
+                Ok(ran) => match step.commit().await {
+                    Ok(()) => Ok(ran),
+                    Err(_) => Err(Error::Over(
+                        "It ran, and ended the transaction: what came before it is committed."
+                            .into(),
+                    )),
+                },
+                Err(err) => match step.rollback().await {
+                    Ok(()) => Err(err),
+                    Err(_) => Err(Error::Over(format!("{err} {OVER}"))),
+                },
+            }
+        }
+        .boxed()
+    }
+
+    fn commit(self: Box<Self>) -> BoxFuture<'static, Result<()>> {
+        async move { self.transaction.commit().await.map_err(|err| sql_message(err).into()) }
+            .boxed()
+    }
+
+    fn rollback(self: Box<Self>) -> BoxFuture<'static, Result<()>> {
+        async move { self.transaction.rollback().await.map_err(|err| sql_message(err).into()) }
+            .boxed()
+    }
+}
+
+/// Said when the server ended a transaction because a statement failed, as
+/// MySQL does to end a deadlock.
+const OVER: &str = "The transaction was rolled back.";
+
+/// Runs `sql`, one statement, as text, so that its rows come in the text
+/// the cells are read from. It is prepared first: the server refuses a
+/// second statement so. What it can't prepare runs as it is, checked to
+/// be one.
+async fn run_text<D>(connection: &mut <D::Db as Database>::Connection, sql: &str) -> Result<Ran>
+where
+    D: Dialect,
+    for<'c> &'c mut <D::Db as Database>::Connection: Executor<'c, Database = D::Db>,
+    usize: ColumnIndex<<D::Db as Database>::Row>,
+{
+    use sqlx::SqlSafeStr;
+    let prepared = connection.prepare(AssertSqlSafe(sql.to_owned()).into_sql_str()).await.map(drop);
+    match prepared {
+        Err(err) if !D::is_unprepared(&err) => return Err(sql_message(err).into()),
+        _ => {}
+    }
+    let query = sqlx::raw_sql(AssertSqlSafe(sql.to_owned()));
+    collect::<D, _>(connection, query).await.map_err(|err| sql_message(err).into())
+}
+
+/// What `query` gives on `connection`: its rows, up to [`MOST_ROWS`],
+/// and the rows it changed.
+async fn collect<'q, D, Q>(
+    connection: &mut <D::Db as Database>::Connection,
+    query: Q,
+) -> sqlx::Result<Ran>
+where
+    D: Dialect,
+    Q: sqlx::Execute<'q, D::Db> + 'q,
+    for<'c> &'c mut <D::Db as Database>::Connection: Executor<'c, Database = D::Db>,
+    usize: ColumnIndex<<D::Db as Database>::Row>,
+{
+    let mut ran = Ran::default();
+    let mut stream = connection.fetch_many(query);
+    while let Some(item) = stream.try_next().await? {
+        match item {
+            Either::Left(result) => ran.changed += D::changed(&result),
+            Either::Right(row) => {
+                if ran.columns.is_empty() {
+                    ran.columns = columns_of::<D>(&row);
+                }
+                if !ran.cut {
+                    ran.keep(D::values(&row, &ran.columns)?);
+                }
+            }
+        }
+    }
+    Ok(ran)
 }

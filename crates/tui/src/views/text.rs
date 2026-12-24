@@ -140,6 +140,18 @@ pub fn fit(text: &str, width: u16) -> String {
     truncate(text, usize::from(width))
 }
 
+/// A duration, short: "36 ms", "1.2 s".
+#[must_use]
+pub fn took(millis: u64) -> String {
+    if millis < 1000 {
+        format!("{millis} ms")
+    } else {
+        #[expect(clippy::cast_precision_loss, reason = "a time, shown short")]
+        let seconds = millis as f64 / 1000.0;
+        format!("{seconds:.1} s")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

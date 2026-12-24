@@ -7,8 +7,12 @@
 //! change data nor run a second statement. A page holds the start of each
 //! long value: the servers cut it themselves; SQLite, a local file, is
 //! cut as read.
+//!
+//! What changes a database runs in a [`Transaction`] of its own, once,
+//! its values bound: never written into the statement.
 
 pub mod cursor;
+pub(crate) mod edit;
 mod error;
 mod mysql;
 mod postgres;
@@ -59,11 +63,94 @@ pub trait Driver: Send + Sync {
     /// prepares it, and run in a read-only transaction.
     fn run<'a>(&'a self, sql: &'a str) -> BoxFuture<'a, Result<cursor::Started>>;
 
+    /// Begins a transaction that may change the database, for `writes`.
+    fn begin(&self, writes: Writes) -> BoxFuture<'_, Result<Box<dyn Transaction>>>;
+
+    /// Runs `sql`, one statement of the user's that refuses a
+    /// transaction, as `VACUUM`: in none, on a connection let go of after.
+    fn run_alone<'a>(&'a self, sql: &'a str) -> BoxFuture<'a, Result<Ran>>;
+
+    /// How it writes the statements that change rows.
+    fn writer(&self) -> edit::Writer;
+
     /// The server and its version, e.g. "PostgreSQL 16.4".
     fn version(&self) -> BoxFuture<'_, Result<String>>;
 
     /// Lets go of its connections.
     fn close(&self) -> BoxFuture<'_, ()>;
+}
+
+/// What a transaction is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Writes {
+    /// Edits of rows, by statements floon writes: they leave their
+    /// connection as it was.
+    Edits,
+    /// Statements the user writes. One may change its session for good, as
+    /// `USE` and `SET` do, so its connection is closed after: an edit is
+    /// never made on it, in another database or without its constraints.
+    Statements,
+}
+
+/// Connections a server is asked for at most: those of the cursors and
+/// the transactions kept open, and some for all else.
+pub(crate) const MOST_CONNECTIONS: u32 = 7;
+
+/// Most rows a statement run in a transaction gives: they are all read
+/// at once, the transaction being held for more.
+pub const MOST_ROWS: usize = 5_000;
+
+/// What a statement run in a transaction gave.
+#[derive(Debug, Default)]
+pub struct Ran {
+    /// Its columns, if it gives rows.
+    pub columns: Vec<ColumnInfo>,
+    /// Its rows, up to [`MOST_ROWS`].
+    pub rows: Vec<cursor::Row>,
+    /// It gave more rows than those.
+    pub cut: bool,
+    /// Bytes of whole long values the rows hold.
+    whole: usize,
+    /// Rows it changed.
+    pub changed: u64,
+}
+
+impl Ran {
+    /// Keeps `row`, unless there are enough; whole long values only up to
+    /// what a cursor keeps of them. Returns whether it was kept.
+    fn keep(&mut self, mut row: cursor::Row) -> bool {
+        if self.rows.len() == MOST_ROWS {
+            self.cut = true;
+            return false;
+        }
+        self.whole += row.whole_bytes();
+        if self.whole > cursor::WHOLE_BYTES {
+            self.whole -= row.whole_bytes();
+            row.whole.clear();
+        }
+        self.rows.push(row);
+        true
+    }
+}
+
+/// A transaction of one connection, open until committed or rolled back;
+/// rolled back if dropped.
+pub trait Transaction: Send {
+    /// Runs `sql`, one statement, with `values` bound in order.
+    fn run<'a>(
+        &'a mut self,
+        sql: &'a str,
+        values: &'a [protocol::Value],
+    ) -> BoxFuture<'a, Result<Ran>>;
+
+    /// Runs `sql`, one statement of the user's, others to follow: if it
+    /// fails, only what it did is undone. [`Error::Over`] if the
+    /// transaction ended with it.
+    fn step<'a>(&'a mut self, sql: &'a str) -> BoxFuture<'a, Result<Ran>>;
+
+    fn commit(self: Box<Self>) -> BoxFuture<'static, Result<()>>;
+
+    fn rollback(self: Box<Self>) -> BoxFuture<'static, Result<()>>;
 }
 
 /// The driver of `target`; connects when first asked something.
@@ -92,23 +179,20 @@ fn whole_of(text: &str) -> Cell {
 }
 
 /// The statement that reads `selected`, a value's text and length, of
-/// the row of `table` whose primary key is `key`; `parameter` writes the
-/// placeholder of the nth key value, bound in their order.
+/// the row of `table` whose primary key is `key`; `is` writes that a key's
+/// column is the nth value, bound in their order.
 fn value_sql(
     table: &str,
     key: &[(&ColumnInfo, String)],
     selected: &str,
     quote: fn(&str) -> String,
-    parameter: impl Fn(usize, &ColumnInfo) -> String,
+    is: fn(usize, &ColumnInfo) -> String,
 ) -> Result<String> {
     if key.is_empty() {
         return Err("This table has no primary key to find the row by.".into());
     }
-    let found: Vec<String> = key
-        .iter()
-        .enumerate()
-        .map(|(index, (key, _))| format!("{} = {}", quote(&key.name), parameter(index + 1, key)))
-        .collect();
+    let found: Vec<String> =
+        key.iter().enumerate().map(|(index, (key, _))| is(index + 1, key)).collect();
     Ok(format!("SELECT {selected} FROM {} WHERE {}", quote(table), found.join(" AND ")))
 }
 
@@ -152,8 +236,7 @@ fn result_column(name: &str, type_name: &str, numbers: &[&str], bytes: &[&str]) 
         binary: bytes.contains(&base),
         type_name: lower,
         nullable: true,
-        key: false,
-        default: None,
+        ..ColumnInfo::default()
     }
 }
 
@@ -190,11 +273,20 @@ fn long_text(text: &str) -> Cell {
 }
 
 /// Checks the columns to sort by, which go into SQL as names.
-fn check_order<'a>(columns: &[ColumnInfo], order: &'a [Order]) -> Result<&'a [Order]> {
-    match order.iter().find(|order| !columns.iter().any(|column| column.name == order.column)) {
-        Some(order) => Err(Error::NoColumn(order.column.clone())),
-        None => Ok(order),
+///
+/// The primary key follows, where it is not in it: rows read a page after
+/// the other then come in one order, and a row changed stays in place.
+fn check_order(columns: &[ColumnInfo], order: &[Order]) -> Result<Vec<Order>> {
+    if let Some(order) =
+        order.iter().find(|order| !columns.iter().any(|column| column.name == order.column))
+    {
+        return Err(Error::NoColumn(order.column.clone()));
     }
+    let key = columns
+        .iter()
+        .filter(|column| column.key && !order.iter().any(|order| order.column == column.name))
+        .map(|column| Order { column: column.name.clone(), descending: false });
+    Ok(order.iter().cloned().chain(key).collect())
 }
 
 /// `ORDER BY …` for `order`, names quoted with `quote`. Each column is
@@ -300,11 +392,13 @@ mod tests {
             nullable: false,
             key: true,
             numeric: true,
-            binary: false,
-            default: None,
+            ..ColumnInfo::default()
         };
         let ok = [Order { column: "id".into(), descending: true }];
-        assert!(check_order(std::slice::from_ref(&column), &ok).is_ok());
+        assert_eq!(check_order(std::slice::from_ref(&column), &ok).unwrap(), ok);
+        // By the key, where nothing else orders.
+        let by_key = [Order { column: "id".into(), descending: false }];
+        assert_eq!(check_order(std::slice::from_ref(&column), &[]).unwrap(), by_key);
         let bad = [Order { column: "id`; drop".into(), descending: false }];
         assert!(check_order(&[column], &bad).is_err());
         assert_eq!(order_by("t", &ok, |name| format!("`{name}`")), " ORDER BY `t`.`id` DESC");

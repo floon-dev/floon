@@ -74,6 +74,11 @@ pub enum Action {
         project: ProjectId,
         action: DatabaseAction,
     },
+    /// Something the table or console of a tab was asked to do.
+    Sheet {
+        tab: TabId,
+        action: SheetAction,
+    },
     /// Quit after confirmation if programs are running.
     RequestQuit,
     Quit,
@@ -97,7 +102,7 @@ impl Action {
             | Self::AskToSync(pane)
             | Self::ClosePane(pane)
             | Self::PasteScreenshot { pane: Some(pane), .. } => Some(Target::Pane(*pane)),
-            Self::CloseTab(tab) => Some(Target::Tab(*tab)),
+            Self::CloseTab(tab) | Self::Sheet { tab, .. } => Some(Target::Tab(*tab)),
             Self::NewProject
             | Self::Pair(_)
             | Self::CopySelection
@@ -142,6 +147,20 @@ pub enum DatabaseAction {
         name: String,
     },
     Remove(String),
+    /// Allows changes to a database, or only reading.
+    SetWritable {
+        connection: String,
+        writable: bool,
+    },
+}
+
+/// What a table's or a console's tab was asked, once the user agreed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SheetAction {
+    /// Run what the database asked to confirm.
+    Confirmed,
+    /// Submit the changes held.
+    Submit,
 }
 
 /// What a menu of the Database tool is about.

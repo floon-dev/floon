@@ -12,6 +12,10 @@ pub enum Error {
     NoRow,
     NoTable(String),
     NoColumn(String),
+    /// It needs the user's word first: what it does, to ask.
+    Confirm(String),
+    /// The transaction ended, though nobody asked: how, to say.
+    Over(String),
     /// Anything else, as said to the user.
     Message(String),
 }
@@ -25,7 +29,9 @@ impl fmt::Display for Error {
             Self::NoRow => f.write_str("That row is no longer there."),
             Self::NoTable(table) => write!(f, "There is no table {table}."),
             Self::NoColumn(column) => write!(f, "There is no column {column}."),
-            Self::Message(message) => f.write_str(message),
+            Self::Confirm(message) | Self::Over(message) | Self::Message(message) => {
+                f.write_str(message)
+            }
         }
     }
 }

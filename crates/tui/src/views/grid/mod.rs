@@ -14,6 +14,11 @@
 //! at most and asks for a chunk only when it comes into view. A
 //! statement's rows are read on, a chunk after the other, from a cursor
 //! the database keeps open.
+//!
+//! A table's rows can be edited in it, once its database allows changes:
+//! see [`edit`].
+
+mod edit;
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -25,10 +30,12 @@ use protocol::{
 };
 use ratatui::{
     buffer::Buffer,
-    layout::Rect,
+    layout::{Position, Rect},
     style::{Modifier, Style},
 };
 use screen::ScrollPosition;
+
+use self::edit::{Editing, EditorKind, Mark, Shown};
 
 use super::{
     ViewContext, file_size, fill_row, fit, grouped, list_scrollbar, put, text_width, truncate,
@@ -58,7 +65,13 @@ pub enum Source {
     /// as its database guesses.
     Table { table: String, filter: String, order: Vec<Order>, estimate: Option<u64> },
     /// A statement, read on from `cursor` while the database keeps it.
-    Statement { statement: Statement, cursor: Option<u64> },
+    Statement {
+        statement: Statement,
+        cursor: Option<u64>,
+        /// It changes something: its rows are never read by running it
+        /// again.
+        once: bool,
+    },
 }
 
 /// Where counting the rows is, to go to the last.
@@ -76,6 +89,19 @@ pub enum GridOutcome {
     Copy(String),
     /// The table is sorted another way.
     Sorted,
+    /// The changes held are to be submitted.
+    Submit,
+    /// To say, as why a value can't be edited.
+    Note(String),
+    /// To open the row the selected value refers to: its table, its
+    /// column and the value.
+    Follow {
+        table: String,
+        column: String,
+        value: String,
+        /// The value is a number, else text.
+        number: bool,
+    },
 }
 
 /// What a request is for.
@@ -88,6 +114,12 @@ pub enum Want {
     Release,
     /// The value of a row at a column, whole.
     Value(usize, usize),
+    /// Changes made to a table's rows, or only said how, previewed.
+    Edit,
+    Preview,
+    /// A transaction begun, or ended.
+    Begin,
+    End,
 }
 
 /// A request of the grid's, and what for.
@@ -113,6 +145,8 @@ pub struct Grid {
     end: Option<u64>,
     /// Rows known to be there.
     known: u64,
+    /// The statement gave more rows than were kept.
+    cut: bool,
     error: Option<String>,
     widths: Vec<u16>,
     /// The cell selected.
@@ -133,6 +167,8 @@ pub struct Grid {
     sideways: Option<Sideways>,
     /// Cursors no longer read, to close.
     released: Vec<u64>,
+    /// While a table's rows can be edited: the changes held.
+    editing: Option<Box<Editing>>,
 }
 
 /// The sideways scrollbar as last drawn.
@@ -158,6 +194,7 @@ impl Grid {
             asked: HashSet::new(),
             end: None,
             known: 0,
+            cut: false,
             error: None,
             widths: Vec::new(),
             row: 0,
@@ -169,6 +206,7 @@ impl Grid {
             reveal_column: true,
             sideways: None,
             released: Vec::new(),
+            editing: None,
         }
     }
 
@@ -198,11 +236,25 @@ impl Grid {
         self.asked.clear();
         self.end = None;
         self.known = 0;
+        self.cut = false;
         self.error = None;
         self.row = 0;
         self.rows.reset();
         self.value = None;
         self.to_end = Counting::No;
+        if let Some(editing) = &mut self.editing {
+            editing.editor = None;
+        }
+    }
+
+    /// Reads the rows again, as asked by a key; not those of a statement
+    /// that changed something, which would do so once more.
+    fn read_again(&mut self) -> GridOutcome {
+        if let Source::Statement { once: true, .. } = self.source {
+            return GridOutcome::Note("This changes data: run it again from the text.".into());
+        }
+        self.reload();
+        GridOutcome::None
     }
 
     /// Lets go of the statement's cursor, if it has one.
@@ -217,6 +269,19 @@ impl Grid {
     /// Shows `message` in place of the rows.
     pub fn fail(&mut self, message: String) {
         self.error = Some(message);
+    }
+
+    /// The cell selected: its row as shown, and its column.
+    #[cfg(test)]
+    #[must_use]
+    pub fn selected(&self) -> (usize, usize) {
+        (self.row, self.column)
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub fn columns(&self) -> &[ColumnInfo] {
+        &self.columns
     }
 
     #[must_use]
@@ -250,13 +315,28 @@ impl Grid {
         }
     }
 
+    /// Rows shown: those added first, then those read.
     fn total_rows(&self) -> usize {
-        usize::try_from(self.total()).unwrap_or(usize::MAX)
+        usize::try_from(self.total()).unwrap_or(usize::MAX).saturating_add(self.added())
     }
 
+    /// The row read at `stored`, if it is there.
+    fn stored_row(&self, stored: usize) -> Option<&Vec<Cell>> {
+        let row = stored as u64;
+        self.chunks.get(&(row / CHUNK))?.get(usize::try_from(row % CHUNK).ok()?)
+    }
+
+    fn stored_cell(&self, stored: usize, column: usize) -> Option<&Cell> {
+        self.stored_row(stored)?.get(column)
+    }
+
+    /// The cell read at row `row` as shown, and `column`: none of a row
+    /// added.
     fn cell(&self, row: usize, column: usize) -> Option<&Cell> {
-        let row = row as u64;
-        self.chunks.get(&(row / CHUNK))?.get(usize::try_from(row % CHUNK).ok()?)?.get(column)
+        match self.shown_row(row) {
+            Shown::Stored(stored) => self.stored_cell(stored, column),
+            Shown::Added(_) => None,
+        }
     }
 
     /// Lets go of its cursor: the requests that close what the database
@@ -293,6 +373,12 @@ impl Grid {
                 view.asked(asked.map(|request| wanted.push(request)));
             }
         }
+        if let Some(at) = self.editor_wants() {
+            match self.value_request(at) {
+                Ok(request) => wanted.push(request),
+                Err(why) => self.editor_unread(why),
+            }
+        }
         let statement = matches!(self.source, Source::Statement { .. });
         if self.to_end == Counting::Wanted {
             self.to_end = Counting::Asked;
@@ -301,7 +387,8 @@ impl Grid {
         if statement && !self.asked.is_empty() {
             return wanted;
         }
-        let top = self.rows.offset as u64;
+        // The rows added show first.
+        let top = self.rows.offset.saturating_sub(self.added()) as u64;
         let page = self.rows.page() as u64;
         let first = top / CHUNK;
         let last = (top + page + CHUNK / 2) / CHUNK;
@@ -344,13 +431,15 @@ impl Grid {
                     filter: filter.clone(),
                 },
             },
-            (Source::Statement { statement, cursor }, Want::Count) => DatabaseRequest::CountRun {
-                project,
-                connection,
-                statement: statement.clone(),
-                cursor: *cursor,
-            },
-            (Source::Statement { statement, cursor }, _) => DatabaseRequest::Run {
+            (Source::Statement { statement, cursor, .. }, Want::Count) => {
+                DatabaseRequest::CountRun {
+                    project,
+                    connection,
+                    statement: statement.clone(),
+                    cursor: *cursor,
+                }
+            }
+            (Source::Statement { statement, cursor, .. }, _) => DatabaseRequest::Run {
                 project,
                 connection,
                 statement: statement.clone(),
@@ -372,10 +461,15 @@ impl Grid {
             return;
         }
         match want {
-            Want::Release => {}
+            Want::Release | Want::Edit | Want::Preview | Want::Begin | Want::End => {}
             Want::Value(row, column) => {
                 if let DatabaseReply::Value { cursor: Some(cursor), .. } = reply {
                     self.reading_from(*cursor);
+                }
+                match reply {
+                    DatabaseReply::Value { cell, .. } => self.editor_loaded(row, column, cell),
+                    DatabaseReply::Failed { message } => self.editor_unread(message.clone()),
+                    _ => {}
                 }
                 if let Some(value) = self.value.as_mut().filter(|value| value.at() == (row, column))
                 {
@@ -400,7 +494,10 @@ impl Grid {
                             *kept = *cursor;
                         }
                         match &**result {
-                            StatementResult::Rows { page } => self.read(chunk, page),
+                            StatementResult::Rows { page, cut } => {
+                                self.cut = *cut;
+                                self.read(chunk, page);
+                            }
                             // No rows, nor any to ask for again: its
                             // holder says what it did.
                             StatementResult::Done { .. } => {
@@ -442,7 +539,8 @@ impl Grid {
         self.chunks.insert(chunk, page.rows.clone());
         // Rows past the end, as when jumped beyond it, are not there.
         if let Some(end) = self.end {
-            let last = usize::try_from(end).unwrap_or(usize::MAX).saturating_sub(1);
+            let shown = usize::try_from(end).unwrap_or(usize::MAX).saturating_add(self.added());
+            let last = shown.saturating_sub(1);
             if self.row > last {
                 self.row = last;
                 self.rows.reveal();
@@ -463,7 +561,8 @@ impl Grid {
         let Some(rows) = rows else { return };
         self.end = Some(rows);
         self.known = rows;
-        self.row = usize::try_from(rows).unwrap_or(usize::MAX).saturating_sub(1);
+        let shown = usize::try_from(rows).unwrap_or(usize::MAX).saturating_add(self.added());
+        self.row = shown.saturating_sub(1);
         self.rows.reveal();
     }
 
@@ -474,8 +573,9 @@ impl Grid {
         self.widths.resize(self.columns.len(), 0);
         for (index, column) in self.columns.iter().enumerate() {
             let header = header_width(column);
-            let values =
-                rows.iter().map(|row| row.get(index).map_or(0, |cell| text_width(&shown(cell))));
+            let values = rows
+                .iter()
+                .map(|row| row.get(index).map_or(0, |cell| text_width(&shown_text(cell))));
             let widest = values.max().unwrap_or(0).max(header).clamp(NARROWEST, WIDEST);
             self.widths[index] = self.widths[index].max(widest);
         }
@@ -498,9 +598,10 @@ impl Grid {
         GridOutcome::Sorted
     }
 
-    /// The selected cell's value, as text to copy.
+    /// The selected cell's value, as text to copy: as it shows, with a
+    /// change held for it.
     fn value_text(&self) -> Option<String> {
-        let cell = self.cell(self.row, self.column)?;
+        let cell = self.shown_cell(self.row, self.column)?;
         Some(match cell {
             Cell::Null => "NULL".to_owned(),
             Cell::Bytes(size) => format!("{size} bytes"),
@@ -536,6 +637,9 @@ impl Grid {
             }
             return GridOutcome::None;
         }
+        if let Some(outcome) = self.edit_key(key) {
+            return outcome;
+        }
         let page = isize::try_from(self.rows.page()).unwrap_or(1);
         self.to_end = Counting::No;
         match key.code {
@@ -555,10 +659,11 @@ impl Grid {
             KeyCode::Home => self.move_to(0, isize::MIN),
             KeyCode::End => self.move_to(0, isize::MAX),
             KeyCode::Enter => self.show_value(),
+            KeyCode::Char('b') if ctrl => return self.follow(),
             KeyCode::Char('s') if !ctrl => return self.sort(self.column),
             KeyCode::Char('c') => return self.copy(),
-            KeyCode::Char('r') if !ctrl => self.reload(),
-            KeyCode::F(5) => self.reload(),
+            KeyCode::Char('r') if !ctrl => return self.read_again(),
+            KeyCode::F(5) => return self.read_again(),
             _ => {}
         }
         GridOutcome::None
@@ -575,6 +680,16 @@ impl Grid {
             }
             return GridOutcome::None;
         }
+        if self.is_editing() {
+            if hit.in_editor() {
+                return self.editor_click(hit);
+            }
+            // Elsewhere: what was typed is held, as when leaving a cell;
+            // while the value whole is read, the editor stays.
+            if !self.commit_edit() {
+                return GridOutcome::None;
+            }
+        }
         match hit {
             SheetHit::Header(column) => {
                 self.column = column;
@@ -584,6 +699,9 @@ impl Grid {
                 self.row = row;
                 self.column = column;
                 if double {
+                    if self.can_edit() {
+                        return self.begin_edit(None, false);
+                    }
                     self.show_value();
                 }
             }
@@ -592,14 +710,26 @@ impl Grid {
         GridOutcome::None
     }
 
+    /// The row the selected value refers to, to open; or why not.
+    fn follow(&self) -> GridOutcome {
+        if let Some(follow) = self.reference() {
+            return follow;
+        }
+        match self.columns.get(self.column) {
+            Some(column) if column.refers.is_some() => GridOutcome::None,
+            Some(column) => GridOutcome::Note(format!("{} refers to no other table.", column.name)),
+            None => GridOutcome::None,
+        }
+    }
+
     /// Shows the selected cell's value whole, if there is one.
     fn show_value(&mut self) {
         let (Some(cell), Some(column)) =
-            (self.cell(self.row, self.column), self.columns.get(self.column))
+            (self.shown_cell(self.row, self.column), self.columns.get(self.column))
         else {
             return;
         };
-        self.value = Some(ValueView::new((self.row, self.column), cell.clone(), column.clone()));
+        self.value = Some(ValueView::new((self.row, self.column), cell, column.clone()));
     }
 
     /// The request for the value shown, whole; `None` with why if it
@@ -628,10 +758,10 @@ impl Grid {
                     column: self.columns[column].name.clone(),
                 }
             }
-            Source::Statement { statement, cursor } => ValueOf::Result {
+            Source::Statement { statement, cursor, .. } => ValueOf::Result {
                 statement: statement.clone(),
                 cursor: *cursor,
-                row: row as u64,
+                row: row.saturating_sub(self.added()) as u64,
                 column,
             },
         };
@@ -720,6 +850,23 @@ impl Grid {
         self.rows.drag(row, grab, total);
     }
 
+    /// What the column at `index` refers to, as its header's hint.
+    #[must_use]
+    pub fn column_hint(&self, index: usize) -> Option<String> {
+        let column = self.columns.get(index)?;
+        let refers = column
+            .refers
+            .as_ref()
+            .map(|to| format!("→ {}.{} · Ctrl+B goes there", to.table, to.column));
+        let key = column.key.then_some("Primary key");
+        match (key, refers) {
+            (Some(key), Some(refers)) => Some(format!("{key} {refers}")),
+            (Some(key), None) => Some(format!("{key} · {}", column.type_name)),
+            (None, Some(refers)) => Some(refers),
+            (None, None) => Some(column.type_name.clone()).filter(|name| !name.is_empty()),
+        }
+    }
+
     /// Which rows show, of how many: "1–37 of ~190,480".
     #[must_use]
     pub fn position(&self) -> String {
@@ -733,6 +880,7 @@ impl Grid {
         let first = self.rows.offset as u64 + 1;
         let last = (self.rows.offset + self.rows.page()) as u64;
         let of = match (self.end, self.estimate()) {
+            (Some(end), _) if self.cut => format!("the first {}", grouped(end)),
             (Some(end), _) => grouped(end),
             (None, Some(estimate)) if estimate >= self.known => format!("~{}", grouped(estimate)),
             (None, _) => format!("{}+", grouped(self.known)),
@@ -744,19 +892,19 @@ impl Grid {
 fn chunk_start(want: Want) -> u64 {
     match want {
         Want::Chunk(chunk) => chunk * CHUNK,
-        Want::Count | Want::Release | Want::Value(..) => 0,
+        _ => 0,
     }
 }
 
 /// Columns a column's header takes: the key's icon, the name and room for
 /// the sort arrow.
 fn header_width(column: &ColumnInfo) -> u16 {
-    let key = if column.key { 2 } else { 0 };
+    let key = if column.key || column.refers.is_some() { 2 } else { 0 };
     key + text_width(&column.name) + 2
 }
 
 /// A value as a cell shows it: on one line.
-fn shown(cell: &Cell) -> String {
+fn shown_text(cell: &Cell) -> String {
     match cell {
         Cell::Null => "<null>".to_owned(),
         Cell::Bytes(size) => format!("‹{}›", file_size(*size)),
@@ -778,7 +926,8 @@ fn one_line(text: &str) -> String {
 }
 
 /// Draws the grid in `area`, and over it the selected value while it is
-/// shown whole; `focused` while it has the keys.
+/// shown whole, or the value being edited; `focused` while it has the
+/// keys. Returns where the cursor is while a value is edited.
 pub fn render(
     grid: &mut Grid,
     area: Rect,
@@ -786,11 +935,24 @@ pub fn render(
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
-) {
-    render_rows(grid, area, focused, buf, ctx, hits);
+) -> Option<Position> {
+    let mut cursor = render_rows(grid, area, focused, buf, ctx, hits);
     if let Some(value) = &mut grid.value {
         super::value_view::render(value, area, buf, ctx, hits);
     }
+    let column = grid
+        .editing
+        .as_ref()
+        .and_then(|editing| editing.editor.as_ref())
+        .map(|editor| editor.column);
+    let info = column.and_then(|column| grid.columns.get(column)).cloned();
+    if let (Some(editor), Some(info)) =
+        (grid.editing.as_mut().and_then(|editing| editing.editor.as_mut()), info)
+        && matches!(editor.kind, EditorKind::Full { .. })
+    {
+        cursor = edit::render_full(editor, &info, area, buf, ctx, hits);
+    }
+    cursor.filter(|_| focused)
 }
 
 #[expect(clippy::too_many_lines, reason = "the header, then the rows, cell by cell")]
@@ -801,7 +963,7 @@ fn render_rows(
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
-) {
+) -> Option<Position> {
     hits.add(area, Hit::Sheet(SheetHit::Grid));
     let message = |text: &str, style: Style, buf: &mut Buffer| {
         let text = truncate(text, usize::from(area.width.saturating_sub(2)));
@@ -810,12 +972,12 @@ fn render_rows(
     if let Some(error) = &grid.error {
         grid.rows.layout(0, Rect::default(), 0, None);
         message(error, Style::new().fg(ctx.theme.danger), buf);
-        return;
+        return None;
     }
     if grid.columns.is_empty() {
         grid.rows.layout(area.height.saturating_sub(1), Rect::default(), 0, None);
         message("Loading…", ctx.theme.muted, buf);
-        return;
+        return None;
     }
     let total = grid.total_rows();
     // The row numbers in a column of their own, as wide as the last one;
@@ -870,10 +1032,12 @@ fn render_rows(
                 buf.set_style(cell, ctx.theme.hover);
             }
         }
+        // A primary key's in gold, a foreign key's in the accent, as an
+        // IDE marks them.
         let mut name_x = x;
-        if column.key {
-            let key = Style::new().fg(ctx.theme.attention);
-            name_x = put(buf, x, header_y, icons.key, key, cell_end).right() + 1;
+        if column.key || column.refers.is_some() {
+            let color = if column.key { ctx.theme.attention } else { ctx.theme.accent };
+            name_x = put(buf, x, header_y, icons.key, Style::new().fg(color), cell_end).right() + 1;
         }
         let sorted = grid.order().iter().find(|order| order.column == column.name);
         let room = cell_end.saturating_sub(name_x + if sorted.is_some() { 2 } else { 0 });
@@ -886,22 +1050,47 @@ fn render_rows(
         put(buf, cell_end + 1, header_y, "│", separator, end);
     }
 
-    // The rows.
+    // The rows: those added first, each with a + for its number, then
+    // those read; changes held show on them.
     let selected_style = if focused { ctx.theme.highlight } else { ctx.theme.highlight_dim };
+    let editor_at = grid
+        .editing
+        .as_ref()
+        .and_then(|editing| editing.editor.as_ref())
+        .map(|editor| (editor.row, editor.column));
+    let mut editor_cell = None;
     for (y, row) in (rows_area.y..rows_area.bottom()).zip(first..total) {
         let selected_row = row == grid.row;
+        let band = Rect::new(area.x, y, grid_end - area.x, 1);
         if let Some(stripe) = ctx.theme.row_stripe.filter(|_| row % 2 == 1) {
-            fill_row(buf, Rect::new(area.x, y, grid_end - area.x, 1), stripe);
+            fill_row(buf, band, stripe);
+        }
+        let (id, mark) = grid.row_state(row);
+        if mark != Mark::None {
+            buf.set_style(band, edit::marked(mark, Style::new(), ctx));
         }
         if selected_row {
-            fill_row(buf, Rect::new(area.x, y, grid_end - area.x, 1), ctx.theme.hover);
+            fill_row(buf, band, ctx.theme.hover);
         }
-        let number = (row + 1).to_string();
+        let shown = grid.shown_row(row);
+        let edits = grid.editing.as_ref().map(|editing| &editing.edits);
+        // To delete, failed or not.
+        let deleted = id.as_ref().zip(edits).is_some_and(|(id, edits)| edits.is_deleted(id));
+        let (number, number_style) = match (shown, deleted) {
+            (Shown::Added(_), _) => ("+".to_owned(), Style::new().fg(ctx.theme.busy)),
+            (_, true) => ("−".to_owned(), Style::new().fg(ctx.theme.danger)),
+            (Shown::Stored(stored), _) => {
+                let style = if selected_row { ctx.theme.secondary } else { ctx.theme.muted };
+                ((stored + 1).to_string(), style)
+            }
+        };
         let number_x = gutter_end.saturating_sub(1 + text_width(&number));
-        let number_style = if selected_row { ctx.theme.secondary } else { ctx.theme.muted };
         put(buf, number_x, y, &number, number_style, gutter_end);
         put(buf, gutter_end, y, "│", separator, end);
-        let loaded = grid.chunks.contains_key(&(row as u64 / CHUNK));
+        let loaded = match shown {
+            Shown::Added(_) => true,
+            Shown::Stored(stored) => grid.chunks.contains_key(&(stored as u64 / CHUNK)),
+        };
         for (place, &(x, index)) in placed.iter().enumerate() {
             let width = grid.widths[index];
             let cell_end = (x + width).min(end);
@@ -909,7 +1098,15 @@ fn render_rows(
             let cell_area =
                 Rect::new(x.saturating_sub(1), y, cell_end + 1 - x.saturating_sub(1), 1);
             hits.add(cell_area, Hit::Sheet(SheetHit::Cell(row, index)));
+            if editor_at == Some((row, index)) {
+                editor_cell = Some(cell_area);
+            }
             let selected = selected_row && index == grid.column;
+            let info = &grid.columns[index];
+            let held = id.as_ref().zip(edits).and_then(|(id, edits)| edits.value(id, &info.name));
+            if held.is_some() && mark == Mark::None {
+                buf.set_style(cell_area, edit::marked(Mark::Changed, Style::new(), ctx));
+            }
             if selected {
                 buf.set_style(cell_area, selected_style);
             }
@@ -919,26 +1116,56 @@ fn render_rows(
                 }
                 continue;
             }
-            let Some(cell) = grid.cell(row, index) else { continue };
-            let text = fit(&shown(cell), width);
+            let held = held.map(|value| value.cell(info));
+            let cell = match (&held, shown) {
+                (Some(cell), _) => cell,
+                (None, Shown::Stored(stored)) => {
+                    let Some(cell) = grid.stored_cell(stored, index) else { continue };
+                    cell
+                }
+                // A value of a row added the database fills.
+                (None, Shown::Added(_)) => {
+                    let text = if info.auto || info.generated || info.default.is_some() {
+                        "<default>"
+                    } else {
+                        "<null>"
+                    };
+                    put(buf, x, y, &fit(text, width), ctx.theme.muted, cell_end);
+                    continue;
+                }
+            };
+            let text = fit(&shown_text(cell), width);
             let mut style = match cell {
                 Cell::Null | Cell::Bytes(_) => ctx.theme.muted,
                 _ => Style::new(),
             };
+            if deleted {
+                style = style.add_modifier(Modifier::CROSSED_OUT);
+            }
             if selected {
                 style = style.patch(selected_style);
             }
-            let right_aligned = matches!(cell, Cell::Number(_)) || grid.columns[index].numeric;
+            let right_aligned = matches!(cell, Cell::Number(_)) || info.numeric;
             let text_x =
                 if right_aligned { x + width.saturating_sub(text_width(&text)) } else { x };
             put(buf, text_x, y, &text, style, cell_end);
         }
     }
-    if total == 0 || grid.end == Some(0) {
+    // The value being typed, over its cell.
+    let mut cursor = None;
+    if let (Some(cell), Some(editor)) =
+        (editor_cell, grid.editing.as_ref().and_then(|editing| editing.editor.as_ref()))
+        && let EditorKind::Line(input) = &editor.kind
+    {
+        let choices = grid.columns.get(editor.column).map(ColumnInfo::choices).unwrap_or_default();
+        cursor = Some(edit::render_line(input, &choices, cell, end, buf, ctx, hits));
+    }
+    if total == 0 {
         put(buf, x0, rows_area.y, "No rows", ctx.theme.muted, end);
     }
     list_scrollbar(&grid.rows, total, Hit::Sheet(SheetHit::Scrollbar), buf, ctx, hits);
     render_sideways(grid, buf, ctx, hits);
+    cursor
 }
 
 /// Decides the first column shown: the one scrolled to, or, when the
@@ -991,8 +1218,6 @@ fn render_sideways(grid: &Grid, buf: &mut Buffer, ctx: &ViewContext<'_>, hits: &
 mod tests {
     use std::sync::Arc;
 
-    use protocol::Access;
-
     use super::*;
 
     pub(crate) fn column(name: &str, numeric: bool) -> ColumnInfo {
@@ -1004,6 +1229,7 @@ mod tests {
             numeric,
             binary: false,
             default: None,
+            ..ColumnInfo::default()
         }
     }
 
@@ -1064,8 +1290,8 @@ mod tests {
 
     #[test]
     fn reads_a_statement_on_through_its_cursor_and_lets_it_go() {
-        let statement = Statement { sql: "select 1".into(), access: Access::ReadOnly };
-        let source = Source::Statement { statement, cursor: None };
+        let statement = Statement::read("select 1");
+        let source = Source::Statement { statement, cursor: None, once: true };
         let mut grid = Grid::new(ProjectId::new(), "env".into(), source);
         grid.rows.layout(500, Rect::new(0, 0, 1, 500), 0, None);
         let asked = grid.requests();
@@ -1075,7 +1301,7 @@ mod tests {
         };
         let ran = DatabaseReply::Ran {
             cursor: Some(7),
-            result: Arc::new(StatementResult::Rows { page: page(0, CHUNK, true) }),
+            result: Arc::new(StatementResult::Rows { page: page(0, CHUNK, true), cut: false }),
             millis: 3,
         };
         grid.answer(asked[0].generation, Want::Chunk(0), &ran);
@@ -1083,6 +1309,9 @@ mod tests {
         let DatabaseRequest::Run { cursor: Some(7), offset: 200, .. } = next[0].request else {
             panic!("{next:?}")
         };
+        // What changed something is not run again by a key.
+        assert!(matches!(grid.key(KeyEvent::from(KeyCode::Char('r'))), GridOutcome::Note(_)));
+        assert_eq!(grid.requests(), Vec::new());
         // Run again: the cursor is let go.
         grid.reload();
         let asked = grid.requests();
@@ -1090,6 +1319,16 @@ mod tests {
         let DatabaseRequest::Run { cursor: None, .. } = asked[1].request else { panic!() };
         // Not sortable.
         assert_eq!(grid.sort(0), GridOutcome::None);
+    }
+
+    #[test]
+    fn says_when_not_all_rows_are_kept() {
+        let mut grid = table();
+        grid.rows.layout(10, Rect::new(0, 0, 1, 10), 5, None);
+        let result = Arc::new(StatementResult::Rows { page: page(0, 5, false), cut: true });
+        let ran = DatabaseReply::Ran { cursor: None, result, millis: 1 };
+        grid.answer(grid.generation(), Want::Chunk(0), &ran);
+        assert_eq!(grid.position(), "1–5 of the first 5");
     }
 
     #[test]
@@ -1119,8 +1358,8 @@ mod tests {
 
     #[test]
     fn values_show_on_one_line() {
-        assert_eq!(shown(&Cell::Text("a\r\nb\tc".into())), "a↵b c");
-        assert_eq!(shown(&Cell::Bytes(2048)), "‹2.0KB›");
+        assert_eq!(shown_text(&Cell::Text("a\r\nb\tc".into())), "a↵b c");
+        assert_eq!(shown_text(&Cell::Bytes(2048)), "‹2.0KB›");
         assert_eq!(header_width(&column("id", true)), 6);
     }
 }

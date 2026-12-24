@@ -1,10 +1,13 @@
 //! Browsing a project's databases: the ones its `.env` names and the ones
 //! the user saved for it, their tables and columns, and pages of rows.
 //!
-//! Everything here reads: rows are read in a read-only transaction, so
-//! that nothing, not even a filter typed by hand, changes a database. A
-//! [`Page`] already names the columns of its table's primary key and says
-//! whether its database could be written, for editing to come.
+//! Reading is safe: rows are read in a read-only transaction, so that
+//! nothing, not even a filter typed by hand, changes a database. A
+//! database is changed only once the user allowed it, with
+//! [`DatabaseRequest::SetWritable`]: then statements that write run, each
+//! once, and a table's rows are edited with [`DatabaseRequest::Edit`].
+//! floon decides what needs the user's word first, as dropping a table,
+//! and answers [`DatabaseReply::Confirm`] until it has it.
 //!
 //! Passwords travel only towards floon, in [`ConnectionSettings`] to save;
 //! what floon tells of a connection never holds one.
@@ -93,6 +96,14 @@ pub struct DatabaseConnection {
     /// `database/app.sqlite`.
     #[serde(default)]
     pub detail: String,
+    /// The user allowed changing it: statements that write run, and its
+    /// tables' rows can be edited. Read only until then.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub writable: bool,
+    /// Its project runs in production, as its `.env` says: every change
+    /// asks first.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub production: bool,
 }
 
 /// A connection the user saves for a project: all of it, password too.
@@ -191,13 +202,24 @@ pub struct TableInfo {
     pub rows: Option<u64>,
 }
 
+/// The column of another table a column refers to, by a foreign key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ForeignKey {
+    pub table: String,
+    pub column: String,
+}
+
 /// A column of a table.
 #[allow(clippy::struct_excessive_bools, reason = "independent facts of a column")]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ColumnInfo {
     pub name: String,
     /// Its type as the database writes it, e.g. `varchar(255)`.
     pub type_name: String,
+    /// The type its type is made over, of a type of the user's own, as a
+    /// PostgreSQL domain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub over: Option<String>,
     pub nullable: bool,
     /// Part of the primary key.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -210,6 +232,71 @@ pub struct ColumnInfo {
     pub binary: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default: Option<String>,
+    /// Refers to a row of another table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refers: Option<ForeignKey>,
+    /// Computed by the database from other columns: never written.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub generated: bool,
+    /// Filled by the database when a new row leaves it out, as an
+    /// auto-increment or an identity.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto: bool,
+}
+
+impl ColumnInfo {
+    /// The values it takes, if it takes only some: MySQL's
+    /// `enum('open','paid')`.
+    #[must_use]
+    pub fn choices(&self) -> Vec<String> {
+        let lower = self.type_name.to_ascii_lowercase();
+        let Some(list) = lower
+            .strip_prefix("enum(")
+            .and_then(|_| self.type_name.get(5..self.type_name.len().checked_sub(1)?))
+        else {
+            return Vec::new();
+        };
+        let mut choices = Vec::new();
+        let mut chars = list.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c != '\'' {
+                continue;
+            }
+            let mut choice = String::new();
+            while let Some(c) = chars.next() {
+                match c {
+                    '\'' if chars.peek() == Some(&'\'') => {
+                        chars.next();
+                        choice.push('\'');
+                    }
+                    '\'' => break,
+                    '\\' => choice.extend(chars.next()),
+                    c => choice.push(c),
+                }
+            }
+            choices.push(choice);
+        }
+        choices
+    }
+
+    /// Whether it holds true or false: shown and edited as such.
+    #[must_use]
+    pub fn is_boolean(&self) -> bool {
+        matches!(self.type_name.to_ascii_lowercase().as_str(), "boolean" | "bool" | "tinyint(1)")
+    }
+
+    /// Why its values can't be edited, if they can't: said after its
+    /// name.
+    #[must_use]
+    pub fn not_editable(&self) -> Option<&'static str> {
+        if self.generated {
+            Some("is generated: the database computes it.")
+        } else if self.binary {
+            Some("is binary: it can't be edited here.")
+        } else {
+            None
+        }
+    }
 }
 
 /// A column to sort rows by.
@@ -309,8 +396,7 @@ pub struct Page {
     pub more: bool,
 }
 
-/// Whether a statement may change the database. Only reading is
-/// allowed yet; changing rows comes with its own mode, chosen by the user.
+/// Whether a statement may change the database.
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -319,23 +405,110 @@ pub enum Access {
     /// Runs in a read-only transaction, and only statements that read.
     #[default]
     ReadOnly,
+    /// May change the database, where the user allowed it: a statement
+    /// that writes runs once, and is never run again to read its rows.
+    ReadWrite,
 }
 
 /// A statement the user wrote, to run as written.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Statement {
     /// One statement: more are refused.
     pub sql: String,
     #[serde(default)]
     pub access: Access,
+    /// The user agreed to what [`DatabaseReply::Confirm`] asked of it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub confirmed: bool,
+    /// Runs in this transaction, begun with [`DatabaseRequest::Begin`]:
+    /// its changes wait there for a commit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transaction: Option<u64>,
+}
+
+impl Statement {
+    /// `sql`, to only read.
+    #[must_use]
+    pub fn read(sql: impl Into<String>) -> Self {
+        Self { sql: sql.into(), ..Self::default() }
+    }
+}
+
+/// A value to write.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case", tag = "type", content = "value")]
+pub enum Value {
+    Null,
+    /// As text: the database reads it as the column's type.
+    Text(String),
+}
+
+impl Value {
+    /// The cell that shows it.
+    #[must_use]
+    pub fn cell(&self, column: &ColumnInfo) -> Cell {
+        match self {
+            Self::Null => Cell::Null,
+            Self::Text(text) if column.numeric => Cell::Number(text.clone()),
+            Self::Text(text) => Cell::Text(text.clone()),
+        }
+    }
+
+    /// The value a cell holds whole: none for one cut or binary.
+    #[must_use]
+    pub fn of(cell: &Cell) -> Option<Self> {
+        match cell {
+            Cell::Null => Some(Self::Null),
+            Cell::Number(text) | Cell::Text(text) => Some(Self::Text(text.clone())),
+            Cell::Cut { .. } | Cell::Bytes(_) => None,
+        }
+    }
+}
+
+/// A row found by its primary key: each key column's name and value, as
+/// text.
+pub type KeyValues = Vec<(String, String)>;
+
+/// A column's new value, and the value it had when read, if known
+/// whole: the change is made only while it still has that value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ColumnChange {
+    pub column: String,
+    pub value: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<Value>,
+}
+
+/// A change to a table's rows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case", tag = "type")]
+pub enum RowChange {
+    /// Sets columns of the row found by `key`.
+    Update { key: KeyValues, set: Vec<ColumnChange> },
+    /// Adds a row of these values; the columns left out take their
+    /// defaults.
+    Insert { values: Vec<(String, Value)> },
+    /// Deletes the row found by `key`, only while its columns in `was`
+    /// still hold the values read.
+    Delete {
+        key: KeyValues,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        was: Vec<(String, Value)>,
+    },
 }
 
 /// What running a statement gave.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case", tag = "type")]
 pub enum StatementResult {
-    /// Rows, a page of them.
-    Rows { page: Page },
+    /// Rows, a page of them. `cut` when the statement gave more rows than
+    /// were kept, as of one that ran once: there are none to read after
+    /// the last.
+    Rows {
+        page: Page,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        cut: bool,
+    },
     /// No rows: done, having changed as many.
     Done { changed: u64 },
 }
@@ -404,6 +577,31 @@ pub enum DatabaseRequest {
     /// Trusts an SSH server's key, as [`DatabaseReply::UnknownHost`] told
     /// it: kept in `~/.ssh/known_hosts`, as `ssh` keeps it.
     TrustHost { project: ProjectId, host: String, port: u16, key: String },
+    /// Allows changing a database, or makes it read only again. Kept on
+    /// this computer, for where the database is now: once its settings
+    /// point elsewhere, it is read only again.
+    SetWritable { project: ProjectId, connection: String, writable: bool },
+    /// Begins a transaction that statements run in, kept open until
+    /// committed or rolled back, or left unused for half an hour.
+    Begin { project: ProjectId, connection: String },
+    /// Commits a transaction begun, ending it.
+    Commit { project: ProjectId, transaction: u64 },
+    /// Rolls a transaction back, ending it.
+    Rollback { project: ProjectId, transaction: u64 },
+    /// Changes a table's rows, all in one transaction: all are made, or
+    /// none. Each update or delete is to find its one row.
+    Edit {
+        project: ProjectId,
+        connection: String,
+        table: String,
+        changes: Vec<RowChange>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        confirmed: bool,
+        /// Only says the statements it would run, as
+        /// [`DatabaseReply::Edited`], running none.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        preview: bool,
+    },
 }
 
 impl DatabaseRequest {
@@ -425,7 +623,12 @@ impl DatabaseRequest {
             | Self::Value { project, .. }
             | Self::Console { project, .. }
             | Self::SaveConsole { project, .. }
-            | Self::TrustHost { project, .. } => *project,
+            | Self::TrustHost { project, .. }
+            | Self::SetWritable { project, .. }
+            | Self::Begin { project, .. }
+            | Self::Commit { project, .. }
+            | Self::Rollback { project, .. }
+            | Self::Edit { project, .. } => *project,
         }
     }
 
@@ -439,7 +642,9 @@ impl DatabaseRequest {
             | Self::Count { connection, .. }
             | Self::Run { connection, .. }
             | Self::CountRun { connection, .. }
-            | Self::Value { connection, .. } => Some(connection),
+            | Self::Value { connection, .. }
+            | Self::Begin { connection, .. }
+            | Self::Edit { connection, .. } => Some(connection),
             _ => None,
         }
     }
@@ -510,8 +715,51 @@ pub enum DatabaseReply {
         /// Its type and fingerprint, e.g. "ED25519 SHA256:…".
         fingerprint: String,
     },
+    /// It needs the user's word first: `message` says what it does, to
+    /// ask; asked again with `confirmed`, it is done.
+    Confirm {
+        message: String,
+    },
+    /// A transaction begun, to run statements in.
+    Began {
+        transaction: u64,
+    },
+    /// The transaction is no longer open, and why: rolled back, as after
+    /// half an hour unused, or ended by a statement run in it.
+    TransactionOver {
+        message: String,
+    },
+    /// The rows changed, by these statements, as a person would write
+    /// them, in so many milliseconds; or, previewed, what would run.
+    Edited {
+        statements: Vec<String>,
+        millis: u64,
+    },
+    /// The changes failed at `change`, by its index, and none was made.
+    EditFailed {
+        change: usize,
+        message: String,
+        /// The statement that failed, as a person would write it.
+        statement: String,
+    },
     /// It could not be done: what went wrong, to show as it is.
     Failed {
         message: String,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_enum_names_its_choices() {
+        let column =
+            |type_name: &str| ColumnInfo { type_name: type_name.into(), ..ColumnInfo::default() };
+        assert_eq!(column("enum('open','paid','it''s')").choices(), ["open", "paid", "it's"]);
+        assert_eq!(column("ENUM('a')").choices(), ["a"]);
+        assert_eq!(column("varchar(255)").choices(), Vec::<String>::new());
+        assert!(column("tinyint(1)").is_boolean());
+        assert!(!column("tinyint(4)").is_boolean());
+    }
 }

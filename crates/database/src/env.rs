@@ -19,6 +19,16 @@ pub fn file(root: &Path) -> PathBuf {
     root.join(".env")
 }
 
+/// Whether the `.env` of the project at `root` says it runs in
+/// production, as Laravel's `APP_ENV` does.
+#[must_use]
+pub fn production(root: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(file(root)) else { return false };
+    parse(&text)
+        .get("APP_ENV")
+        .is_some_and(|env| matches!(env.to_ascii_lowercase().as_str(), "production" | "prod"))
+}
+
 /// The database the `.env` of the project at `root` names: none when it
 /// names none, an error when it names one floon cannot read.
 pub fn discover(root: &Path) -> Option<Result<Target, String>> {

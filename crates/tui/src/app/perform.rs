@@ -140,6 +140,8 @@ impl App {
                     tab.panes().iter().filter(|pane| state.pane_busy(pane.id)).count()
                 });
                 let busy = (busy > 0).then(|| format!("{} in this tab.", still_running(busy)));
+                // A tab of a table or a console has no terminals.
+                let busy = busy.or_else(|| self.sheets.get(tab)?.view.unsaved());
                 self.send_unless_busy(Command::CloseTab { tab }, "Close tab?", busy);
             }
             Action::RemoveProject(project) => self.ask_to_remove(project),
@@ -158,6 +160,7 @@ impl App {
             Action::Database { project, action } => {
                 self.on_database_action(project, action);
             }
+            Action::Sheet { tab, action } => self.on_sheet_action(tab, action),
             Action::CopyText(text) => match self.clipboard.copy(&text) {
                 Ok(()) => self.toast(format!("Copied {text}"), ToastKind::Info),
                 Err(err) => self.toast(format!("Copy failed: {err}"), ToastKind::Error),
@@ -183,18 +186,17 @@ impl App {
         let state = self.snapshot();
         let busy =
             self.workspace.panes().filter(|pane| state.pane_interrupted_by_quit(pane.id)).count();
-        if busy == 0 {
+        let mut lines = Vec::new();
+        if busy > 0 {
+            lines.push(format!("{}.", still_running(busy)));
+            lines.push("Programs are stopped; agents' sessions continue next time.".into());
+        }
+        lines.extend(self.sheets.unsaved());
+        if lines.is_empty() {
             return true;
         }
-        self.dialog = Some(Dialog::confirm(
-            &format!("Quit {}?", meta::APP_DISPLAY_NAME),
-            vec![
-                format!("{}.", still_running(busy)),
-                "Programs are stopped; agents' sessions continue next time.".into(),
-            ],
-            "Quit",
-            Action::Quit,
-        ));
+        let title = format!("Quit {}?", meta::APP_DISPLAY_NAME);
+        self.dialog = Some(Dialog::confirm(&title, lines, "Quit", Action::Quit));
         false
     }
 
@@ -213,7 +215,11 @@ impl App {
                         format!("Its {terminals} terminals will be closed. Files are not touched.")
                     }
                 },
-            ],
+            ]
+            .into_iter()
+            // Its tables and consoles: what they would lose.
+            .chain(found.tabs.iter().filter_map(|tab| self.sheets.get(tab.id)?.view.unsaved()))
+            .collect(),
             "Remove",
             Action::Command(Command::RemoveProject { project }),
         ));

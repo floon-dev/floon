@@ -15,6 +15,7 @@ publish = false
 # Internal crates. Neutral names keep a product rename limited to `meta`.
 database = { path = "crates/database" }
 e2e = { path = "crates/e2e" }
+edits = { path = "crates/edits" }
 engine = { path = "crates/engine" }
 guest = { path = "crates/guest" }
 meta = { path = "crates/meta" }
