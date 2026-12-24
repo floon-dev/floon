@@ -12,7 +12,7 @@ The script downloads the build for your system, verifies its SHA-256 checksum an
 
 ## Agents
 
-- State: every agent is working, needs you or ready. The state shows on its tab and in the projects panel; the top bar counts who works and who needs you. The agents report their state to floon themselves.
+- State: every agent is working, needs you or done. The state shows on its tab and in the projects panel; the top bar counts who works and who needs you. The agents report their state to floon themselves.
 - Needs you: one list of all agents that wait for an answer, across all projects; a click shows the terminal.
 - Notifications: while floon is in the background, a desktop notification tells you when an agent needs you or has finished.
 - Screenshots: floon lists the screenshots you take as small pictures and pastes one into the agent's terminal with a click.
