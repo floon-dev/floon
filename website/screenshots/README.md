@@ -44,6 +44,14 @@ prints go into the `width` and `height` of the `<img>`.
   it again when the favicon changes.
 - `make-sessions.py` holds a few short Claude Code conversations in the
   shop and dates them back, for the session picker.
+- `make-repos.py` also gives the shop a small SQLite database
+  (`data/shop.sqlite`) and the `.env` that names it, for the Database
+  tool, and two branches beside the one worked on, for the list of
+  branches. `make-repos.py --database` writes the database alone anew;
+  floon has to start again to read it.
+- `make-devices.py` gives the staged floon a phone and a computer that
+  are paired, with made-up keys, for the Devices dialog; `--none` takes
+  them away. Run it while floon is not running.
 - `theme-shot.sh <palette> <dark|light> <name>` takes a picture in
   another color scheme of the terminal.
 - `relay.py` runs floon and types what `keys.py` sends; `enter.sh` is
@@ -61,16 +69,50 @@ prints go into the `width` and `height` of the `<img>`.
 - Start each agent, give it its task and take the picture while it works.
   `stage/claude-settings.json` keeps the agents to the Edit tool, so that
   their changes show as colored diffs.
+- Name a Claude Code session when it starts (`claude -n 'discount code
+  form'`), not with `/rename` and `/clear`: `/clear` begins a new session,
+  and with two agents in one folder floon then showed one's name on the
+  other's tab.
+  `"spinnerTipsEnabled": false` in `stage/claude-settings.json` keeps the
+  "Tip:" lines away. Claude Code's start banner (version, model, plan)
+  stays at the top of its pane until the conversation fills the pane:
+  in `hero-now` two questions and their answers fill it, and the frame
+  is taken right after the third prompt, before the first tool line.
 - The screenshots panel only lists pictures written to
   `stage/home/Pictures` while floon runs: `make-shots.py <folder>` draws
   six plain grey stand-ins with a picture sign and "takes" them there.
   This terminal shows no images, so floon draws the small pictures in
   rough blocks; `crop.py` then puts the pictures themselves
   (`shots/1.png` …) in their place, as a terminal that shows images does.
-  It is one of two pictures that are put together: in the hero, the
-  pane of Claude Code shows the conversation of a few seconds before
-  (`hero-01`) above one short edit (`SPLICES` in `crop.py`).
+  The site shows no picture of that panel at present (`PASTE` in
+  `crop.py` is empty).
+- The Devices dialog is the one picture whose content is changed after
+  its capture: `make-devices.py` makes up a phone and a computer, so
+  neither is connected. `RETYPE` in `crop.py` draws them as connected, as
+  floon shows it: a filled dot, and "Connected" at the row's end.
   `shots/shop-pages` holds real screenshots of a demo shop that were
   tried first; they are not used.
 - A desktop notification cannot be captured here: the hidden display has
   no notification service.
+
+## The phone app's pictures
+
+`phone/` keeps the screenshots of the phone app as an Android emulator
+took them, 1080 x 2400; `crop.py` saves them smaller for the pages (its
+`PHONE` list). They are not taken with the rig above. How they were made:
+
+1. A staged floon as above, but under a home folder of its own with the
+   demo projects in `~/Code`, since the app shows whole paths. Its
+   `config.toml` names a relay on this computer (`[remote] relay =
+   "ws://127.0.0.1:8797"`).
+2. In `floon-mobile`: `npm run dev` starts that relay and the app on a
+   running emulator (`emulator -avd <name> -no-window`).
+3. Pair them: Devices in floon, Add your phone, copy the link; in the app
+   Settings, Add machine, "Paste a pairing link instead".
+4. Android's demo mode sets the clock to 9:41 and clears the status bar;
+   the app runs in its light look.
+5. Start the agents in floon and give them the prompts; take the pictures
+   with `adb exec-out screencap -p`.
+
+The agents are real, so every run reads a little differently. Look at
+each picture for paths and names of this computer before keeping it.

@@ -34,7 +34,8 @@ jobs:
       # sources themselves are not served.
       - run: |
           mkdir site
-          cp -r website/index.html website/favicon.svg website/favicon.ico website/apple-touch-icon.png \
+          python3 website/build.py
+          cp -r website/*.html website/favicon.svg website/favicon.ico website/apple-touch-icon.png \
             website/robots.txt website/sitemap.xml website/llms.txt website/fonts website/img site/
           tailwindcss -i website/src/site.css -o site/styles.css --minify
           cp install.sh site/install

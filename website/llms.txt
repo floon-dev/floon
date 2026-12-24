@@ -1,6 +1,6 @@
 # floon
 
-> floon is a terminal workspace for coding agents, for Linux and macOS. It organizes your work into projects, tabs and split terminals in one terminal window, and shows what Claude Code, Codex, Antigravity and OpenCode are doing in each of them. Free and open source, MIT licensed.
+> floon is a terminal workspace for coding agents, for Linux and macOS. It organizes your work into projects, tabs and split terminals in one terminal window, and shows what Claude Code, Codex, Antigravity and OpenCode are doing in each of them. A phone app, session sharing and session sync let you carry on away from your desk. Free and open source, MIT licensed. No account.
 
 floon runs inside your own terminal emulator. Everything works with the mouse; keyboard shortcuts are optional.
 
@@ -10,21 +10,35 @@ Install:
 
 The script downloads the build for your system, verifies its SHA-256 checksum and installs to `~/.local/bin`, without sudo. Then run `floon`. It keeps itself up to date; `floon update` does it by hand.
 
-What it does:
+## Agents
 
-- Agent state: every tab shows whether its agent is working, needs you or is done. A count in the top bar and desktop notifications tell you when an agent waits for you or has finished.
-- Needs you: one list of all agents that wait for an answer; a click takes you to the tab.
-- Screenshots: floon lists your screenshots as thumbnails and pastes them into the agent's terminal with a click.
-- Review: a git panel with the changed files, a diff view for each file, commit, push and update. floon never forces, stashes or discards anything.
-- Sessions: a new tab lists the sessions your agents saved for the project, to resume one or start a new one.
-- Restore: projects, tabs and splits are back when you start floon again, with their folders, names and colors.
-- Everyday terminal: projects with colors, tabs, split terminals, a file tree with fast file search, and a tab switcher. floon takes its colors from your terminal's color scheme, dark or light.
+- State: every agent is working, needs you or ready. The state shows on its tab and in the projects panel; the top bar counts who works and who needs you. The agents report their state to floon themselves.
+- Needs you: one list of all agents that wait for an answer, across all projects; a click shows the terminal.
+- Notifications: while floon is in the background, a desktop notification tells you when an agent needs you or has finished.
+- Screenshots: floon lists the screenshots you take as small pictures and pastes one into the agent's terminal with a click.
+- Sessions: when floon starts again, the agents' sessions reopen in their terminals. A new tab lists the sessions the agents saved for the project, to resume one.
+
+## Anywhere
+
+- Phone app (Android 7 or later, an APK from GitHub; no iPhone version yet): see the agents of all projects with their state, read the conversation, answer questions with a tap, write prompts with photos and files, and get a notification when an agent needs you or has finished. A project's web app opens in the app at the same address as on the computer.
+- Pairing: floon shows a code, the app scans it, you confirm in floon. The connection is encrypted end to end; the relay between phone and computer cannot read it. No account, no signup, no open port.
+- Session sync: continue an agent session on another of your own computers. The conversation is stored encrypted in the project's own git remote. Sync for teams is planned, not built.
+- Sharing: share a live agent session with a link or QR code. Guests join from their own floon or from the app, without an account; the owner allows each guest, lets one write, and can remove them.
+
+## Workspace
+
+- Projects with a name and one of 16 colors, tabs, and terminals split to the right or downwards. Projects, tabs and splits are restored on the next start.
+- Git panel: the changed files, a diff for each file with the changed words marked, commit, push and update, branches and history. floon never forces or stashes, and refuses an update that would overwrite local changes.
+- Files: a file tree with fast search across folders; a file opens in the configured editor.
+- Databases: browse the tables of the project's database and run queries, read only. The connection comes from the project's `.env`; a remote database is reached through an SSH tunnel. MySQL, MariaDB, PostgreSQL and SQLite.
+- floon takes its background from the terminal's color scheme, dark or light.
 
 ## Links
 
 - [Website](https://floon.dev/): what floon does, with screenshots
 - [Source code](https://github.com/floon-dev/floon): the repository on GitHub
 - [README](https://github.com/floon-dev/floon/blob/main/README.md): install, configuration and building from source
+- [Phone app](https://github.com/floon-dev/floon-mobile): the app's repository and its releases
 - [Install script](https://floon.dev/install.txt): the script the install command runs
 - [Releases](https://github.com/floon-dev/floon/releases): versions and release notes
 

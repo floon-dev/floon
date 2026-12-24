@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en" class="scroll-pt-24 motion-safe:scroll-smooth">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<meta name="description" content="{{description}}">
+<meta name="theme-color" content="#F7F5F1">
+<link rel="icon" href="favicon.ico" sizes="32x32">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="canonical" href="{{url}}">
+<!-- What a link to the page shows where it is shared. -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="floon">
+<meta property="og:locale" content="en_US">
+<meta property="og:url" content="{{url}}">
+<meta property="og:title" content="{{title}}">
+<meta property="og:description" content="{{description}}">
+<meta property="og:image" content="https://floon.dev/img/og.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="2400">
+<meta property="og:image:height" content="1260">
+<meta property="og:image:alt" content="The floon logo and the words: The terminal workspace for coding agents. Beside them, floon in a terminal window.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="{{title}}">
+<meta name="twitter:description" content="{{description}}">
+<meta name="twitter:image" content="https://floon.dev/img/og.png">
+<meta name="twitter:image:alt" content="The floon logo and the words: The terminal workspace for coding agents. Beside them, floon in a terminal window.">
+{{home}}<!-- What floon is, for search engines. -->
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "floon", "description": "floon is a terminal for Linux and macOS that organizes your projects and shows what Claude Code, Codex, Antigravity and OpenCode are doing. Free and open source.", "url": "https://floon.dev/", "image": "https://floon.dev/img/og.png", "applicationCategory": "DeveloperApplication", "operatingSystem": "Linux, macOS", "license": "https://opensource.org/license/mit", "sameAs": "https://github.com/floon-dev/floon", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}</script>{{/home}}
+<link rel="preload" href="fonts/fredoka.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="styles.css">
+<!-- Sections fade in only where this ran; without it everything shows. -->
+<script>document.documentElement.classList.add('js');</script>
+</head>
+<body class="overflow-x-clip bg-ground font-sans text-[17px] leading-[1.6] text-ink">
+<a class="sr-only rounded-lg bg-ink px-4 py-2 text-[15px] font-medium text-ground focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[60]" href="#top">Skip to the content</a>
+
+<!-- The icons of the drawings, each drawn once and used by name. -->
+<svg class="hidden" aria-hidden="true">
+  <symbol id="i-balloon" viewBox="0 0 120 124">
+    <path d="M60 6 C92 6 108 32 108 58 C108 88 84 108 60 112 C36 108 12 88 12 58 C12 32 28 6 60 6 Z" fill="#FF7A5C"/>
+    <rect x="40" y="48" width="9" height="18" rx="2.5" fill="#1A1206"/>
+    <rect x="71" y="48" width="9" height="18" rx="2.5" fill="#1A1206"/>
+    <path d="M51 78 Q60 85 69 78" fill="none" stroke="#1A1206" stroke-width="5" stroke-linecap="round"/>
+    <path d="M54 121 L66 121 L60 111 Z" fill="#FF7A5C"/>
+  </symbol>
+  <symbol id="i-linux" viewBox="0 0 24 24"><path d="M12.504 0c-.155 0-.315.008-.48.021-4.226.333-3.105 4.807-3.17 6.298-.076 1.092-.3 1.953-1.05 3.02-.885 1.051-2.127 2.75-2.716 4.521-.278.832-.41 1.684-.287 2.489a.424.424 0 00-.11.135c-.26.268-.45.6-.663.839-.199.199-.485.267-.797.4-.313.136-.658.269-.864.68-.09.189-.136.394-.132.602 0 .199.027.4.055.536.058.399.116.728.04.97-.249.68-.28 1.145-.106 1.484.174.334.535.47.94.601.81.2 1.91.135 2.774.6.926.466 1.866.67 2.616.47.526-.116.97-.464 1.208-.946.587-.003 1.23-.269 2.26-.334.699-.058 1.574.267 2.577.2.025.134.063.198.114.333l.003.003c.391.778 1.113 1.132 1.884 1.071.771-.06 1.592-.536 2.257-1.306.631-.765 1.683-1.084 2.378-1.503.348-.199.629-.469.649-.853.023-.4-.2-.811-.714-1.376v-.097l-.003-.003c-.17-.2-.25-.535-.338-.926-.085-.401-.182-.786-.492-1.046h-.003c-.059-.054-.123-.067-.188-.135a.357.357 0 00-.19-.064c.431-1.278.264-2.55-.173-3.694-.533-1.41-1.465-2.638-2.175-3.483-.796-1.005-1.576-1.957-1.56-3.368.026-2.152.236-6.133-3.544-6.139zm.529 3.405h.013c.213 0 .396.062.584.198.19.135.33.332.438.533.105.259.158.459.166.724 0-.02.006-.04.006-.06v.105a.086.086 0 01-.004-.021l-.004-.024a1.807 1.807 0 01-.15.706.953.953 0 01-.213.335.71.71 0 00-.088-.042c-.104-.045-.198-.064-.284-.133a1.312 1.312 0 00-.22-.066c.05-.06.146-.133.183-.198.053-.128.082-.264.088-.402v-.02a1.21 1.21 0 00-.061-.4c-.045-.134-.101-.2-.183-.333-.084-.066-.167-.132-.267-.132h-.016c-.093 0-.176.03-.262.132a.8.8 0 00-.205.334 1.18 1.18 0 00-.09.4v.019c.002.089.008.179.02.267-.193-.067-.438-.135-.607-.202a1.635 1.635 0 01-.018-.2v-.02a1.772 1.772 0 01.15-.768c.082-.22.232-.406.43-.533a.985.985 0 01.594-.2zm-2.962.059h.036c.142 0 .27.048.399.135.146.129.264.288.344.465.09.199.14.4.153.667v.004c.007.134.006.2-.002.266v.08c-.03.007-.056.018-.083.024-.152.055-.274.135-.393.2.012-.09.013-.18.003-.267v-.015c-.012-.133-.04-.2-.082-.333a.613.613 0 00-.166-.267.248.248 0 00-.183-.064h-.021c-.071.006-.13.04-.186.132a.552.552 0 00-.12.27.944.944 0 00-.023.33v.015c.012.135.037.2.08.334.046.134.098.2.166.268.01.009.02.018.034.024-.07.057-.117.07-.176.136a.304.304 0 01-.131.068 2.62 2.62 0 01-.275-.402 1.772 1.772 0 01-.155-.667 1.759 1.759 0 01.08-.668 1.43 1.43 0 01.283-.535c.128-.133.26-.2.418-.2zm1.37 1.706c.332 0 .733.065 1.216.399.293.2.523.269 1.052.468h.003c.255.136.405.266.478.399v-.131a.571.571 0 01.016.47c-.123.31-.516.643-1.063.842v.002c-.268.135-.501.333-.775.465-.276.135-.588.292-1.012.267a1.139 1.139 0 01-.448-.067 3.566 3.566 0 01-.322-.198c-.195-.135-.363-.332-.612-.465v-.005h-.005c-.4-.246-.616-.512-.686-.71-.07-.268-.005-.47.193-.6.224-.135.38-.271.483-.336.104-.074.143-.102.176-.131h.002v-.003c.169-.202.436-.47.839-.601.139-.036.294-.065.466-.065zm2.8 2.142c.358 1.417 1.196 3.475 1.735 4.473.286.534.855 1.659 1.102 3.024.156-.005.33.018.513.064.646-1.671-.546-3.467-1.089-3.966-.22-.2-.232-.335-.123-.335.59.534 1.365 1.572 1.646 2.757.13.535.16 1.104.021 1.67.067.028.135.06.205.067 1.032.534 1.413.938 1.23 1.537v-.043c-.06-.003-.12 0-.18 0h-.016c.151-.467-.182-.825-1.065-1.224-.915-.4-1.646-.336-1.77.465-.008.043-.013.066-.018.135-.068.023-.139.053-.209.064-.43.268-.662.669-.793 1.187-.13.533-.17 1.156-.205 1.869v.003c-.02.334-.17.838-.319 1.35-1.5 1.072-3.58 1.538-5.348.334a2.645 2.645 0 00-.402-.533 1.45 1.45 0 00-.275-.333c.182 0 .338-.03.465-.067a.615.615 0 00.314-.334c.108-.267 0-.697-.345-1.163-.345-.467-.931-.995-1.788-1.521-.63-.4-.986-.87-1.15-1.396-.165-.534-.143-1.085-.015-1.645.245-1.07.873-2.11 1.274-2.763.107-.065.037.135-.408.974-.396.751-1.14 2.497-.122 3.854a8.123 8.123 0 01.647-2.876c.564-1.278 1.743-3.504 1.836-5.268.048.036.217.135.289.202.218.133.38.333.59.465.21.201.477.335.876.335.039.003.075.006.11.006.412 0 .73-.134.997-.268.29-.134.52-.334.74-.4h.005c.467-.135.835-.402 1.044-.7zm2.185 8.958c.037.6.343 1.245.882 1.377.588.134 1.434-.333 1.791-.765l.211-.01c.315-.007.577.01.847.268l.003.003c.208.199.305.53.391.876.085.4.154.78.409 1.066.486.527.645.906.636 1.14l.003-.007v.018l-.003-.012c-.015.262-.185.396-.498.595-.63.401-1.746.712-2.457 1.57-.618.737-1.37 1.14-2.036 1.191-.664.053-1.237-.2-1.574-.898l-.005-.003c-.21-.4-.12-1.025.056-1.69.176-.668.428-1.344.463-1.897.037-.714.076-1.335.195-1.814.12-.465.308-.797.641-.984l.045-.022zm-10.814.049h.01c.053 0 .105.005.157.014.376.055.706.333 1.023.752l.91 1.664.003.003c.243.533.754 1.064 1.189 1.637.434.598.77 1.131.729 1.57v.006c-.057.744-.48 1.148-1.125 1.294-.645.135-1.52.002-2.395-.464-.968-.536-2.118-.469-2.857-.602-.369-.066-.61-.2-.723-.4-.11-.2-.113-.602.123-1.23v-.004l.002-.003c.117-.334.03-.752-.027-1.118-.055-.401-.083-.71.043-.94.16-.334.396-.4.69-.533.294-.135.64-.202.915-.47h.002v-.002c.256-.268.445-.601.668-.838.19-.201.38-.336.663-.336zm7.159-9.074c-.435.201-.945.535-1.488.535-.542 0-.97-.267-1.28-.466-.154-.134-.28-.268-.373-.335-.164-.134-.144-.333-.074-.333.109.016.129.134.199.2.096.066.215.2.36.333.292.2.68.467 1.167.467.485 0 1.053-.267 1.398-.466.195-.135.445-.334.648-.467.156-.136.149-.267.279-.267.128.016.034.134-.147.332a8.097 8.097 0 01-.69.468zm-1.082-1.583V5.64c-.006-.02.013-.042.029-.05.074-.043.18-.027.26.004.063 0 .16.067.15.135-.006.049-.085.066-.135.066-.055 0-.092-.043-.141-.068-.052-.018-.146-.008-.163-.065zm-.551 0c-.02.058-.113.049-.166.066-.047.025-.086.068-.14.068-.05 0-.13-.02-.136-.068-.01-.066.088-.133.15-.133.08-.031.184-.047.259-.005.019.009.036.03.03.05v.02h.003z"/></symbol>
+  <symbol id="i-android" viewBox="0 0 24 24"><path d="M17.523 15.3414c-.5511 0-.9993-.4486-.9993-.9997s.4483-.9993.9993-.9993c.5511 0 .9993.4483.9993.9993.0001.5511-.4482.9997-.9993.9997m-11.046 0c-.5511 0-.9993-.4486-.9993-.9997s.4482-.9993.9993-.9993c.5511 0 .9993.4483.9993.9993 0 .5511-.4483.9997-.9993.9997m11.4045-6.02l1.9973-3.4592a.416.416 0 00-.1521-.5676.416.416 0 00-.5676.1521l-2.0223 3.503C15.5902 8.2439 13.8533 7.8508 12 7.8508s-3.5902.3931-5.1367 1.0989L4.841 5.4467a.4161.4161 0 00-.5677-.1521.4157.4157 0 00-.1521.5676l1.9973 3.4592C2.6889 11.1867.3432 14.6589 0 18.761h24c-.3435-4.1021-2.6892-7.5743-6.1185-9.4396"/></symbol>
+  <symbol id="i-apple" viewBox="0 0 24 24"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></symbol>
+  <symbol id="i-cloud" viewBox="0 0 150 60"><path d="M30 56a20 20 0 0 1-2-40 30 30 0 0 1 56-8 24 24 0 0 1 42 14 17 17 0 0 1-4 34z" fill="#FFFFFF"/></symbol>
+</svg>
+
+<!-- Stays at the top; once the page scrolls under it, it gains a
+     translucent background and a line. Its height stays, so nothing below
+     it moves. -->
+<header class="group sticky top-0 z-50 border-b border-transparent transition-[background-color,border-color,box-shadow] duration-300 motion-reduce:transition-none data-scrolled:border-line data-scrolled:bg-ground/90 data-scrolled:shadow-[0_10px_30px_-20px_rgba(22,24,29,0.35)] data-scrolled:backdrop-blur-md">
+<div class="mx-auto flex max-w-[1120px] items-center justify-between gap-4 px-6 py-3 max-[600px]:py-2">
+  <a class="flex items-center gap-3 text-ink max-[600px]:gap-2" href="./" aria-label="floon, to the start page">
+    <svg class="origin-center transition-transform duration-300 motion-reduce:transition-none group-data-scrolled:scale-[0.85] max-[400px]:h-auto max-[400px]:w-7" width="31" height="32" viewBox="0 0 120 124" aria-hidden="true">
+      <path d="M60 6 C92 6 108 32 108 58 C108 88 84 108 60 112 C36 108 12 88 12 58 C12 32 28 6 60 6 Z" fill="#FF7A5C"/>
+      <rect x="40" y="48" width="9" height="18" rx="2.5" fill="#1A1206"/>
+      <rect x="71" y="48" width="9" height="18" rx="2.5" fill="#1A1206"/>
+      <path d="M51 78 Q60 85 69 78" fill="none" stroke="#1A1206" stroke-width="5" stroke-linecap="round"/>
+      <path d="M54 121 L66 121 L60 111 Z" fill="#FF7A5C"/>
+    </svg>
+    <span class="font-round text-[30px] leading-none font-semibold tracking-[-0.5px] max-[600px]:text-[26px]">floon</span>
+  </a>
+  <!-- Wide screens: the page's sections in a row. A white pill sits behind
+       the section that is on screen and stays there; the link under the
+       mouse gets the same pill as an outline only, so the two cannot be
+       mixed up. -->
+  <nav class="flex items-center gap-x-3 text-[15px] font-medium max-[760px]:hidden" aria-label="Main">
+    <div class="relative flex items-center rounded-full border border-line bg-well/70 p-1" data-menu>
+      <span class="pointer-events-none absolute top-1 bottom-1 left-0 rounded-full bg-card opacity-0 shadow-[0_1px_2px_rgba(22,24,29,0.14),0_0_0_1px_rgba(22,24,29,0.05)] transition-[translate,width,opacity] duration-300 ease-out-soft motion-reduce:transition-none" data-pill aria-hidden="true"></span>
+      <a class="relative flex h-8 items-center rounded-full px-3.5 isolate text-body transition-colors duration-200 before:absolute before:inset-0 before:-z-10 before:scale-90 before:rounded-full before:shadow-[inset_0_0_0_2px_var(--color-card),0_1px_2px_rgba(22,24,29,0.14),0_0_0_1px_rgba(22,24,29,0.07)] before:opacity-0 before:transition-[scale,opacity] before:duration-300 before:ease-out-soft hover:text-ink hover:before:scale-100 hover:before:opacity-100 focus-visible:before:scale-100 focus-visible:before:opacity-100 aria-[current=location]:text-ink aria-[current=location]:before:hidden motion-reduce:transition-none motion-reduce:before:transition-none" href="#agents">Agents</a>
+      <a class="relative flex h-8 items-center rounded-full px-3.5 isolate text-body transition-colors duration-200 before:absolute before:inset-0 before:-z-10 before:scale-90 before:rounded-full before:shadow-[inset_0_0_0_2px_var(--color-card),0_1px_2px_rgba(22,24,29,0.14),0_0_0_1px_rgba(22,24,29,0.07)] before:opacity-0 before:transition-[scale,opacity] before:duration-300 before:ease-out-soft hover:text-ink hover:before:scale-100 hover:before:opacity-100 focus-visible:before:scale-100 focus-visible:before:opacity-100 aria-[current=location]:text-ink aria-[current=location]:before:hidden motion-reduce:transition-none motion-reduce:before:transition-none" href="#anywhere">Anywhere</a>
+      <a class="relative flex h-8 items-center rounded-full px-3.5 isolate text-body transition-colors duration-200 before:absolute before:inset-0 before:-z-10 before:scale-90 before:rounded-full before:shadow-[inset_0_0_0_2px_var(--color-card),0_1px_2px_rgba(22,24,29,0.14),0_0_0_1px_rgba(22,24,29,0.07)] before:opacity-0 before:transition-[scale,opacity] before:duration-300 before:ease-out-soft hover:text-ink hover:before:scale-100 hover:before:opacity-100 focus-visible:before:scale-100 focus-visible:before:opacity-100 aria-[current=location]:text-ink aria-[current=location]:before:hidden motion-reduce:transition-none motion-reduce:before:transition-none" href="#workspace">Workspace</a>
+    </div>
+    <a class="flex min-h-[42px] items-center gap-2 rounded-full border border-line bg-card/60 px-4 py-2 text-body transition-colors hover:border-ink hover:text-ink" href="https://github.com/floon-dev/floon">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"/></svg>
+      GitHub
+    </a>
+  </nav>
+  <!-- Narrow screens: the same links behind a button. -->
+  <details class="group/sheet relative min-[761px]:hidden" data-sheet>
+    <summary class="grid size-10 cursor-pointer list-none place-items-center rounded-full border border-line bg-card/60 text-ink [&::-webkit-details-marker]:hidden" aria-label="Menu">
+      <svg class="size-5 group-open/sheet:hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 8h16M4 16h16"/></svg>
+      <svg class="hidden size-5 group-open/sheet:block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+    </summary>
+    <nav class="absolute top-[calc(100%+10px)] right-0 flex w-[min(300px,calc(100vw-48px))] flex-col gap-0.5 rounded-[22px] border-2 border-ink bg-card p-2 text-[17px] font-medium shadow-[5px_5px_0_var(--color-ink)]" aria-label="Main">
+      <a class="flex items-center justify-between rounded-xl px-4 py-3 text-ink transition-colors hover:bg-well aria-[current=location]:bg-well" href="#agents">Agents</a>
+      <a class="flex items-center justify-between rounded-xl px-4 py-3 text-ink transition-colors hover:bg-well aria-[current=location]:bg-well" href="#anywhere">Anywhere</a>
+      <a class="flex items-center justify-between rounded-xl px-4 py-3 text-ink transition-colors hover:bg-well aria-[current=location]:bg-well" href="#workspace">Workspace</a>
+      <span class="mx-2 my-1 h-px bg-line" aria-hidden="true"></span>
+      <a class="flex items-center justify-between rounded-xl px-4 py-3 text-ink transition-colors hover:bg-well aria-[current=location]:bg-well text-body" href="https://github.com/floon-dev/floon">GitHub <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"/></svg></a>
+    </nav>
+  </details>
+</div>
+</header>
+
+<main id="top">
+{{content}}
+</main>
+
+
+<!-- The balloon looks over the last line of the page. -->
+<footer class="border-t border-line">
+  <div class="mx-auto max-w-[1120px] px-6">
+    <div class="grid grid-cols-[minmax(0,5fr)_minmax(0,2fr)_minmax(0,2fr)_minmax(0,3fr)] gap-x-10 pt-16 max-[900px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] max-[900px]:gap-x-6 max-[600px]:pt-12 max-[400px]:grid-cols-[auto_auto_minmax(0,1fr)] max-[400px]:gap-x-5">
+      <div class="flex flex-col items-start gap-4 pb-14 max-[900px]:col-span-3 max-[900px]:pb-10">
+        <a class="flex items-center gap-3 text-ink" href="./" aria-label="floon, to the start page">
+          <svg width="39" height="40" viewBox="0 0 120 124" aria-hidden="true">
+            <path d="M60 6 C92 6 108 32 108 58 C108 88 84 108 60 112 C36 108 12 88 12 58 C12 32 28 6 60 6 Z" fill="#FF7A5C"/>
+            <rect x="40" y="48" width="9" height="18" rx="2.5" fill="#1A1206"/>
+            <rect x="71" y="48" width="9" height="18" rx="2.5" fill="#1A1206"/>
+            <path d="M51 78 Q60 85 69 78" fill="none" stroke="#1A1206" stroke-width="5" stroke-linecap="round"/>
+            <path d="M54 121 L66 121 L60 111 Z" fill="#FF7A5C"/>
+          </svg>
+          <span class="font-round text-[36px] leading-none font-semibold tracking-[-0.5px]">floon</span>
+        </a>
+        <p class="text-[16px] text-body">The terminal workspace<br>for coding agents.</p>
+      </div>
+      <nav class="flex flex-col items-start gap-3 pb-14 text-[16px]" aria-labelledby="footer-floon">
+        <h2 class="font-mono text-[13px] font-medium tracking-[0.12em] text-muted uppercase mb-1" id="footer-floon">floon</h2>
+        <a class="text-body transition-colors hover:text-ink" href="#agents">Agents</a>
+        <a class="text-body transition-colors hover:text-ink" href="#anywhere">Anywhere</a>
+        <a class="text-body transition-colors hover:text-ink" href="#workspace">Workspace</a>
+      </nav>
+      <nav class="flex flex-col items-start gap-3 pb-14 text-[16px]" aria-labelledby="footer-github">
+        <h2 class="font-mono text-[13px] font-medium tracking-[0.12em] text-muted uppercase mb-1" id="footer-github">GitHub</h2>
+        <a class="text-body transition-colors hover:text-ink" href="https://github.com/floon-dev/floon">Source</a>
+        <a class="text-body transition-colors hover:text-ink" href="https://github.com/floon-dev/floon/releases">Releases</a>
+        <a class="group/star flex items-center gap-1.5 whitespace-nowrap text-body transition-colors hover:text-ink" href="https://github.com/floon-dev/floon"><span class="max-[400px]:hidden">Give a star</span><span class="hidden max-[400px]:inline">Star</span><svg class="size-[15px] shrink-0 fill-transparent transition-[rotate,color,fill] duration-700 ease-out-soft group-hover/star:rotate-[360deg] group-hover/star:fill-accent group-hover/star:text-accent motion-reduce:transition-none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="m12 2.8 2.84 5.75 6.35.93-4.6 4.47 1.09 6.32L12 17.28l-5.68 2.99 1.09-6.32-4.6-4.47 6.35-.93z"/></svg></a>
+      </nav>
+      <div class="group h-[158px] w-[176px] self-end justify-self-end overflow-hidden pt-4 max-[600px]:h-[104px] max-[600px]:w-[112px] max-[600px]:pt-3" aria-hidden="true">
+        <div class="motion-safe:animate-float">
+          <svg class="h-auto w-full transition-transform duration-500 ease-out group-hover:-translate-y-2.5 motion-reduce:transition-none" viewBox="0 0 120 124">
+            <path d="M60 6 C92 6 108 32 108 58 C108 88 84 108 60 112 C36 108 12 88 12 58 C12 32 28 6 60 6 Z" fill="#FF7A5C"/>
+            <ellipse cx="36" cy="32" rx="7" ry="12" transform="rotate(30 36 32)" fill="#FFFFFF" opacity="0.4"/>
+            <g class="transition-transform duration-200 ease-out motion-reduce:transition-none" data-face>
+              <rect class="origin-center [transform-box:fill-box] motion-safe:animate-blink" x="40" y="48" width="9" height="18" rx="2.5" fill="#1A1206"/>
+              <rect class="origin-center [transform-box:fill-box] motion-safe:animate-blink" x="71" y="48" width="9" height="18" rx="2.5" fill="#1A1206"/>
+              <path d="M51 78 Q60 85 69 78" fill="none" stroke="#1A1206" stroke-width="3.5" stroke-linecap="round"/>
+            </g>
+          </svg>
+        </div>
+      </div>
+    </div>
+    <div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-line py-6 text-[14px] text-muted">
+      <span>Free and open source · MIT licensed</span>
+      <span class="flex items-center gap-x-4 font-mono text-[13px] tracking-[0.12em] uppercase">
+        <span class="flex items-center gap-2"><svg class="size-[14px] shrink-0" fill="currentColor" aria-hidden="true"><use href="#i-linux"/></svg>Linux</span>
+        <span class="flex items-center gap-2"><svg class="size-[14px] shrink-0" fill="currentColor" aria-hidden="true"><use href="#i-apple"/></svg>macOS</span>
+      </span>
+    </div>
+  </div>
+</footer>
+
+<script>
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+
+// The header shows that the page scrolled under it.
+const header = document.querySelector('header');
+const markScrolled = () => header.toggleAttribute('data-scrolled', window.scrollY > 8);
+addEventListener('scroll', markScrolled, { passive: true });
+markScrolled();
+
+// Copies the install command; the button says so for a moment, and a
+// small balloon leaves it.
+for (const button of document.querySelectorAll('button[data-copy]')) {
+  // On phones the first button is a square with an icon; its words stay
+  // for screen readers.
+  const label = button.querySelector('[data-label]') ?? button;
+  let timer;
+  button.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(button.dataset.copy);
+      label.textContent = 'Copied';
+      button.dataset.done = '';
+      if (!calm.matches) {
+        const balloon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        balloon.setAttribute('class', 'pointer-events-none absolute -top-6 left-1/2 -ml-3.5 h-8 w-7 animate-lift');
+        balloon.innerHTML = '<use href="#i-balloon"/>';
+        balloon.addEventListener('animationend', () => balloon.remove());
+        button.parentElement.append(balloon);
+      }
+    } catch {
+      label.textContent = 'Select it';
+    }
+    clearTimeout(timer);
+    timer = setTimeout(() => { label.textContent = 'Copy'; delete button.dataset.done; }, 1600);
+  });
+}
+
+// The menu's pill sits behind the section that is on screen.
+const menu = document.querySelector('[data-menu]');
+const pill = menu.querySelector('[data-pill]');
+const placePill = () => {
+  const link = menu.querySelector('[aria-current]');
+  if (!link || !link.offsetWidth) { pill.style.opacity = 0; return; }
+  // Out of nowhere it appears in place; from another link it slides.
+  const shown = pill.style.opacity === '1';
+  if (!shown) pill.style.transition = 'none';
+  pill.style.width = `${link.offsetWidth}px`;
+  pill.style.translate = `${link.offsetLeft}px`;
+  if (!shown) { pill.getBoundingClientRect(); pill.style.transition = ''; }
+  pill.style.opacity = 1;
+};
+addEventListener('resize', placePill, { passive: true });
+document.fonts?.ready.then(placePill);
+placePill();
+
+// The section that crosses the upper part of the window is the current
+// one, in both menus.
+const links = [...document.querySelectorAll('header a[href^="#"]')];
+const spied = [...new Set(links.map((link) => link.hash))].map((hash) => document.querySelector(hash)).filter(Boolean);
+const markCurrent = () => {
+  const line = innerHeight * 0.4;
+  const current = spied.findLast((section) => section.getBoundingClientRect().top <= line && section.getBoundingClientRect().bottom > line);
+  for (const link of links) {
+    if (current && link.hash === `#${current.id}`) link.setAttribute('aria-current', 'location');
+    else link.removeAttribute('aria-current');
+  }
+  placePill();
+};
+addEventListener('scroll', markCurrent, { passive: true });
+addEventListener('resize', markCurrent, { passive: true });
+markCurrent();
+
+// The narrow menu closes with Escape, with a click beside it and when
+// one of its links is chosen.
+const sheet = document.querySelector('[data-sheet]');
+addEventListener('keydown', (event) => { if (event.key === 'Escape') sheet.open = false; });
+addEventListener('click', (event) => {
+  if (!sheet.contains(event.target) || event.target.closest('a')) sheet.open = false;
+});
+
+// Sections come in as they scroll into view.
+const arrivals = new IntersectionObserver((entries) => {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue;
+    entry.target.classList.add('in');
+    arrivals.unobserve(entry.target);
+  }
+}, { rootMargin: '0px 0px -8% 0px' });
+for (const section of document.querySelectorAll('.reveal')) arrivals.observe(section);
+
+// The balloons look at the mouse.
+const faces = document.querySelectorAll('[data-face]');
+addEventListener('pointermove', (event) => {
+  if (calm.matches || event.pointerType !== 'mouse') return;
+  for (const face of faces) {
+    const box = face.getBoundingClientRect();
+    const x = event.clientX - (box.left + box.width / 2);
+    const y = event.clientY - (box.top + box.height / 2);
+    const far = Math.hypot(x, y) || 1;
+    const reach = Math.min(far / 80, 1) * 3.5;
+    face.style.transform = `translate(${x / far * reach}px, ${y / far * reach}px)`;
+  }
+}, { passive: true });
+</script>
+</body>
+</html>

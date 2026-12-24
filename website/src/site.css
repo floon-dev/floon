@@ -1,7 +1,10 @@
 /* The website's styles: Tailwind, built into styles.css by
-   `mise run website` (or `mise run website-watch` while editing). */
-@import "tailwindcss";
-@source "../index.html";
+   `mise run website` (or `mise run website-watch` while editing). The
+   classes are read from the pages' sources, not from the built pages. */
+@import "tailwindcss" source(none);
+@source "./layout.html";
+@source "./pages";
+@source "./parts";
 
 /* Fonts are served from this site, so no visitor data goes elsewhere. */
 @font-face { font-family: 'Fredoka'; font-weight: 300 700; font-display: swap; src: url(fonts/fredoka.woff2) format('woff2'); }
@@ -49,12 +52,15 @@
   --animate-up: up 0.7s var(--ease-out-soft) both;
   /* A small balloon leaves the Copy button. */
   --animate-lift: lift 1.3s ease-out forwards;
+  /* A dot of the working spinner: the dark gap goes round the six dots. */
+  --animate-dot: dot 0.9s linear infinite;
 
   @keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-12px); } }
   @keyframes bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
   @keyframes blink { 0%, 93%, 100% { transform: scaleY(1); } 96% { transform: scaleY(0.12); } }
   @keyframes drift { from { transform: translateX(-30vw); } to { transform: translateX(110vw); } }
   @keyframes up { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
+  @keyframes dot { 0%, 60%, 100% { opacity: 1; } 70%, 90% { opacity: 0.15; } }
   @keyframes lift { from { opacity: 1; transform: translateY(0) scale(0.6); } to { opacity: 0; transform: translateY(-84px) scale(1); } }
 }
 
@@ -80,6 +86,22 @@
 }
 
 @layer components {
+  /* The panel a picture stands on: the brand's soft coral with a grid of
+     dots, outlined and with the hard shadow of the buttons and the
+     install card. */
+  .stage, .stage-ground {
+    background-color: var(--color-accent-soft);
+    background-image: radial-gradient(color-mix(in srgb, var(--color-accent-ink) 26%, transparent) 1px, transparent 1.4px);
+    background-size: 18px 18px;
+  }
+  .stage {
+    border: 2px solid var(--color-ink);
+    box-shadow: 6px 6px 0 var(--color-ink);
+  }
+  @media (width < 600px) {
+    .stage { box-shadow: 4px 4px 0 var(--color-ink); }
+  }
+
   /* Sections come in as they scroll into view. Only with JavaScript (the
      page's script sets `js` on the root), and never for visitors who
      asked for less motion: without either, everything simply shows. */

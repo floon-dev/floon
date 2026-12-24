@@ -2,7 +2,8 @@
 *.log
 __pycache__/
 /.idea
-# Built from website/src/site.css (mise run website).
+# Built from website/src (mise run website): the CSS and the pages.
 /website/styles.css
+/website/*.html
 # The staged home, repositories and raw captures behind the website screenshots.
 /website/screenshots/stage/

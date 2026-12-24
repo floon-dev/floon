@@ -4,8 +4,8 @@ zig = "0.15.2"
 "github:tailwindlabs/tailwindcss" = "4.3.5"
 
 [tasks.website]
-description = "Builds the website's CSS"
-run = "tailwindcss -i website/src/site.css -o website/styles.css --minify"
+description = "Builds the website's pages and CSS"
+run = "python3 website/build.py && tailwindcss -i website/src/site.css -o website/styles.css --minify"
 
 [tasks.website-watch]
 description = "Builds the website's CSS on every change"

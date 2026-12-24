@@ -3,13 +3,17 @@
 web shop would have them: the shop itself, its API, the docs and their
 dotfiles. Each gets a real history; the shop is left on a feature branch
 with commits to push and changes not committed yet, so that floon's git
-panel and diff viewer have something true to show.
+panel and diff viewer have something true to show. Two more branches lie
+beside it, for the list of branches, and the shop has a small SQLite
+database that its `.env` names, for the Database tool.
 
-    make-repos.py          builds what is missing
-    make-repos.py --fresh  throws the repositories away and builds them anew
+    make-repos.py             builds what is missing
+    make-repos.py --fresh     throws the repositories away and builds them anew
+    make-repos.py --database  writes only the shop's database and `.env` anew
 """
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import textwrap
@@ -70,6 +74,7 @@ def shop():
         .env
         .claude/
         *.log
+        *.sqlite
     """)
     write(repo, "package.json", """
         {
@@ -491,6 +496,59 @@ def shop():
     """)
     commit(repo, "Search the catalog by name", "2026-11-25T15:02:00")
     git(repo, "push", "-q", "-u", "origin", "main")
+    database(repo)
+
+    # Two branches beside the one worked on: a fix that is pushed, and a
+    # feature whose last commit is not.
+    git(repo, "switch", "-q", "-c", "fix/heavy-parcels")
+    write(repo, "src/cart/shipping.ts", open(os.path.join(repo, "src/cart/shipping.ts")).read().replace(
+        "weight(cart) >= HEAVY_FROM_GRAMS", "weight(cart) > HEAVY_FROM_GRAMS",
+    ))
+    commit(repo, "Shipping: the surcharge starts above 1 kg, not at it", "2026-11-27T11:32:00")
+    git(repo, "push", "-q", "-u", "origin", "fix/heavy-parcels")
+
+    git(repo, "switch", "-q", "-c", "feature/payment-webhook", "main")
+    write(repo, "src/checkout/webhook.ts", """
+        import type { Payment } from "./payment.ts";
+
+        export interface PaymentEvent {
+          reference: string;
+          type: "payment.succeeded" | "payment.failed";
+        }
+
+        /** What the provider says of a payment, applied to it. */
+        export function applyEvent(payment: Payment, event: PaymentEvent): Payment {
+          if (payment.reference !== event.reference) return payment;
+          return { ...payment, status: event.type === "payment.succeeded" ? "paid" : "failed" };
+        }
+    """)
+    write(repo, "test/webhook.test.ts", """
+        import assert from "node:assert/strict";
+        import { test } from "node:test";
+        import { applyEvent } from "../src/checkout/webhook.ts";
+
+        test("a payment that succeeded is paid", () => {
+          const payment = { orderTotal: 2263, reference: "ord-2026-00041", status: "pending" as const };
+          const event = { reference: "ord-2026-00041", type: "payment.succeeded" as const };
+          assert.equal(applyEvent(payment, event).status, "paid");
+        });
+    """)
+    commit(repo, "Payments are confirmed by the provider's webhook", "2026-11-30T14:05:00")
+    git(repo, "push", "-q", "-u", "origin", "feature/payment-webhook")
+    write(repo, "src/checkout/signature.ts", """
+        import { createHmac, timingSafeEqual } from "node:crypto";
+
+        /** Whether `signature` is the provider's for `body`. */
+        export function signed(body: string, signature: string, secret: string): boolean {
+          const expected = createHmac("sha256", secret).update(body).digest("hex");
+          return (
+            signature.length === expected.length &&
+            timingSafeEqual(Buffer.from(signature), Buffer.from(expected))
+          );
+        }
+    """)
+    commit(repo, "Webhook: refuse a payload that is not signed", "2026-12-01T16:40:00")
+    git(repo, "switch", "-q", "main")
 
     # The feature branch: two commits not pushed yet.
     git(repo, "switch", "-q", "-c", "feature/discount-codes")
@@ -630,6 +688,115 @@ def shop():
         The fixed-amount coupons of the old shop are gone: the last of them
         ran out in October.
     """)
+
+
+def database(repo):
+    """The shop's database, a SQLite file, and the `.env` that names it:
+    floon's Database tool reads `DATABASE_URL` (or `DB_URL`, or Laravel's
+    `DB_*`) from the project's `.env`. Git ignores both."""
+    write(repo, ".env", """
+        PORT=3001
+        DATABASE_URL=sqlite:data/shop.sqlite
+    """)
+    path = os.path.join(repo, "data", "shop.sqlite")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if os.path.exists(path):
+        os.remove(path)
+    db = sqlite3.connect(path)
+    db.executescript("""
+        CREATE TABLE products (
+          id INTEGER PRIMARY KEY,
+          sku TEXT NOT NULL UNIQUE,
+          name TEXT NOT NULL,
+          price_cents INTEGER NOT NULL,
+          stock INTEGER NOT NULL DEFAULT 0,
+          added_on TEXT NOT NULL
+        );
+        CREATE TABLE customers (
+          id INTEGER PRIMARY KEY,
+          email TEXT NOT NULL UNIQUE,
+          country TEXT NOT NULL
+        );
+        CREATE TABLE discount_codes (
+          code TEXT PRIMARY KEY,
+          percent INTEGER NOT NULL
+        );
+        CREATE TABLE orders (
+          id INTEGER PRIMARY KEY,
+          reference TEXT NOT NULL UNIQUE,
+          customer_id INTEGER NOT NULL REFERENCES customers(id),
+          status TEXT NOT NULL,
+          shipping_cents INTEGER NOT NULL,
+          total_cents INTEGER NOT NULL,
+          placed_at TEXT NOT NULL
+        );
+        CREATE TABLE order_items (
+          id INTEGER PRIMARY KEY,
+          order_id INTEGER NOT NULL REFERENCES orders(id),
+          product_id INTEGER NOT NULL REFERENCES products(id),
+          quantity INTEGER NOT NULL,
+          price_cents INTEGER NOT NULL
+        );
+        CREATE VIEW open_orders AS
+          SELECT reference, status, total_cents, placed_at FROM orders WHERE status <> 'shipped';
+    """)
+    # Sku, name, price, how many are left, when it was added, and its
+    # weight in grams, which only prices the shipping of the orders below.
+    # Six short columns: the whole table shows in a tab beside the panels.
+    products = [
+        ("mug", "Enamel mug", 1490, 42, "2026-11-02", 180),
+        ("tote", "Canvas tote bag", 1900, 17, "2026-11-02", 240),
+        ("notebook", "Dotted notebook", 1250, 0, "2026-11-02", 310),
+        ("poster", "Riso poster, A2", 2400, 8, "2026-11-02", 120),
+        ("pencils", "Pencil set", 890, 64, "2026-11-09", 95),
+        ("bottle", "Steel bottle", 2200, 23, "2026-11-09", 290),
+        ("cap", "Corduroy cap", 2600, 12, "2026-11-16", 110),
+        ("socks", "Wool socks", 1400, 31, "2026-11-16", 85),
+        ("candle", "Soy candle", 1650, 9, "2026-11-23", 420),
+        ("stickers", "Sticker sheet", 450, 120, "2026-11-23", 12),
+        ("apron", "Linen apron", 3400, 5, "2026-12-01", 330),
+        ("planner", "Weekly planner", 1800, 14, "2026-12-01", 280),
+    ]
+    db.executemany(
+        "INSERT INTO products (sku, name, price_cents, stock, added_on) VALUES (?, ?, ?, ?, ?)",
+        [product[:5] for product in products],
+    )
+    customers = [("kim", "DE"), ("noor", "NL"), ("lena", "AT"), ("sam", "IE"), ("ada", "DE"), ("jo", "DK")]
+    db.executemany(
+        "INSERT INTO customers (email, country) VALUES (?, ?)",
+        [(name + "@example.com", country) for name, country in customers],
+    )
+    db.executemany("INSERT INTO discount_codes VALUES (?, ?)", [("SAVE10", 10), ("FRIENDS20", 20)])
+    # Customer, status, when, and what was bought: product and quantity.
+    orders = [
+        (1, "shipped", "2026-12-08 09:14", [("mug", 1)]),
+        (2, "shipped", "2026-12-09 17:40", [("tote", 2)]),
+        (3, "shipped", "2026-12-11 12:03", [("poster", 1), ("stickers", 3)]),
+        (4, "shipped", "2026-12-14 20:26", [("bottle", 1), ("socks", 2)]),
+        (1, "paid", "2026-12-17 08:51", [("planner", 1), ("pencils", 1)]),
+        (5, "paid", "2026-12-18 13:37", [("apron", 1)]),
+        (2, "paid", "2026-12-19 10:12", [("candle", 2), ("mug", 2)]),
+        (6, "paid", "2026-12-20 19:05", [("cap", 1), ("socks", 1)]),
+        (3, "pending", "2026-12-21 21:48", [("planner", 2)]),
+        (4, "pending", "2026-12-22 07:30", [("tote", 1), ("notebook", 1)]),
+    ]
+    by_sku = {sku: (number, price, weight) for number, (sku, _, price, _, _, weight) in enumerate(products, 1)}
+    for number, (customer, status, placed_at, items) in enumerate(orders, 41):
+        net = sum(by_sku[sku][1] * quantity for sku, quantity in items)
+        grams = sum(by_sku[sku][2] * quantity for sku, quantity in items)
+        shipping = 790 if grams > 1000 else 490
+        total = net + round(net * 19 / 100) + shipping
+        order = db.execute(
+            "INSERT INTO orders (reference, customer_id, status, shipping_cents, total_cents, placed_at)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (f"ord-2026-{number:05d}", customer, status, shipping, total, placed_at),
+        ).lastrowid
+        db.executemany(
+            "INSERT INTO order_items (order_id, product_id, quantity, price_cents) VALUES (?, ?, ?, ?)",
+            [(order, by_sku[sku][0], quantity, by_sku[sku][1]) for sku, quantity in items],
+        )
+    db.commit()
+    db.close()
 
 
 def api():
@@ -832,6 +999,9 @@ def dotfiles():
 
 
 def main():
+    if "--database" in sys.argv:
+        database(os.path.join(HOME, "shop"))
+        return
     if "--fresh" in sys.argv:
         for name in ("shop", "api", "docs", "dotfiles"):
             shutil.rmtree(os.path.join(HOME, name), ignore_errors=True)

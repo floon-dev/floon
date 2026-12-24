@@ -1,0 +1,62 @@
+{
+  "hero": {
+    "width": 1280,
+    "height": 810,
+    "alt": "floon in a terminal window. On the left, the projects shop, api, docs and dotfiles with their tabs: two tabs show a spinner, one says Needs you. In the middle, a conversation with Claude Code about a discount code field, above a dev server. On the right, the project's file tree. The top bar says 2 working, 1 needs you."
+  },
+  "sessions": {
+    "width": 712,
+    "height": 360,
+    "alt": "floon's new-tab picker for the project shop. At the top: a new terminal, or a new session of Claude Code, Codex, Antigravity or OpenCode. Below, nine saved sessions, each with its agent, its branch, its size and when it was last used. Two of them are open."
+  },
+  "search": {
+    "width": 312,
+    "height": 306,
+    "alt": "The files panel with a search. The search for ctt lists fifteen files, cart.test.ts first, with the matching letters in bold."
+  },
+  "phone-agents": {
+    "width": 270,
+    "height": 600,
+    "alt": "The floon app on a phone. At the top, under Needs you, a question from the Claude Code session Checkout delivery choice in the project shop, with the answers Standard, Express and Pickup. Below, the agents on the computer laptop: three in shop, api and docs, each with its state."
+  },
+  "database": {
+    "width": 512,
+    "height": 306,
+    "alt": "The query console of floon's Database tool, marked Read only. A SELECT statement joins orders, order items and products; below it, the rows it found: order references, product names, quantities and whether the order is paid."
+  },
+  "share": {
+    "width": 792,
+    "height": 648,
+    "alt": "floon's Share dialog for an agent's session: a QR code, and beside it the steps: send the link or let them scan, they open it in floon or the app, you let each one in. Below, the people in the session, the line End-to-end encrypted, and the button Copy link."
+  },
+  "devices": {
+    "width": 576,
+    "height": 288,
+    "alt": "floon's Devices dialog. Phones: Pixel 9. Computers: workshop, seen 3 hours ago. Below, the line End-to-end encrypted, and the buttons Add a computer and Add your phone."
+  },
+  "pitch-agents": {
+    "width": 560,
+    "height": 432,
+    "alt": "floon's projects panel beside an agent's session. In the panel, the projects shop, api, docs and dotfiles with their tabs: one tab shows a spinner, one says Needs you, one has a dot. Beside it, a Claude Code session in the tab discount codes."
+  },
+  "pitch-workspace": {
+    "width": 560,
+    "height": 468,
+    "alt": "floon's projects panel beside two terminals. In the panel, the projects shop, api, docs and dotfiles with their tabs. Beside it, one tab split into two terminals, one above the other: git status with six changed files, and a dev server."
+  },
+  "phone-conversation": {
+    "width": 270,
+    "height": 600,
+    "alt": "The floon app with an agent’s session: two prompts and the agent’s short answers, and a field for the next prompt"
+  },
+  "phone-webapp": {
+    "width": 270,
+    "height": 600,
+    "alt": "The floon app’s browser with the shop project’s cart page, opened from the agent’s session"
+  },
+  "git-history": {
+    "width": 512,
+    "height": 216,
+    "alt": "The History dialog of the branch feature/discount-codes: eight commits with their short ids, messages and ages, two of them not pushed yet."
+  }
+}
