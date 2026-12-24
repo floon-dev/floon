@@ -264,24 +264,21 @@ workflow). Descriptions do not count: they may change on their own.
 
 ## Not there yet
 
-The messages, the handshake and serving several clients are there;
-floon does not accept connections from other processes yet. Still to
-come, with the mobile app ([remote.md](remote.md) has the plan):
+Paired devices and guests connect from other processes, end to end
+encrypted through the relay ([remote.md](remote.md),
+[sharing.md](sharing.md)). Still to come:
 
 1. **A background service** that runs the engine on its own, so that it
    keeps running when the terminal interface closes, and that the
    terminal interface connects to like any other.
-2. **A transport**: a local socket for the desktop app; for the phone, a
-   network connection with pairing (e.g. a code floon shows) and
-   encryption. It turns `request`s into the engine's requests of a
-   remote client, and the engine's events into messages.
-3. **Screens at a pace**: the transport sends a watched pane's
-   `ScreenUpdate::between` the screen it sent last and the newest, a few
-   times a second at most.
-4. **Terminal sizes**: a pane has one size; when a phone and the
-   computer show the same pane, one of them decides it.
-5. **Permissions** for remote clients beyond the commands refused today,
-   e.g. a pairing that may only watch.
-6. **Screenshots for others**: `screenshots` goes to every client, but
-   only floon's own interface may choose the folder watched; an app would
-   need its own way to see them.
+2. **A local socket** for the desktop app, which would speak the same
+   messages (`WireClient` in `crates/engine/src/wire.rs`) without the
+   relay.
+3. **Terminal sizes**: a pane has one size; when another of the owner's
+   devices shows the same pane as the computer, one of them decides it.
+   A guest never does.
+4. **A device that may only watch**: a guest's part is limited, but each
+   of the owner's own devices may do everything a remote client may.
+5. **Screenshots for others**: `screenshots` goes to the owner's clients,
+   but only floon's own interface may choose the folder watched; an app
+   would need its own way to see them.

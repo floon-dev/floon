@@ -39,10 +39,10 @@ same address as on the computer (see *Web apps*).
 |---|---|---|
 | Engine | `crates/engine` | Runs the agents; reads their conversations and questions; checks what each client may do |
 | Protocol | `crates/protocol` | Commands and events; the conversation and the question as data |
-| Remote | `crates/remote` (new) | floon's side of the connection: its keys, pairing, the paired devices, encryption, push |
+| Remote | `crates/remote` | floon's side of the connection: its keys, pairing, the paired devices, encryption, push |
 | Preview | `crates/preview` | The proxy a device's browser reaches a project's web app through: only what the project allows, only on this computer |
-| Relay | `crates/relay` (new), the `floon-relay` program | Routes encrypted messages between floons and devices; sends push notifications |
-| App | `floon-mobile` (new repository) | The app for Android and iOS |
+| Relay | `crates/relay`, the `floon-relay` program | Routes encrypted messages between floons and devices; sends push notifications |
+| App | `floon-mobile`, a repository of its own | The app for Android and iOS |
 
 The relay lives in this repository because it shares the envelope with
 `remote` and is tested together with it. It is floon's own service at
@@ -88,7 +88,7 @@ of floon.
 
 ## Pairing
 
-1. In floon, **Phone** in the status bar (or Alt+P), then *Pair a
+1. In floon, **Devices** in the status bar (or Alt+P), then *Add your
    phone*. floon makes a one-time secret, tells the relay to expect the
    token made from it, and shows a QR code for 5 minutes, good for one
    pairing. (`floon pair`, for a floon on a server reached over SSH,
@@ -376,7 +376,7 @@ from the command line.
 | Need | With |
 |---|---|
 | Navigation | Expo Router |
-| Long conversations | FlashList |
+| Long conversations | Legend List; FlashList for the list of agents |
 | Markdown, code | a native Markdown renderer |
 | QR codes | the system's code scanner, through Expo Camera, else its camera view |
 | Keys | Expo SecureStore (Keychain, Keystore), readable after the first unlock, never in backups |
