@@ -1,0 +1,195 @@
+"""A real floon in a real terminal, apart from the one you work in.
+
+Each `Floon` has a folder of its own under `target/e2e/run`, with floon's
+configuration, data and state, and runs in a tmux server of its own. By
+default `HOME` is in that folder too. With `real_home`, for tests with real
+agents, `HOME` stays, as the agents are signed in there; floon's own folders
+are still apart.
+"""
+
+import os
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+RUNS = REPO / "target/e2e/run"
+BINARY = Path(os.environ.get("FLOON_BIN", REPO / "target/release/floon"))
+
+CONFIG = """\
+[ui]
+animations = false
+icons = "unicode"
+notifications = false
+
+[updates]
+check = false
+auto_install = false
+
+[remote]
+relay = "{relay}"
+"""
+
+
+def _stop(*_):
+    raise SystemExit("stopped")
+
+
+# Stopped from outside, a test still cleans up after itself.
+signal.signal(signal.SIGTERM, _stop)
+
+
+class Failed(AssertionError):
+    """What was expected did not come; carries the screen."""
+
+
+class Floon:
+    def __init__(self, name, *, real_home=False, relay="ws://127.0.0.1:9", size=(150, 42)):
+        self.name = name
+        self.size = size
+        self.dir = RUNS / name
+        if self.dir.exists():
+            shutil.rmtree(self.dir)
+        self.home = Path.home() if real_home else self.dir / "home"
+        self.project = self.dir / "project"
+        self.socket = f"floon-e2e-{name}"
+        folders = {
+            "XDG_CONFIG_HOME": self.dir / "config",
+            "XDG_DATA_HOME": self.dir / "data",
+            "XDG_STATE_HOME": self.dir / "state",
+        }
+        for folder in (*folders.values(), self.home, self.project):
+            folder.mkdir(parents=True, exist_ok=True)
+        if real_home:
+            # OpenCode finds itself through these too: it stays the real one.
+            for folder, real in zip(folders.values(), (".config", ".local/share", ".local/state")):
+                if (Path.home() / real / "opencode").exists():
+                    (folder / "opencode").symlink_to(Path.home() / real / "opencode")
+        else:
+            (self.home / ".bashrc").write_text("PS1='$ '\n")
+        (folders["XDG_CONFIG_HOME"] / "floon").mkdir(exist_ok=True)
+        self.config = folders["XDG_CONFIG_HOME"] / "floon/config.toml"
+        self.config.write_text(CONFIG.format(relay=relay))
+        self.state = folders["XDG_STATE_HOME"] / "floon"
+        self.data = folders["XDG_DATA_HOME"] / "floon"
+        # Without the desktop, what floon copies goes to tmux, not to your
+        # clipboard, and nothing opens or notifies there.
+        gone = ("TMUX", "TMUX_PANE", "SSH_CONNECTION", "SSH_TTY", "DISPLAY", "WAYLAND_DISPLAY",
+                "DBUS_SESSION_BUS_ADDRESS")
+        self.env = {k: v for k, v in os.environ.items() if k not in gone}
+        self.env = {k: v for k, v in self.env.items() if not k.startswith(("CLAUDE", "ANTHROPIC"))}
+        self.env.update({k: str(v) for k, v in folders.items()})
+        self.env.update(HOME=str(self.home), SHELL="/bin/bash", TERM="xterm-256color")
+
+    # ---- running ---------------------------------------------------------
+
+    def tmux(self, *args, check=True):
+        command = ["tmux", "-L", self.socket, "-f", "/dev/null", *map(str, args)]
+        return subprocess.run(command, env=self.env, check=check, capture_output=True, text=True).stdout
+
+    def start(self, *args, window=None):
+        """Starts floon; `window` names a further one beside the first."""
+        run = shlex.join([str(BINARY), *args])
+        cols, rows = self.size
+        target = window or "main"
+        self.tmux("new-session", "-d", "-s", target, "-x", cols, "-y", rows, "-c", self.project, run,
+                  ";", "set", "-g", "mouse", "on", ";", "set", "-g", "extended-keys", "on",
+                  ";", "set", "-g", "status", "off", ";", "set", "-s", "escape-time", "0",
+                  ";", "set", "-s", "set-clipboard", "on")
+        return self
+
+    def copied(self):
+        """What floon copied last."""
+        return self.tmux("show-buffer", check=False).strip()
+
+    def running(self, window="main"):
+        found = subprocess.run(["tmux", "-L", self.socket, "has-session", "-t", window],
+                               env=self.env, capture_output=True)
+        return found.returncode == 0
+
+    def quit(self, window="main"):
+        self.key("C-q", window=window)
+        self.until(lambda: not self.running(window) or "Quit floon?" in self.screen(window), "quit asked")
+        if self.running(window):
+            self.key("Enter", window=window)
+        self.until(lambda: not self.running(window), "floon ended")
+
+    def shell(self, script, cwd=None):
+        """Runs `script` beside floon, in the project's folder."""
+        return subprocess.run(script, shell=True, cwd=cwd or self.project, env=self.env, check=True,
+                              capture_output=True, text=True).stdout
+
+    def kill(self):
+        """Closes the terminal windows, only this test's own, and waits until
+        each floon in them saved and ended."""
+        pids = self.tmux("list-panes", "-a", "-F", "#{pane_pid}", check=False).split()
+        self.tmux("kill-server", check=False)
+        end = time.monotonic() + 10
+        while any(Path(f"/proc/{pid}").exists() for pid in pids):
+            if time.monotonic() > end:
+                raise Failed(f"[{self.name}] floon still runs after its window closed: {pids}")
+            time.sleep(0.02)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.kill()
+
+    # ---- seeing and doing ------------------------------------------------
+
+    def screen(self, window="main"):
+        return self.tmux("capture-pane", "-p", "-t", window, check=False)
+
+    def key(self, *keys, window="main"):
+        self.tmux("send-keys", "-t", window, *keys)
+
+    def type(self, text, window="main"):
+        self.tmux("send-keys", "-t", window, "-l", text)
+
+    def run(self, command):
+        """Types `command` into the focused terminal, then Enter."""
+        self.type(command)
+        self.key("Enter")
+
+    def mouse(self, code, x, y, end="M", window="main"):
+        self.type(f"\x1b[<{code};{x + 1};{y + 1}{end}", window)
+
+    def click(self, text, *, nth=0, dx=0, button=0, double=False, within=None, window="main"):
+        """Clicks `text` where it shows; `within` is a range of columns."""
+        x, y = self.wait_at(text, nth, within, window=window)
+        for _ in range(2 if double else 1):
+            self.mouse(button, x + dx, y, window=window)
+            self.mouse(button, x + dx, y, "m", window=window)
+        return x, y
+
+    def find(self, text, within=None, window="main"):
+        found = []
+        for y, line in enumerate(self.screen(window).split("\n")):
+            for match in re.finditer(re.escape(text), line):
+                if within is None or within[0] <= match.start() < within[1]:
+                    found.append((match.start(), y))
+        return found
+
+    def wait_at(self, text, nth=0, within=None, timeout=10, window="main"):
+        self.until(lambda: len(self.find(text, within, window)) > nth, f"{text!r} on screen", timeout, window)
+        return self.find(text, within, window)[nth]
+
+    def see(self, *texts, timeout=10, window="main"):
+        for text in texts:
+            self.until(lambda: text in self.screen(window), f"{text!r} on screen", timeout, window)
+
+    def gone(self, text, timeout=10, window="main"):
+        self.until(lambda: text not in self.screen(window), f"{text!r} gone", timeout, window)
+
+    def until(self, holds, what, timeout=10, window="main"):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if holds():
+                return
+            time.sleep(0.05)
+        raise Failed(f"[{self.name}] not within {timeout} s: {what}\n{self.screen(window)}")

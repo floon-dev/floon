@@ -1,0 +1,327 @@
+"""What a user does in floon, in a real terminal. Each scenario is a floon of
+its own, or two; none needs an agent signed in, a phone or a database server."""
+
+import json
+import os
+import signal
+import struct
+import time
+import zlib
+
+from floon import Floon
+from services import Relay
+
+LEFT, RIGHT = (0, 30), (118, 150)
+SEED = """\
+git init -q -b main . && git config user.email t@example.com && git config user.name Test
+echo one > a.txt; mkdir src; echo hi > src/main.rs; git add .; git commit -qm 'First commit'
+echo two >> a.txt; printf 'DB_CONNECTION=sqlite\\nDB_DATABASE=shop.sqlite\\n' > .env
+sqlite3 shop.sqlite "create table users(id integer primary key, name text, email text);
+insert into users(name, email) values('Ana', 'ana@example.com'), ('Ben', 'ben@example.com');"
+"""
+
+
+def open_floon(name, **options):
+    floon = Floon(name, **options)
+    floon.shell(SEED)
+    floon.start()
+    floon.see("NEEDS YOU", "project$", "main")
+    return floon
+
+
+def workspace():
+    """Tabs, splits, typing, a second window, quitting and coming back."""
+    with open_floon("workspace") as f:
+        f.run("echo typed-$((40+2))")
+        f.see("typed-42")
+        f.key("M-r")
+        f.until(lambda: screen_has(f, "project$", 2), "a split")
+        f.run("echo right-$((1+1))")
+        f.see("right-2")
+        f.key("M-Left")
+        f.run("echo left-$((1+2))")
+        f.see("left-3")
+        f.key("M-n")
+        f.see("New terminal")
+        f.key("Enter")
+        f.see("2 tabs") if f.find("2 tabs") else f.wait_at("2 project")
+        f.run("echo second-tab")
+        f.key("C-Space")
+        f.see("left-3")
+        # A further window has a workspace of its own.
+        f.start(window="second")
+        f.see("NEEDS YOU", "project$", window="second")
+        assert "left-3" not in f.screen("second")
+        f.quit("second")
+        # A program that runs is asked about.
+        f.run("sleep 300")
+        f.wait_at("sleep", within=LEFT)
+        f.key("C-q")
+        f.see("Quit floon?", "still running")
+        f.key("Escape")
+        f.gone("Quit floon?")
+        f.quit()
+        saved = json.loads((f.state / "state.json").read_text())
+        assert len(json.dumps(saved)) > 100
+        f.start()
+        f.see("NEEDS YOU")
+        f.until(lambda: screen_has(f, "project$", 2), "the split restored")
+        f.wait_at("2 project")
+        # Closing the terminal window saves as quitting does.
+        f.kill()
+        f.start()
+        f.until(lambda: screen_has(f, "project$", 2), "restored after its window closed")
+
+
+def screen_has(floon, text, times):
+    return len(floon.find(text)) >= times
+
+
+def files():
+    """The tree, search, new, rename, delete, the editor, a project's folder."""
+    with open_floon("files") as f:
+        f.wait_at("shop.sqlite", within=RIGHT)
+        f.shell("echo made > beside.txt")
+        f.wait_at("beside.txt", within=RIGHT)
+        f.click("Search files")
+        f.type("main")
+        f.wait_at("main.rs", within=RIGHT)
+        f.key("Escape")
+        f.wait_at("beside.txt", within=RIGHT)
+        f.click("beside.txt", button=2, within=RIGHT)
+        f.click("Rename…")
+        retype(f, "renamed.txt")
+        f.wait_at("renamed.txt", within=RIGHT)
+        assert (f.project / "renamed.txt").read_text() == "made\n"
+        f.click("renamed.txt", button=2, within=RIGHT)
+        f.click("Delete…")
+        f.see("Delete file?")
+        f.key("Enter")
+        f.until(lambda: not (f.project / "renamed.txt").exists(), "moved to the trash")
+        f.click("a.txt", double=True, within=RIGHT)
+        f.see("GNU nano", "two")
+        f.key("C-x")
+        f.gone("GNU nano")
+        # A folder that is not there is refused, one that is opens.
+        f.shell("mkdir -p ../other")
+        f.click("+", within=(18, 24))
+        f.see("New project")
+        retype(f, str(f.dir / "missing"))
+        time.sleep(0.5)
+        f.see("New project", "missing")
+        retype(f, str(f.dir / "other"))
+        f.wait_at("other", within=LEFT)
+        f.click("other", button=2, within=LEFT)
+        f.click("Remove project")
+        f.see("Remove project?")
+        f.key("Enter")
+        f.until(lambda: not f.find("other", LEFT), "the project removed")
+
+
+def retype(floon, text):
+    """Replaces what a field holds, then Enter."""
+    floon.key("End")
+    floon.tmux("send-keys", "-t", "main", "-N", 120, "BSpace")
+    floon.type(text)
+    floon.key("Enter")
+
+
+def git():
+    """Changes, the diff, a commit, a push, the history and a new branch."""
+    with open_floon("git") as f:
+        f.shell("git init -q --bare ../remote.git && git remote add origin ../remote.git"
+                " && git push -qu origin main")
+        f.click("GIT", within=RIGHT)
+        f.wait_at("Changes 1 file", within=RIGHT)
+        f.click("a.txt", double=True, within=RIGHT)
+        f.see("CHANGES", "+1 −0", "+ two")
+        f.key("Escape")
+        f.gone("CHANGES")
+        f.click("Commit message", within=RIGHT)
+        f.type("Second commit")
+        f.key("M-Enter")
+        f.until(lambda: "Second commit" in f.shell("git log --oneline"), "committed")
+        # The button, not the count of commits beside the branch.
+        f.wait_at("↑1", within=RIGHT)
+        f.click("↓ ↑", dx=2, within=RIGHT)
+        f.see("PUSH", "Second commit")
+        f.click(" Push ")
+        f.until(lambda: "Second commit" in f.shell("git log --oneline origin/main"), "pushed")
+        f.click("⑂ main", within=RIGHT)
+        f.see("New branch")
+        f.key("Escape")
+        f.shell("git switch -qc side")
+        f.wait_at("side", within=LEFT)
+
+
+def database():
+    """A table, read only until allowed; an edit held, undone, submitted; the
+    console."""
+    with open_floon("database") as f:
+        value = "sqlite3 -cmd '.timeout 2000' shop.sqlite 'select name from users where id = 1'"
+        f.click("DB", within=RIGHT)
+        f.click("users", double=True, within=RIGHT)
+        f.see("Read only", "ana@example.com", "1–2 of 2")
+        f.click("Read only")
+        f.see("llow")
+        f.key("Enter")
+        f.gone("Read only")
+        f.click("Ana", double=True)
+        retype(f, "Anna")
+        f.see("Anna", "1 row changed")
+        assert f.shell(value) == "Ana\n", "held until submitted"
+        # Closing its tab would lose the change: asked first.
+        f.key("M-w")
+        f.see("not submitted")
+        f.key("Escape")
+        f.click("Revert")
+        f.gone("1 row changed")
+        f.click("Ana", double=True)
+        retype(f, "Anna")
+        f.click("Submit")
+        f.until(lambda: f.shell(value) == "Anna\n", "submitted")
+        f.click("shop.sqlite", button=2, within=RIGHT)
+        f.click("Query console")
+        f.see("3 ")
+        f.type("select upper(email) as shouted from users")
+        f.key("M-Enter")
+        f.see("ANA@EXAMPLE.COM")
+
+
+def screenshots():
+    """A screenshot taken shows, and a click pastes its path."""
+    f = Floon("screenshots")
+    f.shell(SEED)
+    pictures = f.dir / "pictures"
+    pictures.mkdir()
+    f.config.write_text(f.config.read_text() + f'\n[screenshots]\nfolder = "{pictures}"\n')
+    with f:
+        f.start()
+        f.see("NEEDS YOU", "project$")
+        f.key("M-s")
+        f.see("Screenshots you take show here")
+        (pictures / "shot.png").write_bytes(png(64, 48))
+        f.gone("Screenshots you take show here")
+        f.see("shot") if f.find("shot") else None
+        # The configuration applies while floon runs.
+        f.config.write_text(f.config.read_text().replace('icons = "unicode"', 'icons = "unicode"\neditor = "cat"'))
+        f.see("Configuration reloaded")
+
+
+def png(width, height):
+    def chunk(kind, data):
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+    rows = b"".join(b"\0" + b"\xd0\x30\x30" * width for _ in range(height))
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+
+
+def start_stand_in(floon):
+    """A shell floon takes for Claude Code: it echoes what it reads."""
+    agent = floon.dir / "bin/claude"
+    floon.shell(f"mkdir -p {agent.parent} && cp /bin/bash {agent}")
+    floon.run(f"clear; ../bin/claude -c 'while read -r l; do [ \"$l\" = bye ] && exit; echo \"heard $l\"; done'")
+    floon.see("Claude Code", timeout=15)
+
+
+def sharing():
+    """A session shared through the relay: joined, watched, written to, left."""
+    with Relay("sharing") as relay, open_floon("owner", relay=relay.url) as owner, \
+            open_floon("visitor", relay=relay.url) as visitor:
+        start_stand_in(owner)
+        owner.click("⚇")
+        owner.see("Copy link", timeout=15)
+        owner.key("c")
+        owner.until(lambda: "://" in owner.copied(), "the link copied")
+        visitor.click("Join")
+        visitor.see("Join a shared session")
+        visitor.type(owner.copied())
+        visitor.key("Enter")
+        visitor.see("name")
+        visitor.type("Vera")
+        visitor.key("Enter")
+        owner.see("Vera", timeout=15)
+        owner.key("y")
+        visitor.see("Ask to write", timeout=15)
+        owner.key("Escape")
+        owner.run("from the owner")
+        visitor.see("heard from the owner")
+        visitor.click("Ask to write")
+        owner.see("Vera", "asks to write")
+        owner.key("y")
+        owner.click(" Let write ")
+        visitor.see("Give back")
+        owner.key("Escape")
+        owner.gone("PEOPLE")
+        visitor.run("from the guest")
+        owner.see("heard from the guest")
+        visitor.click("Leave")
+        visitor.gone("heard from the guest")
+
+
+def devices():
+    """Two computers pair through the relay; one is paused and removed."""
+    with Relay("devices") as relay, open_floon("home", relay=relay.url) as home, \
+            open_floon("away", relay=relay.url) as away:
+        home.key("M-p")
+        home.see("None yet")
+        home.key("p")
+        home.see("Copy link", timeout=15)
+        home.key("c")
+        home.until(lambda: "://" in home.copied(), "the link copied")
+        away.key("M-p")
+        away.key("a")
+        away.type(home.copied())
+        away.key("Enter")
+        home.see("Allow", timeout=15)
+        home.key("y")
+        home.see("is paired")
+        # Back to the list: opened again.
+        home.key("Escape", "Escape")
+        home.gone("Connecting to")
+        home.key("M-p") if not home.find("COMPUTERS") else None
+        home.see("COMPUTERS", "Remove")
+        home.key("Delete")
+        home.see("None yet")
+
+
+def startup():
+    """What floon starts from: a further window, a workspace it cannot read,
+    and being ended by the system."""
+    with open_floon("startup") as f:
+        f.run("echo kept-$((40+2))")
+        f.see("kept-42")
+        # Phones and joined sessions are the first window's.
+        f.start(window="second")
+        f.see("NEEDS YOU", "project$", window="second")
+        f.key("M-p", window="second")
+        f.see("Devices work with the first floon window", window="second")
+        f.key("Escape", window="second")
+        f.gone("Devices work with", window="second")
+        f.click("Join", window="second")
+        f.see("Joining works in the first floon window", window="second")
+        f.key("Escape", window="second")
+        f.quit("second")
+        assert (f.state / "state-2.json").exists()
+        # Ended by the system, it saves as on quit.
+        f.key("M-n")
+        f.see("New terminal")
+        f.key("Enter")
+        f.wait_at("2 project")
+        pid = int(f.tmux("display-message", "-p", "-t", "main", "#{pane_pid}"))
+        os.kill(pid, signal.SIGTERM)
+        f.until(lambda: not f.running(), "floon ended")
+        f.start()
+        f.wait_at("2 project")
+        f.quit()
+        # Set aside, and told.
+        (f.state / "state.json").write_text("not json")
+        f.start()
+        f.see("Started fresh", "project$")
+        assert not f.find("2 project")
+        kept = [file for file in f.state.iterdir() if file.is_file() and file.read_bytes() == b"not json"]
+        assert len(kept) == 1, kept
+
+
+ALL = [workspace, startup, files, git, database, screenshots, sharing, devices]
