@@ -116,10 +116,12 @@ impl Sharer {
         self.invites.insert(id, Open { invite, pane });
     }
 
-    /// Notes the invites just sent to the relay, which a ping follows.
-    pub(crate) fn sent(&mut self) {
+    /// Notes the invites just sent to the relay, which a ping follows; how
+    /// many pings the relay is to answer then.
+    pub(crate) fn sent(&mut self) -> usize {
         let sent = self.invites.keys().filter(|id| !self.told.contains(id)).copied().collect();
         self.confirming.push_back(sent);
+        self.confirming.len()
     }
 
     /// Tells the engine the links of the invites sent before the ping the

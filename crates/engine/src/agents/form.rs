@@ -465,6 +465,21 @@ Enter to select · Tab/Arrow keys to navigate · Esc to cancel
     }
 
     #[test]
+    fn a_question_seen_before_its_form_is_still_the_one_that_shows() {
+        let claude = AgentKind::ClaudeCode;
+        let form = colors_and_fruits();
+        // The form comes a moment after the question shows.
+        let [seen] = &agents::asked_in(claude, None, FIRST).collect::<Vec<_>>()[..] else {
+            panic!("asked once");
+        };
+        let ways: Vec<Asked> = agents::asked_in(claude, Some(&form), FIRST).collect();
+        assert_ne!(ways[0].question.id, seen.question.id);
+        assert_eq!(ways[1], *seen);
+        // The form's next question is another one.
+        assert!(agents::asked_in(claude, Some(&form), SECOND).all(|asked| asked != *seen));
+    }
+
+    #[test]
     fn several_answers_are_ticked_then_submitted_with_the_others() {
         let asked = asked(&colors_and_fruits(), FormKeys::TABS, SECOND).unwrap();
         assert_eq!(asked.question.text, "Which fruits do you like? (pick any)");

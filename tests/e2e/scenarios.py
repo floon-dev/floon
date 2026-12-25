@@ -383,11 +383,8 @@ def devices():
         home.see("Allow", timeout=15)
         home.key("y")
         home.see("is paired")
-        # Back to the list: opened again.
-        home.key("Escape", "Escape")
-        home.gone("Connecting to")
-        home.key("M-p") if not home.find("COMPUTERS") else None
         home.see("COMPUTERS", "Remove")
+        home.gone("Connecting to")
         home.key("Delete")
         home.see("None yet")
 

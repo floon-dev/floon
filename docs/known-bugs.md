@@ -1,25 +1,24 @@
 # Known bugs
 
-Found while testing floon 0.1.29 before the move to a service, and left
-as they were, so that floon behaves the same before and after it. To fix
-once the move is done.
+Found while testing floon 0.1.29 around its move to a service. All are
+fixed; new ones go on top, open.
 
-- [ ] **Devices dialog:** after a device is allowed, it goes back to
-  "Connecting to…" until closed. The invite is gone by the time the device
-  asks, so `adding` is never cleared (`crates/tui/src/app/phone.rs`,
-  `on_devices`).
-- [ ] **A question answered at once is refused** with "The agent no longer
+- [x] **Devices dialog:** after a device was allowed, it went back to
+  "Connecting to…" until closed. It now shows the devices.
+- [x] **A question answered at once was refused** with "The agent no longer
   asks this". floon reads it off the screen first, and a moment later from
-  the session, by another id (`agents::asked`, `agent_input.rs`).
-- [ ] **The app keeps redrawing** after an agent has answered, about 35
-  times a second with nothing moving, also when opened again. Cause not
-  found; cancelling the pulse of `StatusDot` does not stop it.
-- [ ] **The app's open conversation does not say that the phone was
-  removed;** only the list shows "Offline".
-- [ ] **A pairing link used within milliseconds is not answered:** it shows
-  before the relay has the invite, and a device that asks sooner waits in
-  vain. Nobody scans that fast, but `crates/guest/tests/pair_floon.rs`
-  fails with it now and then on a busy computer.
+  the session, by another id: either now answers it
+  (`agents::asked_each_way`).
+- [x] **The app kept redrawing** after an agent had answered, about 40
+  times a second with nothing moving. Legend List moved a short
+  conversation by half a point and back, for ever: a row measures a pixel
+  taller or shorter depending on where it is, and the space above it
+  followed. Patched in the app (`patches/@legendapp+list+3.9.4.patch`);
+  3.10.0 has it too.
+- [x] **The app's open conversation did not say that its machine was out of
+  reach,** as when the phone was removed. It says "Offline" under its name.
+- [x] **A pairing link used within milliseconds was not answered:** it
+  showed before the relay had the invite. It now shows once the relay does.
 - [x] **A key within about 1 ms of changing panes goes to the pane
   before.** Fixed with the move, by `Command::Settle`: an interface
   that asked for another pane waits for the answer before it sends keys.

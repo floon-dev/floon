@@ -51,7 +51,8 @@ impl Engine {
         let Some(terminal) = self.terminals.get(pane) else { return };
         let asked = self.monitor.asked(pane, kind, &terminal.screen());
         let now = Instant::now();
-        let asked = asked.filter(|asked| asked.question.id == question);
+        let ids: Vec<String> = asked.iter().map(|asked| asked.question.id.clone()).collect();
+        let asked = asked.into_iter().find(|asked| asked.question.id == question);
         let Some(asked) = asked.filter(|_| !self.monitor.answered(pane, question, now)) else {
             let message = "The agent no longer asks this".to_owned();
             return self.answer_error(route, ErrorCode::QuestionGone, message);
@@ -61,7 +62,7 @@ impl Engine {
             return self.answer_error(route, ErrorCode::NotFound, message);
         };
         let typed = KEY_GAP * u32::try_from(inputs.len()).unwrap_or(u32::MAX);
-        self.monitor.answering(pane, question, now + typed + ANSWER_SHOWS);
+        self.monitor.answering(pane, ids, now + typed + ANSWER_SHOWS);
         self.taken(route);
         // Each once the agent took the one before: a form moves to its
         // next question in between, a row opens for the text.

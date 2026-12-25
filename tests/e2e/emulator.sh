@@ -36,8 +36,8 @@ case ${1:-} in
       until [[ $(adb shell getprop sys.boot_completed 2>/dev/null) == 1* ]]; do sleep 1; done
     fi
     if ! curl -s localhost:8082/status | grep -q running; then
-      (cd "$app" && CI=1 setsid nohup bash -c 'echo $$ > "$1"; exec npx expo start --port 8082' _ "$out/metro.pid" \
-        > "$out/metro.log" 2>&1 &)
+      (cd "$app" && setsid nohup bash -c 'echo $$ > "$1"; exec npx expo start --port 8082' _ "$out/metro.pid" \
+        > "$out/metro.log" 2>&1 < /dev/null &)
       until curl -s localhost:8082/status | grep -q running; do sleep 1; done
     fi
     # The app's code, put together once before a test waits for it.

@@ -150,9 +150,10 @@ pub(crate) struct Monitor {
     /// closed or it moved on: another agent takes it only once it is
     /// written to well after, as when continued there.
     released: HashMap<String, u64>,
-    /// The question last answered in each pane, and until when the agent
+    /// The question last answered in each pane, by all its ids, and until
+    /// when the agent
     /// may still show it.
-    answered: HashMap<PaneId, (String, Instant)>,
+    answered: HashMap<PaneId, (Vec<String>, Instant)>,
 }
 
 impl Monitor {
@@ -169,29 +170,24 @@ impl Monitor {
     }
 
     /// What the agent of `kind` in `pane` asks now on `screen`, with the
-    /// keys that answer it.
-    pub(crate) fn asked(
-        &self,
-        pane: PaneId,
-        kind: AgentKind,
-        screen: &term::Screen,
-    ) -> Option<Asked> {
-        agents::asked(kind, self.observation.forms.get(&pane), screen)
+    /// keys that answer it, as each way to read it has it.
+    pub(crate) fn asked(&self, pane: PaneId, kind: AgentKind, screen: &term::Screen) -> Vec<Asked> {
+        agents::asked_each_way(kind, self.observation.forms.get(&pane), screen)
     }
 
-    /// Notes that `question` of the agent in `pane` was answered, which it
-    /// may show until `until`: the keys of the answer are typed, and the
-    /// agent draws what follows.
-    pub(crate) fn answering(&mut self, pane: PaneId, question: &str, until: Instant) {
-        self.answered.insert(pane, (question.to_owned(), until));
+    /// Notes that the question of the agent in `pane` with the ids
+    /// `question` was answered, which it may show until `until`: the keys of
+    /// the answer are typed, and the agent draws what follows.
+    pub(crate) fn answering(&mut self, pane: PaneId, question: Vec<String>, until: Instant) {
+        self.answered.insert(pane, (question, until));
     }
 
     /// Whether `question` of the agent in `pane` was answered, though it may
     /// show still: answered again, its keys would answer what follows.
     pub(crate) fn answered(&self, pane: PaneId, question: &str, now: Instant) -> bool {
-        self.answered
-            .get(&pane)
-            .is_some_and(|(answered, until)| answered == question && now < *until)
+        self.answered.get(&pane).is_some_and(|(answered, until)| {
+            now < *until && answered.iter().any(|id| id == question)
+        })
     }
 
     /// Forgets a pane whose terminal ended.
@@ -378,8 +374,10 @@ mod tests {
         let mut monitor = Monitor::default();
         let pane = PaneId::new();
         let now = Instant::now();
-        monitor.answering(pane, "q1", now + std::time::Duration::from_secs(2));
+        let ids = vec!["q1".to_owned(), "q1 off the screen".to_owned()];
+        monitor.answering(pane, ids, now + std::time::Duration::from_secs(2));
         assert!(monitor.answered(pane, "q1", now));
+        assert!(monitor.answered(pane, "q1 off the screen", now));
         assert!(!monitor.answered(pane, "q2", now));
         assert!(!monitor.answered(pane, "q1", now + std::time::Duration::from_secs(3)));
         monitor.forget(pane);

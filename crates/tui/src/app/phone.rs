@@ -40,12 +40,12 @@ impl App {
     pub(super) fn on_devices(&mut self, devices: Arc<Devices>) {
         let asked = self.devices.asking.is_some();
         let paired = self.devices.devices.len();
-        let invited = self.devices.invite.is_some();
+        let pairing = |devices: &Devices| devices.invite.is_some() || devices.asking.is_some();
+        let was_pairing = pairing(&self.devices);
         self.devices = devices;
-        // The link used or expired: back to the devices.
-        if invited
-            && self.devices.invite.is_none()
-            && self.devices.asking.is_none()
+        // The link expired, or the device was answered: back to the devices.
+        if was_pairing
+            && !pairing(&self.devices)
             && let Some(phone) = &mut self.phone
         {
             phone.adding = None;

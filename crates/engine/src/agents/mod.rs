@@ -152,13 +152,25 @@ pub(crate) fn of(kind: AgentKind) -> &'static dyn Agent {
 /// shows, where one does; else the question read off the screen, such as
 /// a permission, which a form the agent no longer asks never hides.
 pub(crate) fn asked(kind: AgentKind, form: Option<&Form>, screen: &term::Screen) -> Option<Asked> {
-    asked_in(kind, form, &question::text(screen))
+    asked_in(kind, form, &question::text(screen)).next()
 }
 
-/// What the agent of `kind` asks in its screen's `text`.
-fn asked_in(kind: AgentKind, form: Option<&Form>, text: &str) -> Option<Asked> {
-    form.and_then(|form| form::asked(form, of(kind).form_keys(), text))
-        .or_else(|| question::read(text))
+/// The question the agent of `kind` shows on `screen`, as each way to read
+/// it has it, the best first. The user may answer it as another way had it:
+/// a form's shows on the screen a moment before the session tells of it.
+pub(crate) fn asked_each_way(
+    kind: AgentKind,
+    form: Option<&Form>,
+    screen: &term::Screen,
+) -> Vec<Asked> {
+    asked_in(kind, form, &question::text(screen)).collect()
+}
+
+/// What the agent of `kind` asks in its screen's `text`, each way read only
+/// once it is needed.
+fn asked_in(kind: AgentKind, form: Option<&Form>, text: &str) -> impl Iterator<Item = Asked> {
+    let of_form = form.and_then(|form| form::asked(form, of(kind).form_keys(), text));
+    of_form.into_iter().chain(std::iter::once_with(|| question::read(text)).flatten())
 }
 
 /// The handlers of all agents.
@@ -386,7 +398,7 @@ mod tests {
  ❯ 1. Yes
    2. No
 ";
-        let asked = asked_in(AgentKind::ClaudeCode, Some(&form), permission).unwrap();
+        let asked = asked_in(AgentKind::ClaudeCode, Some(&form), permission).next().unwrap();
         assert_eq!(asked.question.text, "Do you want to proceed?");
         assert!(!asked.of_form());
     }

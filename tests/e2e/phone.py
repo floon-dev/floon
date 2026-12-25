@@ -81,6 +81,16 @@ class Phone:
                 raise Failed(f"[phone] still there after {timeout} s: {pattern!r}")
             time.sleep(0.1)
 
+    def rests(self):
+        """With nothing moving, the app draws nothing: it would cost battery."""
+        self.gone("^Working")
+        time.sleep(1.5)
+        self.adb("shell", "dumpsys", "gfxinfo", APP, "reset")
+        time.sleep(2)
+        frames = int(re.search(r"Total frames rendered: (\d+)", self.adb("shell", "dumpsys", "gfxinfo", APP))[1])
+        if frames > 20:
+            raise Failed(f"[phone] at rest, it drew {frames} frames in 2 s")
+
     def tap(self, pattern, timeout=30):
         at, before = self.see(pattern, timeout), None
         while at != before:  # Until it no longer moves.
@@ -171,9 +181,10 @@ def pair(phone, floon):
     floon.key("y")
     phone.see("Paired with")
     phone.tap("^Done$")
-    while "PHONES" in floon.screen() or "Connecting to" in floon.screen():
-        floon.key("Escape")
-        time.sleep(0.3)
+    floon.see("PHONES · 1")
+    floon.gone("Connecting to")
+    floon.key("Escape")
+    floon.gone("PHONES")
 
 
 def paste_link(phone, link):
@@ -235,8 +246,9 @@ def main():
                 f.see("PHONES · 1")
                 f.key("Delete")
                 f.see("None yet")
+            phone.see("^Offline · ")
             phone.tap("^Agents$")
-            phone.see("Offline")
+            phone.see("^Offline$")
             step("the phone removed")
             if failed:
                 raise Failed(f"[phone] not all agents: {', '.join(failed)}")
@@ -251,15 +263,12 @@ def talk(phone, floon, name, tab, step):
     open_agent(phone, agents.NAMES[name])
     phone.prompt("Reply with just the word pong, no tools.")
     phone.see("^pong\\.?$", 60)
-    step(f"{name}: prompted, and its answer read")
+    phone.rests()
+    step(f"{name}: prompted, its answer read, and nothing drawn since")
     if name == "codex":
         agents.plan_mode(floon, tab)
     phone.prompt(agents.ASK)
     phone.see("^Coffee", 60)
-    # As one reads it. In its first moment floon knows the question from
-    # the screen only, and by another id than from the session: an answer
-    # sent across that is refused.
-    time.sleep(2)
     phone.tap("^Tea")
     phone.gone("^Coffee$|^Coffee ")
     phone.see("^(noted|tea)\\.?$", 60)

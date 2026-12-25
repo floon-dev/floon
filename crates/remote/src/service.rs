@@ -134,6 +134,50 @@ struct Pairing {
     invite: Invite,
     /// When it expires, in seconds since 1970.
     until: u64,
+    registered: Registered,
+}
+
+impl Pairing {
+    /// Its link for the user, once a device can use it.
+    fn shown(&self) -> Option<PairingInvite> {
+        (self.registered == Registered::Yes)
+            .then(|| PairingInvite { link: self.invite.link().to_owned(), until: self.until })
+    }
+
+    /// A ping was sent after the invite: the last of `pings` not answered.
+    fn sent(&mut self, pings: usize) {
+        if self.registered == Registered::No {
+            self.registered = Registered::After(pings);
+        }
+    }
+
+    /// The relay answered a ping.
+    fn answered(&mut self) {
+        self.registered = match self.registered {
+            Registered::After(pings) if pings > 1 => Registered::After(pings - 1),
+            Registered::After(_) => Registered::Yes,
+            other => other,
+        };
+    }
+
+    /// The connection to the relay is lost, and the answers with it.
+    fn unconfirmed(&mut self) {
+        if let Registered::After(_) = self.registered {
+            self.registered = Registered::No;
+        }
+    }
+}
+
+/// Whether the relay knows the invite to pair: its link shows from then,
+/// so that a device can use it at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Registered {
+    /// Not sent, or lost with the connection.
+    No,
+    /// Sent: known once the relay answered so many more pings.
+    After(usize),
+    /// Stays so when the connection is lost: it is registered again.
+    Yes,
 }
 
 /// A device that paired and waits for the user.
@@ -326,8 +370,17 @@ impl Service {
                 let Some(key) = self.identity().map(Identity::key) else { return };
                 let until = std::time::Instant::now() + INVITE_FOR;
                 let invite = Invite::new(Purpose::Pair, &self.options.relay, key, until);
-                self.tell_relay(ToRelay::Invite { token: invite.token() });
-                self.invite = Some(Pairing { invite, until: now() + INVITE_FOR.as_secs() });
+                let token = invite.token();
+                self.invite = Some(Pairing {
+                    invite,
+                    until: now() + INVITE_FOR.as_secs(),
+                    registered: Registered::No,
+                });
+                // Not connected yet, it is registered once it is.
+                if self.relay == RelayState::Connected {
+                    self.tell_relay(ToRelay::Invite { token });
+                    self.confirm_invites();
+                }
             }
             DeviceRequest::StopPairing => {
                 self.invite = None;
@@ -411,7 +464,12 @@ impl Service {
                 }
                 self.confirm_invites();
             }
-            Arrival::Pong => self.sharer.registered(),
+            Arrival::Pong => {
+                self.sharer.registered();
+                if let Some(pairing) = &mut self.invite {
+                    pairing.answered();
+                }
+            }
             Arrival::Offline(key) => self.leave(key),
             Arrival::Frame(from, body) => self.frame(from, &body).await,
             Arrival::Refused(RelayError::Replaced) => {
@@ -432,6 +490,9 @@ impl Service {
                 self.relay = RelayState::Connecting;
                 // Its answers do not come; registered again once connected.
                 self.sharer.unconfirmed();
+                if let Some(pairing) = &mut self.invite {
+                    pairing.unconfirmed();
+                }
                 self.sessions.clear();
                 self.asking = None;
                 self.withdraw_joins();
@@ -676,10 +737,13 @@ impl Service {
 
     /// Asks the relay to confirm the invites sent to it: the relay does
     /// not answer an invite, but answers a ping only once it took what came
-    /// before. Their links show once it does, so that a guest can use one
+    /// before. Their links show once it does, so that a device can use one
     /// at once.
     fn confirm_invites(&mut self) {
-        self.sharer.sent();
+        let pings = self.sharer.sent();
+        if let Some(pairing) = &mut self.invite {
+            pairing.sent(pings);
+        }
         self.tell_relay(ToRelay::Ping);
     }
 
@@ -701,10 +765,7 @@ impl Service {
             served: true,
             address: self.options.relay.clone(),
             relay: self.relay,
-            invite: self.invite.as_ref().map(|pairing| PairingInvite {
-                link: pairing.invite.link().to_owned(),
-                until: pairing.until,
-            }),
+            invite: self.invite.as_ref().and_then(Pairing::shown),
             asking: self.asking.as_ref().map(|asked| PairingAsk {
                 name: asked.hello.name.clone(),
                 platform: asked.hello.platform.clone(),
@@ -750,4 +811,26 @@ async fn expires(until: Option<std::time::Instant>) {
 
 fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs())
+}
+
+#[test]
+fn the_link_to_pair_shows_once_the_relay_knows_it() {
+    let until = std::time::Instant::now();
+    let invite = Invite::new(Purpose::Pair, "wss://relay.example.com", Key([3; 32]), until);
+    let mut pairing = Pairing { invite, until: 0, registered: Registered::No };
+    // A ping sent before the invite is answered first.
+    pairing.sent(2);
+    pairing.answered();
+    assert_eq!(pairing.shown(), None);
+    // A ping sent since says nothing new of it.
+    pairing.sent(2);
+    // Lost before its answer: sent again.
+    pairing.unconfirmed();
+    pairing.answered();
+    assert_eq!(pairing.shown(), None);
+    pairing.sent(1);
+    pairing.answered();
+    assert!(pairing.shown().is_some());
+    pairing.unconfirmed();
+    assert!(pairing.shown().is_some());
 }
