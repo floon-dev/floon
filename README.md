@@ -1,7 +1,3 @@
-<p align="center">
-  <img src="assets/icon/floon.svg" width="128" height="128" alt="floon">
-</p>
-
 <h1 align="center">floon</h1>
 
 <p align="center"><b>The terminal workspace for coding agents.</b></p>
@@ -13,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="website/img/hero.webp" alt="floon with its projects and the state of each agent, an agent session above a dev server, and the file tree">
+  <img src="assets/readme/floon.webp" alt="A balloon carries floon in a terminal window: the projects and the state of each agent, an agent session above a dev server, and the file tree">
 </p>
 
 A terminal with a new way to organize your projects, made for working with
