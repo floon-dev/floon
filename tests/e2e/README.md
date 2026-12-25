@@ -10,8 +10,8 @@ under `target/e2e`: a floon in use on the computer is never touched.
 | `databases.py` | MySQL, MariaDB, PostgreSQL and SQLite read and changed, and MySQL through SSH | Docker, `seed.sh up`, sshd |
 | `agents.py [name…]` | Claude, Codex, OpenCode and Antigravity prompted, answered, interrupted and continued | the agents, signed in |
 | `notifications.py` | A phone told what Claude asks once the user left the window, not before | Claude, signed in |
-| `phone.py [name…]` | The app in the emulator: paired, prompts, answers, a web app, removed | `emulator.sh up` |
-| `reconnect.py` | The service and the terminal interface as two processes, each killed | `FLOON_BIN` as below |
+| `phone.py [--service] [name…]` | The app in the emulator: paired, prompts, answers, a web app, removed; or with floon running without a window | `emulator.sh up` |
+| `service.py [name…]` | `floon serve`: its window closed, killed and opened again, projects and devices from the command line | `floon-relay` |
 | `speed.py` | Startup, key to screen, heavy output, tabs, a large table, memory | nothing else running |
 
 First `cargo build --release --workspace --bins --example over_socket`.

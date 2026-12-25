@@ -217,7 +217,9 @@ fn pictures_in(user_dirs: &str, home: &Path) -> Option<PathBuf> {
 }
 
 fn is_image(path: &Path) -> bool {
+    // One whose path is not UTF-8 could not be told.
     !is_hidden(path)
+        && path.to_str().is_some()
         && path
             .extension()
             .and_then(|ext| ext.to_str())

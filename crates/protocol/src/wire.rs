@@ -27,7 +27,7 @@ pub const PROTOCOL_VERSION: u32 = 2;
 /// Reset to 0 when the version is raised. A client learns it from
 /// [`ServerMessage::Welcome`]: what it sends must be known at that
 /// revision, as an older floon cannot read what came later.
-pub const PROTOCOL_REVISION: u32 = 21;
+pub const PROTOCOL_REVISION: u32 = 22;
 
 /// The oldest version floon still speaks with: clients get time to update
 /// once the protocol changes. Version 1 never had a client.
@@ -96,7 +96,9 @@ pub struct Hello {
     pub sessions_on_request: bool,
     /// The client is sent the screens of the panes its view shows, without
     /// asking ([`ClientMessage::WatchScreens`]): those of a tab it chose
-    /// come before the event that shows it. Added in revision 21.
+    /// come before the event that shows it. It is the workspace's window
+    /// on this computer: its view is saved, and there is one at a time.
+    /// Added in revision 21.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub follow_view: bool,
 }
@@ -181,6 +183,9 @@ pub enum Refusal {
     /// The client speaks a protocol floon no longer speaks: the client
     /// needs an update.
     ClientTooOld,
+    /// Another window shows the workspace already: one does at a time
+    /// ([`Hello::follow_view`]). Added in revision 22.
+    WindowOpen,
 }
 
 /// floon's answer to a client's [`Hello`], on a connection that takes
@@ -195,11 +200,7 @@ pub fn greet(hello: &Hello, floon: &str, attachments: Option<AttachmentLimits>) 
         None
     };
     match reason {
-        Some(reason) => ServerMessage::Refused {
-            reason,
-            oldest: OLDEST_PROTOCOL_VERSION,
-            newest: PROTOCOL_VERSION,
-        },
+        Some(reason) => refused(reason),
         None => ServerMessage::Welcome {
             protocol: hello.protocol,
             revision: PROTOCOL_REVISION,
@@ -207,6 +208,12 @@ pub fn greet(hello: &Hello, floon: &str, attachments: Option<AttachmentLimits>) 
             attachments,
         },
     }
+}
+
+/// The answer to a client refused for `reason`.
+#[must_use]
+pub fn refused(reason: Refusal) -> ServerMessage {
+    ServerMessage::Refused { reason, oldest: OLDEST_PROTOCOL_VERSION, newest: PROTOCOL_VERSION }
 }
 
 /// The JSON schemas of both directions, by file name: what client

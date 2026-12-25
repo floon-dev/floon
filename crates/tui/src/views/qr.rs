@@ -3,6 +3,7 @@
 use qrcode::{Color as Module, EcLevel, QrCode};
 use ratatui::{
     buffer::Buffer,
+    layout::Rect,
     style::{Color, Modifier},
 };
 
@@ -57,10 +58,27 @@ pub fn draw_code(buf: &mut Buffer, code: &QrCode, x: u16, y: u16) {
     }
 }
 
+/// The code of `text` as lines to print, colored; none if it does not fit
+/// in one.
+#[must_use]
+pub fn for_print(text: &str) -> Option<Vec<String>> {
+    let code = code(text)?;
+    let (width, height) = code_size(&code);
+    let mut buf = Buffer::empty(Rect::new(0, 0, width, height));
+    draw_code(&mut buf, &code, 0, 0);
+    let gray = |color| if color == DARK { "0;0;0" } else { "255;255;255" };
+    let line = |y| {
+        let cells = (0..width).map(|x| &buf[(x, y)]);
+        let cells = cells.map(|cell| {
+            format!("\x1b[38;2;{};48;2;{}m{}", gray(cell.fg), gray(cell.bg), cell.symbol())
+        });
+        cells.collect::<String>() + "\x1b[0m"
+    };
+    Some((0..height).map(line).collect())
+}
+
 #[cfg(test)]
 mod tests {
-    use ratatui::layout::Rect;
-
     use super::*;
 
     #[test]

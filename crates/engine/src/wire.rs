@@ -14,10 +14,13 @@ use std::{
 use model::PaneId;
 use protocol::{
     Command, ErrorCode, Event, Grant, ScreenUpdate, VisitRequest,
-    wire::{ClientMessage, ServerMessage, greet},
+    wire::{ClientMessage, Refusal, ServerMessage, greet, refused},
 };
 use term::Screen;
-use tokio::time::Instant;
+use tokio::{
+    sync::{OwnedSemaphorePermit, Semaphore},
+    time::Instant,
+};
 
 use crate::{Client, ClientOptions, EngineHandle, ScreenSource, SessionsSent, attachments};
 
@@ -60,6 +63,21 @@ pub struct WireClient {
     /// Where the files that come with prompts are kept; without it, none
     /// are taken.
     attachments: Option<PathBuf>,
+    /// Where it may be the window, for floon's own interface.
+    window: Option<WindowPlace>,
+    /// Held while it is.
+    in_window: Option<OwnedSemaphorePermit>,
+}
+
+/// The place of the one window that shows the workspace; free again once
+/// its client is dropped.
+#[derive(Debug, Clone)]
+pub struct WindowPlace(Arc<Semaphore>);
+
+impl Default for WindowPlace {
+    fn default() -> Self {
+        Self(Arc::new(Semaphore::new(1)))
+    }
 }
 
 #[derive(Default)]
@@ -88,16 +106,20 @@ impl WireClient {
     }
 
     /// floon's own interface, in a process of its own on this computer: it
-    /// may do all, and is sent every screen as soon as it takes it.
+    /// may do all, and is sent every screen as soon as it takes it. Of
+    /// those given the same `window`, one at a time is a window that
+    /// follows its view; the others ask and go, such as `floon project`.
     #[must_use]
     pub fn interface(
         handle: EngineHandle,
         screens: Arc<dyn ScreenSource>,
         visited: Arc<dyn ScreenSource>,
+        window: WindowPlace,
         floon: impl Into<String>,
     ) -> Self {
         let options = (ClientOptions::INTERFACE, Duration::ZERO);
-        Self::with(handle, screens, Some(visited), options, floon)
+        let client = Self::with(handle, screens, Some(visited), options, floon);
+        Self { window: Some(window), ..client }
     }
 
     fn with(
@@ -126,6 +148,8 @@ impl WireClient {
             ready: VecDeque::new(),
             ended: false,
             attachments: None,
+            window: None,
+            in_window: None,
         }
     }
 
@@ -153,7 +177,17 @@ impl WireClient {
                 }
                 // Files come only where they are kept, from the owner.
                 let takes_files = self.attachments.is_some() && self.sees.is_none();
-                let answer = greet(&hello, &self.floon, takes_files.then_some(attachments::LIMITS));
+                let mut answer =
+                    greet(&hello, &self.floon, takes_files.then_some(attachments::LIMITS));
+                if hello.follow_view
+                    && let Some(window) = &self.window
+                    && let ServerMessage::Welcome { .. } = answer
+                {
+                    self.in_window = Arc::clone(&window.0).try_acquire_owned().ok();
+                    if self.in_window.is_none() {
+                        answer = refused(Refusal::WindowOpen);
+                    }
+                }
                 if matches!(answer, ServerMessage::Welcome { .. }) {
                     tracing::info!(
                         client = hello.client,
@@ -165,7 +199,8 @@ impl WireClient {
                     } else {
                         SessionsSent::Always
                     };
-                    let options = ClientOptions { sessions, ..self.options };
+                    let keeps_view = self.options.keeps_view && hello.follow_view;
+                    let options = ClientOptions { sessions, keeps_view, ..self.options };
                     self.follows_view = hello.follow_view && self.sees.is_none();
                     self.client = Some(self.handle.connect(options));
                 } else {

@@ -57,6 +57,7 @@ class Floon:
         self.home = Path.home() if real_home else self.dir / "home"
         self.project = self.dir / "project"
         self.socket = f"floon-e2e-{name}"
+        self.service = None
         folders = {
             "XDG_CONFIG_HOME": self.dir / "config",
             "XDG_DATA_HOME": self.dir / "data",
@@ -103,6 +104,24 @@ class Floon:
                   ";", "set", "-s", "set-clipboard", "on")
         return self
 
+    def serve(self):
+        """Starts `floon serve`, apart from any window; ended with the test."""
+        self.service = subprocess.Popen([BINARY, "serve"], env=self.env, cwd=self.project, text=True,
+                                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                        stderr=subprocess.STDOUT, start_new_session=True)
+        for line in self.service.stdout:
+            if "Ctrl+C" in line:
+                return self.service
+        raise Failed(f"[{self.name}] floon serve ended: {self.service.wait()}")
+
+    def cli(self, *args, code=0):
+        """What `floon args…` prints; it has to end with `code`."""
+        done = subprocess.run([BINARY, *map(str, args)], env=self.env, cwd=self.project, text=True,
+                              stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+        if done.returncode != code:
+            raise Failed(f"[{self.name}] floon {args} ended with {done.returncode}: {done.stdout}{done.stderr}")
+        return done.stdout + done.stderr
+
     def copied(self):
         """What floon copied last."""
         return self.tmux("show-buffer", check=False).strip()
@@ -139,7 +158,14 @@ class Floon:
         return self
 
     def __exit__(self, *_):
+        self.stop()
+
+    def stop(self):
+        """Closes the windows, and ends the service, if one runs."""
         self.kill()
+        if self.service and self.service.poll() is None:
+            self.service.terminate()
+            self.service.wait(10)
 
     # ---- seeing and doing ------------------------------------------------
 

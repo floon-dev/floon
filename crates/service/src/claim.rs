@@ -34,18 +34,24 @@ impl Claim {
         Self::take_in(paths.state_dir())
     }
 
+    /// Claims the first window's workspace, whose floon serves the user's
+    /// devices; fails while another floon holds it.
+    pub fn first(paths: &meta::Paths) -> Result<Self, ClaimError> {
+        Self::window(paths.state_dir(), 1)
+    }
+
+    fn window(folder: &Path, window: usize) -> Result<Self, ClaimError> {
+        let store = store_of(folder, window);
+        let lock = store.lock()?;
+        tracing::info!(window, "window started");
+        Ok(Self { store, window, _lock: lock })
+    }
+
     fn take_in(folder: &Path) -> Result<Self, ClaimError> {
         for window in 1..=MAX_WINDOWS {
-            let name =
-                if window == 1 { "state.json".to_owned() } else { format!("state-{window}.json") };
-            let store = StateStore::new(folder.join(name));
-            match store.lock() {
-                Ok(lock) => {
-                    tracing::info!(window, "window started");
-                    return Ok(Self { store, window, _lock: lock });
-                }
-                Err(StateError::Locked { .. }) => {}
-                Err(err) => return Err(err.into()),
+            match Self::window(folder, window) {
+                Err(ClaimError::State(StateError::Locked { .. })) => {}
+                claimed => return claimed,
             }
         }
         Err(ClaimError::TooMany)
@@ -61,13 +67,29 @@ impl Claim {
     /// ([`listen`](crate::listen)).
     #[must_use]
     pub fn socket(&self) -> PathBuf {
-        self.store.path().with_extension("sock")
+        socket_of(&self.store)
     }
 
     /// What was saved in it.
     pub(crate) fn restore(&self) -> Restored {
         restore(self.store.clone())
     }
+}
+
+/// Where a service that runs listens: it holds the first window's
+/// workspace.
+#[must_use]
+pub fn socket(paths: &meta::Paths) -> PathBuf {
+    socket_of(&store_of(paths.state_dir(), 1))
+}
+
+fn store_of(folder: &Path, window: usize) -> StateStore {
+    let name = if window == 1 { "state.json".to_owned() } else { format!("state-{window}.json") };
+    StateStore::new(folder.join(name))
+}
+
+fn socket_of(store: &StateStore) -> PathBuf {
+    store.path().with_extension("sock")
 }
 
 /// What a start continues from.

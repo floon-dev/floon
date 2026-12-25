@@ -24,7 +24,7 @@ use screen::Screen;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 pub use screens::Screens;
-pub use socket::{ConnectError, connect, is_own};
+pub use socket::{ConnectError, Connected, Who, connect, is_own};
 
 /// Carries a client's requests to floon. Dropped, the client is
 /// disconnected.
@@ -102,6 +102,9 @@ pub struct Interface {
     pub screens: Arc<dyn ScreenSource>,
     /// Those of others' sessions joined, while watched.
     pub visited: Arc<dyn ScreenSource>,
+    /// floon runs on once this interface left: quitting it only closes the
+    /// window. Else it ends floon.
+    pub floon_stays: bool,
 }
 
 impl fmt::Debug for Interface {

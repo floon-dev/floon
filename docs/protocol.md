@@ -271,10 +271,9 @@ Paired devices and guests connect from other processes, end to end
 encrypted through the relay ([remote.md](remote.md),
 [sharing.md](sharing.md)). Still to come:
 
-1. **A background service** that runs the engine on its own, so that it
-   keeps running when the terminal interface closes. The local socket it
-   needs is there ([architecture.md](architecture.md)): the same messages
-   without the relay, for the terminal interface and the desktop app.
+1. **A service in the background**, started at login or boot. `floon
+   serve` runs it in a terminal ([architecture.md](architecture.md)); the
+   desktop app would connect to its socket as floon's window does.
 2. **Terminal sizes**: a pane has one size; when another of the owner's
    devices shows the same pane as the computer, one of them decides it.
    A guest never does.

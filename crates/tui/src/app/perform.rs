@@ -181,6 +181,10 @@ impl App {
     /// Quits at once unless that would interrupt programs: then asks
     /// first. Returns whether to quit now.
     fn request_quit(&mut self) -> bool {
+        // Nothing ends with the window: floon holds all there is.
+        if self.on_quit == super::OnQuit::LeaveFloon {
+            return true;
+        }
         let state = self.snapshot();
         let busy =
             self.workspace.panes().filter(|pane| state.pane_interrupted_by_quit(pane.id)).count();

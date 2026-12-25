@@ -91,11 +91,31 @@ pub struct Options {
     pub config: Config,
     /// Watched for changes; edits apply without restart.
     pub config_path: PathBuf,
+    /// Said as it opens, e.g. that the service is of another version.
+    pub notice: Option<String>,
+}
+
+/// What quitting does to floon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OnQuit {
+    /// It runs in this process, and ends.
+    EndFloon,
+    /// It runs as a service, and goes on.
+    LeaveFloon,
+}
+
+/// How the user interface ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ended {
+    /// The user quit it.
+    Quit,
+    /// floon stopped.
+    Stopped,
 }
 
 /// Runs the user interface until the user quits.
-pub async fn run(floon: Interface, options: Options) -> Result<()> {
-    let Interface { client: Client { connection, events }, screens, visited } = floon;
+pub async fn run(floon: Interface, mut options: Options) -> Result<Ended> {
+    let Interface { client: Client { connection, events }, screens, visited, floon_stays } = floon;
     let (config_tx, config_changes) = mpsc::unbounded_channel();
     let _watcher = config::watch_file(&options.config_path, move || {
         let _ = config_tx.send(());
@@ -107,7 +127,14 @@ pub async fn run(floon: Interface, options: Options) -> Result<()> {
     let theme = Theme::new(Palette::query()).with_icons(Icons::of(options.config.ui.icons));
     let picker = crate::thumbnails::query_picker();
     let mut guard = ScreenGuard::enter()?;
+    let notice = options.notice.take();
     let mut app = App::new(connection, (screens, visited), options, (&theme, picker));
+    if floon_stays {
+        app.on_quit = OnQuit::LeaveFloon;
+    }
+    if let Some(notice) = notice {
+        app.toasts.push(Toast::new(notice, ToastKind::Info).lasting(STARTUP_PROBLEM));
+    }
     app.run(&mut guard, events, config_changes).await
 }
 
@@ -290,6 +317,7 @@ struct App {
     sheets: crate::sheets::Sheets,
     /// The dialog that adds or changes a database, when open.
     connection_dialog: Option<crate::views::connection_dialog::ConnectionDialog>,
+    on_quit: OnQuit,
     /// The answer that input waits for ([`App::settled`]).
     settling: Option<protocol::RequestId>,
     /// Requests about databases not answered yet, and what each was for.
@@ -392,6 +420,7 @@ impl App {
             diff_files_width: None,
             sheets: crate::sheets::Sheets::default(),
             connection_dialog: None,
+            on_quit: OnQuit::EndFloon,
             settling: None,
             database_asks: HashMap::new(),
             disk_asks: HashMap::new(),
@@ -417,7 +446,7 @@ impl App {
         guard: &mut ScreenGuard,
         mut events: UnboundedReceiver<Event>,
         mut config_changes: UnboundedReceiver<()>,
-    ) -> Result<()> {
+    ) -> Result<Ended> {
         let mut input = EventStream::new();
         let mut needs_draw = true;
         // When the last frame was drawn: animations and spinners draw the
@@ -527,10 +556,10 @@ impl App {
             }
         };
         if quit {
-            self.keep_console_text(true);
-            self.shut_down(&mut events).await;
+            self.end(&mut events).await;
+            return Ok(Ended::Quit);
         }
-        Ok(())
+        Ok(Ended::Stopped)
     }
 
     /// Whether the user's input can be taken: not until floon took what
@@ -539,6 +568,29 @@ impl App {
     fn settled(&mut self) -> bool {
         self.settling = self.engine.settle().or(self.settling);
         self.settling.is_none()
+    }
+
+    /// Closes the window: floon ends with it, or goes on.
+    async fn end(&mut self, events: &mut UnboundedReceiver<Event>) {
+        self.keep_console_text(true);
+        match self.on_quit {
+            OnQuit::EndFloon => self.shut_down(events).await,
+            OnQuit::LeaveFloon => self.leave(events).await,
+        }
+    }
+
+    /// Waits a while until floon took all that was asked of it: it goes on
+    /// without this window.
+    async fn leave(&self, events: &mut UnboundedReceiver<Event>) {
+        let last = self.engine.send(Command::Settle);
+        let _ = tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
+            while let Some(event) = events.recv().await {
+                if event == (Event::Taken { request: last }) {
+                    break;
+                }
+            }
+        })
+        .await;
     }
 
     /// Tells the engine to stop, and waits a while until it saved.

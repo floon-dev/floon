@@ -41,9 +41,17 @@ socket (`client::connect`, `service::listen`) and speaks the protocol of
 interface. Only that user can: the socket's file is theirs alone, and both
 ends check whose process the other is. Screens go out as they change, only
 their changed rows, without the pause phones have between them; an
-interface slow to read is sent the newest, not all. Nothing listens yet
-when floon runs in its window: `crates/cli/examples/over_socket.rs` runs it
-as two processes for the end-to-end tests.
+interface slow to read is sent the newest, not all.
+
+`floon serve` runs the service without a window and listens; it holds the
+first window's workspace, whose floon serves the user's devices. `floon`
+opens its window on it, and closing that leaves all running. Without a
+service, `floon` runs one in its own process, which ends with the window
+and does not listen. One window at a time shows a workspace
+(`Refusal::WindowOpen`): a further `floon` has a workspace of its own.
+`floon device` and `floon project` connect, ask and go
+(`cli/src/running.rs`). A window or command whose protocol revision is not
+the service's says so and does not go on.
 
 ## In the core, open to other interfaces
 
@@ -118,8 +126,8 @@ sessions. The user's phones and guests may do what they always could
   (`Event::Problem`), for an interface that connects later
 - [x] The screens of others' sessions on the wire
   (`ServerMessage::VisitedScreen`)
-- [ ] A file name that is not UTF-8 cannot be said in JSON: a folder with
-  one is not told over a connection. In one process it is
+- [x] A path that is not UTF-8 cannot be said in JSON, or saved: a terminal
+  in such a folder counts as in the nearest above it
 - [ ] Reading and saving a file's contents, for interfaces with an editor
   of their own
 - [x] **Database requests on the wire:** each names itself in `request`,

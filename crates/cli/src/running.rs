@@ -1,0 +1,207 @@
+//! Reaching the floon that runs as a service on this computer.
+
+use std::{io::ErrorKind, sync::Arc, time::Duration};
+
+use client::{Client, ConnectError, Connected, Who};
+use miette::{IntoDiagnostic, miette};
+use protocol::{
+    Activity, Command, Event,
+    wire::{PROTOCOL_REVISION, Refusal},
+};
+
+/// How long to wait for an answer.
+const ANSWER: Duration = Duration::from_secs(10);
+
+/// How long a window that just closed may take to let go of its place.
+const PLACE: Duration = Duration::from_millis(500);
+
+/// What runs, for a window to open on.
+pub enum Found {
+    Service(Connected),
+    /// A service whose workspace another window shows.
+    InUse,
+    Nothing,
+}
+
+/// Connects a window to the service, if one runs.
+pub async fn window(paths: &meta::Paths) -> miette::Result<Found> {
+    let end = tokio::time::Instant::now() + PLACE;
+    loop {
+        match connect(paths, true).await {
+            Err(ConnectError::Refused(Refusal::WindowOpen)) => {
+                if tokio::time::Instant::now() > end {
+                    return Ok(Found::InUse);
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            found => return Ok(checked(found)?.map_or(Found::Nothing, Found::Service)),
+        }
+    }
+}
+
+async fn connect(paths: &meta::Paths, window: bool) -> Result<Connected, ConnectError> {
+    let who = Who { name: meta::APP_NAME, version: meta::VERSION, window };
+    let path = service::socket(paths);
+    tokio::time::timeout(ANSWER, client::connect(&path, who))
+        .await
+        .unwrap_or_else(|_| Err(std::io::Error::from(ErrorKind::TimedOut).into()))
+}
+
+/// The service connected to; none where none runs. Fails for one that says
+/// things this floon does not know, or the other way round.
+fn checked(found: Result<Connected, ConnectError>) -> miette::Result<Option<Connected>> {
+    let name = meta::APP_DISPLAY_NAME;
+    let restart = || {
+        miette!(
+            help = format!(
+                "Restart it: stop `{0} serve` with Ctrl+C, then start it again.",
+                meta::APP_NAME
+            ),
+            "The {name} service is of another version than this {name}, {}",
+            meta::VERSION
+        )
+    };
+    match found {
+        Ok(connected) if connected.revision == PROTOCOL_REVISION => Ok(Some(connected)),
+        Ok(_) | Err(ConnectError::Refused(_)) => Err(restart()),
+        // Left by one that did not end by itself.
+        Err(ConnectError::Io(err))
+            if matches!(err.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) =>
+        {
+            Ok(None)
+        }
+        Err(err) => Err(miette!("Could not reach the {name} service: {err}")),
+    }
+}
+
+/// Why `serve` cannot start: floon runs.
+pub fn open_already(paths: &meta::Paths) -> miette::Report {
+    let name = meta::APP_DISPLAY_NAME;
+    if std::os::unix::net::UnixStream::connect(service::socket(paths)).is_ok() {
+        miette!(
+            help = format!("Run `{}` to open its window.", meta::APP_NAME),
+            "The {name} service runs already"
+        )
+    } else {
+        miette!(
+            help = "Quit it first: the service works on the same projects.",
+            "{name} is open in a window"
+        )
+    }
+}
+
+/// The service, asked something from the command line.
+pub struct Running {
+    client: Client,
+    /// How things are, as last told.
+    pub workspace: Arc<model::Workspace>,
+    pub activity: Arc<Activity>,
+    pub devices: Arc<protocol::Devices>,
+}
+
+impl Running {
+    /// Connects to it, and learns how things are.
+    pub async fn connect(paths: &meta::Paths) -> miette::Result<Self> {
+        let name = meta::APP_NAME;
+        let Some(connected) = checked(connect(paths, false).await)? else {
+            return Err(if service::Claim::first(paths).is_ok() {
+                miette!(help = format!("Start it with `{name} serve`."), "No {name} service runs")
+            } else {
+                miette!(
+                    help = "Do this in its window.",
+                    "{name} is open in a window, not as a service"
+                )
+            });
+        };
+        let mut running = Self {
+            client: connected.interface.client,
+            workspace: Arc::default(),
+            activity: Arc::default(),
+            devices: Arc::default(),
+        };
+        // All it tells on connecting comes before the answer.
+        running.ask(Command::Settle).await?;
+        Ok(running)
+    }
+
+    /// Has it carry out `command`, and waits until it did.
+    pub async fn ask(&mut self, command: Command) -> miette::Result<()> {
+        let asked = self.client.connection.send(command);
+        let settled = self.client.connection.send(Command::Settle);
+        let answered = async {
+            loop {
+                match self.next().await? {
+                    Event::Error { request: Some(request), message, .. } if request == asked => {
+                        return Err(miette!("{message}"));
+                    }
+                    Event::Taken { request } if request == settled => return Ok(()),
+                    _ => {}
+                }
+            }
+        };
+        tokio::time::timeout(ANSWER, answered)
+            .await
+            .into_diagnostic()
+            .map_err(|_| miette!("The {} service does not answer", meta::APP_DISPLAY_NAME))?
+    }
+
+    /// The next event; what it tells of how things are is taken.
+    pub async fn next(&mut self) -> miette::Result<Event> {
+        let event = self.client.events.recv().await;
+        let event =
+            event.ok_or_else(|| miette!("The {} service stopped", meta::APP_DISPLAY_NAME))?;
+        match &event {
+            Event::Model { workspace, .. } => self.workspace = Arc::clone(workspace),
+            Event::Activity { activity } => self.activity = Arc::clone(activity),
+            Event::Devices { devices } => self.devices = Arc::clone(devices),
+            _ => {}
+        }
+        Ok(event)
+    }
+
+    /// Waits until its devices are as `holds` says.
+    pub async fn until(
+        &mut self,
+        holds: impl Fn(&protocol::Devices) -> bool,
+    ) -> miette::Result<()> {
+        while !holds(&self.devices) {
+            self.next().await?;
+        }
+        Ok(())
+    }
+}
+
+/// The one entry `named` so: by its id or its name, whatever its case.
+pub fn the_one<'a, T>(
+    entries: &'a [T],
+    kind: &str,
+    named: &str,
+    called: impl Fn(&T) -> Vec<String>,
+) -> miette::Result<&'a T> {
+    let named_so = |entry: &&T| called(entry).iter().any(|name| name.eq_ignore_ascii_case(named));
+    let found: Vec<&T> = entries.iter().filter(named_so).collect();
+    let list = format!("`{} {kind} list --json` lists their ids.", meta::APP_NAME);
+    match found[..] {
+        [entry] => Ok(entry),
+        [] => Err(miette!(help = list, "No {kind} is named {named}")),
+        _ => Err(miette!(help = list, "Several {kind}s are named {named}: use the id")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_entry_is_found_by_name_or_id_if_only_one_has_it() {
+        let entries = [("1", "Pixel"), ("2", "pixel"), ("3", "Laptop")];
+        let find = |named| {
+            let names = |entry: &(&str, &str)| vec![entry.0.to_owned(), entry.1.to_owned()];
+            the_one(&entries, "device", named, names).map(|entry| entry.0)
+        };
+        assert_eq!(find("laptop").unwrap(), "3");
+        assert_eq!(find("2").unwrap(), "2");
+        assert!(find("Pixel").unwrap_err().to_string().contains("Several"));
+        assert!(find("x").unwrap_err().to_string().contains("No device"));
+    }
+}

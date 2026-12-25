@@ -163,6 +163,10 @@ def usage(pid):
     return int(re.search(r"RssAnon:\s+(\d+)", status)[1]) / 1024, ticks / os.sysconf("SC_CLK_TCK")
 
 
+def asked_for_service():
+    return "--service" in sys.argv
+
+
 def measure():
     results = {}
 
@@ -189,6 +193,8 @@ def measure():
                 terminal.write("\r")
         os.close(terminal.fd)
 
+    if asked_for_service():
+        f.serve()
     starts, prompts = [], []
     for _ in range(8):
         begun = time.perf_counter()
@@ -273,6 +279,7 @@ def measure():
     keep("a page further in it, ms", pages)
     keep("memory at the end, MB", usage(terminal.process.pid)[0])
     stop(terminal)
+    f.stop()
     return results
 
 
@@ -299,6 +306,7 @@ def main():
     asked = argparse.ArgumentParser()
     asked.add_argument("--save")
     asked.add_argument("--against")
+    asked.add_argument("--service", action="store_true", help="the window on a `floon serve`")
     asked = asked.parse_args()
     results = measure()
     other = json.loads((RESULTS / f"{asked.against}.json").read_text()) if asked.against else {}

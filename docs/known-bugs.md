@@ -20,5 +20,7 @@ once the move is done.
   before the relay has the invite, and a device that asks sooner waits in
   vain. Nobody scans that fast, but `crates/guest/tests/pair_floon.rs`
   fails with it now and then on a busy computer.
-- [ ] **A key within about 1 ms of changing panes goes to the pane
-  before.** Part of the move itself: see [architecture.md](architecture.md).
+- [x] **A key within about 1 ms of changing panes goes to the pane
+  before.** Fixed with the move: see [architecture.md](architecture.md).
+- [x] **A terminal in a folder whose name is not UTF-8** kept the workspace
+  from being saved. Its folder now counts as the nearest above it.

@@ -2,13 +2,14 @@
 //! the logo, steps with a check mark, a progress bar. Colors only on a
 //! terminal and without `NO_COLOR`; plain lines in pipes and logs.
 
+use miette::IntoDiagnostic;
 use std::{
     io::{IsTerminal, Write},
     sync::OnceLock,
 };
 
 /// Whether output is styled, decided once.
-fn styled() -> bool {
+pub fn styled() -> bool {
     static STYLED: OnceLock<bool> = OnceLock::new();
     *STYLED.get_or_init(|| {
         std::io::stdout().is_terminal()
@@ -103,6 +104,21 @@ pub fn step(label: &str, detail: &str) {
     println!("  {}✓{} {label:<11} {}{detail}{}", green(), reset(), dim(), reset());
 }
 
+/// An entry of a list: a dot, bright while it is `on`, its name and what
+/// else there is to say.
+pub fn entry(on: bool, name: &str, detail: &str) {
+    let dot =
+        if on { format!("{}●{}", green(), reset()) } else { format!("{}○{}", dim(), reset()) };
+    println!("  {dot} {name:<20} {}{detail}{}", dim(), reset());
+}
+
+/// Prints `value` as JSON, for scripts.
+pub fn json(value: &impl serde::Serialize) -> miette::Result<()> {
+    let text = serde_json::to_string_pretty(value).into_diagnostic()?;
+    println!("{text}");
+    Ok(())
+}
+
 /// A step left out.
 pub fn skip(label: &str, detail: &str) {
     println!("  {}○ {label:<11} {detail}{}", dim(), reset());
@@ -113,6 +129,11 @@ pub fn done(text: &str) {
     println!();
     println!("  {text}");
     println!();
+}
+
+/// A line on its own, said as something ends.
+pub fn note(text: &str) {
+    println!("{}{text}{}", dim(), reset());
 }
 
 /// A path as people read it: the home folder as `~`.

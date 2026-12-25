@@ -4486,6 +4486,11 @@
           "description": "The client speaks a protocol floon no longer speaks: the client\nneeds an update.",
           "type": "string",
           "const": "client_too_old"
+        },
+        {
+          "description": "Another window shows the workspace already: one does at a time\n([`Hello::follow_view`]). Added in revision 22.",
+          "type": "string",
+          "const": "window_open"
         }
       ]
     },

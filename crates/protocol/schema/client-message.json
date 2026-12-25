@@ -2791,7 +2791,7 @@
           "type": "string"
         },
         "follow_view": {
-          "description": "The client is sent the screens of the panes its view shows, without\nasking ([`ClientMessage::WatchScreens`]): those of a tab it chose\ncome before the event that shows it. Added in revision 21.",
+          "description": "The client is sent the screens of the panes its view shows, without\nasking ([`ClientMessage::WatchScreens`]): those of a tab it chose\ncome before the event that shows it. It is the workspace's window\non this computer: its view is saved, and there is one at a time.\nAdded in revision 21.",
           "type": "boolean"
         },
         "protocol": {

@@ -25,16 +25,34 @@ pub enum ConnectError {
     Io(#[from] io::Error),
     #[error("the socket belongs to another user")]
     NotOwn,
-    /// One of the two is too old for the other.
-    #[error("the running floon speaks another protocol")]
+    #[error("floon refused the connection: {0:?}")]
     Refused(Refusal),
     #[error("what answered is not floon")]
     NotFloon,
 }
 
-/// Connects to the floon that listens at `path`, as an interface named
-/// `name` of `version`.
-pub async fn connect(path: &Path, name: &str, version: &str) -> Result<Interface, ConnectError> {
+/// Who connects.
+#[derive(Debug, Clone, Copy)]
+pub struct Who<'a> {
+    pub name: &'a str,
+    pub version: &'a str,
+    /// It is the window that shows the workspace: it is sent the screens,
+    /// and there is one at a time. Else it asks something and goes.
+    pub window: bool,
+}
+
+/// An interface connected, and to which floon.
+#[derive(Debug)]
+pub struct Connected {
+    pub interface: Interface,
+    /// floon's version.
+    pub floon: String,
+    /// Its [`PROTOCOL_REVISION`](protocol::wire::PROTOCOL_REVISION).
+    pub revision: u32,
+}
+
+/// Connects to the floon that listens at `path`.
+pub async fn connect(path: &Path, who: Who<'_>) -> Result<Connected, ConnectError> {
     let stream = UnixStream::connect(path).await?;
     // Another user's program in its place would be told all that is typed.
     if !is_own(&stream, path)? {
@@ -43,26 +61,27 @@ pub async fn connect(path: &Path, name: &str, version: &str) -> Result<Interface
     let (read, mut write) = stream.into_split();
     let hello = ClientMessage::Hello(Hello {
         protocol: PROTOCOL_VERSION,
-        client: name.to_owned(),
-        version: version.to_owned(),
-        sessions_on_request: false,
-        follow_view: true,
+        client: who.name.to_owned(),
+        version: who.version.to_owned(),
+        sessions_on_request: !who.window,
+        follow_view: who.window,
     });
     write.write_all(&line(&hello)?).await?;
     let mut lines = BufReader::new(read).lines();
     let answer = lines.next_line().await?.ok_or(ConnectError::NotFloon)?;
-    match serde_json::from_str(&answer) {
-        Ok(ServerMessage::Welcome { .. }) => {}
+    let (floon, revision) = match serde_json::from_str(&answer) {
+        Ok(ServerMessage::Welcome { floon, revision, .. }) => (floon, revision),
         Ok(ServerMessage::Refused { reason, .. }) => return Err(ConnectError::Refused(reason)),
         _ => return Err(ConnectError::NotFloon),
-    }
+    };
     let (requests, sent) = mpsc::unbounded_channel();
     let (told, events) = mpsc::unbounded_channel();
     let (screens, visited) = (Arc::new(Screens::default()), Arc::new(Screens::default()));
     tokio::spawn(send(write, sent));
     tokio::spawn(receive(lines, told, Arc::clone(&screens), Arc::clone(&visited)));
     let client = Client { connection: Connection::new(ToSocket(requests)), events };
-    Ok(Interface { client, screens, visited })
+    let interface = Interface { client, screens, visited, floon_stays: true };
+    Ok(Connected { interface, floon, revision })
 }
 
 /// Whether the process at the other end runs as the user `path` belongs

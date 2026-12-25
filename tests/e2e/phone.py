@@ -6,8 +6,13 @@ Needs the emulator with a development build of the app, and Metro serving
 the app's code: see `emulator.sh`.
 
     phone.py [claude codex opencode antigravity]
+    phone.py --service [claude opencode antigravity]
+
+With `--service` floon runs without a window: the phone is paired and
+removed from the command line.
 """
 
+import json
 import re
 import socket
 import subprocess
@@ -142,6 +147,18 @@ def fresh_app(phone, relay):
     phone.adb("shell", "am", "start", "-n", f"{APP}/.MainActivity")
 
 
+def pair_by_command(phone, floon):
+    floon.start("device", "add", window="add")
+    floon.see("Scan it", "://", timeout=15, window="add")
+    link = "".join(re.search(r"https://\S+(?:\n\S+)*", floon.screen("add"))[0].split())
+    paste_link(phone, link)
+    floon.see("[y/N]", timeout=15, window="add")
+    floon.type("y", window="add")
+    floon.key("Enter", window="add")
+    phone.see("Paired with")
+    phone.tap("^Done$")
+
+
 def pair(phone, floon):
     floon.key("M-p")
     floon.see("PHONES")
@@ -149,14 +166,7 @@ def pair(phone, floon):
     floon.see("Copy link", timeout=15)
     floon.key("c")
     floon.until(lambda: "://" in floon.copied(), "the link copied")
-    phone.tap("Pair with your computer|Add machine|Add a machine", 60)
-    phone.see("Close code scanner|Paste a pairing link")
-    if phone.find("Close code scanner"):
-        phone.tap("Close code scanner")
-    phone.tap("Paste a pairing link")
-    phone.write("^Pairing link$", floon.copied())
-    phone.tap("^Pair$")
-    phone.see("Check the code")
+    paste_link(phone, floon.copied())
     floon.see("Allow", timeout=15)
     floon.key("y")
     phone.see("Paired with")
@@ -166,8 +176,22 @@ def pair(phone, floon):
         time.sleep(0.3)
 
 
+def paste_link(phone, link):
+    phone.tap("Pair with your computer|Add machine|Add a machine", 60)
+    phone.see("Close code scanner|Paste a pairing link")
+    if phone.find("Close code scanner"):
+        phone.tap("Close code scanner")
+    phone.tap("Paste a pairing link")
+    phone.write("^Pairing link$", link)
+    phone.tap("^Pair$")
+    phone.see("Check the code")
+
+
 def main():
-    names = sys.argv[1:] or list(agents.NAMES)
+    service = "--service" in sys.argv
+    # Codex asks only in its plan mode, chosen in floon's window.
+    every = [name for name in agents.NAMES if not service or name != "codex"]
+    names = [name for name in sys.argv[1:] if name != "--service"] or every
     phone, start = Phone(), time.monotonic()
 
     def step(what):
@@ -176,13 +200,20 @@ def main():
     with Relay("phone") as relay, Floon("phone", real_home=True, relay=relay.url) as f:
         made = []
         try:
+            if service:
+                f.serve()
             f.start()
             f.see("NEEDS YOU")
             fresh_app(phone, relay)
             for name in names:
                 agents.start_agent(f, name)
             step(f"agents started: {', '.join(names)}")
-            pair(phone, f)
+            if service:
+                f.key("C-q")
+                f.until(lambda: not f.running(), "the window closed")
+                pair_by_command(phone, f)
+            else:
+                pair(phone, f)
             step("paired")
             failed = []
             for name in names:
@@ -192,13 +223,18 @@ def main():
                     failed.append(name)
                     shown = "\n".join(line[29:116] for line in f.screen().split("\n"))
                     print(f"FAILED {name}: {error}\n{shown}", flush=True)
-            web_app(phone, f)
-            step("the project's web app opened")
+            if not service:
+                web_app(phone, f)
+                step("the project's web app opened")
             made = agents.sessions(f)
-            f.key("M-p")
-            f.see("PHONES · 1")
-            f.key("Delete")
-            f.see("None yet")
+            if service:
+                [device] = json.loads(f.cli("device", "list", "--json"))
+                f.cli("device", "remove", device["id"])
+            else:
+                f.key("M-p")
+                f.see("PHONES · 1")
+                f.key("Delete")
+                f.see("None yet")
             phone.tap("^Agents$")
             phone.see("Offline")
             step("the phone removed")
@@ -206,7 +242,7 @@ def main():
                 raise Failed(f"[phone] not all agents: {', '.join(failed)}")
         finally:
             made = list({*made, *agents.sessions(f)})
-            f.kill()
+            f.stop()
             agents.delete(f, made)
 
 

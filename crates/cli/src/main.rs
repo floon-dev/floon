@@ -1,10 +1,15 @@
 //! Command-line entry point.
 
+mod device;
 mod font;
 mod launcher;
 mod legacy;
 mod logging;
+mod project;
+mod running;
+mod serve;
 mod ui;
+mod window;
 
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use config::Config;
@@ -24,6 +29,21 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum CliCommand {
+    /// Run floon without a window, for phones and servers.
+    ///
+    /// `floon` then opens its window on it; closing that leaves everything
+    /// running. Ctrl+C stops it.
+    Serve,
+    /// Your phones and computers paired with the running floon.
+    Device {
+        #[command(subcommand)]
+        action: device::Action,
+    },
+    /// The projects of the running floon.
+    Project {
+        #[command(subcommand)]
+        action: project::Action,
+    },
     /// Show where the configuration is, or its schema.
     Config {
         #[command(subcommand)]
@@ -98,6 +118,9 @@ fn main() -> miette::Result<()> {
     let config_path = paths.config_dir().join("config.toml");
 
     match cli.command {
+        Some(CliCommand::Serve) => serve::run(&paths, config_path),
+        Some(CliCommand::Device { action }) => device::run(&paths, action),
+        Some(CliCommand::Project { action }) => project::run(&paths, action),
         Some(CliCommand::Config { action: ConfigAction::Path }) => {
             println!("{}", config_path.display());
             Ok(())
@@ -146,54 +169,20 @@ fn main() -> miette::Result<()> {
             println!();
             Ok(())
         }
-        None => run(&paths, config_path),
+        None => window::run(&paths, config_path),
     }
 }
 
-/// Starts floon's service and the terminal interface in one process.
-fn run(paths: &meta::Paths, config_path: std::path::PathBuf) -> miette::Result<()> {
+/// Takes over what a former name left, then starts logging, until the guard
+/// returned is dropped.
+fn start_log(paths: &meta::Paths) -> miette::Result<tracing_appender::non_blocking::WorkerGuard> {
     // Before the log starts: the log folder may be among what moves.
     let taken_over = legacy::take_over();
-    let _log_guard = logging::init(&paths.log_dir())?;
+    let guard = logging::init(&paths.log_dir())?;
     for done in taken_over {
         tracing::info!("former name: {done}");
     }
-    font::refresh();
-    launcher::refresh();
-    keep_icon(paths);
-    let config = Config::load(&config_path).into_diagnostic()?;
-    // Held until the end, so that no other window writes over this one's.
-    let claim = service::Claim::take(paths).map_err(|err| match err {
-        service::ClaimError::TooMany => miette::miette!(help = "Quit one of them first.", "{err}"),
-        service::ClaimError::State(err) => miette::miette!("{err}"),
-    })?;
-    let cwd = std::env::current_dir().into_diagnostic()?;
-
-    let runtime = tokio::runtime::Runtime::new()
-        .into_diagnostic()
-        .wrap_err("failed to start the async runtime")?;
-    runtime
-        .block_on(async {
-            let options =
-                service::Options { config: config.clone(), config_path: config_path.clone(), cwd };
-            // The parts beside the engine run until the interface ends.
-            let service::Service { interface, remote: _remote, guest: _guest, .. } =
-                service::start(paths, &claim, options);
-            let options = tui::Options { config, config_path };
-            tui::run(interface, options).await
-        })
-        .into_diagnostic()
-}
-
-/// Keeps the app icon where notifications find it.
-fn keep_icon(paths: &meta::Paths) {
-    let path = paths.icon_path();
-    if std::fs::read(&path).is_ok_and(|icon| icon == meta::ICON_SVG) {
-        return;
-    }
-    if let Err(err) = store::write_atomic(&path, meta::ICON_SVG) {
-        tracing::warn!(%err, "could not write the app icon");
-    }
+    Ok(guard)
 }
 
 /// Installs the latest release, or only reports it with `check_only`.

@@ -22,5 +22,6 @@ mod thumbnails;
 mod views;
 mod widgets;
 
-pub use app::{Options, run};
+pub use app::{Ended, Options, run};
 pub use error::{Error, Result};
+pub use views::qr::for_print as qr_code;

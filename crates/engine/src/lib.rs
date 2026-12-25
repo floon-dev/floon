@@ -90,7 +90,7 @@ pub use client::{Client, Connection, ScreenSource};
 pub use folders::expand_home;
 pub use parts::{DeviceServer, PartServer, ScreensInto, UpdateServer, VisitServer};
 pub use syncing::SyncOptions;
-pub use wire::WireClient;
+pub use wire::{WindowPlace, WireClient};
 
 /// How often agent states are updated.
 const TICK: Duration = Duration::from_millis(250);

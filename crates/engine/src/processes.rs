@@ -2,7 +2,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use model::PaneId;
@@ -103,7 +103,7 @@ impl Processes {
                 .and_then(|pid| system.process(Pid::from_u32(pid)))
                 .and_then(|process| process.cwd())
             {
-                sample.cwds.insert(*pane, cwd.to_owned());
+                sample.cwds.insert(*pane, sayable(cwd).to_owned());
             }
         }
         sample
@@ -116,12 +116,18 @@ impl Processes {
 fn program_name(kernel: &str, command: &[String]) -> String {
     let started = command
         .first()
-        .and_then(|arg| std::path::Path::new(arg).file_name())
+        .and_then(|arg| Path::new(arg).file_name())
         .map(|name| name.to_string_lossy().into_owned());
     match started {
         Some(started) if kernel == "MainThread" && !started.is_empty() => started,
         _ => kernel.to_owned(),
     }
+}
+
+/// The folder, or the nearest above it whose path is UTF-8: others can be
+/// neither saved nor told, and would keep all else from it too.
+fn sayable(folder: &Path) -> &Path {
+    folder.ancestors().find(|folder| folder.to_str().is_some()).unwrap_or(folder)
 }
 
 #[cfg(test)]

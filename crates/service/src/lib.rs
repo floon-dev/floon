@@ -10,7 +10,7 @@ mod updates;
 
 use std::path::{Path, PathBuf};
 
-pub use claim::{Claim, ClaimError};
+pub use claim::{Claim, ClaimError, socket};
 use client::Interface;
 use config::Config;
 use engine::EngineHandle;
@@ -70,7 +70,7 @@ pub fn start(paths: &meta::Paths, claim: &Claim, options: Options) -> Service {
     updates::serve(&engine, checker, &options.config.updates);
     let mut service = Service {
         engine,
-        interface: Interface { client, screens, visited },
+        interface: Interface { client, screens, visited, floon_stays: false },
         remote: None,
         guest: None,
     };

@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use engine::WireClient;
+use engine::{WindowPlace, WireClient};
 use protocol::wire::{ClientMessage, ServerMessage};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
@@ -52,8 +52,10 @@ pub fn listen(service: &Service, path: PathBuf) -> io::Result<Listener> {
     std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
     let (engine, interface) = (service.engine.clone(), &service.interface);
     let (screens, visited) = (interface.screens.clone(), interface.visited.clone());
+    let window = WindowPlace::default();
     let new_client = move || {
-        WireClient::interface(engine.clone(), screens.clone(), visited.clone(), meta::VERSION)
+        let (screens, visited) = (screens.clone(), visited.clone());
+        WireClient::interface(engine.clone(), screens, visited, window.clone(), meta::VERSION)
     };
     let stopped = service.engine.clone();
     let accepting = tokio::spawn(accept(listener, path.clone(), new_client, stopped));
@@ -143,18 +145,24 @@ fn encode(message: &ServerMessage, line: &mut Vec<u8>) {
 mod tests {
     use std::{os::unix::fs::PermissionsExt, time::Duration};
 
-    use client::{Client, Interface, connect};
+    use client::{Client, ConnectError, Interface, Who, connect};
     use model::{Axis, PaneId, View, Workspace};
-    use protocol::{Command, Event, PaneInput, ViewCommand};
+    use protocol::{Command, Event, PaneInput, ViewCommand, wire::Refusal};
 
     use super::*;
+
+    const WINDOW: Who<'static> = Who { name: "test", version: "1", window: true };
+
+    async fn window(path: &Path) -> Result<Interface, ConnectError> {
+        connect(path, WINDOW).await.map(|connected| connected.interface)
+    }
 
     /// A service of nothing but an engine, and the folder it works in.
     fn service() -> (Service, tempfile::TempDir) {
         let folder = tempfile::tempdir().unwrap();
         let engine::Started { handle, client, screens, visited } =
             engine::start(store::Saved::default(), None, folder.path());
-        let interface = Interface { client, screens, visited };
+        let interface = Interface { client, screens, visited, floon_stays: false };
         (Service { engine: handle, interface, remote: None, guest: None }, folder)
     }
 
@@ -210,7 +218,13 @@ mod tests {
         engine.tell_problem("started fresh".into());
         drop(interface);
 
-        let mut one = connect(&path, "test", "1").await.unwrap();
+        let mut one = window(&path).await.unwrap();
+        // One window at a time; others may ask things meanwhile.
+        let refused = window(&path).await.unwrap_err();
+        assert!(matches!(refused, ConnectError::Refused(Refusal::WindowOpen)), "{refused:?}");
+        let asks = Who { window: false, ..WINDOW };
+        let mut asking = connect(&path, asks).await.unwrap().interface;
+        model(&mut asking.client, |_, _| true).await;
         let (workspace, view) = model(&mut one.client, |_, _| true).await;
         let first = view.focused_pane(&workspace).unwrap();
         next(&mut one.client, |event| match event {
@@ -248,7 +262,8 @@ mod tests {
         drop(one);
         // Printed while no one watches.
         tokio::time::sleep(Duration::from_secs(1)).await;
-        let mut two = connect(&path, "test", "1").await.unwrap();
+        let mut two = window(&path).await.unwrap();
+        drop(asking);
         let (workspace, view) = model(&mut two.client, |_, _| true).await;
         assert_eq!(view.focused_pane(&workspace), Some(first));
         see(&mut two, first, "55").await;
@@ -273,7 +288,7 @@ mod tests {
         let path = folder.path().join("floon.sock");
         let _listener = listen(&service, path.clone()).unwrap();
         let (workspace, view) = {
-            let mut one = connect(&path, "test", "1").await.unwrap();
+            let mut one = window(&path).await.unwrap();
             model(&mut one.client, |_, _| true).await
         };
         let pane = view.focused_pane(&workspace).unwrap();

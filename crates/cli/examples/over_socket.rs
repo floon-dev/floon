@@ -1,7 +1,6 @@
 //! floon as two processes, for the end-to-end tests: the service without a
 //! window, and the terminal interface connected to its socket. Used like
-//! `floon` without a command, e.g. as `FLOON_BIN`; `connect SOCKET` is
-//! the interface alone, for a service that runs.
+//! `floon` without a command, e.g. as `FLOON_BIN`.
 
 #[path = "../src/logging.rs"]
 mod logging;
@@ -11,6 +10,7 @@ use std::{
     process::{Child, Command, Stdio},
 };
 
+use client::Who;
 use config::Config;
 use miette::{IntoDiagnostic, WrapErr, miette};
 use tokio::signal::unix::{SignalKind, signal};
@@ -41,12 +41,7 @@ fn main() -> miette::Result<()> {
         });
     }
 
-    let options = tui::Options { config, config_path };
-    if let (Some("connect"), Some(socket)) =
-        (std::env::args().nth(1).as_deref(), std::env::args().nth(2))
-    {
-        return runtime.block_on(show(&socket, options));
-    }
+    let options = tui::Options { config, config_path, notice: None };
     let mut service = Command::new(std::env::current_exe().into_diagnostic()?)
         .arg(SERVE)
         .stdin(Stdio::null())
@@ -69,11 +64,14 @@ fn main() -> miette::Result<()> {
 
 /// Connects the terminal interface to the service at `socket`.
 async fn show(socket: &str, options: tui::Options) -> miette::Result<()> {
-    let interface = client::connect(socket.as_ref(), "over-socket", meta::VERSION)
+    let who = Who { name: "over-socket", version: meta::VERSION, window: true };
+    let connected = client::connect(socket.as_ref(), who)
         .await
         .into_diagnostic()
         .wrap_err("could not connect to the service")?;
-    tui::run(interface, options).await.into_diagnostic()
+    // Quitting ends both, as in one process.
+    let interface = client::Interface { floon_stays: false, ..connected.interface };
+    tui::run(interface, options).await.map(drop).into_diagnostic()
 }
 
 /// The window closed, or the system ends this process: the service saves
