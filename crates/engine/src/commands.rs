@@ -91,6 +91,9 @@ pub(crate) fn apply(
         | Command::SyncNow { .. }
         | Command::ListSynced
         | Command::ContinueSynced { .. }
+        | Command::Device(_)
+        | Command::Visit(_)
+        | Command::WindowUse { .. }
         | Command::Shutdown => {}
     }
     Ok(())

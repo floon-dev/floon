@@ -32,7 +32,7 @@ pub struct ViewContext<'a> {
     /// Who is in the shared sessions, and what they ask.
     pub sharing: &'a Sharing,
     /// The sessions others share with the user.
-    pub guest: &'a guest::GuestState,
+    pub guest: &'a protocol::Visits,
     /// The session shared with the user that shows, if one does.
     pub visiting: Option<model::PaneId>,
     /// What syncs, and the versions synced elsewhere.

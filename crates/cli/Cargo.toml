@@ -16,12 +16,9 @@ path = "src/main.rs"
 [dependencies]
 clap.workspace = true
 directories.workspace = true
-engine.workspace = true
-guest.workspace = true
 meta.workspace = true
-protocol.workspace = true
 miette.workspace = true
-remote.workspace = true
+service.workspace = true
 store.workspace = true
 tokio.workspace = true
 tracing.workspace = true

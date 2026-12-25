@@ -17,7 +17,7 @@
       ]
     },
     {
-      "description": "A request, as the terminal interface sends them. The answers to it\ncarry its `id`; some commands are refused here\n([`Command::allowed_remotely`]).",
+      "description": "A request, as the terminal interface sends them. The answers to it\ncarry its `id`; some commands are refused here\n([`Permit::device`](crate::Permit::device)).",
       "type": "object",
       "properties": {
         "request": {
@@ -1304,6 +1304,51 @@
           ]
         },
         {
+          "description": "Pairs a device, or changes the paired ones; what came of it shows\nin [`Event::Devices`](crate::Event). From floon's own interface\nonly. Added in revision 17.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "device"
+            }
+          },
+          "$ref": "#/$defs/DeviceRequest",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "Joins a session of another floon, works in it, or pairs with that\nfloon; what came of it shows in [`Event::Visits`](crate::Event).\nFrom floon's own interface only. Added in revision 18.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "visit"
+            }
+          },
+          "$ref": "#/$defs/VisitRequest",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "How the user is at the sender's window. From floon's own interface\nonly. Added in revision 17.",
+          "type": "object",
+          "properties": {
+            "change": {
+              "$ref": "#/$defs/WindowUse"
+            },
+            "type": {
+              "type": "string",
+              "const": "window_use"
+            }
+          },
+          "required": [
+            "type",
+            "change"
+          ]
+        },
+        {
           "description": "Save the workspace and stop all terminals.",
           "type": "object",
           "properties": {
@@ -2000,6 +2045,96 @@
         "kept_on"
       ]
     },
+    "DeviceId": {
+      "description": "Names a paired device: its public key, as text.",
+      "type": "string"
+    },
+    "DeviceRequest": {
+      "description": "What the user does about their devices. What came of it shows in\n[`Devices`].",
+      "oneOf": [
+        {
+          "description": "Opens an invite to pair a device, in place of an earlier one.",
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "string",
+              "const": "pair"
+            }
+          },
+          "required": [
+            "request"
+          ]
+        },
+        {
+          "description": "Closes the invite, and denies a device that waits.",
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "string",
+              "const": "stop_pairing"
+            }
+          },
+          "required": [
+            "request"
+          ]
+        },
+        {
+          "description": "Allows the device that asks, or not.",
+          "type": "object",
+          "properties": {
+            "allow": {
+              "type": "boolean"
+            },
+            "request": {
+              "type": "string",
+              "const": "answer"
+            }
+          },
+          "required": [
+            "request",
+            "allow"
+          ]
+        },
+        {
+          "description": "Removes a paired device: it can no longer reach floon.",
+          "type": "object",
+          "properties": {
+            "device": {
+              "$ref": "#/$defs/DeviceId"
+            },
+            "request": {
+              "type": "string",
+              "const": "remove"
+            }
+          },
+          "required": [
+            "request",
+            "device"
+          ]
+        },
+        {
+          "description": "Disconnects a paired device and keeps it out, or lets it in again;\neither way it stays paired.",
+          "type": "object",
+          "properties": {
+            "device": {
+              "$ref": "#/$defs/DeviceId"
+            },
+            "paused": {
+              "type": "boolean"
+            },
+            "request": {
+              "type": "string",
+              "const": "pause"
+            }
+          },
+          "required": [
+            "request",
+            "device",
+            "paused"
+          ]
+        }
+      ]
+    },
     "DiffSource": {
       "description": "Whose changes a diff shows.",
       "oneOf": [
@@ -2133,6 +2268,10 @@
           ]
         }
       ]
+    },
+    "FloonId": {
+      "description": "Names another floon: its public key, as text.",
+      "type": "string"
     },
     "GitRequest": {
       "description": "What the user asks of git.",
@@ -3845,6 +3984,140 @@
             "action",
             "by_folder"
           ]
+        }
+      ]
+    },
+    "VisitRequest": {
+      "description": "What the user does in others' floons. What came of it shows in\n[`Visits`].",
+      "oneOf": [
+        {
+          "description": "Asks to join the session of `link`, going by `name`, in place of a\njoin under way.",
+          "type": "object",
+          "properties": {
+            "link": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "request": {
+              "type": "string",
+              "const": "join"
+            }
+          },
+          "required": [
+            "request",
+            "link",
+            "name"
+          ]
+        },
+        {
+          "description": "Cancels the join under way, or forgets why it failed.",
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "string",
+              "const": "cancel_join"
+            }
+          },
+          "required": [
+            "request"
+          ]
+        },
+        {
+          "description": "Pairs this computer with the floon whose pairing link is `link`: it\nbecomes one of that floon's devices, and is given its sync key.",
+          "type": "object",
+          "properties": {
+            "link": {
+              "type": "string"
+            },
+            "request": {
+              "type": "string",
+              "const": "pair"
+            }
+          },
+          "required": [
+            "request",
+            "link"
+          ]
+        },
+        {
+          "description": "Stops pairing, or forgets how it ended.",
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "string",
+              "const": "close_pairing"
+            }
+          },
+          "required": [
+            "request"
+          ]
+        },
+        {
+          "description": "Has `floon` carry out `command`, as far as it lets a guest.",
+          "type": "object",
+          "properties": {
+            "command": {
+              "$ref": "#/$defs/Command"
+            },
+            "floon": {
+              "$ref": "#/$defs/FloonId"
+            },
+            "request": {
+              "type": "string",
+              "const": "send"
+            }
+          },
+          "required": [
+            "request",
+            "floon",
+            "command"
+          ]
+        },
+        {
+          "description": "Watches the screens of `panes` of `floon`, and of no others.",
+          "type": "object",
+          "properties": {
+            "floon": {
+              "$ref": "#/$defs/FloonId"
+            },
+            "panes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PaneId"
+              }
+            },
+            "request": {
+              "type": "string",
+              "const": "watch_screens"
+            }
+          },
+          "required": [
+            "request",
+            "floon",
+            "panes"
+          ]
+        }
+      ]
+    },
+    "WindowUse": {
+      "description": "How the user is at an interface's window. While they use one that has\nthe focus, they see there what agents ask, and no phone is told.",
+      "oneOf": [
+        {
+          "description": "They used it just now: said once a second at most.",
+          "type": "string",
+          "const": "used"
+        },
+        {
+          "description": "It got the focus.",
+          "type": "string",
+          "const": "focused"
+        },
+        {
+          "description": "It lost the focus.",
+          "type": "string",
+          "const": "left"
         }
       ]
     }

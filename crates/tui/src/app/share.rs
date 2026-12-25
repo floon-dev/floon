@@ -25,7 +25,7 @@ impl App {
     /// Opens the Share dialog of `pane`; a session not shared yet gets a
     /// link to join at once. Where this window serves no guests, says why.
     pub(super) fn open_share(&mut self, pane: PaneId) {
-        if self.options.remote.is_none() {
+        if !self.devices.served {
             let lines = [format!(
                 "Sharing works with the first {} window. Use that one to share.",
                 meta::APP_DISPLAY_NAME

@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chacha20poly1305::{ChaCha20Poly1305, KeyInit, aead::Aead};
-use engine::{Client, ClientKind, EngineHandle, SessionsSent};
+use engine::{Client, ClientOptions, EngineHandle};
 use hkdf::Hkdf;
 use model::{PaneId, Workspace};
 use protocol::{Activity, Attention, Event, Overview};
@@ -101,7 +101,7 @@ pub(crate) struct Watcher {
 impl Watcher {
     pub(crate) fn start(engine: &EngineHandle) -> Self {
         // Told what a device of floon's owner is told.
-        let client = engine.connect_with(ClientKind::Service, SessionsSent::WhileWatched);
+        let client = engine.connect(ClientOptions::SERVICE);
         Self {
             client,
             workspace: Arc::default(),

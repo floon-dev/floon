@@ -4,15 +4,15 @@
 //! user's synced sessions. A device that paired asks to be allowed; the
 //! paired ones are listed by kind, to remove.
 
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 
+use protocol::{Devices, INVITE_FOR, PairedDevice, PairingAsk, PairingInvite, RelayState};
 use qrcode::QrCode;
 use ratatui::{
     buffer::Buffer,
     layout::{Margin, Position, Rect},
     style::{Modifier, Style},
 };
-use remote::{DeviceState, RelayState, RemoteState};
 
 use super::{
     ViewContext, ago, centered, dialog_buttons, floating_card,
@@ -58,34 +58,28 @@ pub enum Adding {
     Computer,
 }
 
-/// Whether `device` is a computer, a floon: else a phone with the app.
-#[must_use]
-pub fn is_computer(device: &DeviceState) -> bool {
-    device.platform == "floon"
-}
-
 /// The devices in the order listed: phones, then computers; indexes into
 /// `devices`.
 #[must_use]
-pub fn listed(devices: &[DeviceState]) -> Vec<usize> {
+pub fn listed(devices: &[PairedDevice]) -> Vec<usize> {
     let (computers, phones): (Vec<usize>, Vec<usize>) =
-        (0..devices.len()).partition(|index| is_computer(&devices[*index]));
+        (0..devices.len()).partition(|index| devices[*index].is_computer());
     phones.into_iter().chain(computers).collect()
 }
 
 /// What the dialog shows, which depends on where pairing is.
 enum Stage<'a> {
     /// A device paired and waits for the user's decision.
-    Asking(&'a remote::Asking),
+    Asking(&'a PairingAsk),
     /// The code a phone scans.
-    Phone(Option<&'a remote::Shown>, Option<QrCode>),
+    Phone(Option<&'a PairingInvite>, Option<QrCode>),
     /// The link to give the other computer, and the field for its link.
-    Computer(Option<&'a remote::Shown>),
+    Computer(Option<&'a PairingInvite>),
     /// The devices paired.
     Devices,
 }
 
-fn stage<'a>(dialog: &PhoneDialog, state: &'a RemoteState) -> Stage<'a> {
+fn stage<'a>(dialog: &PhoneDialog, state: &'a Devices) -> Stage<'a> {
     if let Some(asking) = &state.asking {
         return Stage::Asking(asking);
     }
@@ -105,15 +99,15 @@ type DialogButton = (PhoneHit, &'static str, bool);
 /// link is typed.
 pub fn render(
     dialog: &PhoneDialog,
-    remote: &Arc<RemoteState>,
-    relay: &str,
+    devices: &Devices,
     screen: Rect,
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
 ) -> (Rect, Option<Position>) {
     hits.add(screen, Hit::Backdrop);
-    let shown = stage(dialog, remote);
+    let relay = devices.address.as_str();
+    let shown = stage(dialog, devices);
     let (lines, width): (u16, u16) = match &shown {
         Stage::Asking(_) => (6, WIDTH),
         Stage::Phone(_, Some(code)) => {
@@ -126,7 +120,7 @@ pub fn render(
         }
         Stage::Phone(_, None) => (STEPS_ROWS, WIDTH),
         Stage::Computer(_) => (COMPUTER_ROWS, WIDTH),
-        Stage::Devices => (devices_rows(&remote.devices), WIDTH),
+        Stage::Devices => (devices_rows(&devices.devices), WIDTH),
     };
     let height = lines + 2 + 2 * PAD.1;
     let area = centered(screen, width.min(screen.width), height.min(screen.height));
@@ -143,15 +137,15 @@ pub fn render(
     let buttons = match shown {
         Stage::Asking(asking) => render_asking(asking, inner, buf, ctx),
         Stage::Phone(invite, code) => {
-            render_phone(invite, code.as_ref(), screen, remote.relay, relay, inner, buf, ctx)
+            render_phone(invite, code.as_ref(), screen, devices.relay, relay, inner, buf, ctx)
         }
         Stage::Computer(invite) => {
             let (buttons, at) =
-                render_computer(dialog, invite, remote.relay, relay, inner, buf, ctx, hits);
+                render_computer(dialog, invite, devices.relay, relay, inner, buf, ctx, hits);
             cursor = Some(at);
             buttons
         }
-        Stage::Devices => render_devices(dialog, remote, relay, inner, buf, ctx, hits),
+        Stage::Devices => render_devices(dialog, devices, inner, buf, ctx, hits),
     };
     let buttons: Vec<_> = buttons
         .into_iter()
@@ -162,7 +156,7 @@ pub fn render(
 }
 
 fn render_asking(
-    asking: &remote::Asking,
+    asking: &PairingAsk,
     inner: Rect,
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
@@ -209,7 +203,7 @@ const TIME_ROW: u16 = 6;
 
 #[expect(clippy::too_many_arguments, reason = "one stage of the dialog, drawn in place")]
 fn render_phone(
-    invite: Option<&remote::Shown>,
+    invite: Option<&PairingInvite>,
     code: Option<&QrCode>,
     screen: Rect,
     state: RelayState,
@@ -241,7 +235,7 @@ fn render_phone(
         put(buf, inner.x, y + 1, &link, ctx.theme.muted, right);
         return buttons;
     }
-    let left = invite.until.saturating_duration_since(tokio::time::Instant::now());
+    let left = time_left(invite, ctx);
     let steps = if side {
         draw_code(buf, code, inner.x, inner.y);
         let x = inner.x + code_width + GAP;
@@ -289,6 +283,11 @@ fn render_phone_steps(
     render_expiry(x, area.y + TIME_ROW, area.width.min(STEPS), left, state, relay, buf, ctx);
 }
 
+/// How long `invite` can still be used.
+fn time_left(invite: &PairingInvite, ctx: &ViewContext<'_>) -> Duration {
+    Duration::from_secs(invite.until.saturating_sub(ctx.now))
+}
+
 /// How long the link holds, with a bar that empties; or that the relay
 /// is still being reached.
 #[expect(clippy::too_many_arguments, reason = "a row of the dialog, drawn in place")]
@@ -308,7 +307,7 @@ fn render_expiry(
         return;
     }
     let expires = format!("Expires in {} · single use", minutes(left));
-    render_time_left(&expires, left, remote::INVITE_FOR, (x, y, width), right, buf, ctx);
+    render_time_left(&expires, left, INVITE_FOR, (x, y, width), right, buf, ctx);
 }
 
 /// Rows adding a computer takes: what it is for; this computer's link
@@ -322,7 +321,7 @@ const COMPUTER_ROWS: u16 = 13;
 #[expect(clippy::too_many_arguments, reason = "one stage of the dialog, drawn in place")]
 fn render_computer(
     dialog: &PhoneDialog,
-    invite: Option<&remote::Shown>,
+    invite: Option<&PairingInvite>,
     state: RelayState,
     relay: &str,
     inner: Rect,
@@ -349,7 +348,7 @@ fn render_computer(
             let start = super::buttons_ending(&[copy], (right, y), 0, buf, ctx, hits);
             let room = usize::from(start.saturating_sub(x + 2));
             put(buf, x, y, &truncate(&invite.link, room), ctx.theme.muted, right);
-            let left = invite.until.saturating_duration_since(tokio::time::Instant::now());
+            let left = time_left(invite, ctx);
             let expires = format!("Expires in {} · single use", minutes(left));
             put(buf, x, y + 1, &expires, ctx.theme.muted, right);
         }
@@ -386,8 +385,8 @@ fn render_computer(
 
 /// Rows the devices take: what they are for, each kind's heading and
 /// rows, and how they are reached.
-fn devices_rows(devices: &[DeviceState]) -> u16 {
-    let computers = devices.iter().filter(|device| is_computer(device)).count();
+fn devices_rows(devices: &[PairedDevice]) -> u16 {
+    let computers = devices.iter().filter(|device| device.is_computer()).count();
     let phones = devices.len() - computers;
     let rows = |count: usize| u16::try_from(count.max(1)).unwrap_or(u16::MAX);
     3 + 1 + rows(phones) + 1 + 1 + rows(computers) + 2
@@ -395,8 +394,7 @@ fn devices_rows(devices: &[DeviceState]) -> u16 {
 
 fn render_devices(
     dialog: &PhoneDialog,
-    remote: &RemoteState,
-    relay: &str,
+    devices: &Devices,
     inner: Rect,
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
@@ -416,8 +414,8 @@ fn render_devices(
     for computers in [false, true] {
         // A blank row between the kinds.
         y += u16::from(computers);
-        let kind: Vec<usize> = (0..remote.devices.len())
-            .filter(|index| is_computer(&remote.devices[*index]) == computers)
+        let kind: Vec<usize> = (0..devices.devices.len())
+            .filter(|index| devices.devices[*index].is_computer() == computers)
             .collect();
         let name = if computers { "COMPUTERS" } else { "PHONES" };
         let title =
@@ -431,7 +429,7 @@ fn render_devices(
         for index in kind {
             render_device(
                 dialog,
-                &remote.devices[index],
+                &devices.devices[index],
                 index,
                 Rect { y, height: 1, ..inner },
                 buf,
@@ -441,7 +439,8 @@ fn render_devices(
             y += 1;
         }
     }
-    let (status, style) = relay_status(remote.problem.as_deref(), remote.relay, relay, ctx);
+    let (status, style) =
+        relay_status(devices.problem.as_deref(), devices.relay, &devices.address, ctx);
     put(buf, inner.x, y + 1, &truncate(&status, usize::from(inner.width)), style, right);
     vec![
         (PhoneHit::Close, "Close", false),
@@ -453,7 +452,7 @@ fn render_devices(
 /// A device's row: whether it is connected, and its buttons.
 fn render_device(
     dialog: &PhoneDialog,
-    device: &DeviceState,
+    device: &PairedDevice,
     index: usize,
     area: Rect,
     buf: &mut Buffer,

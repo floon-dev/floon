@@ -2,8 +2,7 @@
 //! a header with whose it is and the user's part, and the owner's
 //! terminal as their floon sends it.
 
-use guest::OwnerFloon;
-use protocol::SharedSession;
+use protocol::{SharedSession, VisitedFloon};
 use ratatui::{
     buffer::Buffer,
     layout::{Position, Rect},
@@ -32,7 +31,7 @@ const WHOSE_AT_LEAST: usize = 4;
 
 /// What the view shows.
 pub struct VisitView<'a> {
-    pub floon: &'a OwnerFloon,
+    pub floon: &'a VisitedFloon,
     pub session: &'a SharedSession,
     pub screen: Option<&'a Screen>,
 }

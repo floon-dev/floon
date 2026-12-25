@@ -4,14 +4,13 @@
 use std::time::Duration;
 
 use model::PaneId;
-use protocol::{Ask, AskKind, Invite};
+use protocol::{Ask, AskKind, Invite, RelayState};
 use qrcode::QrCode;
 use ratatui::{
     buffer::Buffer,
     layout::{Margin, Rect},
     style::{Modifier, Style},
 };
-use remote::RelayState;
 
 use super::{
     ViewContext, centered, dialog_buttons, floating_card,

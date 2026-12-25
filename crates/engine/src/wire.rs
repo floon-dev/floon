@@ -19,7 +19,7 @@ use protocol::{
 use term::Screen;
 use tokio::time::Instant;
 
-use crate::{Client, ClientKind, EngineHandle, ScreenSource, SessionsSent, attachments};
+use crate::{Client, ClientOptions, EngineHandle, ScreenSource, SessionsSent, attachments};
 
 /// How often a watched screen is sent at most: often enough to follow an
 /// agent's output, rarely enough that a busy terminal costs little.
@@ -126,8 +126,8 @@ impl WireClient {
                     } else {
                         SessionsSent::Always
                     };
-                    let kind = ClientKind::Remote(self.grant);
-                    self.client = Some(self.handle.connect_with(kind, sessions));
+                    let options = ClientOptions { sessions, ..ClientOptions::device(self.grant) };
+                    self.client = Some(self.handle.connect(options));
                 } else {
                     self.ended = true;
                 }

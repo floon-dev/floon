@@ -34,6 +34,8 @@ mod git_requests;
 mod history;
 mod launch;
 mod monitor;
+mod parts;
+mod presence;
 mod processes;
 mod screenshots;
 mod search;
@@ -54,14 +56,14 @@ use std::{
 
 use model::{PaneId, ProjectId, SessionRef, View, Workspace};
 use protocol::{
-    Activity, AgentActivity, AgentSessions, Command, ErrorCode, Event, MOST_NAMED, PaneInput,
-    SyncState,
+    Activity, AgentActivity, AgentSessions, Command, DeviceRequest, Devices, ErrorCode, Event,
+    MOST_NAMED, PaneInput, SyncState, VisitRequest, Visits,
 };
 use store::{Saved, StateError, StateStore};
 use term::{GhosttyEmulator, GridSize, SpawnSpec, TerminalEvent, TerminalSession};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
-pub use crate::clients::{Client, ClientId, ClientKind, Connection, EngineHandle, SessionsSent};
+pub use crate::clients::{Client, ClientId, ClientOptions, Connection, EngineHandle, SessionsSent};
 use crate::{
     attention::Tracker,
     background::{Done, Worker},
@@ -71,6 +73,8 @@ use crate::{
     git_requests::{Finished, GitWork},
     history::History,
     monitor::{Monitor, Observation, Targets},
+    parts::Desk,
+    presence::Presence,
     processes::Processes,
     screenshots::Screenshots,
     search::Search,
@@ -81,6 +85,7 @@ use crate::{
 
 pub use file_ops::is_text;
 pub use folders::{expand_home, project_folder};
+pub use parts::{DeviceServer, PartServer, ScreensInto, VisitServer};
 pub use syncing::SyncOptions;
 pub use wire::WireClient;
 
@@ -115,6 +120,8 @@ pub struct Started {
     /// [`Event::Model`].
     pub client: Client,
     pub screens: Arc<dyn ScreenSource>,
+    /// The screens of others' sessions joined, those watched.
+    pub visited: Arc<dyn ScreenSource>,
 }
 
 impl std::fmt::Debug for Started {
@@ -169,6 +176,7 @@ pub fn start_with(
     let (conversations, conversations_read) = Conversations::new();
     let (syncer, sync_jobs) = Syncer::new(options.sync);
     let databases = Arc::new(database::Databases::new(options.databases));
+    let presence = Presence::default();
 
     let launches = resumes(&workspace);
     let mut engine = Engine {
@@ -207,11 +215,14 @@ pub fn start_with(
         unsaved: true,
         save_failing: false,
         shutting_down: false,
+        devices: Desk::default(),
+        visits: Desk::default(),
+        presence: presence.clone(),
     };
-    let handle = EngineHandle::new(incoming_tx);
+    let handle = EngineHandle::new(incoming_tx, presence);
     // floon's own interface connects first, so that its view is the one
     // the terminals start for.
-    let (client, connect) = handle.client(ClientKind::Local, SessionsSent::Always);
+    let (client, connect) = handle.client(ClientOptions::INTERFACE);
     engine.connect(connect);
     engine.reconcile();
     engine.show_terminals();
@@ -230,7 +241,8 @@ pub fn start_with(
     };
     tokio::spawn(engine.run(channels));
 
-    Started { handle, client, screens: terminals }
+    let visited = handle.visited();
+    Started { handle, client, screens: terminals, visited }
 }
 
 /// Everything the engine listens to.
@@ -277,6 +289,12 @@ struct Engine {
     databases: Arc<database::Databases>,
     /// Invites, and what waits for the owner.
     sharing: Sharing,
+    /// The user's devices, which another part of floon serves.
+    devices: Desk<DeviceRequest, Devices>,
+    /// Others' sessions joined, also another part's.
+    visits: Desk<VisitRequest, Visits>,
+    /// Whether the user is at the window of an interface.
+    presence: Presence,
     /// Agent sessions synced to the projects' remotes.
     syncer: Syncer,
     /// What floon's own interfaces were told of syncing.
@@ -319,6 +337,9 @@ impl Engine {
                     None | Some(Incoming::Shutdown) => break,
                     Some(Incoming::Connect(connect)) => self.connect(connect),
                     Some(Incoming::Disconnect(client)) => self.disconnect(client),
+                    Some(Incoming::Devices(told)) => self.on_devices(told),
+                    Some(Incoming::Visits(told)) => self.on_visits(told),
+                    Some(Incoming::VisitedScreen(pane)) => self.on_visited_screen(pane),
                     Some(Incoming::Request { client, request, command }) => {
                         let route = Route { client, request };
                         if self.request(route, command) {
@@ -440,15 +461,14 @@ impl Engine {
     /// Takes a client's request; returns whether the engine is to stop.
     fn request(&mut self, route: Route, mut command: Command) -> bool {
         let Some(viewer) = self.clients.get(route.client) else { return false };
-        if let ClientKind::Remote(grant) = viewer.kind
-            && let Some(refusal) = command.refusal(grant, &self.workspace)
-        {
+        let permit = viewer.permit();
+        if let Some(refusal) = permit.refusal(&command, &self.workspace) {
             self.answer_error(route, ErrorCode::NotAllowed, refusal.to_owned());
             return false;
         }
-        if viewer.kind != ClientKind::Local {
-            // The tabs of sheets are this computer's: others neither see
-            // them nor reach them, and count tabs without them.
+        if !permit.has(protocol::Right::Databases) {
+            // Without databases, a client neither sees the tabs of sheets
+            // nor reaches them, and counts tabs without them.
             if let Some(model::Target::Tab(tab)) = command.target()
                 && self.workspace.find_tab(tab).is_some_and(|(_, tab)| tab.sheet().is_some())
             {
@@ -461,7 +481,7 @@ impl Engine {
             }
         }
         // A guest reaches an agent only, never the owner's shell.
-        if let ClientKind::Remote(protocol::Grant::Guest(_)) = viewer.kind
+        if permit.guest().is_some()
             && !command
                 .reaches_agent()
                 .iter()
@@ -546,6 +566,11 @@ impl Engine {
             Command::ClearScreenshots => {
                 let list = self.screenshots.clear();
                 self.publish_screenshots(list);
+            }
+            Command::Device(request) => self.device_request(route, request),
+            Command::Visit(request) => self.visit_request(route, request),
+            Command::WindowUse { change } => {
+                self.presence.note(route.client, change, Instant::now());
             }
             command if command.is_sharing() => self.share_command(route, command),
             command if command.is_sync() => self.sync_command(route, command),
@@ -671,7 +696,7 @@ impl Engine {
         let mut seen = clients::Seen::new(&self.workspace);
         for (id, viewer) in self.clients.iter() {
             if workspace_changed || changed.contains(&id) {
-                self.clients.to(id, seen.model(viewer.kind, &viewer.view));
+                self.clients.to(id, seen.model(viewer.permit(), &viewer.view));
             }
         }
         if workspace_changed {
@@ -742,7 +767,7 @@ impl Engine {
     fn shown_panes(&self) -> HashSet<PaneId> {
         let mut shown = HashSet::new();
         for (_, viewer) in self.clients.iter() {
-            if let Some(person) = viewer.kind.guest() {
+            if let Some(person) = viewer.guest() {
                 let shared = self.workspace.shared_with(person);
                 shown.extend(shared.map(|(_, _, pane)| pane.id));
             } else {

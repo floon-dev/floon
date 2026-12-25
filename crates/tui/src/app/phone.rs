@@ -1,10 +1,11 @@
 //! The phone dialog's behaviour: pairing a phone, allowing it,
-//! disconnecting and removing phones; and what changes in the remote
-//! service show.
+//! disconnecting and removing phones; and what changes of the user's
+//! devices.
 
 use std::{sync::Arc, time::Instant};
 
 use crossterm::event::{KeyCode, KeyEvent};
+use protocol::{Command, DeviceRequest, Devices};
 
 use super::App;
 use crate::{
@@ -23,7 +24,7 @@ impl App {
     /// Opens the phone dialog; where this window serves no phones, says
     /// why.
     pub(super) fn open_phone(&mut self) {
-        if self.options.remote.is_none() {
+        if !self.devices.served {
             let lines = [format!(
                 "Devices work with the first {} window. Use that one to pair.",
                 meta::APP_DISPLAY_NAME
@@ -34,22 +35,22 @@ impl App {
         self.phone = Some(PhoneDialog::default());
     }
 
-    /// Takes what the remote service shows now. A phone that asks opens
+    /// Takes how the devices are now. A phone that asks opens
     /// the dialog: it waits for the user.
-    pub(super) fn on_remote_state(&mut self, state: Arc<remote::RemoteState>) {
-        let asked = self.remote.asking.is_some();
-        let paired = self.remote.devices.len();
-        let invited = self.remote.invite.is_some();
-        self.remote = state;
+    pub(super) fn on_devices(&mut self, devices: Arc<Devices>) {
+        let asked = self.devices.asking.is_some();
+        let paired = self.devices.devices.len();
+        let invited = self.devices.invite.is_some();
+        self.devices = devices;
         // The link used or expired: back to the devices.
         if invited
-            && self.remote.invite.is_none()
-            && self.remote.asking.is_none()
+            && self.devices.invite.is_none()
+            && self.devices.asking.is_none()
             && let Some(phone) = &mut self.phone
         {
             phone.adding = None;
         }
-        if let Some(asking) = &self.remote.asking
+        if let Some(asking) = &self.devices.asking
             && !asked
         {
             if self.phone.is_none() {
@@ -60,24 +61,24 @@ impl App {
                 desktop::notify(&format!("{} wants to pair", asking.name), "Allow it in floon");
             }
         }
-        if self.remote.devices.len() > paired
-            && let Some(device) = self.remote.devices.last()
+        if self.devices.devices.len() > paired
+            && let Some(device) = self.devices.devices.last()
         {
             let text = format!("{} is paired", device.name);
             self.toasts.push(Toast::new(text, ToastKind::Info));
         }
         if let Some(phone) = &mut self.phone {
-            phone.selected = phone.selected.min(self.remote.devices.len().saturating_sub(1));
+            phone.selected = phone.selected.min(self.devices.devices.len().saturating_sub(1));
         }
     }
 
     /// Whether the dialog shows how long the link to pair holds.
     pub(super) fn phone_counting_down(&self) -> bool {
-        self.phone.is_some() && self.remote.invite.is_some()
+        self.phone.is_some() && self.devices.invite.is_some()
     }
 
     pub(super) fn on_phone_key(&mut self, key: KeyEvent) {
-        let asking = self.remote.asking.is_some();
+        let asking = self.devices.asking.is_some();
         let adding = self.phone.as_ref().and_then(|phone| phone.adding);
         // The other computer's link is typed or pasted here.
         if !asking
@@ -91,7 +92,7 @@ impl App {
             return;
         }
         let selected = self.phone.as_ref().map_or(0, |phone| phone.selected);
-        let order = views::phone::listed(&self.remote.devices);
+        let order = views::phone::listed(&self.devices.devices);
         let at = order.iter().position(|index| *index == selected).unwrap_or(0);
         let hit = match key.code {
             KeyCode::Char('y') | KeyCode::Enter if asking => PhoneHit::Allow,
@@ -131,7 +132,7 @@ impl App {
         match hit {
             Some(Hit::Phone(hit)) => self.on_phone(hit),
             // Outside, it closes, as Esc; a phone that asks keeps it open.
-            Some(Hit::Backdrop) if self.remote.asking.is_none() => {
+            Some(Hit::Backdrop) if self.devices.asking.is_none() => {
                 let hit = if self.phone.as_ref().is_some_and(|phone| phone.adding.is_some()) {
                     PhoneHit::StopPairing
                 } else {
@@ -143,8 +144,11 @@ impl App {
         }
     }
 
+    fn ask_devices(&self, request: DeviceRequest) {
+        self.engine.send(Command::Device(request));
+    }
+
     fn on_phone(&mut self, hit: PhoneHit) {
-        let Some(remote) = self.options.remote.clone() else { return };
         match hit {
             PhoneHit::AddPhone | PhoneHit::AddComputer => {
                 if let Some(phone) = &mut self.phone {
@@ -154,7 +158,7 @@ impl App {
                     phone.link = TextInput::default();
                     phone.error = None;
                 }
-                remote.pair();
+                self.ask_devices(DeviceRequest::Pair);
             }
             PhoneHit::PairLink => {
                 let typed = self.phone.as_ref().map(|phone| phone.link.value().trim());
@@ -167,19 +171,19 @@ impl App {
                     }
                 } else {
                     // Pairing goes on in its own dialog.
-                    remote.stop_pairing();
+                    self.ask_devices(DeviceRequest::StopPairing);
                     self.phone = None;
                 }
             }
             PhoneHit::StopPairing => {
-                remote.stop_pairing();
+                self.ask_devices(DeviceRequest::StopPairing);
                 if let Some(phone) = &mut self.phone {
                     phone.adding = None;
                     phone.error = None;
                 }
             }
             PhoneHit::CopyLink => {
-                let Some(invite) = &self.remote.invite else { return };
+                let Some(invite) = &self.devices.invite else { return };
                 let link = invite.link.clone();
                 let computer =
                     self.phone.as_ref().and_then(|phone| phone.adding) == Some(Adding::Computer);
@@ -195,8 +199,8 @@ impl App {
                     Err(err) => self.toast(format!("Copy failed: {err}"), ToastKind::Error),
                 }
             }
-            PhoneHit::Allow => remote.decide(true),
-            PhoneHit::Deny => remote.decide(false),
+            PhoneHit::Allow => self.ask_devices(DeviceRequest::Answer { allow: true }),
+            PhoneHit::Deny => self.ask_devices(DeviceRequest::Answer { allow: false }),
             PhoneHit::Close => self.phone = None,
             PhoneHit::Select(index) => {
                 if let Some(phone) = &mut self.phone {
@@ -204,13 +208,15 @@ impl App {
                 }
             }
             PhoneHit::Remove(index) => {
-                if let Some(device) = self.remote.devices.get(index) {
-                    remote.remove(device.key);
+                if let Some(device) = self.devices.devices.get(index) {
+                    let device = device.id.clone();
+                    self.ask_devices(DeviceRequest::Remove { device });
                 }
             }
             PhoneHit::Pause(index) => {
-                if let Some(device) = self.remote.devices.get(index) {
-                    remote.pause(device.key, !device.paused);
+                if let Some(device) = self.devices.devices.get(index) {
+                    let (device, paused) = (device.id.clone(), !device.paused);
+                    self.ask_devices(DeviceRequest::Pause { device, paused });
                 }
             }
         }

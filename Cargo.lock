@@ -620,12 +620,9 @@ version = "0.1.29"
 dependencies = [
  "clap",
  "directories",
- "engine",
- "guest",
  "meta",
  "miette",
- "protocol",
- "remote",
+ "service",
  "store",
  "tempfile",
  "tokio",
@@ -1777,7 +1774,6 @@ dependencies = [
  "protocol",
  "relay",
  "remote",
- "screen",
  "serde",
  "serde_json",
  "store",
@@ -4441,6 +4437,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "service"
+version = "0.1.29"
+dependencies = [
+ "engine",
+ "guest",
+ "meta",
+ "remote",
+ "store",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "sha1"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5578,10 +5589,10 @@ dependencies = [
  "arboard",
  "base64 0.22.1",
  "crossterm",
+ "e2e",
  "edits",
  "engine",
  "futures",
- "guest",
  "image",
  "meta",
  "model",
@@ -5590,7 +5601,6 @@ dependencies = [
  "qrcode",
  "ratatui",
  "ratatui-image",
- "remote",
  "screen",
  "sql",
  "store",

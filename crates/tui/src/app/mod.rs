@@ -24,7 +24,7 @@ use engine::ScreenSource;
 use engine::{Connection, Started};
 use futures::StreamExt;
 use model::{PaneId, PanelKind, PersonId, ProjectId, TabId, View, Workspace};
-use protocol::{Activity, AgentSessions, Command, Event, PaneInput, SyncState};
+use protocol::{Activity, AgentSessions, Command, Event, PaneInput, SyncState, WindowUse};
 use ratatui::layout::{Position, Rect};
 use screen::{CursorShape, GridSize, MouseButton};
 use store::Config;
@@ -93,15 +93,11 @@ pub struct Options {
     pub update_checker: update::Checker,
     /// Problems found while starting, shown as errors.
     pub problems: Vec<String>,
-    /// Pairs phones and serves them; `None` where this window does not.
-    pub remote: Option<remote::RemoteHandle>,
-    /// Joins others' sessions; `None` where this window does not.
-    pub guest: Option<::guest::GuestHandle>,
 }
 
 /// Runs the user interface until the user quits.
 pub async fn run(started: Started, mut options: Options) -> Result<()> {
-    let Started { client, screens, .. } = started;
+    let Started { client, screens, visited, .. } = started;
     let engine::Client { connection, events } = client;
     let (config_tx, config_changes) = mpsc::unbounded_channel();
     let _watcher = store::watch_file(&options.config_path, move || {
@@ -115,7 +111,7 @@ pub async fn run(started: Started, mut options: Options) -> Result<()> {
     let picker = crate::thumbnails::query_picker();
     let mut guard = ScreenGuard::enter()?;
     let problems = std::mem::take(&mut options.problems);
-    let mut app = App::new(connection, screens, options, (&theme, picker));
+    let mut app = App::new(connection, (screens, visited), options, (&theme, picker));
     for problem in problems {
         app.toasts.push(Toast::new(problem, ToastKind::Error).lasting(STARTUP_PROBLEM));
     }
@@ -217,6 +213,8 @@ struct Shown {
 struct App {
     engine: Connection,
     screens: Arc<dyn ScreenSource>,
+    /// Those of others' sessions the user joined.
+    visited_screens: Arc<dyn ScreenSource>,
     workspace: Arc<Workspace>,
     /// How this interface shows the workspace.
     view: Arc<View>,
@@ -313,8 +311,10 @@ struct App {
     /// The tools panel's views: files, git.
     tools: ToolViews,
     toasts: Vec<Toast>,
-    /// What the remote service shows: pairing, the phones paired.
-    remote: Arc<remote::RemoteState>,
+    /// The user's devices: pairing, the phones paired.
+    devices: Arc<protocol::Devices>,
+    /// When the engine was last told that the user uses the window.
+    said_used: Option<Instant>,
     /// The phone dialog, when open.
     phone: Option<PhoneDialog>,
     /// What the engine says of sharing: links open, who asks, who is online.
@@ -336,7 +336,7 @@ struct App {
 impl App {
     fn new(
         engine: Connection,
-        screens: Arc<dyn ScreenSource>,
+        (screens, visited_screens): (Arc<dyn ScreenSource>, Arc<dyn ScreenSource>),
         options: Options,
         (theme, picker): (&Theme, ratatui_image::picker::Picker),
     ) -> Self {
@@ -352,6 +352,7 @@ impl App {
         Self {
             engine,
             screens,
+            visited_screens,
             // Until the engine's first event, its model.
             workspace: Arc::default(),
             view: Arc::default(),
@@ -406,7 +407,8 @@ impl App {
             project_list: ProjectList::default(),
             tools: ToolViews::default(),
             toasts: Vec::new(),
-            remote: Arc::default(),
+            devices: Arc::default(),
+            said_used: None,
             phone: None,
             sharing: crate::sharing::Sharing::default(),
             share: None,
@@ -426,15 +428,6 @@ impl App {
     ) -> Result<()> {
         let mut input = EventStream::new();
         let mut needs_draw = true;
-        let mut remote_changes = self.options.remote.as_ref().map(remote::RemoteHandle::state);
-        if let Some(changes) = &mut remote_changes {
-            self.remote = changes.borrow_and_update().clone();
-        }
-        let mut guest_changes = self.options.guest.as_ref().map(::guest::GuestHandle::state);
-        if let Some(changes) = &mut guest_changes {
-            self.guest.state = changes.borrow_and_update().clone();
-        }
-        let mut guest_screens = self.options.guest.as_ref().map(|guest| guest.screens().changes());
         // When the last frame was drawn: animations and spinners draw the
         // next one a fixed time after it. A deadline, not a sleep started
         // anew on each pass, which events arriving often would postpone
@@ -510,17 +503,6 @@ impl App {
                 Some(()) = config_changes.recv() => {
                     self.reload_config();
                     needs_draw = true;
-                }
-                Some(state) = next_change(&mut remote_changes), if remote_changes.is_some() => {
-                    self.on_remote_state(state);
-                    needs_draw = true;
-                }
-                Some(state) = next_change(&mut guest_changes), if guest_changes.is_some() => {
-                    self.on_guest_state(state);
-                    needs_draw = true;
-                }
-                Some(_) = next_change(&mut guest_screens), if guest_screens.is_some() => {
-                    needs_draw |= self.guest.visiting.is_some();
                 }
                 () = tokio::time::sleep(Duration::from_secs(1)), if self.phone_counting_down() || self.share_counting_down() => {
                     needs_draw = true;
@@ -654,7 +636,10 @@ impl App {
                 }
             }
             Event::Screenshots { screenshots } => self.shelf.update(screenshots),
-            Event::Screen { pane } => return self.layout.pane(pane).is_some(),
+            Event::Screen { pane } => {
+                let visited = self.guest.visiting.as_ref().is_some_and(|visit| visit.pane == pane);
+                return visited || self.layout.pane(pane).is_some();
+            }
             Event::Attention { pane, attention } => {
                 self.notify(pane, attention);
                 return false;
@@ -662,6 +647,8 @@ impl App {
             Event::Error { message, .. } => self.toast(message, ToastKind::Error),
             Event::Sharing { invites, asks, presence } => self.on_sharing(invites, asks, presence),
             Event::Sync { sync } => self.on_sync(sync),
+            Event::Devices { devices } => self.on_devices(devices),
+            Event::Visits { visits } => self.on_visits(visits),
             Event::Joined { ask, person } => {
                 self.on_joined(ask, person);
                 return true;
@@ -840,16 +827,27 @@ impl App {
         }
     }
 
+    /// Says that the user is at this window, or left it: while they are
+    /// here, phones are not told what agents ask. That they use it is said
+    /// once a second at most.
+    fn say_window_use(&mut self, event: &InputEvent) {
+        let change = match event {
+            InputEvent::FocusGained => WindowUse::Focused,
+            InputEvent::FocusLost => WindowUse::Left,
+            _ => {
+                if self.said_used.is_some_and(|said| said.elapsed() < Duration::from_secs(1)) {
+                    return;
+                }
+                self.said_used = Some(Instant::now());
+                WindowUse::Used
+            }
+        };
+        self.engine.send(Command::WindowUse { change });
+    }
+
     /// Handles user input; returns whether the user asked to quit.
     fn on_input(&mut self, event: InputEvent) -> bool {
-        // While the user is here, phones are not told what agents ask.
-        if let Some(remote) = &self.options.remote {
-            match event {
-                InputEvent::FocusGained => remote.window_focused(true),
-                InputEvent::FocusLost => remote.window_focused(false),
-                _ => remote.window_used(),
-            }
-        }
+        self.say_window_use(&event);
         match event {
             InputEvent::Key(key) => self.on_key(key),
             InputEvent::Mouse(mouse) => self.on_mouse(mouse),
@@ -927,16 +925,6 @@ async fn next_update(
         Some(updates) => updates.recv().await,
         None => std::future::pending().await,
     }
-}
-
-/// A watched value once it changes; never once its sender is gone.
-async fn next_change<T: Clone>(changes: &mut Option<tokio::sync::watch::Receiver<T>>) -> Option<T> {
-    let Some(receiver) = changes else { return std::future::pending().await };
-    if receiver.changed().await.is_err() {
-        *changes = None;
-        return None;
-    }
-    Some(receiver.borrow_and_update().clone())
 }
 
 async fn sleep_until(deadline: Option<Instant>) {

@@ -4,10 +4,11 @@
 use std::{sync::Arc, time::Duration};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use engine::testing::DeviceManager;
 use futures::{SinkExt, StreamExt};
 use protocol::wire::{ClientMessage, Hello, PROTOCOL_VERSION, ServerMessage};
+use protocol::{Devices, RelayState};
 use relay::wire::{self, FromRelay, Key, ToRelay};
-use remote::RemoteState;
 use snow::{HandshakeState, TransportState};
 use store::Saved;
 use tokio::{net::TcpListener, sync::watch, time::timeout};
@@ -195,8 +196,8 @@ impl Phone {
 
 /// Waits until the remote state holds what `done` looks for.
 async fn state_until<T>(
-    state: &mut watch::Receiver<Arc<RemoteState>>,
-    done: impl Fn(&RemoteState) -> Option<T>,
+    state: &mut watch::Receiver<Arc<Devices>>,
+    done: impl Fn(&Devices) -> Option<T>,
 ) -> T {
     timeout(WAIT, async {
         loop {
@@ -223,14 +224,15 @@ async fn a_phone_pairs_works_comes_back_is_disconnected_and_removed() {
         sync_identity: dir.path().join("sync-identity"),
         name: "test floon".into(),
     };
-    let handle = remote::start(options, started.handle.clone(), started.screens.clone()).unwrap();
-    let mut state = handle.state();
-    assert_eq!(state.borrow().relay, remote::RelayState::Off);
+    let _remote = remote::start(options, started.handle.clone(), started.screens.clone()).unwrap();
+    let devices = DeviceManager::connect(&started.handle);
+    let mut state = devices.devices();
+    assert_eq!(state.borrow().relay, RelayState::Off);
 
     // floon shows a code; the phone reads what it holds.
-    handle.pair();
+    devices.pair();
     let link = state_until(&mut state, |s| {
-        (s.relay == remote::RelayState::Connected)
+        (s.relay == RelayState::Connected)
             .then(|| s.invite.as_ref().map(|i| i.link.clone()))
             .flatten()
     })
@@ -250,7 +252,7 @@ async fn a_phone_pairs_works_comes_back_is_disconnected_and_removed() {
     let asking = state_until(&mut state, |s| s.asking.clone()).await;
     assert_eq!((asking.name.as_str(), asking.code.as_str()), ("Test phone", code.as_str()));
     assert!(!asking.syncs);
-    handle.decide(true);
+    devices.answer(true);
     assert_eq!(phone.hear().await, serde_json::json!({ "pairing": "allowed" }));
     // A phone is given no sync key, and none is made for it.
     assert!(matches!(phone.hello().await, ServerMessage::Welcome { .. }));
@@ -274,12 +276,10 @@ async fn a_phone_pairs_works_comes_back_is_disconnected_and_removed() {
 
     // Disconnected, it stays paired but cannot reach floon, which leaves
     // the relay: no phone it lets in remains.
-    let key = state.borrow().devices[0].key;
-    handle.pause(key, true);
-    state_until(&mut state, |s| {
-        (s.devices[0].paused && s.relay == remote::RelayState::Off).then_some(())
-    })
-    .await;
+    let device = state.borrow().devices[0].id.clone();
+    devices.pause(device.clone(), true);
+    state_until(&mut state, |s| (s.devices[0].paused && s.relay == RelayState::Off).then_some(()))
+        .await;
     loop {
         if let Got::Relay(FromRelay::Offline { key }) = phone.next().await
             && key == floon
@@ -289,13 +289,13 @@ async fn a_phone_pairs_works_comes_back_is_disconnected_and_removed() {
     }
 
     // Connected again, it reaches floon as before.
-    handle.pause(key, false);
+    devices.pause(device, false);
     phone.until_online().await;
     phone.handshake(None).await;
     assert!(matches!(phone.hello().await, ServerMessage::Welcome { .. }));
 
     // Removed, it can no longer reach floon.
-    handle.remove(state.borrow().devices[0].key);
+    devices.remove(state.borrow().devices[0].id.clone());
     state_until(&mut state, |s| s.devices.is_empty().then_some(())).await;
     loop {
         if let Got::Relay(FromRelay::Offline { key }) = phone.next().await
@@ -321,11 +321,12 @@ async fn a_phone_without_the_code_cannot_pair() {
         sync_identity: dir.path().join("sync-identity"),
         name: "test floon".into(),
     };
-    let handle = remote::start(options, started.handle.clone(), started.screens.clone()).unwrap();
-    let mut state = handle.state();
-    handle.pair();
+    let _remote = remote::start(options, started.handle.clone(), started.screens.clone()).unwrap();
+    let devices = DeviceManager::connect(&started.handle);
+    let mut state = devices.devices();
+    devices.pair();
     let link = state_until(&mut state, |s| {
-        (s.relay == remote::RelayState::Connected)
+        (s.relay == RelayState::Connected)
             .then(|| s.invite.as_ref().map(|i| i.link.clone()))
             .flatten()
     })
@@ -345,7 +346,7 @@ async fn a_phone_without_the_code_cannot_pair() {
 struct Paired {
     phone: Phone,
     model: serde_json::Value,
-    _floon: (engine::Started, remote::RemoteHandle, tempfile::TempDir),
+    _floon: (engine::Started, remote::Remote, DeviceManager, tempfile::TempDir),
 }
 
 async fn paired() -> Paired {
@@ -360,11 +361,12 @@ async fn paired() -> Paired {
         sync_identity: dir.path().join("sync-identity"),
         name: "test floon".into(),
     };
-    let handle = remote::start(options, started.handle.clone(), started.screens.clone()).unwrap();
-    let mut state = handle.state();
-    handle.pair();
+    let remote = remote::start(options, started.handle.clone(), started.screens.clone()).unwrap();
+    let devices = DeviceManager::connect(&started.handle);
+    let mut state = devices.devices();
+    devices.pair();
     let link = state_until(&mut state, |s| {
-        (s.relay == remote::RelayState::Connected)
+        (s.relay == RelayState::Connected)
             .then(|| s.invite.as_ref().map(|i| i.link.clone()))
             .flatten()
     })
@@ -377,11 +379,11 @@ async fn paired() -> Paired {
     phone.until_online().await;
     phone.handshake(Some(&psk)).await;
     state_until(&mut state, |s| s.asking.clone()).await;
-    handle.decide(true);
+    devices.answer(true);
     phone.hear().await;
     phone.hello().await;
     let model = phone.hear().await;
-    Paired { phone, model, _floon: (started, handle, dir) }
+    Paired { phone, model, _floon: (started, remote, devices, dir) }
 }
 
 /// A web app that answers every request with `hello`.
@@ -572,7 +574,8 @@ async fn guests_join_a_session_through_its_link_and_leave_when_removed() {
         sync_identity: dir.path().join("sync-identity"),
         name: "test floon".into(),
     };
-    let handle = remote::start(options, started.handle.clone(), started.screens.clone()).unwrap();
+    let _remote = remote::start(options, started.handle.clone(), started.screens.clone()).unwrap();
+    let devices = DeviceManager::connect(&started.handle);
     let pane = owner_hears(&mut started.client.events, |event| match event {
         protocol::Event::Model { workspace, view } => view.focused_pane(&workspace),
         _ => None,
@@ -590,8 +593,8 @@ async fn guests_join_a_session_through_its_link_and_leave_when_removed() {
     })
     .await;
     assert!(link.starts_with("https://floon.dev/join#1."), "{link}");
-    let mut state = handle.state();
-    state_until(&mut state, |s| (s.relay == remote::RelayState::Connected).then_some(())).await;
+    let mut state = devices.devices();
+    state_until(&mut state, |s| (s.relay == RelayState::Connected).then_some(())).await;
 
     // Ana joins, and sees that session alone, without the workspace.
     let (mut ana, ana_secret) = join(&relay, &link, "Ana", owner).await;
@@ -643,7 +646,8 @@ async fn guests_join_a_session_through_its_link_and_leave_when_removed() {
 struct Floon {
     relay: String,
     started: engine::Started,
-    handle: remote::RemoteHandle,
+    remote: remote::Remote,
+    devices: DeviceManager,
     /// The pane of the project floon starts with.
     pane: model::PaneId,
     dir: tempfile::TempDir,
@@ -661,13 +665,14 @@ async fn floon() -> Floon {
         sync_identity: dir.path().join("sync-identity"),
         name: "test floon".into(),
     };
-    let handle = remote::start(options, started.handle.clone(), started.screens.clone()).unwrap();
+    let remote = remote::start(options, started.handle.clone(), started.screens.clone()).unwrap();
+    let devices = DeviceManager::connect(&started.handle);
     let pane = owner_hears(&mut started.client.events, |event| match event {
         protocol::Event::Model { workspace, view } => view.focused_pane(&workspace),
         _ => None,
     })
     .await;
-    Floon { relay, started, handle, pane, dir }
+    Floon { relay, started, remote, devices, pane, dir }
 }
 
 /// Shares `pane`, which runs an agent, from floon's own interface; the
@@ -701,11 +706,11 @@ async fn answered(phone: &mut Phone, id: u64) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_join_link_stays_good_after_the_owners_phone_opened_it() {
-    let Floon { relay, mut started, handle, pane, dir } = floon().await;
-    let mut state = handle.state();
-    handle.pair();
+    let Floon { relay, mut started, remote: _remote, devices, pane, dir } = floon().await;
+    let mut state = devices.devices();
+    devices.pair();
     let link = state_until(&mut state, |s| {
-        (s.relay == remote::RelayState::Connected)
+        (s.relay == RelayState::Connected)
             .then(|| s.invite.as_ref().map(|i| i.link.clone()))
             .flatten()
     })
@@ -716,7 +721,7 @@ async fn a_join_link_stays_good_after_the_owners_phone_opened_it() {
     phone.until_online().await;
     phone.handshake(Some(&psk)).await;
     state_until(&mut state, |s| s.asking.clone()).await;
-    handle.decide(true);
+    devices.answer(true);
     phone.hear().await;
     phone.hello().await;
 
@@ -738,7 +743,7 @@ async fn a_join_link_stays_good_after_the_owners_phone_opened_it() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_guest_removed_while_away_is_told_on_coming_back_and_forgotten() {
-    let Floon { relay, mut started, handle: _handle, pane, dir } = floon().await;
+    let Floon { relay, mut started, remote: _remote, pane, dir, .. } = floon().await;
     engine::testing::start_agent(&mut started.client, dir.path(), pane).await;
     let link = share(&mut started.client, pane).await;
     let (mut ana, secret) = join(&relay, &link, "Ana", &mut started.client).await;
@@ -789,7 +794,7 @@ async fn a_guest_removed_while_away_is_told_on_coming_back_and_forgotten() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_owner_learns_when_the_relay_keeps_no_more_invites() {
-    let Floon { mut started, handle, pane, dir, .. } = floon().await;
+    let Floon { mut started, remote: _remote, devices, pane, dir, .. } = floon().await;
     let owner = &mut started.client;
     for _ in 1..protocol::MOST_INVITES {
         owner.connection.send(protocol::Command::SplitPane {
@@ -819,6 +824,6 @@ async fn the_owner_learns_when_the_relay_keeps_no_more_invites() {
     for pane in &panes {
         share(owner, *pane).await;
     }
-    let problem = state_until(&mut handle.state(), |s| s.problem.clone()).await;
+    let problem = state_until(&mut devices.devices(), |s| s.problem.clone()).await;
     assert!(problem.contains("relay keeps at most"), "{problem}");
 }

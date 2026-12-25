@@ -9,7 +9,10 @@ use model::{
 use screen::{GridSize, KeyInput, MouseInput, Scroll};
 use serde::{Deserialize, Serialize};
 
-use crate::{AskId, DatabaseRequest, FileOp, GitRequest, InviteId, Launch, SyncMode};
+use crate::{
+    AskId, DatabaseRequest, DeviceRequest, FileOp, GitRequest, InviteId, Launch, SyncMode,
+    VisitRequest, WindowUse,
+};
 
 /// Names a request of one client: the answers to it repeat it. Clients
 /// count their own; two clients may use the same.
@@ -357,6 +360,19 @@ pub enum Command {
         project: ProjectId,
         version: String,
     },
+    /// Pairs a device, or changes the paired ones; what came of it shows
+    /// in [`Event::Devices`](crate::Event). From floon's own interface
+    /// only. Added in revision 17.
+    Device(DeviceRequest),
+    /// Joins a session of another floon, works in it, or pairs with that
+    /// floon; what came of it shows in [`Event::Visits`](crate::Event).
+    /// From floon's own interface only. Added in revision 18.
+    Visit(VisitRequest),
+    /// How the user is at the sender's window. From floon's own interface
+    /// only. Added in revision 17.
+    WindowUse {
+        change: WindowUse,
+    },
     /// Save the workspace and stop all terminals.
     Shutdown,
 }
@@ -446,25 +462,6 @@ impl Command {
             Self::WatchConversations { panes } => panes.len() > MOST_NAMED,
             _ => false,
         }
-    }
-
-    /// Whether a client in another process may send it: not stopping
-    /// floon, nor choosing which of the computer's folders it watches for
-    /// screenshots, which only floon's own interface does, nor what
-    /// floon's own services tell the engine of invites. Sync, a
-    /// project's default too, is set in floon's own interface only.
-    #[must_use]
-    pub fn allowed_remotely(&self) -> bool {
-        !matches!(
-            self,
-            Self::Shutdown
-                | Self::WatchScreenshots { .. }
-                | Self::InviteLink { .. }
-                | Self::AskToJoin { .. }
-                | Self::SetProjectSync { .. }
-                | Self::Database(_)
-                | Self::OpenSheet { .. }
-        ) && !self.is_sync()
     }
 
     /// Whether it is about syncing sessions.
@@ -568,6 +565,9 @@ impl Command {
             | Self::Allow { .. }
             | Self::Deny { .. }
             | Self::ListSynced
+            | Self::Device(_)
+            | Self::Visit(_)
+            | Self::WindowUse { .. }
             | Self::Shutdown => None,
         }
     }

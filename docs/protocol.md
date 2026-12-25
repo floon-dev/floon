@@ -36,9 +36,10 @@ clients at once (`crates/engine/src/clients.rs`):
   saved.
 - The **answers** to a request go to the client that asked; everything
   else goes to all.
-- What a client may ask depends on where it runs: `shutdown` and
-  `watch_screenshots` are refused from another process
-  (`Command::allowed_remotely`).
+- What a client may ask is its **permit** (`crates/protocol/src/rights.rs`):
+  whose it is, and which rights it has. Every command needs one right. A
+  device has neither databases, sync nor the computer floon runs on, so
+  that `shutdown` and `watch_screenshots`, for example, are refused.
 
 ## Messages
 

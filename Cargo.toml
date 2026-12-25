@@ -25,6 +25,7 @@ protocol = { path = "crates/protocol" }
 relay = { path = "crates/relay" }
 remote = { path = "crates/remote" }
 screen = { path = "crates/screen" }
+service = { path = "crates/service" }
 sql = { path = "crates/sql" }
 store = { path = "crates/store" }
 sync = { path = "crates/sync" }

@@ -13,25 +13,9 @@ use std::{
     sync::Arc,
 };
 
+use protocol::Pairing;
 use relay::wire::Key;
 use serde::{Deserialize, Serialize};
-
-/// Where pairing this computer with another floon is.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Pairing {
-    Connecting,
-    /// The other floon's owner is asked; the code both screens show.
-    Asking {
-        code: String,
-    },
-    /// Paired with the floon of the computer named: its sessions sync
-    /// here.
-    Paired {
-        floon: String,
-    },
-    /// It did not work: why.
-    Failed(String),
-}
 
 /// Keeps the sync key a pairing gave, where this computer's sync reads
 /// it.
@@ -197,7 +181,7 @@ pub(crate) fn keep(
     floons: &mut PairedFloons,
 ) -> Pairing {
     if let Err(err) = keep.keep(&paired.identity) {
-        return Pairing::Failed(format!("Could not keep the sync key: {err}"));
+        return Pairing::Failed { why: format!("Could not keep the sync key: {err}") };
     }
     let floon = PairedFloon { relay, key: paired.floon.to_text(), name: paired.name.clone() };
     if let Err(err) = floons.add(floon) {

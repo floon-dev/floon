@@ -72,7 +72,7 @@ fn now() -> u64 {
 impl Engine {
     /// Carries out a command about sharing.
     pub(crate) fn share_command(&mut self, route: Route, command: Command) {
-        let guest = self.clients.get(route.client).and_then(|viewer| viewer.kind.guest());
+        let guest = self.clients.get(route.client).and_then(crate::clients::Viewer::guest);
         match (command, guest) {
             (Command::AskToWrite { pane }, Some(person)) => {
                 let asked = self
@@ -282,7 +282,7 @@ impl Engine {
     pub(crate) fn publish_sharing(&mut self) {
         self.sharing.settle(&self.workspace, now());
         let mut online: Vec<PersonId> =
-            self.clients.iter().filter_map(|(_, viewer)| viewer.kind.guest()).collect();
+            self.clients.iter().filter_map(|(_, viewer)| viewer.guest()).collect();
         online.sort_unstable();
         online.dedup();
         let told = (
@@ -310,7 +310,7 @@ impl Engine {
         let activity = &self.activity;
         let out = std::mem::take(&mut self.sharing.out);
         for (client, viewer) in self.clients.iter_mut() {
-            let Some(person) = viewer.kind.guest() else { continue };
+            let Some(person) = viewer.guest() else { continue };
             let sessions = Arc::new(shared(&snapshot, person, online, &self.sharing.asks));
             if viewer.shared.as_ref() == Some(&sessions) {
                 continue;

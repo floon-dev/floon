@@ -10,51 +10,71 @@ use std::{
         Arc, RwLock,
         atomic::{AtomicU64, Ordering},
     },
+    time::Instant,
 };
 
 use model::{PaneId, PersonId, View, Workspace};
 use protocol::{
-    AgentSessions, Attention, Command, ErrorCode, Event, Folder, GitStatus, Grant, Overview,
-    RequestId, SharedSession, Snapshot,
+    AgentSessions, Attention, Command, DeviceRequest, Devices, ErrorCode, Event, Folder, GitStatus,
+    Grant, Overview, Permit, RequestId, Right, SharedSession, Snapshot, VisitRequest, Visits,
 };
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
-use crate::{Engine, attention};
+use crate::{
+    Engine, attention,
+    parts::{FromPart, VisitedScreens},
+    presence::Presence,
+};
 
 /// Names a connected client, for as long as it is connected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ClientId(pub(crate) u64);
 
-/// Where a client runs, which decides what it may ask for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ClientKind {
-    /// floon's own interface, in floon's process: it may stop floon, and
-    /// its view is the one saved.
-    Local,
-    /// An app or a floon in another process, e.g. on a phone: the owner's,
-    /// or a guest's.
-    Remote(Grant),
-    /// A part of floon working for the owner's devices, such as their
-    /// notifications and invites: told what they are, and alone may tell
-    /// the engine what came through the relay
-    /// ([`Command::allowed_remotely`]).
-    Service,
+/// What a client is to the engine: what it may do, and what it is sent.
+#[derive(Debug, Clone, Copy)]
+pub struct ClientOptions {
+    pub permit: Permit,
+    /// When it is sent the saved agent sessions.
+    pub sessions: SessionsSent,
+    /// Whether it is sent its [`Overview`]; an interface that keeps a
+    /// [`Snapshot`] works it out itself.
+    pub overview: bool,
+    /// Whether its view is the one saved.
+    pub keeps_view: bool,
 }
 
-impl ClientKind {
-    /// The guest, for a guest's client.
+impl ClientOptions {
+    /// floon's own interface.
+    pub const INTERFACE: Self = Self {
+        permit: Permit::INTERFACE,
+        sessions: SessionsSent::Always,
+        overview: false,
+        keeps_view: true,
+    };
+    /// A part of floon working for the owner's devices, such as their
+    /// notifications and invites.
+    pub const SERVICE: Self = Self {
+        permit: Permit::SERVICE,
+        sessions: SessionsSent::WhileWatched,
+        overview: true,
+        keeps_view: false,
+    };
+
+    /// A device of the owner's, or of a guest's: guests are told of their
+    /// sessions in place of an overview.
     #[must_use]
-    pub fn guest(self) -> Option<PersonId> {
-        match self {
-            Self::Local | Self::Service => None,
-            Self::Remote(grant) => grant.guest(),
+    pub const fn device(grant: Grant) -> Self {
+        Self {
+            permit: Permit::device(grant),
+            sessions: SessionsSent::Always,
+            overview: matches!(grant, Grant::Owner),
+            keeps_view: false,
         }
     }
 }
 
-/// The workspace as each kind of client sees it: floon's own interface
-/// whole; other processes, such as devices, without the tabs of sheets,
-/// as databases are reached on this computer only. Worked out once.
+/// The workspace as clients see it: whole where they may reach databases,
+/// else without the tabs of sheets. Worked out once.
 pub(crate) struct Seen<'a> {
     whole: &'a Arc<Workspace>,
     without_sheets: Option<Arc<Workspace>>,
@@ -65,8 +85,8 @@ impl<'a> Seen<'a> {
         Self { whole, without_sheets: None }
     }
 
-    /// The workspace for clients in other processes.
-    pub(crate) fn workspace(&mut self) -> Arc<Workspace> {
+    /// The workspace for clients that do not reach databases.
+    pub(crate) fn without_sheets(&mut self) -> Arc<Workspace> {
         if !self.whole.has_sheets() {
             return Arc::clone(self.whole);
         }
@@ -74,12 +94,12 @@ impl<'a> Seen<'a> {
         Arc::clone(self.without_sheets.get_or_insert_with(|| Arc::new(whole.without_sheets())))
     }
 
-    /// The model `kind` is sent, with its `view`.
-    pub(crate) fn model(&mut self, kind: ClientKind, view: &Arc<View>) -> Event {
-        if kind == ClientKind::Local || !self.whole.has_sheets() {
+    /// The model a client with `permit` is sent, with its `view`.
+    pub(crate) fn model(&mut self, permit: Permit, view: &Arc<View>) -> Event {
+        if permit.has(Right::Databases) || !self.whole.has_sheets() {
             return Event::Model { workspace: Arc::clone(self.whole), view: Arc::clone(view) };
         }
-        let workspace = self.workspace();
+        let workspace = self.without_sheets();
         let mut view = (**view).clone();
         view.prune(&workspace);
         Event::Model { workspace, view: Arc::new(view) }
@@ -96,6 +116,12 @@ pub(crate) enum Incoming {
         command: Command,
     },
     Disconnect(ClientId),
+    /// From the part of floon that serves the user's devices.
+    Devices(FromPart<DeviceRequest, Devices>),
+    /// From the part of floon that joins others' sessions.
+    Visits(FromPart<VisitRequest, Visits>),
+    /// The screen of a session joined changed.
+    VisitedScreen(PaneId),
     /// Stop, as the system asks: the window closed, or the process is to
     /// end.
     Shutdown,
@@ -105,8 +131,7 @@ pub(crate) enum Incoming {
 #[derive(Debug)]
 pub(crate) struct Connect {
     client: ClientId,
-    kind: ClientKind,
-    sessions: SessionsSent,
+    options: ClientOptions,
     events: UnboundedSender<Event>,
 }
 
@@ -127,24 +152,40 @@ pub enum SessionsSent {
 pub struct EngineHandle {
     incoming: UnboundedSender<Incoming>,
     next_client: Arc<AtomicU64>,
+    presence: Presence,
+    visited: Arc<VisitedScreens>,
 }
 
 impl EngineHandle {
-    pub(crate) fn new(incoming: UnboundedSender<Incoming>) -> Self {
-        Self { incoming, next_client: Arc::new(AtomicU64::new(1)) }
+    pub(crate) fn new(incoming: UnboundedSender<Incoming>, presence: Presence) -> Self {
+        Self {
+            incoming,
+            next_client: Arc::new(AtomicU64::new(1)),
+            presence,
+            visited: Arc::default(),
+        }
+    }
+
+    pub(crate) fn incoming(&self) -> &UnboundedSender<Incoming> {
+        &self.incoming
+    }
+
+    pub(crate) fn visited(&self) -> Arc<VisitedScreens> {
+        Arc::clone(&self.visited)
+    }
+
+    /// Whether the user is at the computer, at the window of an interface,
+    /// and sees there what agents ask.
+    #[must_use]
+    pub fn user_at_the_computer(&self) -> bool {
+        self.presence.at_the_computer(Instant::now())
     }
 
     /// Connects a client: it receives its [`Event::Model`] first, then
     /// what runs and what git does, then every change.
     #[must_use]
-    pub fn connect(&self, kind: ClientKind) -> Client {
-        self.connect_with(kind, SessionsSent::Always)
-    }
-
-    /// Connects a client that is sent the saved sessions as `sessions` says.
-    #[must_use]
-    pub fn connect_with(&self, kind: ClientKind, sessions: SessionsSent) -> Client {
-        let (client, connect) = self.client(kind, sessions);
+    pub fn connect(&self, options: ClientOptions) -> Client {
+        let (client, connect) = self.client(options);
         if self.incoming.send(Incoming::Connect(connect)).is_err() {
             tracing::debug!("client not connected: engine stopped");
         }
@@ -152,12 +193,12 @@ impl EngineHandle {
     }
 
     /// A new client, and what connects it to the engine.
-    pub(crate) fn client(&self, kind: ClientKind, sessions: SessionsSent) -> (Client, Connect) {
+    pub(crate) fn client(&self, options: ClientOptions) -> (Client, Connect) {
         let client = ClientId(self.next_client.fetch_add(1, Ordering::Relaxed));
         let (events_tx, events) = tokio::sync::mpsc::unbounded_channel();
         let connection =
             Connection { client, incoming: self.incoming.clone(), next_request: AtomicU64::new(1) };
-        (Client { connection, events }, Connect { client, kind, sessions, events: events_tx })
+        (Client { connection, events }, Connect { client, options, events: events_tx })
     }
 
     /// Has the engine save and stop, as on quit, without being a client:
@@ -285,16 +326,14 @@ pub(crate) struct Route {
 /// What the engine keeps of a connected client.
 #[derive(Debug)]
 pub(crate) struct Viewer {
-    pub(crate) kind: ClientKind,
+    options: ClientOptions,
     pub(crate) view: Arc<View>,
-    /// The overview it was sent last. floon's own interface, which works
-    /// it out from a [`Snapshot`] itself, is sent none.
+    /// The overview it was sent last, where it is sent them.
     overview: Option<Arc<Overview>>,
     /// The folders its file browser shows.
     folders: Vec<PathBuf>,
     /// The panes whose agents' conversations it shows.
     pub(crate) conversations: Vec<PaneId>,
-    sessions: SessionsSent,
     /// Whether it watches the saved sessions, where it is sent them only then.
     watches_sessions: bool,
     /// For a guest, the sessions shared with them as last told.
@@ -302,9 +341,19 @@ pub(crate) struct Viewer {
 }
 
 impl Viewer {
+    /// Whose it is, and what it may do.
+    pub(crate) fn permit(&self) -> Permit {
+        self.options.permit
+    }
+
+    /// The guest, for a guest's client.
+    pub(crate) fn guest(&self) -> Option<PersonId> {
+        self.permit().guest()
+    }
+
     /// Whether it is sent the saved sessions now.
     fn wants_sessions(&self) -> bool {
-        self.sessions == SessionsSent::Always || self.watches_sessions
+        self.options.sessions == SessionsSent::Always || self.watches_sessions
     }
 }
 
@@ -318,15 +367,14 @@ pub(crate) struct Clients {
 
 impl Clients {
     fn add(&mut self, connect: Connect, view: Arc<View>) {
-        let Connect { client, kind, sessions, events } = connect;
-        self.outbox.add(client, events, kind.guest().is_some());
+        let Connect { client, options, events } = connect;
+        self.outbox.add(client, events, options.permit.guest().is_some());
         let viewer = Viewer {
-            kind,
+            options,
             view,
             overview: None,
             folders: Vec::new(),
             conversations: Vec::new(),
-            sessions,
             watches_sessions: false,
             shared: None,
         };
@@ -353,7 +401,21 @@ impl Clients {
 
     /// The owner's clients: floon's own interface and the owner's devices.
     pub(crate) fn owners(&self) -> impl Iterator<Item = ClientId> {
-        self.iter().filter(|(_, viewer)| viewer.kind.guest().is_none()).map(|(id, _)| id)
+        self.iter().filter(|(_, viewer)| viewer.guest().is_none()).map(|(id, _)| id)
+    }
+
+    /// Sends `event` to every client that has `right`.
+    pub(crate) fn tell_all(&self, right: Right, event: &Event) {
+        for (client, _) in self.iter().filter(|(_, viewer)| viewer.permit().has(right)) {
+            self.to(client, event.clone());
+        }
+    }
+
+    /// Sends `event` to `client`, if it has `right`.
+    pub(crate) fn tell(&self, client: ClientId, right: Right, event: Event) {
+        if self.get(client).is_some_and(|viewer| viewer.permit().has(right)) {
+            self.to(client, event);
+        }
     }
 
     /// Where events go, for background jobs to answer.
@@ -415,11 +477,11 @@ impl Clients {
         watching.map(|(&id, _)| id).collect()
     }
 
-    /// Sends each client in another process its overview, worked out from
+    /// Sends each client that wants one its overview, worked out from
     /// `snapshot` with the client's own view, where it changed.
     fn publish_overviews(&mut self, snapshot: Snapshot<'_>) {
         for (&id, viewer) in &mut self.viewers {
-            if viewer.kind == ClientKind::Local || viewer.kind.guest().is_some() {
+            if !viewer.options.overview {
                 continue;
             }
             let overview = Snapshot { view: &viewer.view, ..snapshot }.overview();
@@ -436,13 +498,13 @@ impl Engine {
     /// Connects a client: it starts from the view saved, and learns what
     /// there is.
     pub(crate) fn connect(&mut self, connect: Connect) {
-        let (client, kind) = (connect.client, connect.kind);
-        tracing::info!(?client, ?kind, "client connected");
+        let (client, permit) = (connect.client, connect.options.permit);
+        tracing::info!(?client, ?permit, "client connected");
         let mut view = (*self.saved_view).clone();
         view.prune(&self.workspace);
         let view = Arc::new(view);
         self.clients.add(connect, Arc::clone(&view));
-        let model = Seen::new(&self.workspace).model(kind, &view);
+        let model = Seen::new(&self.workspace).model(permit, &view);
         self.clients.to(client, model);
         self.clients.to(client, Event::Activity { activity: Arc::clone(&self.activity) });
         if self.clients.get(client).is_some_and(Viewer::wants_sessions) {
@@ -451,6 +513,7 @@ impl Engine {
         self.clients.to(client, Event::GitBusy { busy: self.git_work.busy() });
         self.tell_sharing(client);
         self.tell_sync(client);
+        self.tell_of_parts(client);
         self.publish_overviews();
     }
 
@@ -464,6 +527,7 @@ impl Engine {
 
     pub(crate) fn disconnect(&mut self, client: ClientId) {
         tracing::info!(?client, "client disconnected");
+        self.presence.forget(client);
         if self.clients.remove(client) {
             self.publish_sharing();
             self.search.forget(client);
@@ -481,8 +545,8 @@ impl Engine {
 
     /// Keeps the view of floon's own interface, to save.
     pub(crate) fn remember_view(&mut self) {
-        let local = self.clients.iter().find(|(_, viewer)| viewer.kind == ClientKind::Local);
-        if let Some((_, viewer)) = local {
+        let keeper = self.clients.iter().find(|(_, viewer)| viewer.options.keeps_view);
+        if let Some((_, viewer)) = keeper {
             self.saved_view = Arc::clone(&viewer.view);
         }
     }
@@ -544,8 +608,8 @@ impl Engine {
 
     /// Sends each client its overview, where it changed.
     pub(crate) fn publish_overviews(&mut self) {
-        // Told to other processes only, which do not see the sheets.
-        let workspace = Seen::new(&self.workspace).workspace();
+        // Told to clients that do not see the sheets.
+        let workspace = Seen::new(&self.workspace).without_sheets();
         let snapshot = Snapshot {
             workspace: &workspace,
             view: &self.saved_view,
@@ -561,7 +625,7 @@ impl Engine {
     pub(crate) fn tell_attention(&self, told: &[(PaneId, Attention)]) {
         for (id, viewer) in self.clients.iter() {
             // A guest is told of their sessions, wherever the owner looks.
-            if viewer.kind.guest().is_some() {
+            if viewer.guest().is_some() {
                 for &(pane, attention) in told {
                     self.clients.to(id, Event::Attention { pane, attention });
                 }

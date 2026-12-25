@@ -5,12 +5,12 @@
 
 use std::time::Duration;
 
+use protocol::RelayState;
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
     style::{Modifier, Style},
 };
-use remote::RelayState;
 
 use super::{ViewContext, fill_rounded, lift_text, put, text_width, truncate};
 use crate::hit::{Hit, HitMap};

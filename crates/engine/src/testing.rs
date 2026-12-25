@@ -1,13 +1,18 @@
 //! For tests of floon's parts: a stand-in for an agent, as only agent
-//! sessions are shared. Built with the `testing` feature only.
+//! sessions are shared, and interfaces that manage the user's devices or join sessions.
+//! Built with the `testing` feature only.
 
-use std::{os::unix::fs::PermissionsExt, path::Path, time::Duration};
+use std::{os::unix::fs::PermissionsExt, path::Path, sync::Arc, time::Duration};
 
 use model::PaneId;
-use protocol::{Command, Event, PaneInput};
+use protocol::{
+    Command, DeviceId, DeviceRequest, Devices, Event, FloonId, PaneInput, VisitRequest, Visits,
+};
 use term::{KeyCode, KeyInput, Modifiers};
 
-use crate::{Client, Connection};
+use tokio::sync::watch;
+
+use crate::{Client, ClientOptions, Connection, EngineHandle};
 
 /// What the stand-in reads to end.
 pub const AGENT_ENDS: &str = "bye";
@@ -67,4 +72,100 @@ async fn agent_in(owner: &mut Client, pane: PaneId, running: bool) {
         }
     };
     tokio::time::timeout(Duration::from_secs(10), seen).await.expect("the agent seen");
+}
+
+/// An interface, as floon's own is, that follows one thing it is told of.
+#[derive(Debug)]
+struct Follower<State> {
+    connection: Connection,
+    state: watch::Receiver<Arc<State>>,
+}
+
+impl<State: Default + Send + Sync + 'static> Follower<State> {
+    fn connect(engine: &EngineHandle, pick: fn(Event) -> Option<Arc<State>>) -> Self {
+        let options = ClientOptions { keeps_view: false, ..ClientOptions::INTERFACE };
+        let Client { connection, mut events } = engine.connect(options);
+        let (told, state) = watch::channel(Arc::default());
+        tokio::spawn(async move {
+            while let Some(event) = events.recv().await {
+                if let Some(state) = pick(event) {
+                    let _ = told.send(state);
+                }
+            }
+        });
+        Self { connection, state }
+    }
+}
+
+/// An interface that manages the user's devices.
+#[derive(Debug)]
+pub struct DeviceManager(Follower<Devices>);
+
+impl DeviceManager {
+    #[must_use]
+    pub fn connect(engine: &EngineHandle) -> Self {
+        Self(Follower::connect(engine, |event| match event {
+            Event::Devices { devices } => Some(devices),
+            _ => None,
+        }))
+    }
+
+    /// How the devices are, as it changes.
+    #[must_use]
+    pub fn devices(&self) -> watch::Receiver<Arc<Devices>> {
+        self.0.state.clone()
+    }
+
+    pub fn pair(&self) {
+        self.ask(DeviceRequest::Pair);
+    }
+
+    pub fn answer(&self, allow: bool) {
+        self.ask(DeviceRequest::Answer { allow });
+    }
+
+    pub fn remove(&self, device: DeviceId) {
+        self.ask(DeviceRequest::Remove { device });
+    }
+
+    pub fn pause(&self, device: DeviceId, paused: bool) {
+        self.ask(DeviceRequest::Pause { device, paused });
+    }
+
+    fn ask(&self, request: DeviceRequest) {
+        self.0.connection.send(Command::Device(request));
+    }
+}
+
+/// An interface whose user joins others' sessions.
+#[derive(Debug)]
+pub struct Visitor(Follower<Visits>);
+
+impl Visitor {
+    #[must_use]
+    pub fn connect(engine: &EngineHandle) -> Self {
+        Self(Follower::connect(engine, |event| match event {
+            Event::Visits { visits } => Some(visits),
+            _ => None,
+        }))
+    }
+
+    /// How it is with others' floons, as it changes.
+    #[must_use]
+    pub fn visits(&self) -> watch::Receiver<Arc<Visits>> {
+        self.0.state.clone()
+    }
+
+    pub fn join(&self, link: String, name: &str) {
+        self.ask(VisitRequest::Join { link, name: name.to_owned() });
+    }
+
+    /// Has `floon` carry out `command`.
+    pub fn send(&self, floon: &FloonId, command: Command) {
+        self.ask(VisitRequest::Send { floon: floon.clone(), command: Box::new(command) });
+    }
+
+    pub fn ask(&self, request: VisitRequest) {
+        self.0.connection.send(Command::Visit(request));
+    }
 }

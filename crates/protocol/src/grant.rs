@@ -1,16 +1,15 @@
-//! What a client in another process may do and is told: the owner's
-//! devices everything a remote client may; a guest only the sessions
-//! shared with them. Checked by the engine for every command and every
-//! event, whatever the client asks.
+//! Whose a client is, and what that means for a guest: they reach and are
+//! told of the sessions shared with them only. See [`Permit`](crate::Permit)
+//! for what a client may do.
 
 use std::{collections::HashSet, sync::Arc};
 
-use model::{PaneId, PersonId, Target, Workspace};
+use model::{PaneId, PersonId, Workspace};
 use serde::{Deserialize, Serialize};
 
 use crate::{Command, Event, PaneInput};
 
-/// Whose a client in another process is.
+/// Whose a client is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Grant {
@@ -33,46 +32,14 @@ impl Grant {
 }
 
 impl Command {
-    /// Whether a client in another process with `grant` may send it, as
-    /// `workspace` stands.
-    #[must_use]
-    pub fn allowed_for(&self, grant: Grant, workspace: &Workspace) -> bool {
-        if !self.allowed_remotely() {
-            return false;
-        }
-        match grant {
-            Grant::Owner => !self.from_guests(),
-            Grant::Guest(person) => self.allowed_for_guest(person, workspace),
-        }
-    }
-
-    /// What a client in another process with `grant` is told when it may
-    /// not send it, as `workspace` stands; none when it may.
-    #[must_use]
-    pub fn refusal(&self, grant: Grant, workspace: &Workspace) -> Option<&'static str> {
-        if self.allowed_for(grant, workspace) {
-            return None;
-        }
-        let refusal = match grant {
-            Grant::Owner => "Not allowed from another device",
-            Grant::Guest(person) => match (self.written_to(), self.target()) {
-                (Some(pane), _) if workspace.sees(person, pane) => "Ask to write first",
-                (_, Some(Target::Pane(pane))) if workspace.sees(person, pane) => {
-                    "Only the owner can do that"
-                }
-                _ => "Not shared with you",
-            },
-        };
-        Some(refusal)
-    }
-
     /// Whether only a guest sends it, about their own part.
     #[must_use]
     pub fn from_guests(&self) -> bool {
         matches!(self, Self::AskToWrite { .. } | Self::GiveBackWriting { .. } | Self::Leave { .. })
     }
 
-    fn allowed_for_guest(&self, person: PersonId, workspace: &Workspace) -> bool {
+    /// Whether the guest `person` may send it, as `workspace` stands.
+    pub(crate) fn allowed_for_guest(&self, person: PersonId, workspace: &Workspace) -> bool {
         if let Some(pane) = self.written_to() {
             return workspace.writes(person, pane);
         }
@@ -102,7 +69,7 @@ impl Command {
 
     /// The pane it writes to, as at the owner's keyboard: what a guest
     /// sends only as its writer.
-    fn written_to(&self) -> Option<PaneId> {
+    pub(crate) fn written_to(&self) -> Option<PaneId> {
         match self {
             Self::Prompt { pane, .. } | Self::Answer { pane, .. } | Self::Interrupt { pane } => {
                 Some(*pane)
@@ -155,7 +122,15 @@ mod tests {
     use screen::{KeyCode, KeyInput, Modifiers};
 
     use super::*;
-    use crate::{Activity, ErrorCode, RequestId};
+    use crate::{Activity, ErrorCode, Permit, RequestId};
+
+    fn may(grant: Grant, command: &Command, workspace: &Workspace) -> bool {
+        Permit::device(grant).allows(command, workspace)
+    }
+
+    fn refusal(grant: Grant, command: &Command, workspace: &Workspace) -> Option<&'static str> {
+        Permit::device(grant).refusal(command, workspace)
+    }
 
     struct Setup {
         workspace: Workspace,
@@ -181,10 +156,10 @@ mod tests {
     #[test]
     fn the_owner_may_everything_a_remote_client_may() {
         let Setup { workspace, shared, .. } = setup();
-        assert!(prompt(shared).allowed_for(Grant::Owner, &workspace));
-        assert!(Command::ClosePane { pane: shared }.allowed_for(Grant::Owner, &workspace));
-        assert!(!Command::Shutdown.allowed_for(Grant::Owner, &workspace));
-        assert!(!Command::AskToWrite { pane: shared }.allowed_for(Grant::Owner, &workspace));
+        assert!(may(Grant::Owner, &prompt(shared), &workspace));
+        assert!(may(Grant::Owner, &Command::ClosePane { pane: shared }, &workspace));
+        assert!(!may(Grant::Owner, &Command::Shutdown, &workspace));
+        assert!(!may(Grant::Owner, &Command::AskToWrite { pane: shared }, &workspace));
     }
 
     /// Sync is set in floon's own interface only: no other device or
@@ -202,7 +177,7 @@ mod tests {
         ];
         for command in commands {
             for grant in [Grant::Owner, Grant::Guest(ana)] {
-                assert!(!command.allowed_for(grant, &workspace), "{command:?}");
+                assert!(!may(grant, &command, &workspace), "{command:?}");
             }
         }
     }
@@ -220,10 +195,13 @@ mod tests {
             person: None,
         };
         for grant in [Grant::Owner, Grant::Guest(ana)] {
-            assert!(!link.allowed_for(grant, &workspace));
-            assert!(!join.allowed_for(grant, &workspace));
+            assert!(!may(grant, &link, &workspace));
+            assert!(!may(grant, &join, &workspace));
         }
-        assert_eq!(link.refusal(Grant::Owner, &workspace), Some("Not allowed from another device"));
+        assert_eq!(
+            refusal(Grant::Owner, &link, &workspace),
+            Some("Not allowed from another device")
+        );
     }
 
     #[test]
@@ -232,19 +210,19 @@ mod tests {
         let guest = Grant::Guest(ana);
         let key = PaneInput::Key(KeyInput { code: KeyCode::Enter, modifiers: Modifiers::empty() });
         let resize = PaneInput::Resize(screen::GridSize::new(80, 24));
-        assert_eq!(prompt(shared).refusal(guest, &workspace), Some("Ask to write first"));
+        assert_eq!(refusal(guest, &prompt(shared), &workspace), Some("Ask to write first"));
         let typing = Command::Pane { pane: shared, input: key };
-        assert_eq!(typing.refusal(guest, &workspace), Some("Ask to write first"));
+        assert_eq!(refusal(guest, &typing, &workspace), Some("Ask to write first"));
         for command in [
             Command::ClosePane { pane: shared },
             Command::RemoveGuest { pane: shared, person: ana },
             Command::Share { pane: shared },
             Command::Pane { pane: shared, input: resize },
         ] {
-            assert_eq!(command.refusal(guest, &workspace), Some("Only the owner can do that"));
+            assert_eq!(refusal(guest, &command, &workspace), Some("Only the owner can do that"));
         }
-        assert_eq!(prompt(other).refusal(guest, &workspace), Some("Not shared with you"));
-        assert_eq!(Command::Leave { pane: shared }.refusal(guest, &workspace), None);
+        assert_eq!(refusal(guest, &prompt(other), &workspace), Some("Not shared with you"));
+        assert_eq!(refusal(guest, &Command::Leave { pane: shared }, &workspace), None);
     }
 
     #[test]
@@ -257,23 +235,23 @@ mod tests {
         let guest = Grant::Guest(ana);
         let key = PaneInput::Key(KeyInput { code: KeyCode::Enter, modifiers: Modifiers::empty() });
         let typing = Command::Pane { pane: shared, input: key };
-        assert!(prompt(shared).allowed_for(guest, &workspace));
+        assert!(may(guest, &prompt(shared), &workspace));
 
         // Writing given to another, then taken back: Ana reads only.
         workspace.give_writing(shared, ben).unwrap();
-        assert!(!prompt(shared).allowed_for(guest, &workspace));
-        assert!(!typing.allowed_for(guest, &workspace));
+        assert!(!may(guest, &prompt(shared), &workspace));
+        assert!(!may(guest, &typing, &workspace));
         workspace.give_writing(shared, ana).unwrap();
         workspace.take_writing(shared, None).unwrap();
-        assert!(!prompt(shared).allowed_for(guest, &workspace));
+        assert!(!may(guest, &prompt(shared), &workspace));
 
         // Taken out of one session, she keeps the other.
         workspace.remove_guest(shared, ana).unwrap();
         let watch = |pane| Command::WatchConversations { panes: vec![pane] };
-        assert!(!watch(shared).allowed_for(guest, &workspace));
-        assert!(!Command::AskToWrite { pane: shared }.allowed_for(guest, &workspace));
-        assert!(watch(other).allowed_for(guest, &workspace));
-        assert_eq!(prompt(shared).refusal(guest, &workspace), Some("Not shared with you"));
+        assert!(!may(guest, &watch(shared), &workspace));
+        assert!(!may(guest, &Command::AskToWrite { pane: shared }, &workspace));
+        assert!(may(guest, &watch(other), &workspace));
+        assert_eq!(refusal(guest, &prompt(shared), &workspace), Some("Not shared with you"));
     }
 
     #[test]
@@ -281,21 +259,21 @@ mod tests {
         let Setup { mut workspace, shared, other, ana } = setup();
         let guest = Grant::Guest(ana);
         let watch = |panes: Vec<PaneId>| Command::WatchConversations { panes };
-        assert!(watch(vec![shared]).allowed_for(guest, &workspace));
-        assert!(!watch(vec![shared, other]).allowed_for(guest, &workspace));
-        assert!(Command::AskToWrite { pane: shared }.allowed_for(guest, &workspace));
-        assert!(!Command::AskToWrite { pane: other }.allowed_for(guest, &workspace));
+        assert!(may(guest, &watch(vec![shared]), &workspace));
+        assert!(!may(guest, &watch(vec![shared, other]), &workspace));
+        assert!(may(guest, &Command::AskToWrite { pane: shared }, &workspace));
+        assert!(!may(guest, &Command::AskToWrite { pane: other }, &workspace));
         let key = PaneInput::Key(KeyInput { code: KeyCode::Enter, modifiers: Modifiers::empty() });
         let typing = Command::Pane { pane: shared, input: key };
-        assert!(!prompt(shared).allowed_for(guest, &workspace));
-        assert!(!typing.allowed_for(guest, &workspace));
+        assert!(!may(guest, &prompt(shared), &workspace));
+        assert!(!may(guest, &typing, &workspace));
 
         workspace.give_writing(shared, ana).unwrap();
-        assert!(prompt(shared).allowed_for(guest, &workspace));
-        assert!(typing.allowed_for(guest, &workspace));
-        assert!(!prompt(other).allowed_for(guest, &workspace));
+        assert!(may(guest, &prompt(shared), &workspace));
+        assert!(may(guest, &typing, &workspace));
+        assert!(!may(guest, &prompt(other), &workspace));
         let resize = PaneInput::Resize(screen::GridSize::new(80, 24));
-        assert!(!Command::Pane { pane: shared, input: resize }.allowed_for(guest, &workspace));
+        assert!(!may(guest, &Command::Pane { pane: shared, input: resize }, &workspace));
         // Nothing else of the owner's, whatever it names.
         for command in [
             Command::ClosePane { pane: shared },
@@ -306,7 +284,7 @@ mod tests {
             Command::Share { pane: shared },
             Command::GiveWriting { pane: shared, person: ana },
         ] {
-            assert!(!command.allowed_for(guest, &workspace), "{command:?}");
+            assert!(!may(guest, &command, &workspace), "{command:?}");
         }
     }
 

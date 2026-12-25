@@ -140,18 +140,18 @@ the next message without reconnecting. A device keeps its guest in
 `devices.json`; without one it is the owner's.
 
 floon's own parts that work for the owner's devices, the remote crate's
-notifications and invites, connect as `ClientKind::Service`: told what
-the owner's clients are, and the only ones besides floon's own interface
-that may send what came through the relay (`InviteLink`, `AskToJoin`),
-which `Command::allowed_remotely` refuses from every other process.
+notifications and invites, connect with `ClientOptions::SERVICE`: told
+what the owner's clients are, and the only ones besides floon's own
+interface that may send what came through the relay (`InviteLink`,
+`AskToJoin`): a device's `Permit` does not hold that right.
 
 ## What a guest may do and is told
 
-Two functions in `protocol::grant` decide it, and the engine applies
+Two functions in `protocol` decide it, and the engine applies
 them where every command comes in and every event goes out:
 
-- `Command::allowed_for(grant, workspace)` for every command, with its
-  target; `Command::refusal` says why not: *Ask to write first* for
+- `Permit::allows(command, workspace)` for every command, with its
+  target; `Permit::refusal` says why not: *Ask to write first* for
   what only the writer sends, *Only the owner can do that* for anything
   else about a pane they see, *Not shared with you* otherwise.
 - `Event::for_guest(panes)` for every event, in each guest's outbox; an

@@ -6,9 +6,9 @@ use model::{PaneId, PersonId, View, Workspace};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Activity, AgentSessions, Ask, AskId, ConversationUpdate, DatabaseReply, Entry, Folder, Found,
-    GitAction, GitReply, GitStatus, Invite, Overview, Presence, RequestId, Screenshot,
-    SharedSession, SyncState, Unshare,
+    Activity, AgentSessions, Ask, AskId, ConversationUpdate, DatabaseReply, Devices, Entry, Folder,
+    Found, GitAction, GitReply, GitStatus, Invite, Overview, Presence, RequestId, Screenshot,
+    SharedSession, SyncState, Unshare, Visits,
 };
 
 /// A notification from the engine.
@@ -18,8 +18,8 @@ pub enum Event {
     /// The workspace or the receiver's view of it changed; carries both,
     /// complete, so that they never disagree.
     Model { workspace: Arc<Workspace>, view: Arc<View> },
-    /// The screen of a pane changed: for floon's own interface, which
-    /// reads it from the engine's terminals. Not part of the protocol
+    /// The screen of a pane changed, of this floon or of a session joined:
+    /// for floon's own interface, which reads it from the engine. Not part of the protocol
     /// between processes, where `ServerMessage::Screen` carries the screen
     /// itself.
     #[serde(skip)]
@@ -117,6 +117,12 @@ pub enum Event {
     /// What syncs, and the versions to continue; to floon's own
     /// interface, first and after every change. Added in revision 11.
     Sync { sync: Arc<SyncState> },
+    /// The user's own devices; to clients that may manage them, first and
+    /// after every change. Added in revision 17.
+    Devices { devices: Arc<Devices> },
+    /// Others' floons the user joined; to clients that may join them,
+    /// first and after every change. Added in revision 18.
+    Visits { visits: Arc<Visits> },
     /// All terminals are stopped and the workspace and view are saved.
     ShutdownComplete,
 }

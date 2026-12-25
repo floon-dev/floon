@@ -10,7 +10,7 @@ use std::{
 };
 
 use e2e::hello::DeviceHello;
-use engine::{Client, ClientKind, EngineHandle, SessionsSent};
+use engine::{Client, ClientOptions, EngineHandle};
 use model::{PaneId, PersonId, Workspace};
 use protocol::{AskId, Command, Event, InviteId, RequestId};
 use relay::wire::{Key, Token};
@@ -73,7 +73,7 @@ pub(crate) struct Sharer {
 
 impl Sharer {
     pub(crate) fn start(engine: &EngineHandle) -> Self {
-        let client = engine.connect_with(ClientKind::Service, SessionsSent::WhileWatched);
+        let client = engine.connect(ClientOptions::SERVICE);
         Self {
             client,
             workspace: Arc::default(),

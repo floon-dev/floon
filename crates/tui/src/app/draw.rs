@@ -110,7 +110,7 @@ impl App {
             now: views::unix_now(),
             sharing: &self.sharing,
             guest: &self.guest.state,
-            visiting: self.guest.visiting.map(|visit| visit.pane),
+            visiting: self.guest.visiting.as_ref().map(|visit| visit.pane),
             sync: &self.sync,
         }
     }
@@ -307,7 +307,7 @@ impl App {
                     self.update.as_ref(),
                     self.update_answered.is_some_and(|until| until > Instant::now()),
                     &self.shelf,
-                    self.remote.devices.iter().any(|device| device.connected),
+                    self.devices.devices.iter().any(|device| device.connected),
                     buf,
                     &ctx,
                     &mut hits,
@@ -315,11 +315,7 @@ impl App {
                 // A session shared with the user shows in place of the tab,
                 // its card closed to the tabs above.
                 if let Some((floon, session)) = self.visited() {
-                    let screen = self
-                        .options
-                        .guest
-                        .as_ref()
-                        .and_then(|guest| guest.screens().screen(session.pane));
+                    let screen = self.visited_screens.screen(session.pane);
                     let view =
                         views::visit::VisitView { floon, session, screen: screen.as_deref() };
                     cursor = views::visit::render(&view, layout.tab_card, buf, &ctx, &mut hits);
@@ -378,16 +374,8 @@ impl App {
                     shown.connection = Some(dialog.area(screen));
                 }
                 if let Some(phone) = &self.phone {
-                    let relay = &self.options.config.remote.relay;
-                    let (area, typing) = views::phone::render(
-                        phone,
-                        &self.remote,
-                        relay,
-                        screen,
-                        buf,
-                        &ctx,
-                        &mut hits,
-                    );
+                    let (area, typing) =
+                        views::phone::render(phone, &self.devices, screen, buf, &ctx, &mut hits);
                     shown.phone = Some(area);
                     cursor = typing;
                 }
@@ -395,9 +383,9 @@ impl App {
                     let view = views::share::ShareView {
                         dialog,
                         sharing: &self.sharing,
-                        relay: self.remote.relay,
-                        relay_url: &self.options.config.remote.relay,
-                        problem: self.remote.problem.as_deref(),
+                        relay: self.devices.relay,
+                        relay_url: &self.devices.address,
+                        problem: self.devices.problem.as_deref(),
                     };
                     shown.share = Some(views::share::render(&view, screen, buf, &ctx, &mut hits));
                     cursor = None;

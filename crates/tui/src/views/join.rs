@@ -2,7 +2,7 @@
 //! floon is reached, while its owner decides, with the code both screens
 //! show, and how it ended.
 
-use guest::{Joining, Pairing};
+use protocol::{Joining, Pairing};
 use ratatui::{
     buffer::Buffer,
     layout::{Margin, Rect},
@@ -53,7 +53,7 @@ pub fn render(
             ],
             "Cancel",
         ),
-        Joining::Failed(why) => ("Could not join", text(why, wrap_at), "Close"),
+        Joining::Failed { why } => ("Could not join", text(why, wrap_at), "Close"),
     };
     let shown = Shown {
         card: "Join a shared session",
@@ -92,7 +92,7 @@ pub fn render_pairing(
             ),
             "Close",
         ),
-        Pairing::Failed(why) => ("Could not pair".to_owned(), text(why, wrap_at), "Close"),
+        Pairing::Failed { why } => ("Could not pair".to_owned(), text(why, wrap_at), "Close"),
     };
     let shown = Shown { card: "Add a computer", title, lines, button: (button, Hit::PairClose) };
     draw(&shown, screen, buf, ctx, hits)

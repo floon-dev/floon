@@ -1512,6 +1512,68 @@
         "kept_on"
       ]
     },
+    "DeviceId": {
+      "description": "Names a paired device: its public key, as text.",
+      "type": "string"
+    },
+    "Devices": {
+      "description": "The user's devices, and how floon reaches them.",
+      "type": "object",
+      "properties": {
+        "address": {
+          "description": "The relay's address, e.g. `wss://relay.floon.dev`.",
+          "type": "string"
+        },
+        "asking": {
+          "description": "A device that paired and waits for the user's decision.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PairingAsk"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "devices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PairedDevice"
+          }
+        },
+        "invite": {
+          "description": "The open invite to pair.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PairingInvite"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "problem": {
+          "description": "What went wrong, for the user.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "relay": {
+          "$ref": "#/$defs/RelayState"
+        },
+        "served": {
+          "description": "Whether this floon serves devices: of several windows on a\ncomputer, only the first does. Without, the rest is empty.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "served",
+        "address",
+        "relay",
+        "devices"
+      ]
+    },
     "DiffLine": {
       "type": "object",
       "properties": {
@@ -2420,6 +2482,40 @@
           ]
         },
         {
+          "description": "The user's own devices; to clients that may manage them, first and\nafter every change. Added in revision 17.",
+          "type": "object",
+          "properties": {
+            "devices": {
+              "$ref": "#/$defs/Devices"
+            },
+            "type": {
+              "type": "string",
+              "const": "devices"
+            }
+          },
+          "required": [
+            "type",
+            "devices"
+          ]
+        },
+        {
+          "description": "Others' floons the user joined; to clients that may join them,\nfirst and after every change. Added in revision 18.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "visits"
+            },
+            "visits": {
+              "$ref": "#/$defs/Visits"
+            }
+          },
+          "required": [
+            "type",
+            "visits"
+          ]
+        },
+        {
           "description": "All terminals are stopped and the workspace and view are saved.",
           "type": "object",
           "properties": {
@@ -2568,6 +2664,10 @@
           "const": "conflicted"
         }
       ]
+    },
+    "FloonId": {
+      "description": "Names another floon: its public key, as text.",
+      "type": "string"
     },
     "Folder": {
       "description": "What a folder contains, sorted for display: folders first, then files,\neach by name as people read them (\"file2\" before \"file10\").",
@@ -3136,6 +3236,57 @@
       "format": "uint64",
       "minimum": 0
     },
+    "Joining": {
+      "description": "Where a join is.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "connecting"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "description": "The owner is asked; the code both screens show.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string",
+              "const": "asking"
+            }
+          },
+          "required": [
+            "state",
+            "code"
+          ]
+        },
+        {
+          "description": "It did not work.",
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "failed"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "why"
+          ]
+        }
+      ]
+    },
     "Layout": {
       "description": "A layout tree: either a single pane or a split into two sub-layouts.",
       "oneOf": [
@@ -3233,6 +3384,25 @@
           "type": "string",
           "const": "error"
         }
+      ]
+    },
+    "Notice": {
+      "description": "Something to tell the user once.",
+      "type": "object",
+      "properties": {
+        "number": {
+          "description": "Counts up, so that an interface tells only the new ones.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "number",
+        "text"
       ]
     },
     "Operation": {
@@ -3346,6 +3516,158 @@
         "rows",
         "offset",
         "more"
+      ]
+    },
+    "PairedDevice": {
+      "description": "A paired device.",
+      "type": "object",
+      "properties": {
+        "connected": {
+          "type": "boolean"
+        },
+        "id": {
+          "$ref": "#/$defs/DeviceId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "paused": {
+          "description": "Disconnected by the user, until let in again.",
+          "type": "boolean"
+        },
+        "platform": {
+          "type": "string"
+        },
+        "seen": {
+          "description": "When it was last connected, in seconds since 1970.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "platform",
+        "connected",
+        "paused"
+      ]
+    },
+    "Pairing": {
+      "description": "Where pairing this computer with another floon is.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "connecting"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "description": "The other floon's owner is asked; the code both screens show.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string",
+              "const": "asking"
+            }
+          },
+          "required": [
+            "state",
+            "code"
+          ]
+        },
+        {
+          "description": "Paired with the floon of the computer named: its sessions sync\nhere.",
+          "type": "object",
+          "properties": {
+            "floon": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string",
+              "const": "paired"
+            }
+          },
+          "required": [
+            "state",
+            "floon"
+          ]
+        },
+        {
+          "description": "It did not work.",
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "failed"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "why"
+          ]
+        }
+      ]
+    },
+    "PairingAsk": {
+      "description": "A device that asks to work with floon.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "description": "Shown on both screens: allow only if they match.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "platform": {
+          "type": "string"
+        },
+        "syncs": {
+          "description": "A floon on another computer, which is given the sync key too.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "platform",
+        "code",
+        "syncs"
+      ]
+    },
+    "PairingInvite": {
+      "description": "An invite to pair a device.",
+      "type": "object",
+      "properties": {
+        "link": {
+          "description": "What the phone scans as a QR code, or the other computer is given.",
+          "type": "string"
+        },
+        "until": {
+          "description": "When it expires, in seconds since 1970.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "link",
+        "until"
       ]
     },
     "Pane": {
@@ -4160,6 +4482,23 @@
           "required": [
             "refusal"
           ]
+        }
+      ]
+    },
+    "RelayState": {
+      "description": "The connection to the relay.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "connecting",
+            "connected"
+          ]
+        },
+        {
+          "description": "Not needed: nothing paired, nothing to pair.",
+          "type": "string",
+          "const": "off"
         }
       ]
     },
@@ -5541,6 +5880,118 @@
           "default": "files"
         }
       }
+    },
+    "VisitedFloon": {
+      "description": "An owner's floon the user joined.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/FloonId"
+        },
+        "name": {
+          "description": "Its computer's name.",
+          "type": "string"
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "sessions": {
+          "description": "The sessions it shares with the user.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SharedSession"
+          }
+        },
+        "web_apps": {
+          "description": "Its web apps shared with the user, on this computer.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WebAppHere"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "online",
+        "sessions",
+        "web_apps"
+      ]
+    },
+    "Visits": {
+      "description": "The floons the user is a guest of, and joining or pairing with one.",
+      "type": "object",
+      "properties": {
+        "floons": {
+          "description": "The floons joined, in the order joined.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VisitedFloon"
+          }
+        },
+        "joining": {
+          "description": "A join under way.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Joining"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "me": {
+          "description": "The name the user last went by.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notices": {
+          "description": "What happened that the user should hear of, latest last.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Notice"
+          }
+        },
+        "pairing": {
+          "description": "This computer pairing with another floon, or how that ended.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Pairing"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "served": {
+          "description": "Whether this floon joins others: of several windows on a computer,\nonly the first does. Without, the rest is empty.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "served",
+        "floons",
+        "notices"
+      ]
+    },
+    "WebAppHere": {
+      "description": "A web app shared with the user, served on this computer.",
+      "type": "object",
+      "properties": {
+        "address": {
+          "description": "Where a browser here opens it, e.g. `http://127.0.0.1:41234/admin`.",
+          "type": "string"
+        },
+        "project": {
+          "$ref": "#/$defs/ProjectId"
+        }
+      },
+      "required": [
+        "project",
+        "address"
+      ]
     },
     "Workspace": {
       "description": "The projects with their tabs and panes: the document the user arranged,\npersisted between runs and the same for every user interface. How each\ninterface looks at it (focus, active tabs, panels) is its [`View`].\n\n[`View`]: crate::View",

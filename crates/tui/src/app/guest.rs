@@ -7,9 +7,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use guest::{GuestState, Key, OwnerFloon};
+use e2e::link::Purpose;
 use model::PaneId;
-use protocol::{Command, PaneInput, SharedSession};
+use protocol::{Command, FloonId, PaneInput, SharedSession, VisitRequest, VisitedFloon, Visits};
 
 use super::App;
 use crate::{
@@ -28,7 +28,7 @@ const LANDING_WITHIN: Duration = Duration::from_secs(10);
 #[derive(Debug, Default)]
 pub(super) struct Guesting {
     /// What the guest's side shows: the sessions shared with the user.
-    pub state: Arc<GuestState>,
+    pub state: Arc<Visits>,
     /// The session shared with the user that shows in place of the
     /// active tab.
     pub visiting: Option<Visit>,
@@ -51,16 +51,16 @@ struct Landing {
 }
 
 /// The session shared with the user that shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Visit {
-    pub floon: Key,
+    pub floon: FloonId,
     pub pane: PaneId,
 }
 
 impl App {
     /// Asks for the link of a session to join.
     pub(super) fn open_join(&mut self) {
-        if self.options.guest.is_none() {
+        if !self.guest.state.served {
             let lines = [format!(
                 "Joining works in the first {} window. Use that one to join.",
                 meta::APP_DISPLAY_NAME
@@ -74,7 +74,7 @@ impl App {
     /// The link typed: on to the name, unless the user gave one before.
     /// Returns what is wrong with it.
     pub(super) fn join_link(&mut self, link: &str) -> Option<String> {
-        if !guest::is_join_link(link) {
+        if Purpose::of(link) != Some(Purpose::Join) {
             return Some("That isn't a link to a shared session.".into());
         }
         match self.guest.state.me.clone() {
@@ -86,16 +86,13 @@ impl App {
 
     /// Asks to join through `link`, going by `name`.
     pub(super) fn join_as(&mut self, link: &str, name: &str) {
-        let Some(guest) = &self.options.guest else { return };
-        guest.join(link.to_owned(), name.to_owned());
+        self.ask_visits(VisitRequest::Join { link: link.to_owned(), name: name.to_owned() });
         self.guest.joining = true;
     }
 
     /// Cancels the join under way, or closes what said why it failed.
     pub(super) fn close_join(&mut self) {
-        if let Some(guest) = &self.options.guest {
-            guest.cancel_join();
-        }
+        self.ask_visits(VisitRequest::CancelJoin);
         self.guest.joining = false;
     }
 
@@ -104,8 +101,17 @@ impl App {
         self.guest.joining && self.guest.state.joining.is_some()
     }
 
-    /// Takes what the guest's side shows now.
-    pub(super) fn on_guest_state(&mut self, state: Arc<GuestState>) {
+    pub(super) fn ask_visits(&self, request: VisitRequest) {
+        self.engine.send(Command::Visit(request));
+    }
+
+    /// Has the floon of the session that shows carry out `command`.
+    fn send_to(&self, floon: FloonId, command: Command) {
+        self.ask_visits(VisitRequest::Send { floon, command: Box::new(command) });
+    }
+
+    /// Takes how it is with others' floons now.
+    pub(super) fn on_visits(&mut self, state: Arc<Visits>) {
         let before = std::mem::replace(&mut self.guest.state, state);
         self.on_pairing(&before);
         // What happened, once.
@@ -145,7 +151,7 @@ impl App {
         let joined = self.guest.state.floons.iter().find_map(|floon| {
             let session =
                 floon.sessions.iter().find(|session| !landing.known.contains(&session.pane))?;
-            Some(Visit { floon: floon.key, pane: session.pane })
+            Some(Visit { floon: floon.id.clone(), pane: session.pane })
         });
         if let Some(visit) = joined {
             self.guest.landing = None;
@@ -154,9 +160,9 @@ impl App {
     }
 
     /// The session that shows, with its floon.
-    pub(super) fn visited(&self) -> Option<(&OwnerFloon, &SharedSession)> {
-        let visit = self.guest.visiting?;
-        let floon = self.guest.state.floons.iter().find(|floon| floon.key == visit.floon)?;
+    pub(super) fn visited(&self) -> Option<(&VisitedFloon, &SharedSession)> {
+        let visit = self.guest.visiting.as_ref()?;
+        let floon = self.guest.state.floons.iter().find(|floon| floon.id == visit.floon)?;
         let session = floon.sessions.iter().find(|session| session.pane == visit.pane)?;
         Some((floon, session))
     }
@@ -169,32 +175,33 @@ impl App {
             .floons
             .iter()
             .find(|floon| floon.sessions.iter().any(|s| s.pane == pane));
-        if let Some(floon) = floon.map(|floon| floon.key) {
+        if let Some(floon) = floon.map(|floon| floon.id.clone()) {
             self.visit(Visit { floon, pane });
         }
     }
 
     fn visit(&mut self, visit: Visit) {
-        let Some(guest) = &self.options.guest else { return };
-        if let Some(before) = self.guest.visiting.filter(|before| before.floon != visit.floon) {
-            guest.watch_screens(before.floon, Vec::new());
+        let before = self.guest.visiting.replace(visit.clone());
+        if let Some(before) = before.filter(|before| before.floon != visit.floon) {
+            self.watch_visited(before.floon, Vec::new());
         }
-        guest.watch_screens(visit.floon, vec![visit.pane]);
-        self.guest.visiting = Some(visit);
+        self.watch_visited(visit.floon, vec![visit.pane]);
         self.selection = None;
     }
 
     /// Back to the user's own tabs.
     pub(super) fn stop_visiting(&mut self) {
-        let Some(visit) = self.guest.visiting.take() else { return };
-        if let Some(guest) = &self.options.guest {
-            guest.watch_screens(visit.floon, Vec::new());
+        if let Some(visit) = self.guest.visiting.take() {
+            self.watch_visited(visit.floon, Vec::new());
         }
     }
 
+    fn watch_visited(&self, floon: FloonId, panes: Vec<PaneId>) {
+        self.ask_visits(VisitRequest::WatchScreens { floon, panes });
+    }
+
     pub(super) fn on_visit_button(&mut self, button: VisitButton) {
-        let Some(visit) = self.guest.visiting else { return };
-        let pane = visit.pane;
+        let Some(Visit { floon, pane }) = self.guest.visiting.clone() else { return };
         let command = match button {
             VisitButton::WebApp => {
                 self.open_visited_web_app();
@@ -207,9 +214,7 @@ impl App {
                 Command::Leave { pane }
             }
         };
-        if let Some(guest) = &self.options.guest {
-            guest.send(visit.floon, command);
-        }
+        self.send_to(floon, command);
     }
 
     /// Opens the web app of the session that shows in the browser; where
@@ -229,7 +234,8 @@ impl App {
     /// user writes there and it is online; otherwise said once how to.
     pub(super) fn send_to_visited(&mut self, input: PaneInput) {
         let Some((floon, session)) = self.visited() else { return };
-        let (floon, pane, writes, online) = (floon.key, session.pane, session.writes, floon.online);
+        let (id, pane) = (floon.id.clone(), session.pane);
+        let (writes, online) = (session.writes, floon.online);
         // Its header says it is offline; what is typed meanwhile is not
         // for later.
         if !online {
@@ -242,14 +248,12 @@ impl App {
             }
             return;
         }
-        if let Some(guest) = &self.options.guest {
-            guest.send(floon, Command::Pane { pane, input });
-        }
+        self.send_to(id, Command::Pane { pane, input });
     }
 }
 
 /// The panes of every session shared with the user.
-fn panes(state: &GuestState) -> Vec<PaneId> {
+fn panes(state: &Visits) -> Vec<PaneId> {
     state
         .floons
         .iter()

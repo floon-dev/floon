@@ -6,7 +6,9 @@
 use std::{sync::Arc, time::Duration};
 
 use e2e::{hello::DeviceHello, link::Link};
+use engine::testing::{DeviceManager, Visitor};
 use guest::{Connection, End, GuestKey, Incoming, Paired, RelayLink, To, pair};
+use protocol::{Devices, Pairing, PairingAsk, RelayState, VisitRequest, Visits};
 use store::Saved;
 use tokio::{net::TcpListener, sync::watch, time::timeout};
 
@@ -22,7 +24,8 @@ async fn relay() -> String {
 
 /// The owner's floon: its engine and remote service.
 struct Owner {
-    remote: remote::RemoteHandle,
+    devices: DeviceManager,
+    _remote: remote::Remote,
     identity: std::path::PathBuf,
     _started: engine::Started,
     _dir: tempfile::TempDir,
@@ -41,32 +44,33 @@ impl Owner {
         };
         let remote =
             remote::start(options, started.handle.clone(), started.screens.clone()).unwrap();
-        Self { remote, identity, _started: started, _dir: dir }
+        let devices = DeviceManager::connect(&started.handle);
+        Self { devices, _remote: remote, identity, _started: started, _dir: dir }
     }
 
     /// Opens the invite to pair; its link.
     async fn invite(&self) -> String {
-        self.remote.pair();
-        until(&self.remote.state(), |state| {
+        self.devices.pair();
+        until(&self.devices.devices(), |state| {
             let invite = state.invite.as_ref()?;
-            (state.relay == remote::RelayState::Connected).then(|| invite.link.clone())
+            (state.relay == RelayState::Connected).then(|| invite.link.clone())
         })
         .await
     }
 
     /// The device that asks, once it does.
-    async fn asked(&self) -> remote::Asking {
-        until(&self.remote.state(), |state| state.asking.clone()).await
+    async fn asked(&self) -> PairingAsk {
+        until(&self.devices.devices(), |state| state.asking.clone()).await
     }
 
-    fn state(&self) -> Arc<remote::RemoteState> {
-        self.remote.state().borrow().clone()
+    fn state(&self) -> Arc<Devices> {
+        self.devices.devices().borrow().clone()
     }
 }
 
 async fn until<T>(
-    state: &watch::Receiver<Arc<remote::RemoteState>>,
-    pick: impl Fn(&remote::RemoteState) -> Option<T>,
+    state: &watch::Receiver<Arc<Devices>>,
+    pick: impl Fn(&Devices) -> Option<T>,
 ) -> T {
     let mut state = state.clone();
     timeout(WAIT, async {
@@ -97,14 +101,14 @@ async fn laptop_pairs(
     link: &str,
     owner: &Owner,
     allow: bool,
-) -> (remote::Asking, Result<Paired, End>) {
+) -> (PairingAsk, Result<Paired, End>) {
     let (shown_tx, shown) = tokio::sync::oneshot::channel();
     let pairing = pair(through, Link::read(link).unwrap(), hello(), |code| {
         let _ = shown_tx.send(code);
     });
     let decide = async {
         let asked = owner.asked().await;
-        owner.remote.decide(allow);
+        owner.devices.answer(allow);
         asked
     };
     let (paired, asked) =
@@ -130,7 +134,9 @@ async fn a_floon_the_user_allows_is_given_the_sync_key_and_comes_back() {
     assert_eq!(paired.identity, kept);
 
     // One of the owner's devices now, like a phone; the link is spent.
-    let state = owner.state();
+    let state =
+        until(&owner.devices.devices(), |state| (!state.devices.is_empty()).then(|| state.clone()))
+            .await;
     assert!(state.invite.is_none());
     assert_eq!(state.devices.len(), 1);
     assert_eq!(state.devices[0].name, "laptop");
@@ -172,7 +178,7 @@ async fn a_second_floon_gets_the_same_key() {
     let link = owner.invite().await;
     let second = laptop_pairs(&laptop(&relay), &link, &owner, true).await.1.unwrap();
     assert_eq!(first.identity, second.identity);
-    assert_eq!(owner.state().devices.len(), 2);
+    until(&owner.devices.devices(), |state| (state.devices.len() == 2).then_some(())).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -201,27 +207,28 @@ async fn the_guest_side_pairs_and_keeps_the_sync_key() {
             guest::KeepSyncKey::new(move |given| store::save_sync_identity(&identity, given))
         },
     };
-    let guest = guest::start(options).unwrap();
-    let pairing = |state: &guest::GuestState| state.pairing.clone();
-    let mut state = guest.state();
+    let started = engine::start(Saved::default(), None, dir.path());
+    let _guest = guest::start(options, &started.handle).unwrap();
+    let guest = Visitor::connect(&started.handle);
+    let pairing = |state: &Visits| state.pairing.clone();
+    let mut state = guest.visits();
 
-    guest.pair("https://floon.dev/join#nonsense".into());
-    let shown =
-        guest_until(&mut state, |s| pairing(s).filter(|p| *p != guest::Pairing::Connecting)).await;
-    assert!(matches!(shown, guest::Pairing::Failed(_)));
+    guest.ask(VisitRequest::Pair { link: "https://floon.dev/join#nonsense".into() });
+    let shown = guest_until(&mut state, |s| pairing(s).filter(|p| *p != Pairing::Connecting)).await;
+    assert!(matches!(shown, Pairing::Failed { .. }));
 
-    guest.pair(link);
+    guest.ask(VisitRequest::Pair { link });
     let code = guest_until(&mut state, |s| match pairing(s)? {
-        guest::Pairing::Asking { code } => Some(code),
+        Pairing::Asking { code } => Some(code),
         _ => None,
     })
     .await;
     let asked = owner.asked().await;
     assert_eq!(asked.code, code);
     assert!(asked.syncs);
-    owner.remote.decide(true);
+    owner.devices.answer(true);
     let paired = guest_until(&mut state, |s| match pairing(s)? {
-        guest::Pairing::Paired { floon } => Some(floon),
+        Pairing::Paired { floon } => Some(floon),
         _ => None,
     })
     .await;
@@ -233,13 +240,13 @@ async fn the_guest_side_pairs_and_keeps_the_sync_key() {
         serde_json::from_slice(&std::fs::read(dir.path().join("guest/paired.json")).unwrap())
             .unwrap();
     assert_eq!(paired["floons"][0]["name"], "desktop");
-    guest.close_pairing();
+    guest.ask(VisitRequest::ClosePairing);
     guest_until(&mut state, |s| s.pairing.is_none().then_some(())).await;
 }
 
 async fn guest_until<T>(
-    state: &mut watch::Receiver<Arc<guest::GuestState>>,
-    pick: impl Fn(&guest::GuestState) -> Option<T>,
+    state: &mut watch::Receiver<Arc<Visits>>,
+    pick: impl Fn(&Visits) -> Option<T>,
 ) -> T {
     timeout(WAIT, async {
         loop {

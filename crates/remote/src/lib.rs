@@ -19,11 +19,7 @@ mod sharing;
 mod tunnel;
 mod web_apps;
 
-pub use protocol::INVITE_FOR;
-pub use relay::wire::Key;
-pub use service::{
-    Asking, DeviceState, Options, RelayState, RemoteHandle, RemoteState, Shown, start,
-};
+pub use service::{Options, Remote, start};
 
 // The relay keeps the invites floon opens: as long as floon keeps one
 // open, and those to join sessions with one to pair a device.

@@ -7,10 +7,10 @@
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use model::{AgentKind, PaneId, ProjectId};
-use protocol::{Activity, AgentActivity, AgentState, Command, ErrorCode, Event, Launch};
+use protocol::{Activity, AgentActivity, AgentState, Command, ErrorCode, Event, Launch, Right};
 
 use super::Continued;
-use crate::{ClientId, ClientKind, Engine, Route};
+use crate::{ClientId, Engine, Route};
 
 /// Who asked to continue a version, and the project whose tab it opens
 /// in: kept by the engine until the continue ends.
@@ -124,7 +124,7 @@ impl Engine {
         }
     }
 
-    /// Tells floon's own interfaces what syncs, if it changed.
+    /// Tells the clients that may sync what does, if it changed.
     pub(crate) fn publish_sync(&mut self) {
         let projects = self.project_folders();
         let activity = &self.activity;
@@ -133,17 +133,15 @@ impl Engine {
             .state(&projects, |agent, id| activity.pane_with_session(agent, id).is_some());
         if state != *self.sync_state {
             self.sync_state = Arc::new(state);
-            for client in self.local_clients() {
-                self.clients.to(client, Event::Sync { sync: Arc::clone(&self.sync_state) });
-            }
+            let sync = Arc::clone(&self.sync_state);
+            self.clients.tell_all(Right::Sync, &Event::Sync { sync });
         }
     }
 
-    /// Tells `client` what syncs, if it is floon's own interface.
+    /// Tells `client` what syncs, if it may sync.
     pub(crate) fn tell_sync(&self, client: ClientId) {
-        if self.local_clients().contains(&client) {
-            self.clients.to(client, Event::Sync { sync: Arc::clone(&self.sync_state) });
-        }
+        let sync = Arc::clone(&self.sync_state);
+        self.clients.tell(client, Right::Sync, Event::Sync { sync });
     }
 
     /// What is due of syncing: pushes, and listing the projects' versions.
@@ -153,15 +151,6 @@ impl Engine {
         self.syncer.tick(now, folders);
         self.sync_by_default(now);
         self.publish_sync();
-    }
-
-    /// floon's own interfaces: sync is theirs, until the app shows it.
-    fn local_clients(&self) -> Vec<ClientId> {
-        self.clients
-            .iter()
-            .filter(|(_, viewer)| viewer.kind == ClientKind::Local)
-            .map(|(id, _)| id)
-            .collect()
     }
 
     /// Each project, with its folder.

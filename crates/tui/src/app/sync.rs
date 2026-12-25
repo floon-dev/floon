@@ -4,9 +4,9 @@
 
 use std::sync::Arc;
 
-use guest::{GuestState, Pairing};
+use e2e::link::Purpose;
 use model::{PaneId, ProjectId, TabId};
-use protocol::{Command, SyncMode, SyncState};
+use protocol::{Command, Pairing, SyncMode, SyncState, VisitRequest, Visits};
 
 use super::App;
 use crate::{
@@ -108,10 +108,10 @@ impl App {
     /// The pairing link typed: pairs, after a word of warning where this
     /// computer has a sync key already. Returns what is wrong with it.
     pub(super) fn pair_link(&mut self, link: &str) -> Option<String> {
-        if !guest::is_pair_link(link) {
+        if Purpose::of(link) != Some(Purpose::Pair) {
             return Some("That isn't a link from Devices › Add a computer.".into());
         }
-        if self.options.guest.is_none() {
+        if !self.guest.state.served {
             return Some("Pairing works in the first window.".into());
         }
         if self.sync.has_key {
@@ -130,16 +130,13 @@ impl App {
 
     /// Pairs through `link`: the other floon's owner is asked.
     pub(super) fn start_pairing(&mut self, link: String) {
-        let Some(guest) = &self.options.guest else { return };
-        guest.pair(link);
+        self.ask_visits(VisitRequest::Pair { link });
         self.guest.pairing = true;
     }
 
     /// Stops pairing, or closes what said how it ended.
     pub(super) fn close_pairing(&mut self) {
-        if let Some(guest) = &self.options.guest {
-            guest.close_pairing();
-        }
+        self.ask_visits(VisitRequest::ClosePairing);
         self.guest.pairing = false;
     }
 
@@ -150,8 +147,8 @@ impl App {
 
     /// Paired just now: the versions synced on the other computer are
     /// listed at once.
-    pub(super) fn on_pairing(&mut self, before: &GuestState) {
-        let paired = |state: &GuestState| matches!(state.pairing, Some(Pairing::Paired { .. }));
+    pub(super) fn on_pairing(&mut self, before: &Visits) {
+        let paired = |state: &Visits| matches!(state.pairing, Some(Pairing::Paired { .. }));
         if paired(&self.guest.state) && !paired(before) {
             self.engine.send(Command::ListSynced);
         }

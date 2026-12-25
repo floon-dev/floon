@@ -24,6 +24,12 @@ pub enum Purpose {
 }
 
 impl Purpose {
+    /// What the invite whose link is `text` is for, if it is one.
+    #[must_use]
+    pub fn of(text: &str) -> Option<Self> {
+        Link::read(text).map(|link| link.purpose)
+    }
+
     fn path(self) -> &'static str {
         match self {
             Self::Pair => "pair",

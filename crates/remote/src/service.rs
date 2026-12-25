@@ -1,7 +1,8 @@
 //! The remote service: one task that keeps floon's paired devices, its
 //! invite to pair and the connection to the relay, answers handshakes and
-//! starts a session for each device. floon's interface drives it through a
-//! [`RemoteHandle`] and shows its [`RemoteState`].
+//! starts a session for each device. What the user does about their devices
+//! reaches it through the engine, as a [`DeviceRequest`]; how they are goes
+//! back the same way, to every interface that manages them.
 //!
 //! floon connects to the relay only while it has paired devices it lets in
 //! or an open invite: until a phone pairs, nothing leaves the computer.
@@ -17,12 +18,15 @@ use e2e::{
     Channel, Handshake, Kind,
     hello::{DeviceHello, FloonHello},
 };
-use engine::{EngineHandle, ScreenSource};
+use engine::{DeviceServer, EngineHandle, ScreenSource};
 use model::{PaneId, PersonId};
-use protocol::{Event, Grant, INVITE_FOR, wire::PushService as WirePushService};
+use protocol::{
+    DeviceId, DeviceRequest, Event, Grant, INVITE_FOR, PairedDevice, PairingAsk, PairingInvite,
+    RelayState, wire::PushService as WirePushService,
+};
 use relay::wire::{Key, PushService, RelayError, ToRelay};
 use tokio::{
-    sync::{mpsc, oneshot, watch},
+    sync::{mpsc, oneshot},
     time::Instant,
 };
 use tokio_tungstenite::tungstenite::Bytes;
@@ -52,145 +56,10 @@ pub struct Options {
     pub sync_identity: PathBuf,
 }
 
-/// What the service shows.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct RemoteState {
-    pub relay: RelayState,
-    /// The open invite to pair.
-    pub invite: Option<Shown>,
-    /// A device that paired and waits for the user's decision.
-    pub asking: Option<Asking>,
-    pub devices: Vec<DeviceState>,
-    /// What went wrong, for the user.
-    pub problem: Option<String>,
-}
-
-/// The connection to the relay.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum RelayState {
-    /// Not needed: nothing paired, nothing to pair.
-    #[default]
-    Off,
-    Connecting,
-    Connected,
-}
-
-/// An invite as shown: the link for the QR code, and until when it holds.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Shown {
-    pub link: String,
-    pub until: Instant,
-}
-
-/// A device that asks to work with floon.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Asking {
-    pub name: String,
-    pub platform: String,
-    /// The code the device shows too.
-    pub code: String,
-    /// A floon on another computer, which is given the sync key too.
-    pub syncs: bool,
-}
-
-/// A paired device as shown.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DeviceState {
-    pub key: Key,
-    pub name: String,
-    pub platform: String,
-    pub connected: bool,
-    /// When it was last connected, in seconds since 1970.
-    pub seen: Option<u64>,
-    /// Disconnected by the user, until let in again.
-    pub paused: bool,
-}
-
-/// What floon's interface asks of the service.
-#[derive(Debug, Clone, Copy)]
-enum Control {
-    Pair,
-    StopPairing,
-    Decide(bool),
-    Remove(Key),
-    Pause(Key, bool),
-}
-
-/// Drives the remote service; the service ends when the last handle is
-/// dropped.
-#[derive(Debug, Clone)]
-pub struct RemoteHandle {
-    control: mpsc::UnboundedSender<Control>,
-    state: watch::Receiver<Arc<RemoteState>>,
-    presence: Arc<Presence>,
-}
-
-/// How long after the user last used floon's window, while it has the
-/// focus, they count as at the computer: they see there what an agent
-/// asks or did, and no phone is told. A window keeps the focus when the
-/// user walks away or the screen locks; they are away once this passed.
-const AT_THE_COMPUTER_FOR: std::time::Duration = std::time::Duration::from_secs(120);
-
-/// Whether the user is at floon's window on the computer.
-#[derive(Debug, Default)]
-struct Presence {
-    unfocused: std::sync::atomic::AtomicBool,
-    /// When they last used the window.
-    used: std::sync::Mutex<Option<std::time::Instant>>,
-}
-
-impl Presence {
-    fn at_the_computer(&self) -> bool {
-        let used = *self.used.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        !self.unfocused.load(std::sync::atomic::Ordering::Relaxed)
-            && used.is_some_and(|used| used.elapsed() < AT_THE_COMPUTER_FOR)
-    }
-}
-
-impl RemoteHandle {
-    /// Says whether floon's window on the computer has the focus.
-    pub fn window_focused(&self, focused: bool) {
-        self.presence.unfocused.store(!focused, std::sync::atomic::Ordering::Relaxed);
-    }
-
-    /// Says that the user used floon's window on the computer just now:
-    /// while they are there, phones are not told what agents ask or did.
-    pub fn window_used(&self) {
-        *self.presence.used.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-            Some(std::time::Instant::now());
-    }
-
-    /// Opens an invite to pair a device, in place of an earlier one.
-    pub fn pair(&self) {
-        let _ = self.control.send(Control::Pair);
-    }
-
-    /// Closes the invite, and denies a device that waits.
-    pub fn stop_pairing(&self) {
-        let _ = self.control.send(Control::StopPairing);
-    }
-
-    /// Allows the device that asks, or not.
-    pub fn decide(&self, allow: bool) {
-        let _ = self.control.send(Control::Decide(allow));
-    }
-
-    /// Removes a paired device: it can no longer reach floon.
-    pub fn remove(&self, key: Key) {
-        let _ = self.control.send(Control::Remove(key));
-    }
-
-    /// Disconnects a paired device and keeps it out, or lets it in again;
-    /// either way it stays paired.
-    pub fn pause(&self, key: Key, paused: bool) {
-        let _ = self.control.send(Control::Pause(key, paused));
-    }
-
-    /// What the service shows, as it changes.
-    #[must_use]
-    pub fn state(&self) -> watch::Receiver<Arc<RemoteState>> {
-        self.state.clone()
-    }
+/// The remote service, running until this is dropped.
+#[derive(Debug)]
+pub struct Remote {
+    _running: oneshot::Sender<()>,
 }
 
 /// Starts the service, connected to the engine through `engine`.
@@ -198,19 +67,17 @@ pub fn start(
     options: Options,
     engine: EngineHandle,
     screens: Arc<dyn ScreenSource>,
-) -> std::io::Result<RemoteHandle> {
+) -> std::io::Result<Remote> {
     let devices = Devices::load(&options.folder.join("devices.json"))?;
-    let (control, controls) = mpsc::unbounded_channel();
-    let (state_tx, state) = watch::channel(Arc::new(RemoteState::default()));
+    let (running, dropped) = oneshot::channel();
     let (arrivals_tx, arrivals) = mpsc::channel(1024);
     let (ended_tx, ended) = mpsc::unbounded_channel();
     let (notifications_tx, notifications) = mpsc::unbounded_channel();
-    let presence = Arc::new(Presence::default());
+    let desk = engine.serve_devices();
     let sharer = Sharer::start(&engine);
     let mut service = Service {
         sharer,
         joining: HashMap::new(),
-        presence: Arc::clone(&presence),
         options,
         identity: None,
         devices,
@@ -227,19 +94,16 @@ pub fn start(
         sessions: HashMap::new(),
         next_session: 0,
         problem: None,
-        state: state_tx,
+        desk,
     };
     service.connect_if_needed();
     service.publish();
-    tokio::spawn(service.run(controls, arrivals, ended, notifications));
-    Ok(RemoteHandle { control, state, presence })
+    tokio::spawn(service.run(dropped, arrivals, ended, notifications));
+    Ok(Remote { _running: running })
 }
 
 struct Service {
     options: Options,
-    /// Whether the user is at the computer, who then sees there what
-    /// agents ask.
-    presence: Arc<Presence>,
     /// floon's key, made the first time it pairs.
     identity: Option<Identity>,
     devices: Devices,
@@ -252,7 +116,7 @@ struct Service {
     notifications_tx: mpsc::UnboundedSender<Notifications>,
     /// What agents ask for attention, while a device takes notifications.
     watcher: Option<Watcher>,
-    invite: Option<Invite>,
+    invite: Option<Pairing>,
     asking: Option<Asked>,
     /// The invites to shared sessions, and who joined them.
     sharer: Sharer,
@@ -261,7 +125,15 @@ struct Service {
     sessions: HashMap<Key, Running>,
     next_session: u64,
     problem: Option<String>,
-    state: watch::Sender<Arc<RemoteState>>,
+    /// Where the user's requests come from, and how the devices are goes.
+    desk: DeviceServer,
+}
+
+/// The open invite to pair.
+struct Pairing {
+    invite: Invite,
+    /// When it expires, in seconds since 1970.
+    until: u64,
 }
 
 /// A device that paired and waits for the user.
@@ -292,16 +164,17 @@ struct Running {
 impl Service {
     async fn run(
         mut self,
-        mut controls: mpsc::UnboundedReceiver<Control>,
+        mut dropped: oneshot::Receiver<()>,
         mut arrivals: mpsc::Receiver<Arrival>,
         mut ended: mpsc::UnboundedReceiver<Ended>,
         mut notifications: mpsc::UnboundedReceiver<Notifications>,
     ) {
         loop {
-            let invite_until = self.invite.as_ref().map(Invite::until);
+            let invite_until = self.invite.as_ref().map(|pairing| pairing.invite.until());
             tokio::select! {
-                control = controls.recv() => match control {
-                    Some(control) => self.control(control),
+                _ = &mut dropped => return,
+                request = self.desk.next() => match request {
+                    Some(request) => self.request(request),
                     None => return,
                 },
                 Some(arrival) = arrivals.recv() => self.arrival(arrival).await,
@@ -414,7 +287,7 @@ impl Service {
     /// what a guest is told ([`Event::for_guest`]).
     fn notify(&self, notification: &Notification) {
         let Some(identity) = &self.identity else { return };
-        if self.presence.at_the_computer() {
+        if self.engine.user_at_the_computer() {
             return;
         }
         let attention =
@@ -446,21 +319,23 @@ impl Service {
         }
     }
 
-    fn control(&mut self, control: Control) {
-        match control {
-            Control::Pair => {
+    /// Carries out what the user asks about their devices.
+    fn request(&mut self, request: DeviceRequest) {
+        match request {
+            DeviceRequest::Pair => {
                 let Some(key) = self.identity().map(Identity::key) else { return };
                 let until = std::time::Instant::now() + INVITE_FOR;
                 let invite = Invite::new(Purpose::Pair, &self.options.relay, key, until);
                 self.tell_relay(ToRelay::Invite { token: invite.token() });
-                self.invite = Some(invite);
+                self.invite = Some(Pairing { invite, until: now() + INVITE_FOR.as_secs() });
             }
-            Control::StopPairing => {
+            DeviceRequest::StopPairing => {
                 self.invite = None;
                 self.decide(false);
             }
-            Control::Decide(allow) => self.decide(allow),
-            Control::Remove(key) => {
+            DeviceRequest::Answer { allow } => self.decide(allow),
+            DeviceRequest::Remove { device } => {
+                let Some(key) = Key::from_text(&device.0) else { return };
                 match self.devices.remove(key) {
                     Ok(_) => self.problem = None,
                     Err(err) => self.problem = Some(format!("Could not remove the device: {err}")),
@@ -468,7 +343,8 @@ impl Service {
                 self.sessions.remove(&key);
                 self.tell_relay(ToRelay::Allow { keys: self.allowed() });
             }
-            Control::Pause(key, paused) => {
+            DeviceRequest::Pause { device, paused } => {
+                let Some(key) = Key::from_text(&device.0) else { return };
                 match self.devices.pause(key, paused) {
                     Ok(()) => self.problem = None,
                     Err(err) => self.problem = Some(format!("Could not change the device: {err}")),
@@ -527,7 +403,7 @@ impl Service {
             Arrival::Ready => {
                 self.relay = RelayState::Connected;
                 self.tell_relay(ToRelay::Allow { keys: self.allowed() });
-                if let Some(invite) = &self.invite {
+                if let Some(Pairing { invite, .. }) = &self.invite {
                     self.tell_relay(ToRelay::Invite { token: invite.token() });
                 }
                 for token in self.sharer.tokens() {
@@ -626,7 +502,7 @@ impl Service {
         if self.asking.is_some() || self.joining.contains_key(&from) {
             return;
         }
-        let pairing = self.invite.as_ref().map(|invite| *invite.secret());
+        let pairing = self.invite.as_ref().map(|pairing| *pairing.invite.secret());
         if let Some(handshake) =
             pairing.and_then(|psk| self.read_handshake(from, Some(&psk), message))
         {
@@ -819,14 +695,17 @@ impl Service {
         }
     }
 
-    fn publish(&self) {
-        let state = RemoteState {
+    /// Tells the interfaces how the devices are, if that changed.
+    fn publish(&mut self) {
+        let shown = protocol::Devices {
+            served: true,
+            address: self.options.relay.clone(),
             relay: self.relay,
-            invite: self.invite.as_ref().map(|invite| Shown {
-                link: invite.link().to_owned(),
-                until: Instant::from_std(invite.until()),
+            invite: self.invite.as_ref().map(|pairing| PairingInvite {
+                link: pairing.invite.link().to_owned(),
+                until: pairing.until,
             }),
-            asking: self.asking.as_ref().map(|asked| Asking {
+            asking: self.asking.as_ref().map(|asked| PairingAsk {
                 name: asked.hello.name.clone(),
                 platform: asked.hello.platform.clone(),
                 code: asked.code.clone(),
@@ -838,8 +717,8 @@ impl Service {
                 .list()
                 .iter()
                 .filter(|device| device.guest.is_none())
-                .map(|device| DeviceState {
-                    key: device.key,
+                .map(|device| PairedDevice {
+                    id: DeviceId(device.key.to_text()),
                     name: device.name.clone(),
                     platform: device.platform.clone(),
                     connected: self.sessions.contains_key(&device.key),
@@ -849,13 +728,7 @@ impl Service {
                 .collect(),
             problem: self.problem.clone(),
         };
-        self.state.send_if_modified(|shown| {
-            let changed = **shown != state;
-            if changed {
-                *shown = Arc::new(state);
-            }
-            changed
-        });
+        self.desk.publish(shown);
     }
 }
 
@@ -877,27 +750,4 @@ async fn expires(until: Option<std::time::Instant>) {
 
 fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs())
-}
-
-#[cfg(test)]
-mod tests {
-    use std::sync::atomic::Ordering;
-
-    use super::*;
-
-    #[test]
-    fn the_user_is_at_the_computer_while_they_use_its_focused_window() {
-        let presence = Presence::default();
-        // Not before they used it: floon may have started on its own.
-        assert!(!presence.at_the_computer());
-        *presence.used.lock().unwrap() = Some(std::time::Instant::now());
-        assert!(presence.at_the_computer());
-        presence.unfocused.store(true, Ordering::Relaxed);
-        assert!(!presence.at_the_computer());
-        presence.unfocused.store(false, Ordering::Relaxed);
-        // Gone for a while, though the window kept the focus.
-        let long_ago = std::time::Instant::now().checked_sub(AT_THE_COMPUTER_FOR * 2);
-        *presence.used.lock().unwrap() = long_ago;
-        assert!(!presence.at_the_computer());
-    }
 }

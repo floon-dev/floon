@@ -27,7 +27,7 @@ pub const PROTOCOL_VERSION: u32 = 2;
 /// Reset to 0 when the version is raised. A client learns it from
 /// [`ServerMessage::Welcome`]: what it sends must be known at that
 /// revision, as an older floon cannot read what came later.
-pub const PROTOCOL_REVISION: u32 = 16;
+pub const PROTOCOL_REVISION: u32 = 18;
 
 /// The oldest version floon still speaks with: clients get time to update
 /// once the protocol changes. Version 1 never had a client.
@@ -41,7 +41,7 @@ pub enum ClientMessage {
     Hello(Hello),
     /// A request, as the terminal interface sends them. The answers to it
     /// carry its `id`; some commands are refused here
-    /// ([`Command::allowed_remotely`]).
+    /// ([`Permit::device`](crate::Permit::device)).
     Request { id: RequestId, command: Command },
     /// The panes whose screens the client shows: floon sends each now and
     /// whenever it changes, in [`ServerMessage::Screen`], a few times a

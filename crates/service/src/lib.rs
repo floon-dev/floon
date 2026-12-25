@@ -1,0 +1,124 @@
+//! floon without an interface: the engine, and beside it what connects the
+//! user's devices and joins others' sessions. Every way to run floon
+//! starts it here, whatever shows it.
+
+mod claim;
+mod signals;
+
+use std::path::{Path, PathBuf};
+
+pub use claim::{Claim, ClaimError};
+use guest::Guest;
+use remote::Remote;
+
+/// How the service starts.
+#[derive(Debug)]
+pub struct Options {
+    /// The relay the user's devices connect through.
+    pub relay: String,
+    /// Where the first project opens, in a workspace without any.
+    pub cwd: PathBuf,
+}
+
+/// The service, running.
+#[derive(Debug)]
+pub struct Service {
+    pub engine: engine::Started,
+    /// Serves the user's devices until dropped; none in another window
+    /// than the first, or where it could not start.
+    pub remote: Option<Remote>,
+    /// Joins others' sessions until dropped; none where `remote` is none.
+    pub guest: Option<Guest>,
+    /// What went wrong, for the user to know.
+    pub problems: Vec<String>,
+}
+
+/// Starts the service on the workspace claimed. Called within a runtime,
+/// which must end before `claim` is let go of: it saves until then.
+#[must_use]
+pub fn start(paths: &meta::Paths, claim: &Claim, options: Options) -> Service {
+    let folder = Folders::of(paths);
+    let claim::Restored { saved, store, problem } = claim.restore();
+    // Every window syncs its agents' sessions; they share what this
+    // computer syncs, under a lock.
+    let engine = engine::start_with(
+        saved,
+        store,
+        &options.cwd,
+        engine::Options {
+            sync: Some(engine::SyncOptions {
+                folder: folder.sync.clone(),
+                identity: folder.identity.clone(),
+                computer_name: remote::host_name(),
+            }),
+            databases: Some(folder.databases),
+        },
+    );
+    signals::shut_down_on_signals(engine.handle.clone());
+    let mut service =
+        Service { engine, remote: None, guest: None, problems: problem.into_iter().collect() };
+    // One window serves phones, so that they see one workspace, and joins
+    // others' sessions, with one key for this computer.
+    if claim.is_first() {
+        service.remote = start_remote(options.relay, folder.remote, &folder.identity, &service)
+            .map_err(|err| service.problems.push(err))
+            .ok();
+        service.guest = start_guest(folder.guest, folder.identity, &service)
+            .map_err(|err| service.problems.push(err))
+            .ok();
+    }
+    service
+}
+
+/// Where each part keeps what is its own.
+struct Folders {
+    sync: PathBuf,
+    /// The key sessions are synced with.
+    identity: PathBuf,
+    databases: PathBuf,
+    remote: PathBuf,
+    guest: PathBuf,
+}
+
+impl Folders {
+    fn of(paths: &meta::Paths) -> Self {
+        let data = paths.data_dir();
+        let sync = data.join("sync");
+        Self {
+            identity: sync.join("identity"),
+            sync,
+            databases: data.join("databases.json"),
+            remote: data.join("remote"),
+            guest: data.join("guest"),
+        }
+    }
+}
+
+fn start_remote(
+    relay: String,
+    folder: PathBuf,
+    identity: &Path,
+    service: &Service,
+) -> Result<Remote, String> {
+    let options = remote::Options {
+        relay,
+        folder,
+        name: remote::host_name(),
+        sync_identity: identity.to_owned(),
+    };
+    let (handle, screens) = (service.engine.handle.clone(), service.engine.screens.clone());
+    remote::start(options, handle, screens).map_err(|err| format!("Phones cannot connect: {err}"))
+}
+
+fn start_guest(folder: PathBuf, identity: PathBuf, service: &Service) -> Result<Guest, String> {
+    let options = guest::Options {
+        folder,
+        device: remote::host_name(),
+        // A pairing's sync key is kept where sync reads it.
+        keep_sync_key: guest::KeepSyncKey::new(move |given| {
+            store::save_sync_identity(&identity, given)
+        }),
+    };
+    guest::start(options, &service.engine.handle)
+        .map_err(|err| format!("Cannot join sessions: {err}"))
+}

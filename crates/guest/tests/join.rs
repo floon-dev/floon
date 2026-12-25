@@ -4,13 +4,13 @@
 use std::{sync::Arc, time::Duration};
 
 use e2e::{hello::DeviceHello, link::Link};
-use guest::{Connection, End, GuestHandle, GuestKey, GuestState, Incoming, Joining, RelayLink, To};
+use engine::testing::Visitor;
+use guest::{Connection, End, GuestKey, Incoming, RelayLink, To};
 use model::{Axis, PaneId, ProjectId};
 use protocol::{
-    AskId, AskKind, Command, Event, PaneInput,
+    AskId, AskKind, Command, Event, FloonId, Joining, PaneInput, VisitRequest, Visits,
     wire::{ClientMessage, ServerMessage},
 };
-use relay::wire::Key;
 use store::Saved;
 use tokio::{net::TcpListener, sync::watch, time::timeout};
 
@@ -28,7 +28,7 @@ async fn relay() -> String {
 struct Owner {
     started: engine::Started,
     options: remote::Options,
-    remote: Option<remote::RemoteHandle>,
+    remote: Option<remote::Remote>,
     /// Panes running a stand-in agent.
     agents: Vec<PaneId>,
     dir: tempfile::TempDir,
@@ -148,8 +148,8 @@ async fn guest_hears<T>(guest: &mut Connection, pick: impl Fn(Incoming) -> Optio
 
 /// Waits until the guest's state holds what `done` looks for.
 async fn state_until<T>(
-    state: &mut watch::Receiver<Arc<GuestState>>,
-    done: impl Fn(&GuestState) -> Option<T>,
+    state: &mut watch::Receiver<Arc<Visits>>,
+    done: impl Fn(&Visits) -> Option<T>,
 ) -> T {
     timeout(WAIT, async {
         loop {
@@ -163,42 +163,58 @@ async fn state_until<T>(
     .expect("the expected state")
 }
 
-/// The guest's side, started in `folder`, and how.
-fn guest_in(folder: &std::path::Path) -> (GuestHandle, guest::Options) {
+/// A guest's floon: its engine, its guest's side, and an interface.
+struct GuestFloon {
+    visitor: Visitor,
+    started: engine::Started,
+    _guest: guest::Guest,
+}
+
+impl GuestFloon {
+    fn start(options: guest::Options) -> Self {
+        let started = engine::start(Saved::default(), None, &options.folder);
+        let guest = guest::start(options, &started.handle).unwrap();
+        Self { visitor: Visitor::connect(&started.handle), started, _guest: guest }
+    }
+}
+
+/// The guest's floon, started in `folder`, and how.
+fn guest_in(folder: &std::path::Path) -> (GuestFloon, guest::Options) {
     let options = guest::Options {
         folder: folder.join("guest"),
         device: "ana-laptop".into(),
         keep_sync_key: guest::KeepSyncKey::new(|_| Ok(())),
     };
-    (guest::start(options.clone()).unwrap(), options)
+    (GuestFloon::start(options.clone()), options)
 }
 
 /// The guest joins through `link` and `owner` lets them in; the floon's
 /// key, once its session shows.
-async fn join(guest: &GuestHandle, owner: &mut Owner, link: String) -> Key {
-    let mut state = guest.state();
-    guest.join(link, "Ana".into());
+async fn join(guest: &GuestFloon, owner: &mut Owner, link: String) -> FloonId {
+    let mut state = guest.visitor.visits();
+    guest.visitor.join(link, "Ana");
     let (ask, _) = owner.asked_to_join("Ana").await;
     owner.send(Command::Allow { ask });
     let name = owner.options.name.clone();
     state_until(&mut state, |s| {
         let floon = s.floons.iter().find(|floon| floon.name == name)?;
-        (s.joining.is_none() && floon.online && !floon.sessions.is_empty()).then_some(floon.key)
+        (s.joining.is_none() && floon.online && !floon.sessions.is_empty())
+            .then(|| floon.id.clone())
     })
     .await
 }
 
 /// Watches `pane`'s screen, and waits until it comes.
-async fn screen_comes(guest: &GuestHandle, floon: Key, pane: PaneId) {
-    let mut changes = guest.screens().changes();
-    guest.watch_screens(floon, vec![pane]);
+async fn screen_comes(guest: &GuestFloon, floon: &FloonId, pane: PaneId) {
+    guest.visitor.ask(VisitRequest::WatchScreens { floon: floon.clone(), panes: vec![pane] });
     timeout(WAIT, async {
-        while guest.screens().screen(pane).is_none() {
-            changes.changed().await.unwrap();
+        while guest.started.visited.screen(pane).is_none() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
         }
     })
     .await
     .expect("the screen");
+    assert!(guest.started.screens.screen(pane).is_none(), "apart from its own terminals'");
 }
 
 fn hello() -> DeviceHello {
@@ -279,8 +295,8 @@ async fn the_guests_floon_joins_shows_the_screen_and_comes_back_after_a_restart(
 
     let dir = tempfile::tempdir().unwrap();
     let (handle, options) = guest_in(dir.path());
-    let mut state = handle.state();
-    handle.join(link, " Ana ".into());
+    let mut state = handle.visitor.visits();
+    handle.visitor.join(link, " Ana ");
     let code = state_until(&mut state, |s| match &s.joining {
         Some(Joining::Asking { code }) => Some(code.clone()),
         _ => None,
@@ -291,17 +307,18 @@ async fn the_guests_floon_joins_shows_the_screen_and_comes_back_after_a_restart(
     owner.send(Command::Allow { ask });
     let floon = state_until(&mut state, |s| {
         let floon = s.floons.first()?;
-        (s.joining.is_none() && floon.online && !floon.sessions.is_empty()).then_some(floon.key)
+        (s.joining.is_none() && floon.online && !floon.sessions.is_empty())
+            .then(|| floon.id.clone())
     })
     .await;
     assert_eq!(state.borrow().me.as_deref(), Some("Ana"));
     assert_eq!(state.borrow().floons[0].name, "jo-laptop");
-    screen_comes(&handle, floon, pane).await;
+    screen_comes(&handle, &floon, pane).await;
 
     // A guest's floon started again connects by itself.
     drop(handle);
-    let handle = guest::start(options).unwrap();
-    let mut state = handle.state();
+    let handle = GuestFloon::start(options);
+    let mut state = handle.visitor.visits();
     state_until(&mut state, |s| {
         let floon = s.floons.first()?;
         (floon.online && floon.sessions.len() == 1).then_some(())
@@ -326,7 +343,7 @@ async fn a_web_app_shared_opens_on_the_guests_computer_until_it_is_not() {
     let link = owner.share(pane).await;
     let dir = tempfile::tempdir().unwrap();
     let (handle, _) = guest_in(dir.path());
-    let mut state = handle.state();
+    let mut state = handle.visitor.visits();
     join(&handle, &mut owner, link).await;
 
     // Shared with the session, it opens on this computer, through the
@@ -379,18 +396,18 @@ async fn a_guest_of_two_floons_stays_connected_to_both_through_one_relay() {
     // Joining a second floon while a guest of the first keeps the first.
     let link = ben.share(ben_pane).await;
     let ben_key = join(&handle, &mut ben, link).await;
-    screen_comes(&handle, jo_key, jo_pane).await;
-    screen_comes(&handle, ben_key, ben_pane).await;
-    let both_online = |s: &GuestState| {
+    screen_comes(&handle, &jo_key, jo_pane).await;
+    screen_comes(&handle, &ben_key, ben_pane).await;
+    let both_online = |s: &Visits| {
         (s.floons.len() == 2 && s.floons.iter().all(|floon| floon.online)).then_some(())
     };
-    state_until(&mut handle.state(), both_online).await;
+    state_until(&mut handle.visitor.visits(), both_online).await;
 
     // Started again, the guest comes back to both.
     drop(handle);
-    let handle = guest::start(options).unwrap();
-    state_until(&mut handle.state(), both_online).await;
-    screen_comes(&handle, jo_key, jo_pane).await;
+    let handle = GuestFloon::start(options);
+    state_until(&mut handle.visitor.visits(), both_online).await;
+    screen_comes(&handle, &jo_key, jo_pane).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -415,12 +432,12 @@ async fn joining_another_session_of_a_floon_joined_before_keeps_both() {
         .await;
     let link = owner.share(second).await;
     join(&handle, &mut owner, link).await;
-    state_until(&mut handle.state(), |s| {
-        let known = s.floons.iter().find(|known| known.key == floon)?;
+    state_until(&mut handle.visitor.visits(), |s| {
+        let known = s.floons.iter().find(|known| known.id == floon)?;
         (s.floons.len() == 1 && known.online && known.sessions.len() == 2).then_some(())
     })
     .await;
-    screen_comes(&handle, floon, first).await;
+    screen_comes(&handle, &floon, first).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -431,12 +448,12 @@ async fn a_join_the_owner_denies_says_so() {
     let link = owner.share(pane).await;
     let dir = tempfile::tempdir().unwrap();
     let (handle, _) = guest_in(dir.path());
-    let mut state = handle.state();
-    handle.join(link, "Ana".into());
+    let mut state = handle.visitor.visits();
+    handle.visitor.join(link, "Ana");
     let (ask, _) = owner.asked_to_join("Ana").await;
     owner.send(Command::Deny { ask });
     let why = state_until(&mut state, |s| match &s.joining {
-        Some(Joining::Failed(why)) => Some(why.clone()),
+        Some(Joining::Failed { why }) => Some(why.clone()),
         _ => None,
     })
     .await;
@@ -452,10 +469,10 @@ async fn a_join_cancelled_is_withdrawn_from_the_owner() {
     let link = owner.share(pane).await;
     let dir = tempfile::tempdir().unwrap();
     let (handle, _) = guest_in(dir.path());
-    let mut state = handle.state();
-    handle.join(link, "Ana".into());
+    let mut state = handle.visitor.visits();
+    handle.visitor.join(link, "Ana");
     owner.asked_to_join("Ana").await;
-    handle.cancel_join();
+    handle.visitor.ask(VisitRequest::CancelJoin);
     owner
         .hears(|event| match event {
             Event::Sharing { asks, .. } => asks.is_empty().then_some(()),
@@ -473,20 +490,20 @@ async fn what_is_typed_while_the_owners_floon_is_away_does_not_reach_it_later() 
     let link = owner.share(pane).await;
     let dir = tempfile::tempdir().unwrap();
     let (handle, _) = guest_in(dir.path());
-    let mut state = handle.state();
+    let mut state = handle.visitor.visits();
     let floon = join(&handle, &mut owner, link).await;
 
     owner.go_away();
     state_until(&mut state, |s| (!s.floons.first()?.online).then_some(())).await;
-    handle.send(floon, Command::AskToWrite { pane });
+    handle.visitor.send(&floon, Command::AskToWrite { pane });
     let input = PaneInput::Paste("rm -rf build\n".into());
-    handle.send(floon, Command::Pane { pane, input });
+    handle.visitor.send(&floon, Command::Pane { pane, input });
     owner.come_back();
     state_until(&mut state, |s| s.floons.first()?.online.then_some(())).await;
 
     // Leaving, asked once back, reaches the owner's floon after what was
     // asked away would have: nothing was.
-    handle.send(floon, Command::Leave { pane });
+    handle.visitor.send(&floon, Command::Leave { pane });
     let asked_to_write = owner
         .hears(|event| match event {
             Event::Sharing { asks, .. }
@@ -512,22 +529,22 @@ async fn a_session_left_while_its_floon_is_away_is_left_once_it_is_back() {
     let link = owner.share(pane).await;
     let dir = tempfile::tempdir().unwrap();
     let (handle, guest_options) = guest_in(dir.path());
-    let mut state = handle.state();
+    let mut state = handle.visitor.visits();
     let floon = join(&handle, &mut owner, link).await;
 
     // The owner's floon goes away; the guest leaves meanwhile, and so,
     // as far as it sees, even started again.
     owner.go_away();
     state_until(&mut state, |s| (!s.floons.first()?.online).then_some(())).await;
-    handle.send(floon, Command::Leave { pane });
+    handle.visitor.send(&floon, Command::Leave { pane });
     let told = state_until(&mut state, |s| {
         s.floons.is_empty().then(|| s.notices.last().map(|n| n.text.clone()))
     })
     .await;
     assert!(told.is_some_and(|text| text.starts_with("You left")), "the guest is told");
     drop(handle);
-    let handle = guest::start(guest_options).unwrap();
-    let mut state = handle.state();
+    let handle = GuestFloon::start(guest_options);
+    let mut state = handle.visitor.visits();
     assert_eq!(state.borrow_and_update().floons, []);
 
     // Back, the owner's floon hears of it, and the guest forgets it.

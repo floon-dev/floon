@@ -14,12 +14,14 @@ mod changes;
 mod command;
 mod conversation;
 mod database;
+mod devices;
 mod event;
 mod file_op;
 mod files;
 mod git;
 mod grant;
 mod overview;
+mod rights;
 mod screen_update;
 mod screenshot;
 mod search;
@@ -27,6 +29,7 @@ mod sharing;
 pub mod shell;
 mod snapshot;
 mod syncing;
+mod visits;
 pub mod wire;
 
 pub use activity::{Activity, AgentActivity, AgentState, PaneActivity, Question, QuestionPart};
@@ -48,6 +51,10 @@ pub use database::{
     Page, RowChange, RowsQuery, SshAuth, SshSettings, Statement, StatementResult, TableInfo,
     TableKind, VALUE_CHARS, Value, ValueOf,
 };
+pub use devices::{
+    DeviceId, DeviceRequest, Devices, PairedDevice, PairingAsk, PairingInvite, RelayState,
+    WindowUse,
+};
 pub use event::{Attention, ErrorCode, Event};
 pub use file_op::{FileOp, NameError, entry_path};
 pub use files::{
@@ -61,6 +68,7 @@ pub use git::{
 pub use grant::Grant;
 pub use model::SyncMode;
 pub use overview::{Overview, Summary};
+pub use rights::{Permit, Right, Rights};
 pub use screen_update::{Line, Run, ScreenUpdate};
 pub use screenshot::{MAX_SCREENSHOTS, Screenshot};
 pub use search::{FileMatch, Found};
@@ -70,3 +78,6 @@ pub use sharing::{
 };
 pub use snapshot::{Snapshot, Status};
 pub use syncing::{Newer, SessionSync, SyncProgress, SyncState, SyncedVersion};
+pub use visits::{
+    FloonId, Joining, Notice, Pairing, VisitRequest, VisitedFloon, Visits, WebAppHere,
+};
