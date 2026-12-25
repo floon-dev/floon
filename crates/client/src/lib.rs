@@ -14,7 +14,7 @@ use std::{
     fmt,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
     },
 };
 
@@ -30,7 +30,7 @@ pub use socket::{ConnectError, Connected, Who, connect, is_own};
 /// disconnected.
 pub trait Transport: Send + Sync + fmt::Debug {
     /// Never waits. After floon stopped, requests are dropped.
-    fn send(&self, request: RequestId, command: Command);
+    fn send(&self, request: Option<RequestId>, command: Command);
 }
 
 /// The latest screens of panes. An [`Event::Screen`] tells of a new one.
@@ -43,47 +43,26 @@ pub trait ScreenSource: Send + Sync {
 pub struct Connection {
     transport: Box<dyn Transport>,
     next_request: AtomicU64,
-    /// Another pane may have the focus since the last [`Connection::settle`].
-    unsettled: AtomicBool,
 }
 
 impl Connection {
     #[must_use]
     pub fn new(transport: impl Transport + 'static) -> Self {
-        Self {
-            transport: Box::new(transport),
-            next_request: AtomicU64::new(1),
-            unsettled: AtomicBool::new(false),
-        }
+        Self { transport: Box::new(transport), next_request: AtomicU64::new(1) }
     }
 
-    /// Sends a request; the answers to it carry the id returned. After
-    /// floon stopped, requests are dropped.
+    /// Asks for `command`: answered with one [`Event::Answer`] of the id
+    /// returned. After floon stopped, requests are dropped.
     pub fn send(&self, command: Command) -> RequestId {
         let request = RequestId(self.next_request.fetch_add(1, Ordering::Relaxed));
-        self.send_as(request, command);
+        self.transport.send(Some(request), command);
         request
     }
 
-    /// Sends a request under an id the client chose, for clients in
-    /// another process, which number their own. Mixed with [`send`], ids
-    /// may repeat.
-    ///
-    /// [`send`]: Self::send
-    pub fn send_as(&self, request: RequestId, command: Command) {
-        if command.moves_focus() {
-            self.unsettled.store(true, Ordering::Relaxed);
-        }
-        self.transport.send(request, command);
-    }
-
-    /// If a request sent since the last call may move the focus to another
-    /// pane: asks to be told once floon took it, by an [`Event::Taken`] of
-    /// the id returned. What the user types until then waits, so that it
-    /// goes to the pane it is meant for.
-    pub fn settle(&self) -> Option<RequestId> {
-        let unsettled = self.unsettled.swap(false, Ordering::Relaxed);
-        unsettled.then(|| self.send(Command::Settle))
+    /// Has floon do `command` without an answer: for keys typed and the
+    /// like, which come often and whose effect shows.
+    pub fn tell(&self, command: Command) {
+        self.transport.send(None, command);
     }
 }
 

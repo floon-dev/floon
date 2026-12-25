@@ -10,6 +10,7 @@ mod keyboard;
 mod mouse;
 mod perform;
 mod phone;
+mod requests;
 mod share;
 mod sync;
 
@@ -26,8 +27,8 @@ use crossterm::event::{Event as InputEvent, EventStream, MouseEvent, MouseEventK
 use futures::StreamExt;
 use model::{PaneId, PanelKind, PersonId, ProjectId, TabId, View, Workspace};
 use protocol::{
-    Activity, AgentSessions, Command, Event, PaneInput, SyncState, UpdateProgress, UpdateRequest,
-    Updates, WindowUse,
+    Activity, AgentSessions, Answer, Command, DatabaseReply, ErrorCode, Event, Failure, PaneInput,
+    RequestId, SyncState, UpdateProgress, UpdateRequest, Updates, WindowUse,
 };
 use ratatui::layout::{Position, Rect};
 use screen::{CursorShape, GridSize, MouseButton};
@@ -228,7 +229,7 @@ struct Shown {
 }
 
 struct App {
-    engine: Connection,
+    engine: requests::Requests,
     screens: Arc<dyn ScreenSource>,
     /// Those of others' sessions the user joined.
     visited_screens: Arc<dyn ScreenSource>,
@@ -318,8 +319,8 @@ struct App {
     /// The dialog that adds or changes a database, when open.
     connection_dialog: Option<crate::views::connection_dialog::ConnectionDialog>,
     on_quit: OnQuit,
-    /// The answer that input waits for ([`App::settled`]).
-    settling: Option<protocol::RequestId>,
+    /// The git operations asked for and not answered yet.
+    git_asks: HashMap<protocol::RequestId, git::GitAsk>,
     /// Requests about databases not answered yet, and what each was for.
     database_asks: HashMap<protocol::RequestId, database::DatabaseAsk>,
     /// What waits for an answer about the disk.
@@ -370,7 +371,7 @@ impl App {
         let hide_key = parse_binding(&options.config.keys.hide_projects);
         let animations = Animations::new(options.config.ui.animations);
         Self {
-            engine,
+            engine: requests::Requests::new(engine),
             screens,
             visited_screens,
             // Until the engine's first event, its model.
@@ -421,7 +422,7 @@ impl App {
             sheets: crate::sheets::Sheets::default(),
             connection_dialog: None,
             on_quit: OnQuit::EndFloon,
-            settling: None,
+            git_asks: HashMap::new(),
             database_asks: HashMap::new(),
             disk_asks: HashMap::new(),
             screen: Rect::default(),
@@ -469,7 +470,7 @@ impl App {
                 // steps, is applied before the frame: a frame per event
                 // would fall behind a fast wheel. Polled in this task, so
                 // that the stream wakes it when input comes later.
-                if deferred < MAX_INPUT_BATCH && self.settled() {
+                if deferred < MAX_INPUT_BATCH && self.engine.settled() {
                     let waiting = tokio::select! {
                         biased;
                         Some(event) = input.next() => Some(event?),
@@ -494,7 +495,7 @@ impl App {
             let tooltip_due = self.tooltip_due().filter(|due| *due > Instant::now());
             let switch_due = self.switcher.as_ref().and_then(|switcher| switcher.until);
             tokio::select! {
-                Some(event) = input.next(), if self.settled() => {
+                Some(event) = input.next(), if self.engine.settled() => {
                     let event = event?;
                     deferred = if is_click(&event) { MAX_INPUT_BATCH } else { 0 };
                     if self.on_input(event) {
@@ -562,14 +563,6 @@ impl App {
         Ok(Ended::Stopped)
     }
 
-    /// Whether the user's input can be taken: not until floon took what
-    /// moves the focus, so that what is typed next goes to the pane it is
-    /// meant for.
-    fn settled(&mut self) -> bool {
-        self.settling = self.engine.settle().or(self.settling);
-        self.settling.is_none()
-    }
-
     /// Closes the window: floon ends with it, or goes on.
     async fn end(&mut self, events: &mut UnboundedReceiver<Event>) {
         self.keep_console_text(true);
@@ -581,11 +574,11 @@ impl App {
 
     /// Waits a while until floon took all that was asked of it: it goes on
     /// without this window.
-    async fn leave(&self, events: &mut UnboundedReceiver<Event>) {
-        let last = self.engine.send(Command::Settle);
+    async fn leave(&mut self, events: &mut UnboundedReceiver<Event>) {
+        let last = self.engine.send(Command::Subscribe { events: Vec::new() });
         let _ = tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
             while let Some(event) = events.recv().await {
-                if event == (Event::Taken { request: last }) {
+                if matches!(event, Event::Answer { request, .. } if request == last) {
                     break;
                 }
             }
@@ -594,7 +587,7 @@ impl App {
     }
 
     /// Tells the engine to stop, and waits a while until it saved.
-    async fn shut_down(&self, events: &mut UnboundedReceiver<Event>) {
+    async fn shut_down(&mut self, events: &mut UnboundedReceiver<Event>) {
         self.engine.send(Command::Shutdown);
         let _ = tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
             while !matches!(events.recv().await, Some(Event::ShutdownComplete) | None) {}
@@ -645,12 +638,7 @@ impl App {
                 self.update_title();
                 self.refresh_tools();
             }
-            Event::Taken { request } => {
-                if self.settling == Some(request) {
-                    self.settling = None;
-                }
-                return false;
-            }
+            Event::Answer { request, answer } => return self.on_answer(request, answer),
             Event::Problem { message } => {
                 let toast = Toast::new(message, ToastKind::Error).lasting(STARTUP_PROBLEM);
                 self.toasts.push(toast);
@@ -667,8 +655,6 @@ impl App {
                 self.refresh_tools();
                 self.request_diff();
             }
-            Event::Git { reply, .. } => self.on_git_reply(reply),
-            Event::Database { request, reply } => return self.on_database_reply(request, reply),
             Event::TableEdits { tab, edits } => self.sheets.held(tab, edits),
             Event::GitBusy { busy } => self.tools.changes.running = busy,
             Event::Folder { path, folder } => {
@@ -697,7 +683,6 @@ impl App {
                 let new = self.shelf.update(screenshots);
                 self.ask_pictures(new);
             }
-            Event::Disk { request, reply } => return self.on_disk_reply(request, reply),
             Event::Updates { updates } => self.on_updates(updates),
             Event::Screen { pane } => {
                 let visited = self.guest.visiting.as_ref().is_some_and(|visit| visit.pane == pane);
@@ -707,7 +692,7 @@ impl App {
                 self.notify(pane, attention);
                 return false;
             }
-            Event::Error { message, .. } => self.toast(message, ToastKind::Error),
+            Event::Failed { message, .. } => self.toast(message, ToastKind::Error),
             Event::Sharing { invites, asks, presence } => self.on_sharing(invites, asks, presence),
             Event::Sync { sync } => self.on_sync(sync),
             Event::Devices { devices } => self.on_devices(devices),
@@ -721,17 +706,57 @@ impl App {
             // show agents as a chat.
             Event::Overview { .. }
             | Event::Conversation { .. }
-            | Event::Earlier { .. }
-            | Event::Image { .. }
-            | Event::Attachment { .. }
-            // For a client that asks to join, and guests' clients only.
-            | Event::Asked { .. }
+            // For guests' clients only.
             | Event::Shared { .. }
             | Event::Unshared { .. }
             | Event::ShutdownComplete => {
                 return false;
             }
         }
+        true
+    }
+
+    /// Goes on with what waited for the answer to `request`; returns
+    /// whether the UI has to be redrawn.
+    fn on_answer(&mut self, request: RequestId, answer: Answer) -> bool {
+        self.engine.answered(request);
+        match answer {
+            Answer::Git(reply) => self.on_git_reply(request, reply),
+            Answer::Database(reply) => return self.on_database_reply(request, reply),
+            Answer::Disk(reply) => return self.on_disk_answer(request, Ok(reply)),
+            Answer::Found(found) => return self.tools.files.search.answered_by(request, found),
+            Answer::Failed(failure) => return self.on_failure(request, failure),
+            // What they opened or changed is told as an event before; the
+            // others are for apps that show agents as a chat, and within
+            // floon.
+            Answer::Done
+            | Answer::Opened(_)
+            | Answer::Subscribed(_)
+            | Answer::Earlier(_)
+            | Answer::Image(_)
+            | Answer::File(_)
+            | Answer::Invited(_)
+            | Answer::Asked(_) => return false,
+        }
+        true
+    }
+
+    /// `request` was not carried out: said where it was asked for, else in
+    /// a toast.
+    fn on_failure(&mut self, request: RequestId, failure: Failure) -> bool {
+        if self.disk_asks.contains_key(&request) {
+            return self.on_disk_answer(request, Err(failure.message));
+        }
+        if self.database_asks.contains_key(&request) {
+            let reply = DatabaseReply::Failed { message: failure.message };
+            return self.on_database_reply(request, reply);
+        }
+        self.git_failed(request);
+        // One asked after it counts.
+        if failure.code == ErrorCode::Cancelled {
+            return false;
+        }
+        self.toast(failure.message, ToastKind::Error);
         true
     }
 
@@ -814,8 +839,9 @@ impl App {
     /// query or other folders.
     pub(super) fn send_file_query(&mut self) {
         let roots = self.tools.files.roots.clone();
-        if let Some(command) = self.tools.files.search.request(&roots) {
-            self.engine.send(command);
+        let search = &mut self.tools.files.search;
+        if let Some(command) = search.request(&roots) {
+            search.asked_as(self.engine.send(command));
         }
     }
 
@@ -877,7 +903,7 @@ impl App {
                 WindowUse::Used
             }
         };
-        self.engine.send(Command::WindowUse { change });
+        self.engine.tell(Command::WindowUse { change });
     }
 
     /// Handles user input; returns whether the user asked to quit.

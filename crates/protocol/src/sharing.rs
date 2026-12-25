@@ -118,7 +118,7 @@ pub struct SharedSession {
     /// No agent runs in it now, e.g. while the owner's floon starts and
     /// resumes it: nothing of it reaches the receiver, neither its screen
     /// nor its conversation, and nothing they send reaches it, until one
-    /// runs again. Added in revision 13.
+    /// runs again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waiting_for_agent: bool,
     /// The project's web app, while the owner shares it and it is on.

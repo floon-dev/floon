@@ -331,8 +331,8 @@ pub struct RowsQuery {
 /// how long it is.
 pub const CELL_CHARS: usize = 400;
 
-/// Characters of text a value read whole holds at most, as
-/// [`DatabaseRequest::Value`] reads it; longer text is cut there.
+/// Characters of text a value read whole holds at most, as `database.value`
+/// reads it; longer text is cut there.
 pub const VALUE_CHARS: usize = 1_000_000;
 
 /// Which value to read whole.
@@ -419,11 +419,11 @@ pub struct Statement {
     pub sql: String,
     #[serde(default)]
     pub access: Access,
-    /// The user agreed to what [`DatabaseReply::Confirm`] asked of it.
+    /// The user agreed to what `needs_confirmation` asked of it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub confirmed: bool,
-    /// Runs in this transaction, begun with [`DatabaseRequest::Begin`]:
-    /// its changes wait there for a commit.
+    /// Runs in this transaction, begun with `database.begin`: its changes
+    /// wait there for a commit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transaction: Option<u64>,
 }
@@ -517,19 +517,24 @@ pub enum StatementResult {
 
 /// What a client asks of a project's databases.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case", tag = "request")]
+#[serde(tag = "method", content = "params")]
 pub enum DatabaseRequest {
     /// The databases of the project: the one its `.env` names, if any,
     /// and those saved for it.
+    #[serde(rename = "database.connections")]
     Connections { project: ProjectId },
     /// The tables of a database.
+    #[serde(rename = "database.tables")]
     Tables { project: ProjectId, connection: String },
     /// The columns of a table.
+    #[serde(rename = "database.columns")]
     Columns { project: ProjectId, connection: String, table: String },
     /// Rows of a table.
+    #[serde(rename = "database.rows")]
     Rows { project: ProjectId, connection: String, table: String, query: RowsQuery },
     /// How many rows of a table meet `filter`, as after `WHERE`; all when
     /// empty. Counting reads them all: asked for only when needed.
+    #[serde(rename = "database.count")]
     Count {
         project: ProjectId,
         connection: String,
@@ -539,17 +544,22 @@ pub enum DatabaseRequest {
     },
     /// Connects with `settings`, without saving them, to see that they
     /// work. A saved connection's password is used unless one is given.
+    #[serde(rename = "database.test_connection")]
     Test { project: ProjectId, settings: ConnectionSettings },
     /// Saves a connection for the project, or changes a saved one.
+    #[serde(rename = "database.save_connection")]
     Save { project: ProjectId, settings: ConnectionSettings },
     /// Forgets a saved connection of the project.
+    #[serde(rename = "database.remove_connection")]
     Remove { project: ProjectId, connection: String },
     /// The settings of a saved connection, to change them; its password
     /// is left out.
+    #[serde(rename = "database.connection_settings")]
     Settings { project: ProjectId, connection: String },
     /// Runs a statement and reads a page of what it gives. The rows are
     /// read on from where `cursor` left them, while it is open: a page
     /// further on costs only its rows.
+    #[serde(rename = "database.run")]
     Run {
         project: ProjectId,
         connection: String,
@@ -561,6 +571,7 @@ pub enum DatabaseRequest {
         limit: u32,
     },
     /// How many rows a statement gives, read on from `cursor`.
+    #[serde(rename = "database.count_run")]
     CountRun {
         project: ProjectId,
         connection: String,
@@ -569,29 +580,39 @@ pub enum DatabaseRequest {
         cursor: Option<u64>,
     },
     /// Closes a cursor no longer read, letting go of its connection.
+    #[serde(rename = "database.release")]
     Release { project: ProjectId, cursor: u64 },
-    /// A value whole, up to [`VALUE_CHARS`], where a page cut it.
+    /// A value whole, up to a million characters, where a page cut it.
+    #[serde(rename = "database.value")]
     Value { project: ProjectId, connection: String, of: ValueOf },
     /// The text of a database's console, as last saved.
+    #[serde(rename = "database.console")]
     Console { project: ProjectId, connection: String },
     /// Keeps the text of a database's console, on this computer only.
+    #[serde(rename = "database.save_console")]
     SaveConsole { project: ProjectId, connection: String, text: String },
-    /// Trusts an SSH server's key, as [`DatabaseReply::UnknownHost`] told
+    /// Trusts an SSH server's key, as `unknown_host` told
     /// it: kept in `~/.ssh/known_hosts`, as `ssh` keeps it.
+    #[serde(rename = "database.trust_host")]
     TrustHost { project: ProjectId, host: String, port: u16, key: String },
     /// Allows changing a database, or makes it read only again. Kept on
     /// this computer, for where the database is now: once its settings
     /// point elsewhere, it is read only again.
+    #[serde(rename = "database.set_writable")]
     SetWritable { project: ProjectId, connection: String, writable: bool },
     /// Begins a transaction that statements run in, kept open until
     /// committed or rolled back, or left unused for half an hour.
+    #[serde(rename = "database.begin")]
     Begin { project: ProjectId, connection: String },
     /// Commits a transaction begun, ending it.
+    #[serde(rename = "database.commit")]
     Commit { project: ProjectId, transaction: u64 },
     /// Rolls a transaction back, ending it.
+    #[serde(rename = "database.rollback")]
     Rollback { project: ProjectId, transaction: u64 },
     /// Changes a table's rows, all in one transaction: all are made, or
     /// none. Each update or delete is to find its one row.
+    #[serde(rename = "database.change_rows")]
     Edit {
         project: ProjectId,
         connection: String,
@@ -600,18 +621,18 @@ pub enum DatabaseRequest {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         confirmed: bool,
         /// Only says the statements it would run, as
-        /// [`DatabaseReply::Edited`], running none.
+        /// the result, running none.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         preview: bool,
     },
     /// Makes `edit` to the changes held for the table that `tab` shows,
-    /// until submitted. Answered with [`DatabaseReply::Held`]; the other
-    /// interfaces are told with [`Event::TableEdits`](crate::Event).
-    /// Added in revision 20.
+    /// until submitted; the other interfaces are told with
+    /// `database.edits`.
+    #[serde(rename = "database.hold_edit")]
     Hold { project: ProjectId, tab: TabId, edit: RowEdit },
-    /// Makes the changes held for `tab`, as [`Self::Edit`] does, and is
-    /// answered as it is: made, they are no longer held. Added in revision
-    /// 20.
+    /// Makes the changes held for `tab`, as `database.change_rows` does,
+    /// and is answered as it is: made, they are no longer held.
+    #[serde(rename = "database.submit_edits")]
     Submit {
         project: ProjectId,
         tab: TabId,
@@ -670,111 +691,99 @@ impl DatabaseRequest {
     }
 }
 
-/// floon's answer to a [`DatabaseRequest`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case", tag = "type")]
-pub enum DatabaseReply {
-    Connections {
-        connections: Vec<DatabaseConnection>,
-    },
-    Tables {
-        tables: Vec<TableInfo>,
-    },
-    Columns {
-        columns: Vec<ColumnInfo>,
-    },
-    Rows {
-        page: Arc<Page>,
-    },
-    Count {
-        rows: u64,
-        /// Of a statement: the cursor its rows are now read from.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        cursor: Option<u64>,
-    },
-    /// Connected: the server and its version, e.g. "MariaDB 11.4.2", and
-    /// how long it took.
-    Tested {
-        server: String,
-        millis: u64,
-    },
-    /// Saved, under this id.
-    Saved {
-        connection: String,
-    },
-    Removed,
-    Settings {
-        settings: ConnectionSettings,
-    },
-    /// Ran, in so many milliseconds; the rows are read on from `cursor`.
-    Ran {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        cursor: Option<u64>,
-        result: Arc<StatementResult>,
-        millis: u64,
-    },
-    /// A value whole, as [`DatabaseRequest::Value`] asked.
-    Value {
-        cell: Cell,
-        /// Of a statement: the cursor its rows are now read from.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        cursor: Option<u64>,
-    },
-    /// Closed, or done without an answer.
-    Done,
-    Console {
-        text: String,
-    },
-    /// The SSH server's key is not known yet: trusted with
-    /// [`DatabaseRequest::TrustHost`], once the user has seen it.
-    UnknownHost {
-        host: String,
-        port: u16,
-        /// The key, as `known_hosts` has keys.
-        key: String,
-        /// Its type and fingerprint, e.g. "ED25519 SHA256:…".
-        fingerprint: String,
-    },
-    /// It needs the user's word first: `message` says what it does, to
-    /// ask; asked again with `confirmed`, it is done.
-    Confirm {
-        message: String,
-    },
-    /// A transaction begun, to run statements in.
-    Began {
-        transaction: u64,
-    },
-    /// The transaction is no longer open, and why: rolled back, as after
-    /// half an hour unused, or ended by a statement run in it.
-    TransactionOver {
-        message: String,
-    },
-    /// The rows changed, by these statements, as a person would write
-    /// them, in so many milliseconds; or, previewed, what would run.
-    Edited {
-        statements: Vec<String>,
-        millis: u64,
-    },
-    /// The changes failed at `change`, by its index, and none was made.
-    EditFailed {
-        change: usize,
-        message: String,
-        /// The statement that failed, as a person would write it.
-        statement: String,
-        /// The row it was of, of changes held ([`DatabaseRequest::Submit`]).
-        /// Added in revision 20.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        row: Option<RowId>,
-    },
-    /// The changes now held for the tab. An edit asked for while they were
-    /// being submitted is not among them. Added in revision 20.
-    Held {
-        edits: Arc<Edits>,
-    },
-    /// It could not be done: what went wrong, to show as it is.
-    Failed {
-        message: String,
-    },
+crate::results::replies! {
+    /// floon's answer to a [`DatabaseRequest`].
+    pub enum DatabaseReply {
+        /// A project's databases.
+        Connections as DatabaseConnections { connections: Vec<DatabaseConnection>, },
+        /// The tables and views of a database.
+        Tables as DatabaseTables { tables: Vec<TableInfo>, },
+        /// The columns of a table.
+        Columns as DatabaseColumns { columns: Vec<ColumnInfo>, },
+        /// Rows of a table.
+        Rows as DatabaseRows { page: Arc<Page>, },
+        /// How many rows there are.
+        Count as DatabaseCount {
+            rows: u64,
+            /// Of a statement: the cursor its rows are now read from.
+            cursor: Option<u64>,
+        },
+        /// Connected.
+        Tested as DatabaseTested {
+            /// The server and its version, e.g. "MariaDB 11.4.2".
+            server: String,
+            /// How long it took.
+            millis: u64,
+        },
+        /// The connection is saved.
+        Saved as DatabaseSaved {
+            /// Its id.
+            connection: String,
+        },
+        /// How a connection is set up.
+        Settings as DatabaseSettings { settings: ConnectionSettings, },
+        /// A statement ran.
+        Ran as DatabaseRan {
+            /// Its rows are read on from this cursor.
+            cursor: Option<u64>,
+            result: Arc<StatementResult>,
+            /// How long it took.
+            millis: u64,
+        },
+        /// A value whole.
+        Value as DatabaseValue {
+            cell: Cell,
+            /// Of a statement: the cursor its rows are now read from.
+            cursor: Option<u64>,
+        },
+        /// The text of a console.
+        Console as DatabaseConsole { text: String, },
+        /// A transaction begun, to run statements in.
+        Began as DatabaseTransaction { transaction: u64, },
+        /// The rows changed; or, previewed, what would run.
+        Edited as DatabaseEdited {
+            /// As a person would write them.
+            statements: Vec<String>,
+            /// How long it took.
+            millis: u64,
+        },
+        /// The changes now held for a tab. An edit asked for while they
+        /// were being submitted is not among them.
+        Held as DatabaseEdits { edits: Arc<Edits>, },
+    } or {
+        /// The connection is no longer saved.
+        Removed,
+        /// Closed, or done without an answer.
+        Done,
+        /// The SSH server's key is not known yet: trusted with
+        /// `database.trust_host`, once the user has seen it.
+        UnknownHost {
+            host: String,
+            port: u16,
+            /// The key, as `known_hosts` has keys.
+            key: String,
+            /// Its type and fingerprint, e.g. "ED25519 SHA256:…".
+            fingerprint: String,
+        },
+        /// It needs the user's word first: `message` says what it does, to
+        /// ask; asked again with `confirmed`, it is done.
+        Confirm { message: String },
+        /// The transaction is no longer open, and why: rolled back, as after
+        /// half an hour unused, or ended by a statement run in it.
+        TransactionOver { message: String },
+        /// The changes failed at `change`, by its index, and none was made.
+        EditFailed {
+            change: usize,
+            message: String,
+            /// The statement that failed, as a person would write it.
+            statement: String,
+            /// The row it was of, of changes held
+            /// (`database.submit_edits`).
+            row: Option<RowId>,
+        },
+        /// It could not be done: what went wrong, to show as it is.
+        Failed { message: String },
+    }
 }
 
 #[cfg(test)]

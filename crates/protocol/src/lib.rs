@@ -1,14 +1,15 @@
 //! The contract between user interfaces and the engine.
 //!
-//! Every user action becomes a [`Command`]; the engine answers with
-//! [`Event`]s. All types are serializable so that the same protocol can later
-//! run over a socket between a background server and its clients.
+//! Every user action becomes a [`Command`]; the engine gives each one
+//! [`Answer`], and tells what changes in [`Event`]s. Between processes they
+//! travel as JSON-RPC 2.0 ([`wire`]).
 //!
 //! A [`Snapshot`] of what the engine published answers the questions every
 //! user interface asks, so that they all show the same.
 
 mod activity;
 mod agent;
+mod answer;
 mod branches;
 mod changes;
 mod command;
@@ -22,7 +23,10 @@ mod file_op;
 mod files;
 mod git;
 mod grant;
+mod methods;
 mod overview;
+pub mod reference;
+mod results;
 mod rights;
 mod screen_update;
 mod screenshot;
@@ -31,12 +35,16 @@ mod sharing;
 pub mod shell;
 mod snapshot;
 mod syncing;
+mod topic;
 mod updates;
 mod visits;
 pub mod wire;
 
 pub use activity::{Activity, AgentActivity, AgentState, PaneActivity, Question, QuestionPart};
 pub use agent::{AgentKind, AgentSession, AgentSessions, Launch};
+pub use answer::{
+    Answer, Earlier, ErrorCode, Failure, FileData, ImageData, Invited, Opened, Subscribed,
+};
 pub use branches::{
     Branch, BranchPlace, Branches, DeletePlan, Direction, History, SwitchPlan, branch_name_problem,
 };
@@ -59,7 +67,7 @@ pub use devices::{
     WindowUse,
 };
 pub use disk::{DiskReply, DiskRequest};
-pub use event::{Attention, ErrorCode, Event};
+pub use event::{Attention, Event};
 pub use file_op::{FileOp, NameError, entry_path};
 pub use files::{
     Changes, EntryKind, FileStatus, Folder, FolderEntry, GitStatus, Listings, RowKind, Tree,
@@ -70,6 +78,7 @@ pub use git::{
     Operation, PushPlan, Refusal, Unpublished, UpdatePlan, Upstream, count,
 };
 pub use grant::Grant;
+pub use methods::{Method, method};
 pub use model::SyncMode;
 pub use overview::{Overview, Summary};
 pub use rights::{Permit, Right, Rights};
@@ -82,6 +91,7 @@ pub use sharing::{
 };
 pub use snapshot::{Snapshot, Status};
 pub use syncing::{Newer, SessionSync, SyncProgress, SyncState, SyncedVersion};
+pub use topic::{Topic, Topics};
 pub use updates::{Managed, UpdateProgress, UpdateRequest, Updates};
 pub use visits::{
     FloonId, Joining, Notice, Pairing, VisitRequest, VisitedFloon, Visits, WebAppHere,

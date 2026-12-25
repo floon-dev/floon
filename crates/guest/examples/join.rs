@@ -12,8 +12,8 @@ use std::path::PathBuf;
 use e2e::{hello::DeviceHello, link::Link};
 use guest::{Connection, GuestKey, Incoming, RelayLink, To};
 use protocol::{
-    Command, Event, PaneInput, RequestId,
-    wire::{ClientMessage, ServerMessage},
+    Answer, Command, Event, PaneInput,
+    wire::{Notification, Told},
 };
 use tokio::io::{AsyncBufReadExt, BufReader};
 
@@ -46,7 +46,6 @@ async fn main() {
     let mut connection = Connection::start(&RelayLink::start(relay, key), to, hello);
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     let mut pane = None;
-    let mut id = 0;
     loop {
         tokio::select! {
             incoming = connection.incoming.recv() => {
@@ -59,8 +58,8 @@ async fn main() {
                         println!("ended · {end:?}");
                         return;
                     }
-                    Incoming::Message(message) => match *message {
-                        ServerMessage::Event(Event::Shared { sessions }) => {
+                    Incoming::Told(told) => match *told {
+                        Told::Notification(Notification::Event(Event::Shared { sessions })) => {
                             pane = sessions.first().map(|session| session.pane);
                             for session in sessions.iter() {
                                 let guests: Vec<String> = session
@@ -71,10 +70,10 @@ async fn main() {
                                 println!("shared · {} · writes {} · asked {} · {}", session.label, session.writes, session.asked, guests.join(", "));
                             }
                         }
-                        ServerMessage::Event(Event::Unshared { pane, why }) => println!("unshared · {pane} · {why:?}"),
-                        ServerMessage::Event(Event::Error { message, .. }) => println!("error · {message}"),
-                        ServerMessage::Event(_) | ServerMessage::Screen { .. } => {}
-                        other => println!("{other:?}"),
+                        Told::Notification(Notification::Event(Event::Unshared { pane, why })) => println!("unshared · {pane} · {why:?}"),
+                        Told::Answer { answer: Answer::Failed(failure), .. } => println!("error · {}", failure.message),
+                        Told::Initialized(floon) => println!("floon · {}", floon.server.version),
+                        Told::Answer { .. } | Told::Notification(_) => {}
                     },
                 }
             }
@@ -88,8 +87,7 @@ async fn main() {
                     ("type", text) => Command::Pane { pane, input: PaneInput::Paste(format!("{text}\n")) },
                     _ => continue,
                 };
-                id += 1;
-                connection.send(ClientMessage::Request { id: RequestId(id), command });
+                connection.send(command);
             }
         }
     }

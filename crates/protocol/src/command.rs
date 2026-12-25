@@ -10,8 +10,8 @@ use screen::{GridSize, KeyInput, MouseInput, Scroll};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AskId, DatabaseRequest, DeviceRequest, DiskRequest, FileOp, GitRequest, InviteId, Launch,
-    SyncMode, UpdateRequest, VisitRequest, WindowUse,
+    AskId, DatabaseRequest, DeviceRequest, DiskRequest, ErrorCode, Failure, FileOp, GitRequest,
+    InviteId, Launch, SyncMode, Topic, UpdateRequest, VisitRequest, WindowUse, wire::PushAddress,
 };
 
 /// Names a request of one client: the answers to it repeat it. Clients
@@ -36,37 +36,38 @@ pub struct RequestId(pub u64);
 /// A request to change the workspace or the view of it, or to interact
 /// with a terminal.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case", tag = "type")]
+#[serde(tag = "method", content = "params")]
 pub enum Command {
-    CreateProject {
-        name: Option<String>,
-        root: PathBuf,
-    },
-    RemoveProject {
-        project: ProjectId,
-    },
-    SetProjectColor {
-        project: ProjectId,
-        color: ProjectColor,
-    },
-    /// Marks a project to be hidden, or not, while projects are hidden;
-    /// see [`ViewCommand::SetHiding`].
-    SetProjectHideable {
-        project: ProjectId,
-        hideable: bool,
-    },
+    /// Chooses the events floon tells the client, in place of those
+    /// chosen before; none until then. Of each one new to it, it is told
+    /// at once how things are, before the answer, which names those it has
+    /// the right to.
+    #[serde(rename = "events.subscribe")]
+    Subscribe { events: Vec<Topic> },
+    /// Creates a project for the folder `root`, with a tab, and shows it.
+    /// Named after its folder unless `name` says otherwise.
+    #[serde(rename = "project.create")]
+    CreateProject { name: Option<String>, root: PathBuf },
+    /// Closes a project with all that runs in it. Its folder stays.
+    #[serde(rename = "project.remove")]
+    RemoveProject { project: ProjectId },
+    /// Gives a project another color.
+    #[serde(rename = "project.set_color")]
+    SetProjectColor { project: ProjectId, color: ProjectColor },
+    /// Marks a project to be hidden, or not, while projects are hidden; see
+    /// `view.set_hiding`.
+    #[serde(rename = "project.set_hideable")]
+    SetProjectHideable { project: ProjectId, hideable: bool },
     /// Sets a project's web app, for devices to open, or turns it off;
-    /// `None` forgets it. Connections open to it end at once. Added in
-    /// revision 6.
-    SetProjectPreview {
-        project: ProjectId,
-        preview: Option<Preview>,
-    },
+    /// without `preview`, it is forgotten. Connections open to it end at once.
+    #[serde(rename = "project.set_preview")]
+    SetProjectPreview { project: ProjectId, preview: Option<Preview> },
     /// Lets the pages of a project's web app reach `origin` too, as when
-    /// one reached for it ([`crate::wire::ServerMessage::PreviewRefused`]).
-    /// Refused for a project without a web app, and for a server that
-    /// controls the computer or holds its data, such as Docker or a
-    /// database, which only floon allows. Added in revision 6.
+    /// one reached for it (`project.preview_refused`). Refused for a
+    /// project without a web app, and for a server that controls the
+    /// computer or holds its data, such as Docker or a database, which only
+    /// floon allows.
+    #[serde(rename = "project.allow_preview_origin")]
     AllowPreviewOrigin {
         project: ProjectId,
         #[schemars(with = "String")]
@@ -76,13 +77,12 @@ pub enum Command {
     /// renamed: new tabs start there, the tools and saved sessions follow;
     /// open terminals stay where they are. Refused unless `root` is a
     /// folder.
-    SetProjectRoot {
-        project: ProjectId,
-        root: PathBuf,
-    },
+    #[serde(rename = "project.set_root")]
+    SetProjectRoot { project: ProjectId, root: PathBuf },
     /// Opens a tab in the project: a shell, or one that starts an agent or
     /// continues an agent's session. A session open in a tab already is
     /// focused there instead.
+    #[serde(rename = "tab.create")]
     CreateTab {
         project: ProjectId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -91,190 +91,143 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cwd: Option<PathBuf>,
     },
-    /// Opens a tab that shows a database's table or console, or shows
-    /// the one that does already. From floon's own interface only:
-    /// databases are reached on this computer alone. Added in revision 15.
-    OpenSheet {
-        project: ProjectId,
-        sheet: Sheet,
-    },
-    CloseTab {
-        tab: TabId,
-    },
+    /// Opens a tab that shows a database's table or console, or shows the
+    /// one that does already.
+    #[serde(rename = "database.open_sheet")]
+    OpenSheet { project: ProjectId, sheet: Sheet },
+    /// Closes a tab with all that runs in it.
+    #[serde(rename = "tab.close")]
+    CloseTab { tab: TabId },
     /// Moves a project to `index` among the projects, counted without it.
-    MoveProject {
-        project: ProjectId,
-        index: usize,
-    },
+    #[serde(rename = "project.move")]
+    MoveProject { project: ProjectId, index: usize },
     /// Moves a tab to `index` among its project's tabs, counted without
     /// it: 0 makes it the first; past the end, the last.
-    MoveTab {
-        tab: TabId,
-        index: usize,
-    },
+    #[serde(rename = "tab.move")]
+    MoveTab { tab: TabId, index: usize },
     /// Splits `pane`; the new pane runs `launch` if given.
+    #[serde(rename = "pane.split")]
     SplitPane {
         pane: PaneId,
         axis: Axis,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         launch: Option<Launch>,
     },
-    ClosePane {
-        pane: PaneId,
-    },
-    ResizeSplit {
-        tab: TabId,
-        path: Vec<Branch>,
-        ratio: f32,
-    },
-    Rename {
-        target: Target,
-        name: String,
-    },
-    /// Changes only how the sender looks at the workspace.
-    View(ViewCommand),
+    /// Closes a pane with what runs in it.
+    #[serde(rename = "pane.close")]
+    ClosePane { pane: PaneId },
+    /// Moves the divider of a split.
+    #[serde(rename = "tab.resize_split")]
+    ResizeSplit { tab: TabId, path: Vec<Branch>, ratio: f32 },
+    /// Names a project, a tab or a pane.
+    #[serde(rename = "workspace.rename")]
+    Rename { target: Target, name: String },
     /// The folders whose entries the sender shows: the engine lists them
-    /// now and again whenever they change, in [`Event::Folder`](crate::Event),
-    /// and stops watching those not named any more.
-    WatchFolders {
-        folders: Vec<PathBuf>,
-    },
-    /// The panes whose agents' conversations the sender shows: the
-    /// engine sends each now and whenever it goes on, in
-    /// [`Event::Conversation`](crate::Event), and stops for those not
-    /// named any more.
-    WatchConversations {
-        panes: Vec<PaneId>,
-    },
-    /// Whether the sender is sent the saved agent sessions, in
-    /// [`Event::Sessions`](crate::Event): now, and whenever they change
-    /// while it watches. Only for a client that said in its
-    /// [`Hello`](crate::Hello) it asks for them: the others are sent them
-    /// always. Added in revision 2.
-    WatchSessions {
-        watch: bool,
-    },
-    /// Reads the entries of the conversation in `pane` that came before
-    /// the entry `before`, as many as floon sends at once; answered with
-    /// [`Event::Earlier`](crate::Event). Only for a pane the sender
-    /// watches ([`Command::WatchConversations`]), while its agent works
-    /// on `session`. Added in revision 3.
-    ReadEarlier {
-        pane: PaneId,
-        session: String,
-        before: String,
-    },
+    /// now and again whenever they change, in `files.folder`, and stops
+    /// watching those not named any more.
+    #[serde(rename = "files.watch")]
+    WatchFolders { folders: Vec<PathBuf> },
+    /// The panes whose agents' conversations the sender shows: the engine
+    /// sends each now and whenever it goes on, in `agent.conversation`, and
+    /// stops for those not named any more.
+    #[serde(rename = "agent.watch")]
+    WatchConversations { panes: Vec<PaneId> },
+    /// Reads the entries of the conversation in `pane` that came before the
+    /// entry `before`, as many as floon sends at once. Only for a pane the
+    /// sender watches (`agent.watch`), while its agent works on `session`.
+    #[serde(rename = "agent.read_earlier")]
+    ReadEarlier { pane: PaneId, session: String, before: String },
     /// Reads image `index` of what the tool call `tool` returned, as the
-    /// agent saw it (a screenshot it took, a picture it opened); answered
-    /// with [`Event::Image`](crate::Event). Only for a pane the sender
-    /// watches, while its agent works on `session`. Added in revision 4.
-    ReadImage {
-        pane: PaneId,
-        session: String,
-        tool: String,
-        index: u32,
-    },
-    /// Creates, renames or trashes a file or folder.
-    File(FileOp),
+    /// agent saw it (a screenshot it took, a picture it opened). Only for a
+    /// pane the sender watches, while its agent works on `session`.
+    #[serde(rename = "agent.read_image")]
+    ReadImage { pane: PaneId, session: String, tool: String, index: u32 },
     /// Finds files and folders in `roots` (and below) whose path matches
-    /// `query`; answered with [`Event::FilesFound`](crate::Event). Only
-    /// the latest query is answered.
-    FindFiles {
-        roots: Vec<PathBuf>,
-        query: String,
-    },
-    /// Asks git something, or to carry out a safe operation; answered
-    /// with exactly one [`Event::Git`](crate::Event).
-    Git(GitRequest),
-    /// Asks about a project's databases, or saves one for it; answered
-    /// with exactly one [`Event::Database`](crate::Event). From floon's
-    /// own interface only. Added in revision 14.
-    Database(DatabaseRequest),
-    /// Asks about files and folders on floon's disk; answered with exactly
-    /// one [`Event::Disk`](crate::Event). From floon's own interface only.
-    /// Added in revision 19.
-    Disk(DiskRequest),
-    /// Nothing; answered with [`Event::Taken`](crate::Event) once every
-    /// request before it was taken and its changes told. An interface that
-    /// asked for another tab or pane waits for it before it sends what the
-    /// user types next. Added in revision 21.
-    Settle,
+    /// `query`. Only the latest query is answered.
+    #[serde(rename = "files.find")]
+    FindFiles { roots: Vec<PathBuf>, query: String },
     /// Takes a screenshot off the list; the file stays.
-    DismissScreenshot {
-        path: PathBuf,
-    },
+    #[serde(rename = "screenshot.dismiss")]
+    DismissScreenshot { path: PathBuf },
     /// Empties the list of screenshots; the files stay.
+    #[serde(rename = "screenshot.clear")]
     ClearScreenshots,
-    /// Input for the terminal of a pane.
-    Pane {
-        pane: PaneId,
-        input: PaneInput,
+    /// The panes whose screens the client shows: floon tells each now and
+    /// whenever it changes, in `terminal.screen`, and stops for those not
+    /// named any more.
+    #[serde(rename = "terminal.watch")]
+    WatchScreens { panes: Vec<PaneId> },
+    /// How floon reaches a paired device while its app is not open: said
+    /// on connecting and whenever the app goes to the background or comes
+    /// back. While it is away or not connected, `agent.attention` becomes a
+    /// push notification to `push`, sealed to the device's key.
+    #[serde(rename = "notifications.set")]
+    SetNotifications {
+        /// Where the device's push service reaches it; none to have no
+        /// notifications, e.g. as the user did not allow them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        push: Option<PushAddress>,
+        /// The app is in the background: what it would show, it would
+        /// show as a notification.
+        away: bool,
     },
+    /// Input for the terminal of a pane.
+    #[serde(rename = "terminal.input")]
+    Pane { pane: PaneId, input: PaneInput },
     /// Writes a prompt to the agent in a pane and sends it off, as that
     /// agent takes one. An agent at work takes it after its turn.
+    #[serde(rename = "agent.prompt")]
     Prompt {
         pane: PaneId,
         text: String,
         /// Files that come with it, such as photos, from a client that has
         /// them where floon cannot read them: floon keeps them, and the
-        /// prompt names them where the agent reads them. Added in revision 1.
+        /// prompt names them where the agent reads them.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<Attachment>,
     },
-    /// Answers the question the agent in a pane asks, with the option at
-    /// `option` of [`Question::options`](crate::Question). Refused when
-    /// the agent no longer asks `question`, a [`Question::id`](crate::Question).
+    /// Answers the question the agent in a pane asks. Refused when the
+    /// agent no longer asks `question`, a [`Question::id`](crate::Question).
+    #[serde(rename = "agent.answer")]
     Answer {
         pane: PaneId,
         question: String,
-        option: usize,
-        /// Where [`Question::several`](crate::Question) may be chosen:
-        /// all the options chosen, `option` among them. Added in
-        /// revision 9.
+        /// The options chosen, by their place in
+        /// [`Question::options`](crate::Question): one, or more where
+        /// [`Question::several`](crate::Question) may be.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         chosen: Vec<usize>,
-        /// Where [`Question::own_answer`](crate::Question) may be given:
-        /// the answer the user wrote. Then `option` counts for nothing,
-        /// and `chosen` holds the options ticked beside it, where several
-        /// may be chosen. Added in revision 9.
+        /// The answer the user wrote, where
+        /// [`Question::own_answer`](crate::Question) may be given.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         own_answer: Option<String>,
     },
     /// Reads a file that came with a prompt, a
-    /// [`PromptFile::id`](crate::PromptFile); answered with
-    /// [`Event::Attachment`](crate::Event). Only from paired devices, and
-    /// only while floon keeps it. Added in revision 1.
-    ReadAttachment {
-        file: String,
-    },
+    /// [`PromptFile::id`](crate::PromptFile). Only from paired devices, and
+    /// only while floon keeps it.
+    #[serde(rename = "agent.read_attachment")]
+    ReadAttachment { file: String },
     /// Stops the turn of the agent in a pane, as the user would.
-    Interrupt {
-        pane: PaneId,
-    },
-    /// Opens an invite to join `pane`, for [`INVITE_FOR`](crate::INVITE_FOR),
-    /// or keeps the open one that long again; see
-    /// [`Event::Sharing`](crate::Event). Refused while
-    /// [`MOST_INVITES`](crate::MOST_INVITES) are open. Added in revision 10.
-    /// Since revision 13, only a pane running an agent is shared, else
-    /// refused with [`ErrorCode::NoAgent`](crate::ErrorCode::NoAgent); its
-    /// share ends when its agent ends, and a guest reaches it only while
-    /// one runs there (see `SharedSession::waiting_for_agent`).
-    Share {
-        pane: PaneId,
-    },
-    /// Closes an invite before it expires. Added in revision 10.
-    CancelInvite {
-        invite: InviteId,
-    },
+    #[serde(rename = "agent.interrupt")]
+    Interrupt { pane: PaneId },
+    /// Opens an invite to join `pane`, for
+    /// [`INVITE_FOR`](crate::INVITE_FOR), or keeps the open one that long
+    /// again. Its link comes with `sharing.changed`. Only a pane
+    /// running an agent is shared; its share ends when its agent ends, and a guest reaches it only while one runs
+    /// there (see `SharedSession::waiting_for_agent`).
+    #[serde(rename = "sharing.invite")]
+    Share { pane: PaneId },
+    /// Closes an invite before it expires.
+    #[serde(rename = "sharing.cancel_invite")]
+    CancelInvite { invite: InviteId },
     /// The link of an invite, from the part of floon that made it: refused
-    /// from other processes. Added in revision 10.
-    InviteLink {
-        invite: InviteId,
-        link: String,
-    },
-    /// Someone opened an invite and asks to join, as the part of floon
-    /// that took their connection says; it waits for the owner. Refused
-    /// from other processes. Added in revision 10.
+    /// from other processes.
+    #[serde(skip)]
+    InviteLink { invite: InviteId, link: String },
+    /// Someone opened an invite and asks to join, as the part of floon that
+    /// took their connection says; it waits for the owner. Refused from
+    /// other processes.
+    #[serde(skip)]
     AskToJoin {
         invite: InviteId,
         name: String,
@@ -285,101 +238,89 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         person: Option<PersonId>,
     },
-    /// Answers what waits: lets them join, or write. Added in revision 10.
-    Allow {
-        ask: AskId,
-    },
-    /// Answers what waits with no. Added in revision 10.
-    Deny {
-        ask: AskId,
-    },
-    /// Lets a guest write to `pane`, instead of whoever did. Added in
-    /// revision 10.
-    GiveWriting {
-        pane: PaneId,
-        person: PersonId,
-    },
-    /// Lets no guest write to `pane`. Added in revision 10.
-    TakeWriting {
-        pane: PaneId,
-    },
-    /// Takes a guest out of `pane`. Added in revision 10.
-    RemoveGuest {
-        pane: PaneId,
-        person: PersonId,
-    },
-    /// Takes every guest out of `pane` and closes its invites. Added in
-    /// revision 10.
-    StopSharing {
-        pane: PaneId,
-    },
+    /// Answers what waits: lets them join, or write.
+    #[serde(rename = "sharing.allow")]
+    Allow { ask: AskId },
+    /// Answers what waits with no.
+    #[serde(rename = "sharing.deny")]
+    Deny { ask: AskId },
+    /// Lets a guest write to `pane`, instead of whoever did.
+    #[serde(rename = "sharing.give_writing")]
+    GiveWriting { pane: PaneId, person: PersonId },
+    /// Lets no guest write to `pane`.
+    #[serde(rename = "sharing.take_writing")]
+    TakeWriting { pane: PaneId },
+    /// Takes a guest out of `pane`.
+    #[serde(rename = "sharing.remove_guest")]
+    RemoveGuest { pane: PaneId, person: PersonId },
+    /// Takes every guest out of `pane` and closes its invites.
+    #[serde(rename = "sharing.stop")]
+    StopSharing { pane: PaneId },
     /// Lets the guests of `pane` open its project's web app, or not.
-    /// Added in revision 10.
-    ShareWebApp {
-        pane: PaneId,
-        shared: bool,
-    },
-    /// A guest asks the owner to let them write to `pane`. Added in
-    /// revision 10.
-    AskToWrite {
-        pane: PaneId,
-    },
-    /// A guest stops writing to `pane`. Added in revision 10.
-    GiveBackWriting {
-        pane: PaneId,
-    },
-    /// A guest leaves `pane`. Added in revision 10.
-    Leave {
-        pane: PaneId,
-    },
-    /// Sets how the agent sessions of a project sync, unless one is set
-    /// on its own ([`Command::SetSync`]). From floon's own interface
-    /// only. Added in revision 11.
-    SetProjectSync {
-        project: ProjectId,
-        mode: SyncMode,
-    },
+    #[serde(rename = "sharing.share_web_app")]
+    ShareWebApp { pane: PaneId, shared: bool },
+    /// A guest asks the owner to let them write to `pane`.
+    #[serde(rename = "sharing.ask_to_write")]
+    AskToWrite { pane: PaneId },
+    /// A guest stops writing to `pane`.
+    #[serde(rename = "sharing.give_back_writing")]
+    GiveBackWriting { pane: PaneId },
+    /// A guest leaves `pane`.
+    #[serde(rename = "sharing.leave")]
+    Leave { pane: PaneId },
+    /// Sets how the agent sessions of a project sync, unless one is set on
+    /// its own (`sync.set`).
+    #[serde(rename = "sync.set_project")]
+    SetProjectSync { project: ProjectId, mode: SyncMode },
     /// Sets how the agent session in `pane` syncs after each turn; off,
-    /// what was synced stays. Turned on, it syncs at once. From floon's
-    /// own interface only, as are the other sync commands. Added in
-    /// revision 11.
-    SetSync {
-        pane: PaneId,
-        mode: SyncMode,
-    },
+    /// what was synced stays. Turned on, it syncs at once. From floon's own
+    /// interface only, as are the other sync commands.
+    #[serde(rename = "sync.set")]
+    SetSync { pane: PaneId, mode: SyncMode },
     /// Syncs the agent session in `pane` now, and pushes it at once.
-    /// Added in revision 11.
-    SyncNow {
-        pane: PaneId,
-    },
-    /// Lists the versions on the projects' remotes again, now. Added in
-    /// revision 11.
+    #[serde(rename = "sync.now")]
+    SyncNow { pane: PaneId },
+    /// Lists the versions on the projects' remotes again, now.
+    #[serde(rename = "sync.list")]
     ListSynced,
     /// Continues `version` of the project's sessions here: brings it up to
-    /// date and opens it in a new tab. Added in revision 11.
-    ContinueSynced {
-        project: ProjectId,
-        version: String,
-    },
-    /// Pairs a device, or changes the paired ones; what came of it shows
-    /// in [`Event::Devices`](crate::Event). From floon's own interface
-    /// only. Added in revision 17.
+    /// date and opens it in a new tab.
+    #[serde(rename = "sync.continue")]
+    ContinueSynced { project: ProjectId, version: String },
+    /// How the user is at the sender's window.
+    #[serde(rename = "window.use")]
+    WindowUse { change: WindowUse },
+    /// Save the workspace and stop all terminals.
+    #[serde(rename = "floon.stop")]
+    Shutdown,
+    // Requests about one thing, whose methods are named there.
+    /// Changes only how the sender looks at the workspace.
+    #[serde(untagged)]
+    View(ViewCommand),
+    /// Creates, renames or trashes a file or folder.
+    #[serde(untagged)]
+    File(FileOp),
+    /// Asks git something, or to carry out a safe operation.
+    #[serde(untagged)]
+    Git(GitRequest),
+    /// Asks about a project's databases, or saves one for it.
+    #[serde(untagged)]
+    Database(DatabaseRequest),
+    /// Asks about files and folders on floon's disk.
+    #[serde(untagged)]
+    Disk(DiskRequest),
+    /// Pairs a device, or changes the paired ones; what came of it shows in
+    /// `device.changed`.
+    #[serde(untagged)]
     Device(DeviceRequest),
     /// Joins a session of another floon, works in it, or pairs with that
-    /// floon; what came of it shows in [`Event::Visits`](crate::Event).
-    /// From floon's own interface only. Added in revision 18.
+    /// floon; what came of it shows in `visit.changed`.
+    #[serde(untagged)]
     Visit(VisitRequest),
     /// Looks for a new version of floon; how that goes shows in
-    /// [`Event::Updates`](crate::Event). From floon's own interface only.
-    /// Added in revision 19.
+    /// `update.changed`.
+    #[serde(untagged)]
     Update(UpdateRequest),
-    /// How the user is at the sender's window. From floon's own interface
-    /// only. Added in revision 17.
-    WindowUse {
-        change: WindowUse,
-    },
-    /// Save the workspace and stop all terminals.
-    Shutdown,
 }
 
 /// A file that comes with a prompt.
@@ -394,62 +335,51 @@ pub struct Attachment {
 /// A change of the sender's [`View`](model::View): what it shows, not
 /// what the workspace contains.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case", tag = "action")]
+#[serde(tag = "method", content = "params")]
 pub enum ViewCommand {
-    SelectProject {
-        project: ProjectId,
-    },
-    SelectTab {
-        tab: TabId,
-    },
+    /// Shows a project.
+    #[serde(rename = "view.select_project")]
+    SelectProject { project: ProjectId },
+    /// Shows a tab.
+    #[serde(rename = "view.select_tab")]
+    SelectTab { tab: TabId },
     /// Shows a tab while the user looks through the tabs, without counting
-    /// it as shown; [`ViewCommand::SelectTab`] chooses one.
-    PreviewTab {
-        tab: TabId,
-    },
-    FocusPane {
-        pane: PaneId,
-    },
+    /// it as shown; `view.select_tab` chooses one.
+    #[serde(rename = "view.preview_tab")]
+    PreviewTab { tab: TabId },
+    /// Gives a pane of the tab shown the focus.
+    #[serde(rename = "view.focus_pane")]
+    FocusPane { pane: PaneId },
     /// Focuses a pane and unfolds its project, to jump there from
     /// elsewhere.
-    RevealPane {
-        pane: PaneId,
-    },
-    SetProjectExpanded {
-        project: ProjectId,
-        expanded: bool,
-    },
+    #[serde(rename = "view.reveal_pane")]
+    RevealPane { pane: PaneId },
+    /// Unfolds or folds a project in the sidebar.
+    #[serde(rename = "view.set_project_expanded")]
+    SetProjectExpanded { project: ProjectId, expanded: bool },
     /// Expands or collapses every project.
-    SetAllExpanded {
-        expanded: bool,
-    },
-    UpdatePanel {
-        kind: PanelKind,
-        visible: Option<bool>,
-        size: Option<u16>,
-    },
+    #[serde(rename = "view.set_all_expanded")]
+    SetAllExpanded { expanded: bool },
+    /// Shows, hides or resizes a panel.
+    #[serde(rename = "view.update_panel")]
+    UpdatePanel { kind: PanelKind, visible: Option<bool>, size: Option<u16> },
     /// Chooses what the tools panel shows.
-    SelectTool {
-        tool: Tool,
-    },
+    #[serde(rename = "view.select_tool")]
+    SelectTool { tool: Tool },
     /// Unfolds or folds a folder in the file browser.
-    SetFolderExpanded {
-        folder: PathBuf,
-        expanded: bool,
-    },
+    #[serde(rename = "view.set_folder_expanded")]
+    SetFolderExpanded { folder: PathBuf, expanded: bool },
     /// Folds every folder of the file browser back to how it starts.
+    #[serde(rename = "view.reset_folders")]
     ResetFolders,
     /// Hides the projects marked hideable, or shows them again. Hidden
     /// projects keep running; the agents waiting in them are not counted
     /// until they show.
-    SetHiding {
-        hiding: bool,
-    },
+    #[serde(rename = "view.set_hiding")]
+    SetHiding { hiding: bool },
     /// Lists the git panel's changed files in their folders, or plainly.
-    /// Added in revision 11.
-    GroupChangesByFolder {
-        by_folder: bool,
-    },
+    #[serde(rename = "view.group_changes_by_folder")]
+    GroupChangesByFolder { by_folder: bool },
 }
 
 /// Folders, roots or panes a request names at most: more than any screen
@@ -457,20 +387,24 @@ pub enum ViewCommand {
 pub const MOST_NAMED: usize = 256;
 
 impl Command {
-    /// Whether it names more folders, roots or panes than
-    /// [`MOST_NAMED`]; floon refuses it then.
-    #[must_use]
-    pub fn names_too_many(&self) -> bool {
-        match self {
-            Self::WatchFolders { folders } => folders.len() > MOST_NAMED,
-            Self::FindFiles { roots, .. } => roots.len() > MOST_NAMED,
-            Self::WatchConversations { panes } => panes.len() > MOST_NAMED,
-            _ => false,
+    /// Refuses one that names more folders, roots or panes than
+    /// [`MOST_NAMED`].
+    pub fn check_named(&self) -> Result<(), Failure> {
+        let named = match self {
+            Self::WatchFolders { folders } => folders.len(),
+            Self::FindFiles { roots, .. } => roots.len(),
+            Self::WatchConversations { panes } | Self::WatchScreens { panes } => panes.len(),
+            _ => 0,
+        };
+        if named > MOST_NAMED {
+            let why = format!("At most {MOST_NAMED} folders or panes at once");
+            return Err(Failure::new(ErrorCode::NotAllowed, why));
         }
+        Ok(())
     }
 
     /// Whether another pane may have the focus once floon took it: what
-    /// the user types next is for that one ([`Command::Settle`]).
+    /// the user types next is for that one.
     #[must_use]
     pub fn moves_focus(&self) -> bool {
         match self {
@@ -578,7 +512,9 @@ impl Command {
             Self::CreateProject { .. }
             | Self::WatchFolders { .. }
             | Self::WatchConversations { .. }
-            | Self::WatchSessions { .. }
+            | Self::Subscribe { .. }
+            | Self::WatchScreens { .. }
+            | Self::SetNotifications { .. }
             | Self::ReadEarlier { .. }
             | Self::ReadImage { .. }
             | Self::File(_)
@@ -588,7 +524,6 @@ impl Command {
             | Self::Database(_)
             | Self::Disk(_)
             | Self::Update(_)
-            | Self::Settle
             | Self::DismissScreenshot { .. }
             | Self::ClearScreenshots
             | Self::CancelInvite { .. }
@@ -661,10 +596,10 @@ mod tests {
     #[test]
     fn commands_are_tagged_for_the_wire() {
         let json = serde_json::to_string(&Command::Shutdown).unwrap();
-        assert_eq!(json, r#"{"type":"shutdown"}"#);
+        assert_eq!(json, r#"{"method":"floon.stop"}"#);
         let expand = Command::from(ViewCommand::SetAllExpanded { expanded: true });
         let json = serde_json::to_string(&expand).unwrap();
-        assert_eq!(json, r#"{"type":"view","action":"set_all_expanded","expanded":true}"#);
+        assert_eq!(json, r#"{"method":"view.set_all_expanded","params":{"expanded":true}}"#);
         assert_eq!(serde_json::from_str::<Command>(&json).unwrap(), expand);
     }
 }

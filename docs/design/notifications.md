@@ -1,7 +1,7 @@
 # Notifications on the phone
 
 An agent that needs you, or that finished a turn of at least ten seconds,
-becomes a push to your phone (`attention` in the
+becomes a push to your phone (`agent.attention` in the
 [protocol](../develop/protocol.md)). Neither the relay nor Google can read
 it.
 

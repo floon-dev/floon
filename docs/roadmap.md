@@ -4,16 +4,6 @@ What is not built yet, by area. Nothing here is promised, and the order
 within an area is not a plan. Once built, a line moves into the page that
 describes it.
 
-## Protocol
-
-- **Version 3, on JSON-RPC 2.0**, so that existing libraries speak it: every
-  request answered with a result or an error, events as notifications. The
-  current version goes on beside it, for the apps installed.
-- Results worth having, such as the id of what was created.
-- Clients choose the events they are told of.
-- A reference generated from the code: each command with its parameters,
-  result, errors and right.
-
 ## Plugins
 
 A plugin is to be a program of its own that floon starts, in any language,

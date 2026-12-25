@@ -6,7 +6,7 @@
 use std::{collections::HashSet, sync::Arc};
 
 use model::{Origin, ProjectId, Workspace};
-use protocol::{Grant, wire::ServerMessage};
+use protocol::{Grant, wire::Notification};
 use tokio::sync::{mpsc, watch};
 
 use crate::tunnel::{Outgoing, Tunnel};
@@ -26,7 +26,7 @@ pub(crate) enum Next {
     /// A message of the tunnel.
     Tunnel(Outgoing),
     /// A page reached for a server its project does not allow.
-    Refused(ServerMessage),
+    Refused(Notification),
 }
 
 pub(crate) struct WebApps {
@@ -106,12 +106,12 @@ impl WebApps {
 
     /// The device is told a page of `project` reached for `origin`: once,
     /// and never of a server that should not be one tap away.
-    fn tell(&mut self, project: ProjectId, origin: Origin) -> Option<ServerMessage> {
+    fn tell(&mut self, project: ProjectId, origin: Origin) -> Option<Notification> {
         let tells = self.allows
             && !origin.controls_the_computer()
             && self.told.len() < TOLD
             && self.told.insert((project, origin.clone()));
-        tells.then_some(ServerMessage::PreviewRefused { project, origin })
+        tells.then_some(Notification::PreviewRefused { project, origin })
     }
 }
 

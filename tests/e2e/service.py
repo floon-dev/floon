@@ -100,9 +100,12 @@ def versions():
 
         def answer(revision):
             client, _ = server.accept()
-            client.recv(4096)
-            welcome = {"protocol": 2, "revision": revision, "floon": "0.0.9"}
-            client.sendall(json.dumps({"welcome": welcome}).encode() + b"\n")
+            asked = json.loads(client.recv(4096).splitlines()[0])
+            assert asked["method"] == "initialize", asked
+            result = {"protocol": asked["params"]["protocol"], "revision": revision,
+                      "server": {"name": "floon", "version": "0.0.9"}, "rights": []}
+            client.sendall(json.dumps({"jsonrpc": "2.0", "id": asked["id"],
+                                       "result": result}).encode() + b"\n")
             return client
 
         f.start()
@@ -110,7 +113,7 @@ def versions():
             f.see("still runs floon 0.0.9")
         f.until(lambda: not f.running(), "the window ended")
         with ThreadPoolExecutor(1) as beside:
-            answered = beside.submit(answer, revision - 1)
+            answered = beside.submit(answer, revision + 1)
             said = f.cli("project", "list", code=1)
             answered.result().close()
         assert "another version" in said and "Restart it" in said, said

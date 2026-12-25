@@ -11,14 +11,12 @@ use std::{
 
 use model::{PaneId, PersonId, Project, Share, Workspace};
 use protocol::{
-    Activity, Ask, AskId, AskKind, Command, ErrorCode, Event, INVITE_FOR, Invite, InviteId,
-    MOST_INVITES, Presence, SharedGuest, SharedSession, SharedWebApp, Snapshot, Unshare,
+    Activity, Answer, Ask, AskId, AskKind, Command, ErrorCode, Event, Failure, INVITE_FOR, Invite,
+    InviteId, Invited, MOST_INVITES, Presence, SharedGuest, SharedSession, SharedWebApp, Snapshot,
+    Unshare,
 };
 
-use crate::{
-    ClientId, Engine,
-    clients::{Outbox, Route},
-};
+use crate::{ClientId, Engine, clients::Outbox};
 
 /// The invites and what waits for the owner: kept while floon runs.
 #[derive(Debug, Default)]
@@ -71,8 +69,18 @@ fn now() -> u64 {
 
 impl Engine {
     /// Carries out a command about sharing.
-    pub(crate) fn share_command(&mut self, route: Route, command: Command) {
-        let guest = self.clients.get(route.client).and_then(crate::clients::Viewer::guest);
+    pub(crate) fn share_command(
+        &mut self,
+        client: ClientId,
+        command: Command,
+    ) -> Result<Answer, Failure> {
+        let answer = self.share(client, command);
+        self.publish_sharing();
+        answer
+    }
+
+    fn share(&mut self, client: ClientId, command: Command) -> Result<Answer, Failure> {
+        let guest = self.clients.get(client).and_then(crate::clients::Viewer::guest);
         match (command, guest) {
             (Command::AskToWrite { pane }, Some(person)) => {
                 let asked = self
@@ -86,23 +94,15 @@ impl Engine {
                 }
             }
             (Command::GiveBackWriting { pane }, Some(person)) => {
-                self.edit(route, |workspace| workspace.take_writing(pane, Some(person)));
+                self.edit(|workspace| workspace.take_writing(pane, Some(person)))?;
             }
             (Command::Leave { pane }, Some(person)) => {
                 self.sharing.out.push(Out { person, pane, why: Unshare::Left });
-                self.edit(route, |workspace| workspace.remove_guest(pane, person));
+                self.edit(|workspace| workspace.remove_guest(pane, person))?;
             }
-            (_, Some(_))
-            | (
-                Command::AskToWrite { .. }
-                | Command::GiveBackWriting { .. }
-                | Command::Leave { .. },
-                None,
-            ) => {
-                let message = "Not allowed here".to_owned();
-                return self.answer_error(route, ErrorCode::NotAllowed, message);
+            (Command::Share { pane }, None) => {
+                return self.invite(pane).map(|invite| Answer::Invited(Invited { invite }));
             }
-            (Command::Share { pane }, None) => self.invite(route, pane),
             (Command::CancelInvite { invite }, None) => {
                 self.sharing.invites.retain(|open| open.id != invite);
             }
@@ -112,62 +112,58 @@ impl Engine {
                 }
             }
             (Command::AskToJoin { invite, name, device, platform, code, person }, None) => {
-                let Some(pane) = self.invite_pane(invite) else {
-                    let message = "The invite expired".to_owned();
-                    return self.answer_error(route, ErrorCode::NotFound, message);
-                };
+                let pane = self.invite_pane(invite);
+                let expired = || Failure::new(ErrorCode::NotFound, "The invite expired");
+                let pane = pane.ok_or_else(expired)?;
                 let id = AskId(self.sharing.next());
                 let kind = AskKind::Join { name, device, platform, code, person };
                 self.sharing.asks.push(Ask { id, pane, kind });
-                self.clients.to(route.client, Event::Asked { request: route.request, ask: id });
+                return Ok(Answer::Asked(id));
             }
-            (Command::Allow { ask }, None) => self.answer_ask(route, ask, true),
-            (Command::Deny { ask }, None) => self.answer_ask(route, ask, false),
+            (Command::Allow { ask }, None) => self.answer_ask(ask, true)?,
+            (Command::Deny { ask }, None) => self.answer_ask(ask, false)?,
             (Command::GiveWriting { pane, person }, None) => {
-                self.edit(route, |workspace| workspace.give_writing(pane, person));
+                self.edit(|workspace| workspace.give_writing(pane, person))?;
             }
             (Command::TakeWriting { pane }, None) => {
-                self.edit(route, |workspace| workspace.take_writing(pane, None));
+                self.edit(|workspace| workspace.take_writing(pane, None))?;
             }
             (Command::RemoveGuest { pane, person }, None) => {
                 self.sharing.out.push(Out { person, pane, why: Unshare::Removed });
-                self.edit(route, |workspace| workspace.remove_guest(pane, person));
+                self.edit(|workspace| workspace.remove_guest(pane, person))?;
             }
             (Command::ShareWebApp { pane, shared }, None) => {
-                self.edit(route, |workspace| workspace.share_web_app(pane, shared));
+                self.edit(|workspace| workspace.share_web_app(pane, shared))?;
             }
             (Command::StopSharing { pane }, None) => {
                 self.sharing.invites.retain(|invite| invite.pane != pane);
-                self.edit(route, |workspace| workspace.stop_sharing(pane));
+                self.edit(|workspace| workspace.stop_sharing(pane))?;
             }
-            (command, None) => {
-                tracing::warn!(?command, "not a sharing command");
-                return;
-            }
+            _ => return Err(Failure::new(ErrorCode::NotAllowed, "Not allowed here")),
         }
-        self.publish_sharing();
+        Ok(Answer::Done)
     }
 
     /// Opens an invite to `pane`, or keeps the open one longer.
-    fn invite(&mut self, route: Route, pane: PaneId) {
+    fn invite(&mut self, pane: PaneId) -> Result<InviteId, Failure> {
         if self.workspace.find_pane(pane).is_none() {
-            let message = "That session is closed".to_owned();
-            return self.answer_error(route, ErrorCode::NotFound, message);
+            return Err(Failure::new(ErrorCode::NotFound, "That session is closed"));
         }
         if !runs_agent(&self.activity, pane) {
-            let message = "Only agent sessions can be shared".to_owned();
-            return self.answer_error(route, ErrorCode::NoAgent, message);
+            return Err(Failure::new(ErrorCode::NoAgent, "Only agent sessions can be shared"));
         }
         let until = now() + INVITE_FOR.as_secs();
         if let Some(open) = self.sharing.invites.iter_mut().find(|open| open.pane == pane) {
             open.until = until;
-        } else if self.sharing.invites.len() >= MOST_INVITES {
-            let message = format!("At most {MOST_INVITES} sessions can be joined at once");
-            self.answer_error(route, ErrorCode::NotAllowed, message);
-        } else {
-            let id = InviteId(self.sharing.next());
-            self.sharing.invites.push(Invite { id, pane, until, link: None });
+            return Ok(open.id);
         }
+        if self.sharing.invites.len() >= MOST_INVITES {
+            let message = format!("At most {MOST_INVITES} sessions can be joined at once");
+            return Err(Failure::new(ErrorCode::NotAllowed, message));
+        }
+        let id = InviteId(self.sharing.next());
+        self.sharing.invites.push(Invite { id, pane, until, link: None });
+        Ok(id)
     }
 
     /// The pane an open invite is for.
@@ -177,11 +173,10 @@ impl Engine {
     }
 
     /// Lets in, or not, what waits.
-    fn answer_ask(&mut self, route: Route, id: AskId, allow: bool) {
-        let Some(index) = self.sharing.asks.iter().position(|ask| ask.id == id) else {
-            let message = "Already answered".to_owned();
-            return self.answer_error(route, ErrorCode::NotFound, message);
-        };
+    fn answer_ask(&mut self, id: AskId, allow: bool) -> Result<(), Failure> {
+        let index = self.sharing.asks.iter().position(|ask| ask.id == id);
+        let answered = || Failure::new(ErrorCode::NotFound, "Already answered");
+        let index = index.ok_or_else(answered)?;
         let Ask { pane, kind, .. } = self.sharing.asks.remove(index);
         match (kind, allow) {
             (AskKind::Join { name, person, .. }, true) => {
@@ -196,7 +191,7 @@ impl Engine {
                     }
                     Err(err) => {
                         self.tell_owners(&Event::Joined { ask: id, person: None });
-                        self.answer_error(route, (&err).into(), err.to_string());
+                        return Err((&err).into());
                     }
                 }
             }
@@ -204,19 +199,22 @@ impl Engine {
                 self.tell_owners(&Event::Joined { ask: id, person: None });
             }
             (AskKind::Write { person }, true) => {
-                self.edit(route, |workspace| workspace.give_writing(pane, person));
+                self.edit(|workspace| workspace.give_writing(pane, person))?;
             }
             (AskKind::Write { .. }, false) => {}
         }
+        Ok(())
     }
 
-    /// Changes the workspace as `change` does, or tells `route` why not.
-    fn edit(&mut self, route: Route, change: impl FnOnce(&mut Workspace) -> model::Result<()>) {
+    /// Changes the workspace as `change` does.
+    fn edit(
+        &mut self,
+        change: impl FnOnce(&mut Workspace) -> model::Result<()>,
+    ) -> Result<(), Failure> {
         let mut workspace = (*self.workspace).clone();
-        match change(&mut workspace) {
-            Ok(()) => self.replace_workspace(workspace),
-            Err(err) => self.answer_error(route, (&err).into(), err.to_string()),
-        }
+        change(&mut workspace).map_err(|err| Failure::from(&err))?;
+        self.replace_workspace(workspace);
+        Ok(())
     }
 
     /// Tells a client that just connected what the owner's clients were

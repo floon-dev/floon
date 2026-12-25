@@ -7,16 +7,18 @@
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use model::{AgentKind, PaneId, ProjectId};
-use protocol::{Activity, AgentActivity, AgentState, Command, ErrorCode, Event, Launch};
+use protocol::{
+    Activity, AgentActivity, AgentState, Answer, Command, ErrorCode, Event, Failure, Launch,
+};
 
 use super::Continued;
-use crate::{ClientId, Engine, Route};
+use crate::{ClientId, Engine, due::Due};
 
 /// Who asked to continue a version, and the project whose tab it opens
 /// in: kept by the engine until the continue ends.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 pub(crate) struct Continuing {
-    pub route: Route,
+    pub due: Due,
     pub project: ProjectId,
 }
 
@@ -30,38 +32,39 @@ struct PaneSession {
 }
 
 impl Engine {
-    /// Carries out a sync command of the interface.
-    pub(crate) fn sync_command(&mut self, route: Route, command: Command) {
+    /// Carries out a sync command of the interface. A session to continue
+    /// is answered once it is here.
+    pub(crate) fn sync_command(&mut self, due: Due, command: Command) {
         match command {
-            Command::SetSync { pane, mode } => match self.pane_session(pane) {
-                Ok(PaneSession { agent, id, folder, title }) => {
+            Command::SetSync { pane, mode } => {
+                let session = self.pane_session(pane);
+                due.settle(session.map(|PaneSession { agent, id, folder, title }| {
                     self.syncer.set(agent, &id, folder, title, mode);
-                }
-                Err(why) => self.answer_error(route, ErrorCode::NoAgent, why.to_owned()),
-            },
-            Command::SyncNow { pane } => match self.pane_session(pane) {
-                Ok(PaneSession { agent, id, folder, title }) => {
+                    Answer::Done
+                }));
+            }
+            Command::SyncNow { pane } => {
+                let session = self.pane_session(pane);
+                due.settle(session.map(|PaneSession { agent, id, folder, title }| {
                     self.syncer.sync_now(agent, &id, folder, title);
-                }
-                Err(why) => self.answer_error(route, ErrorCode::NoAgent, why.to_owned()),
-            },
-            Command::ListSynced => {
-                let folders = self.project_folders().into_iter().map(|(_, folder)| folder);
-                self.syncer.list(folders);
+                    Answer::Done
+                }));
             }
             Command::ContinueSynced { project, version } => {
-                let Some(folder) = self.workspace.project(project).map(|p| p.root.clone()) else {
-                    let why = "No such project".to_owned();
-                    return self.answer_error(route, ErrorCode::NotFound, why);
-                };
-                match self.syncer.take(&version, folder) {
-                    Ok(ticket) => {
-                        self.continuing.insert(ticket, Continuing { route, project });
+                let folder = self.workspace.project(project).map(|project| project.root.clone());
+                match folder.map(|folder| self.syncer.take(&version, folder)) {
+                    None => due.fail(ErrorCode::NotFound, "No such project"),
+                    Some(Ok(ticket)) => {
+                        self.continuing.insert(ticket, Continuing { due, project });
                     }
-                    Err(why) => self.answer_error(route, ErrorCode::CannotStart, why.to_string()),
+                    Some(Err(why)) => due.fail(ErrorCode::CannotStart, why.to_string()),
                 }
             }
-            _ => {}
+            _ => {
+                let folders = self.project_folders().into_iter().map(|(_, folder)| folder);
+                self.syncer.list(folders);
+                due.answer(Answer::Done);
+            }
         }
         self.publish_sync();
     }
@@ -108,17 +111,18 @@ impl Engine {
     pub(crate) fn on_continued(&mut self, continued: Continued) {
         match continued {
             Continued::Ready { ticket, agent, agent_session, folder } => {
-                let Some(Continuing { route, project }) = self.continuing.remove(&ticket) else {
+                let Some(Continuing { due, project }) = self.continuing.remove(&ticket) else {
                     return;
                 };
                 let launch = Launch::Resume { agent, id: agent_session };
-                self.launch(route, project, &launch, Some(folder));
+                let opened = self.launch(due.client(), project, &launch, Some(folder));
+                due.settle(opened);
                 // Listed among the saved sessions from now on.
                 self.scan();
             }
             Continued::Failed { ticket, why } => {
                 if let Some(continuing) = self.continuing.remove(&ticket) {
-                    self.answer_error(continuing.route, ErrorCode::CannotStart, why.to_string());
+                    continuing.due.fail(ErrorCode::CannotStart, why.to_string());
                 }
             }
         }
@@ -159,12 +163,13 @@ impl Engine {
     }
 
     /// The agent session in `pane`.
-    fn pane_session(&self, pane: PaneId) -> Result<PaneSession, &'static str> {
+    fn pane_session(&self, pane: PaneId) -> Result<PaneSession, Failure> {
         let agent = self.activity.pane(pane).and_then(|pane| pane.agent.as_ref());
         let Some(AgentActivity { kind, session: Some(id), .. }) = agent else {
-            return Err("No agent session runs there");
+            return Err(Failure::new(ErrorCode::NoAgent, "No agent session runs there"));
         };
-        let (project, ..) = self.workspace.find_pane(pane).ok_or("No such terminal")?;
+        let closed = || Failure::new(ErrorCode::NotFound, "No such terminal");
+        let (project, ..) = self.workspace.find_pane(pane).ok_or_else(closed)?;
         Ok(PaneSession {
             agent: *kind,
             id: id.clone(),

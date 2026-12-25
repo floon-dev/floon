@@ -15,12 +15,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use protocol::{Event, GitAction, GitReply, GitRequest};
+use protocol::{Answer, Event, GitAction, GitReply, GitRequest};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
 use crate::{
-    Engine, Route,
+    Engine,
     background::unwinding,
+    due::Due,
     git::{
         branches, diff,
         ops::{self, Stop},
@@ -33,9 +34,8 @@ const FETCH_EVERY: Duration = Duration::from_secs(5 * 60);
 /// What a blocking git job finished.
 #[derive(Debug)]
 pub(crate) enum Finished {
-    /// The answer to a client's request; with `check_push`, a commit made
-    /// goes on to the check of its push.
-    Reply { route: Route, reply: GitReply, check_push: bool },
+    /// A client's request is done; without a reply, asking git failed.
+    Reply { due: Due, reply: Option<GitReply> },
     /// A background fetch of the repository ended, well or not.
     Fetched(PathBuf),
 }
@@ -48,7 +48,7 @@ pub(crate) struct GitWork {
     /// When each repository was last fetched in the background.
     fetched: HashMap<PathBuf, Instant>,
     /// Operations that wait for a background fetch of their repository.
-    waiting: Vec<(Route, GitRequest)>,
+    waiting: Vec<(Due, GitRequest)>,
     finished: UnboundedSender<Finished>,
 }
 
@@ -68,17 +68,14 @@ impl GitWork {
     /// Answers `request` on a blocking thread; the reply comes back as
     /// finished. A job that panics fails its operation, which frees the
     /// repository.
-    fn spawn(&self, route: Route, request: GitRequest) {
+    fn spawn(&self, due: Due, request: GitRequest) {
         let finished = self.finished.clone();
-        let check_push = matches!(request, GitRequest::Commit { check_push: true, .. });
         tokio::task::spawn_blocking(move || {
             let reply = unwinding("git", || answer(&request)).map_or_else(
                 || failed(&request, "git could not be asked: floon ran into a bug."),
                 Some,
             );
-            if let Some(reply) = reply {
-                let _ = finished.send(Finished::Reply { route, reply, check_push });
-            }
+            let _ = finished.send(Finished::Reply { due, reply });
         });
     }
 
@@ -102,44 +99,37 @@ fn failed(request: &GitRequest, message: &str) -> Option<GitReply> {
 
 impl Engine {
     /// Carries out a git request in the background.
-    pub(crate) fn git(&mut self, route: Route, request: GitRequest) {
+    pub(crate) fn git(&mut self, due: Due, request: GitRequest) {
         let repository = request.repository().to_owned();
         if let Some(action) = request.action() {
             if self.git_work.busy.contains_key(&repository) {
                 let reply = failed(&request, "Another git operation is still running here.");
                 let reply = reply.expect("an operation");
-                self.clients.to(route.client, Event::Git { request: route.request, reply });
-                return;
+                return due.answer(Answer::Git(reply));
             }
             self.git_work.busy.insert(repository.clone(), action);
             self.emit(&Event::GitBusy { busy: self.git_work.busy() });
             if self.git_work.fetching.contains(&repository) {
-                self.git_work.waiting.push((route, request));
+                self.git_work.waiting.push((due, request));
                 return;
             }
         }
-        self.git_work.spawn(route, request);
+        self.git_work.spawn(due, request);
     }
 
     /// Takes a finished git job: the repository is free again and shows
     /// what changed.
     pub(crate) fn on_git_finished(&mut self, finished: Finished) {
         match finished {
-            Finished::Reply { route, reply, check_push } => {
-                if let Some((repository, _)) = reply.finishes() {
+            Finished::Reply { due, reply } => {
+                if let Some((repository, _)) = reply.as_ref().and_then(GitReply::finishes) {
                     self.git_work.busy.remove(repository);
                     self.folders.refresh_status(repository);
                     self.emit(&Event::GitBusy { busy: self.git_work.busy() });
                 }
-                let push = match &reply {
-                    GitReply::Done { repository, action: GitAction::Commit, .. } if check_push => {
-                        Some(GitRequest::CheckPush { repository: repository.clone() })
-                    }
-                    _ => None,
-                };
-                self.clients.to(route.client, Event::Git { request: route.request, reply });
-                if let Some(push) = push {
-                    self.git(route, push);
+                // Without a reply, `due` answers that floon ran into a bug.
+                if let Some(reply) = reply {
+                    due.answer(Answer::Git(reply));
                 }
             }
             Finished::Fetched(repository) => {
@@ -149,8 +139,8 @@ impl Engine {
                     .into_iter()
                     .partition(|(_, request)| request.repository() == repository);
                 work.waiting = waiting;
-                for (route, request) in ready {
-                    work.spawn(route, request);
+                for (due, request) in ready {
+                    work.spawn(due, request);
                 }
                 self.folders.refresh_status(&repository);
             }

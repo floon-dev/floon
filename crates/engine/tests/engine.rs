@@ -2,15 +2,16 @@
 
 use std::{sync::Arc, time::Duration};
 
-use engine::{ClientOptions, Connection, SessionsSent};
+use engine::{ClientOptions, Connection};
 use model::{Axis, View, Workspace};
 use protocol::{
-    AskKind, Command, DatabaseReply, DatabaseRequest, DeviceRequest, Devices, DiskReply,
-    DiskRequest, ErrorCode, Event, Grant, PaneInput, RequestId, Unshare, UpdateRequest, Value,
-    ViewCommand, VisitRequest, Visits, WindowUse,
+    Answer, AskId, AskKind, Command, DatabaseReply, DatabaseRequest, DeviceRequest, Devices,
+    DiskReply, DiskRequest, ErrorCode, Event, Grant, Opened, PaneInput, RequestId, Topic, Topics,
+    Unshare, UpdateRequest, Value, ViewCommand, VisitRequest, Visits, WindowUse,
     edits::{Edits, RowEdit, RowId},
-    wire::{ClientMessage, Hello, PROTOCOL_VERSION, ServerMessage},
+    wire::{Id, Notification, PROTOCOL_VERSION, ServerMessage},
 };
+use serde_json::json;
 use store::{Saved, StateStore};
 use term::{KeyCode, KeyInput, Modifiers};
 use tokio::{sync::mpsc::UnboundedReceiver, time::timeout};
@@ -31,13 +32,19 @@ async fn wait_for(
                     *workspace = new_workspace;
                     *view = new_view;
                 }
-                Event::Error { message, .. } => panic!("engine error: {message}"),
+                Event::Failed { message, .. } => panic!("engine error: {message}"),
+                Event::Answer { answer: Answer::Failed(failure), .. } => panic!("{failure:?}"),
                 _ => {}
             }
         }
     })
     .await
     .expect("the expected change");
+}
+
+/// A device with `grant`, told all it has the right to.
+fn device(grant: Grant) -> ClientOptions {
+    ClientOptions::device(grant, Topics::ALL)
 }
 
 /// The workspace and the client's view, which the engine sends first.
@@ -126,19 +133,37 @@ async fn splits_closes_exited_panes_and_saves_on_shutdown() {
     assert_eq!(saved.view.focused_pane(&saved.workspace), Some(first));
 }
 
-/// The error answering `request`, skipping other events.
-async fn error_for(events: &mut UnboundedReceiver<Event>, request: RequestId) -> ErrorCode {
-    timeout(Duration::from_secs(10), async {
-        loop {
-            if let Event::Error { request: Some(id), code, .. } = events.recv().await.unwrap()
-                && id == request
-            {
-                return code;
-            }
-        }
+/// The answer to `request`, skipping other events.
+async fn answer_to(events: &mut UnboundedReceiver<Event>, request: RequestId) -> Answer {
+    next(events, |event| match event {
+        Event::Answer { request: answered, answer } if answered == request => Some(answer),
+        _ => None,
     })
     .await
-    .expect("an error")
+}
+
+/// The error answering `request`, skipping other events.
+async fn error_for(events: &mut UnboundedReceiver<Event>, request: RequestId) -> ErrorCode {
+    match answer_to(events, request).await {
+        Answer::Failed(failure) => failure.code,
+        answer => panic!("not refused: {answer:?}"),
+    }
+}
+
+/// Why `request` is refused, for people.
+async fn refusal_of(events: &mut UnboundedReceiver<Event>, request: RequestId) -> String {
+    match answer_to(events, request).await {
+        Answer::Failed(failure) => failure.message,
+        answer => panic!("not refused: {answer:?}"),
+    }
+}
+
+/// What the owner is asked by `request`, with which someone asks to join.
+async fn asked(events: &mut UnboundedReceiver<Event>, request: RequestId) -> AskId {
+    match answer_to(events, request).await {
+        Answer::Asked(ask) => ask,
+        answer => panic!("not asked: {answer:?}"),
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -146,7 +171,7 @@ async fn clients_have_their_own_view_and_their_own_answers() {
     let dir = tempfile::tempdir().unwrap();
     let mut started = engine::start(Saved::default(), None, dir.path());
     let (mut workspace, mut view) = first_model(&mut started.client.events).await;
-    let mut phone = started.handle.connect(ClientOptions::device(Grant::Owner));
+    let mut phone = started.handle.connect(device(Grant::Owner));
     let (mut phone_workspace, mut phone_view) = first_model(&mut phone.events).await;
 
     // A second project, made by the phone: the phone shows it, the
@@ -184,7 +209,7 @@ async fn clients_have_their_own_view_and_their_own_answers() {
 
     // None of the phone's errors reached the terminal interface.
     while let Ok(event) = started.client.events.try_recv() {
-        assert!(!matches!(event, Event::Error { .. }), "{event:?}");
+        assert!(!matches!(event, Event::Answer { answer: Answer::Failed(_), .. }), "{event:?}");
     }
     started.client.connection.send(Command::Shutdown);
 }
@@ -205,7 +230,7 @@ async fn a_client_gets_what_others_watched_before() {
     assert_eq!(path, folder);
 
     // The folder is watched already: the phone gets its listing at once.
-    let mut phone = started.handle.connect(ClientOptions::device(Grant::Owner));
+    let mut phone = started.handle.connect(device(Grant::Owner));
     phone.connection.send(watch);
     assert_eq!(next(&mut phone.events, listed).await, (folder, listing));
     started.client.connection.send(Command::Shutdown);
@@ -230,27 +255,72 @@ async fn until_overview(events: &mut UnboundedReceiver<Event>) -> Vec<Event> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn saved_sessions_reach_a_phone_that_asks_for_them_only_while_it_watches() {
+async fn clients_are_told_what_they_subscribe_to_and_first_how_it_is() {
     let dir = tempfile::tempdir().unwrap();
     let mut started = engine::start(Saved::default(), None, dir.path());
     let sessions = |event| match event {
         Event::Sessions { sessions } => Some(sessions),
         _ => None,
     };
-    // floon's own interface, and an app that does not ask, are sent them.
+    // floon's own interface, and one that chose all, are told of the
+    // sessions saved.
     next(&mut started.client.events, sessions).await;
-    let mut always = started.handle.connect(ClientOptions::device(Grant::Owner));
+    let mut always = started.handle.connect(device(Grant::Owner));
     let seen = until_overview(&mut always.events).await;
     assert!(seen.iter().any(|event| matches!(event, Event::Sessions { .. })));
 
-    let mut phone = started.handle.connect(ClientOptions {
-        sessions: SessionsSent::WhileWatched,
-        ..ClientOptions::device(Grant::Owner)
-    });
-    let seen = until_overview(&mut phone.events).await;
-    assert!(!seen.iter().any(|event| matches!(event, Event::Sessions { .. })), "{seen:?}");
-    phone.connection.send(Command::WatchSessions { watch: true });
-    next(&mut phone.events, sessions).await;
+    // Of what it did not ask for, a client is told nothing; of the rest
+    // first how things are, then the answer.
+    let mut phone = started.handle.connect(ClientOptions::device(Grant::Owner, Topics::NONE));
+    let mut subscribe = async |events: &[Topic]| {
+        let request = phone.connection.send(Command::Subscribe { events: events.to_vec() });
+        let mut told = Vec::new();
+        loop {
+            match phone.events.recv().await.expect("engine running") {
+                Event::Answer { request: answered, answer } if answered == request => {
+                    let Answer::Subscribed(subscribed) = answer else { panic!("{answer:?}") };
+                    return (told, subscribed.events);
+                }
+                event => told.push(event.topic().expect("only what is subscribed to")),
+            }
+        }
+    };
+    let first = [Topic::Workspace, Topic::Overview];
+    assert_eq!(subscribe(&first).await, (first.to_vec(), first.to_vec()));
+    // Only of what is new; and what it has no right to is left out.
+    let more = [Topic::Workspace, Topic::Sessions, Topic::Devices];
+    let may = more[..2].to_vec();
+    assert_eq!(subscribe(&more).await, (vec![Topic::Sessions], may));
+    assert_eq!(subscribe(&[]).await, (vec![], vec![]));
+    started.client.connection.send(Command::Shutdown);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_opened_is_answered_with_its_ids() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut started = engine::start(Saved::default(), None, dir.path());
+    let client = &mut started.client;
+    let mut open = async |command| {
+        let request = client.connection.send(command);
+        match answer_to(&mut client.events, request).await {
+            Answer::Opened(opened) => opened,
+            answer => panic!("nothing opened: {answer:?}"),
+        }
+    };
+    let root = tempfile::tempdir().unwrap();
+    let made = open(Command::CreateProject { name: None, root: root.path().to_owned() }).await;
+    let (project, pane) = (made.project, made.pane.expect("a terminal"));
+    let tab = open(Command::CreateTab { project, launch: None, cwd: None }).await;
+    assert!(tab.project == project && tab.tab != made.tab && tab.pane.is_some());
+    let split = open(Command::SplitPane { pane, axis: Axis::Vertical, launch: None }).await;
+    assert_eq!(Opened { pane: split.pane, ..made }, split);
+    assert_ne!(split.pane, made.pane);
+    // A table has a tab, and no terminal; asked for again, the same.
+    let sheet = model::Sheet { connection: "c".into(), database: "d".into(), table: None };
+    let command = Command::OpenSheet { project, sheet };
+    let opened = open(command.clone()).await;
+    assert_eq!((opened.pane, opened.tab.is_some()), (None, true));
+    assert_eq!(open(command).await, opened);
     started.client.connection.send(Command::Shutdown);
 }
 
@@ -260,7 +330,7 @@ async fn overviews_follow_each_clients_view() {
     let mut started = engine::start(Saved::default(), None, dir.path());
     let (mut workspace, mut view) = first_model(&mut started.client.events).await;
     let project = workspace.projects[0].id;
-    let mut phone = started.handle.connect(ClientOptions::device(Grant::Owner));
+    let mut phone = started.handle.connect(device(Grant::Owner));
     let overview = |event| match event {
         Event::Overview { overview } => Some(overview),
         _ => None,
@@ -307,6 +377,32 @@ async fn next_message<T>(
     .expect("the expected message")
 }
 
+/// Has a client in another process call `method`.
+fn call(client: &mut engine::WireClient, id: i64, method: &str, params: &serde_json::Value) {
+    let message = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+    client.receive(message.to_string().as_bytes());
+}
+
+fn initialize(client: &mut engine::WireClient, protocol: u32) {
+    let who = json!({ "protocol": protocol, "client": { "name": "test", "version": "1" } });
+    call(client, 0, "initialize", &who);
+}
+
+/// The error a client in another process gets next.
+async fn refused(client: &mut engine::WireClient) -> (Option<Id>, ErrorCode) {
+    next_message(client, |message| match message {
+        ServerMessage::Failed { id, failure } => Some((id, failure.code)),
+        ServerMessage::Answer { id, answer: Answer::Failed(failure) } => {
+            Some((Some(id), failure.code))
+        }
+        ServerMessage::Notification(Notification::Screen { .. }) => {
+            panic!("a screen not shared with the guest")
+        }
+        _ => None,
+    })
+    .await
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn clients_in_other_processes_speak_the_wire_protocol() {
     let dir = tempfile::tempdir().unwrap();
@@ -318,68 +414,51 @@ async fn clients_in_other_processes_speak_the_wire_protocol() {
         .await;
     let pane = view.active_tab(&workspace).unwrap().panes()[0].id;
 
-    let mut phone = engine::WireClient::new(
-        started.handle.clone(),
-        started.screens.clone(),
-        Grant::Guest(model::PersonId::new()),
-        "9.9.9",
-    )
-    .with_attachments(dir.path().join("attachments"));
-    phone.receive(ClientMessage::Request { id: RequestId(1), command: Command::Shutdown });
-    let hello = Hello {
-        protocol: PROTOCOL_VERSION,
-        client: "test".into(),
-        version: "1".into(),
-        sessions_on_request: false,
-        follow_view: false,
+    let connect = |grant| {
+        engine::WireClient::new(started.handle.clone(), started.screens.clone(), grant, "9.9.9")
+            .with_attachments(dir.path().join("attachments"))
     };
-    phone.receive(ClientMessage::Hello(hello.clone()));
-    let welcome = next_message(&mut phone, |m| match m {
-        ServerMessage::Welcome { floon, attachments, .. } => Some((floon, attachments)),
+    let mut phone = connect(Grant::Guest(model::PersonId::new()));
+    // Nothing is done for one that has not said who it is.
+    call(&mut phone, 1, "floon.stop", &json!({}));
+    assert_eq!(refused(&mut phone).await, (Some(Id::Number(1)), ErrorCode::NotInitialized));
+    let welcome = |message| match message {
+        ServerMessage::Initialized { server, .. } => Some(server),
         _ => None,
-    });
+    };
+    initialize(&mut phone, PROTOCOL_VERSION);
+    let server = next_message(&mut phone, welcome).await;
     // A guest brings no files.
-    assert_eq!(welcome.await, ("9.9.9".to_owned(), None));
+    assert_eq!((server.server.version.as_str(), server.attachments), ("9.9.9", None));
+    initialize(&mut phone, PROTOCOL_VERSION);
+    assert_eq!(refused(&mut phone).await, (Some(Id::Number(0)), ErrorCode::NotInitialized));
 
     // The owner learns what files may come with prompts.
-    let mut owner = engine::WireClient::new(
-        started.handle.clone(),
-        started.screens.clone(),
-        Grant::Owner,
-        "9.9.9",
-    )
-    .with_attachments(dir.path().join("attachments"));
-    owner.receive(ClientMessage::Hello(hello));
-    let limits = next_message(&mut owner, |m| match m {
-        ServerMessage::Welcome { attachments, .. } => Some(attachments),
-        _ => None,
-    });
-    assert_eq!(limits.await.map(|limits| limits.files), Some(10));
+    let mut owner = connect(Grant::Owner);
+    initialize(&mut owner, PROTOCOL_VERSION);
+    let server = next_message(&mut owner, welcome).await;
+    assert_eq!(server.attachments.map(|limits| limits.files), Some(10));
 
     // Answers carry the client's own ids; a guest of no session may not
     // write prompts.
-    let prompt = Command::Prompt { pane, text: "hi".into(), attachments: Vec::new() };
-    phone.receive(ClientMessage::Request { id: RequestId(41), command: prompt });
-    let refused = next_message(&mut phone, |m| match m {
-        ServerMessage::Event(Event::Error { request, code, .. }) => Some((request, code)),
-        _ => None,
-    });
-    assert_eq!(refused.await, (Some(RequestId(41)), ErrorCode::NotAllowed));
+    call(&mut phone, 41, "agent.prompt", &json!({ "pane": pane, "text": "hi" }));
+    assert_eq!(refused(&mut phone).await, (Some(Id::Number(41)), ErrorCode::NotAllowed));
     // Nor is it sent the pane's screen, which it may ask for.
-    phone.receive(ClientMessage::WatchScreens { panes: vec![pane] });
-    let stop = Command::Interrupt { pane };
-    phone.receive(ClientMessage::Request { id: RequestId(42), command: stop });
-    next_message(&mut phone, |m| match m {
-        ServerMessage::Screen { .. } => panic!("a screen not shared with the guest"),
-        ServerMessage::Event(Event::Error { request: Some(RequestId(42)), .. }) => Some(()),
-        _ => None,
-    })
-    .await;
+    call(&mut phone, 42, "terminal.watch", &json!({ "panes": [pane] }));
+    call(&mut phone, 43, "agent.interrupt", &json!({ "pane": pane }));
+    assert_eq!(refused(&mut phone).await, (Some(Id::Number(43)), ErrorCode::NotAllowed));
+    // What makes no sense is said so, and does not end the connection.
+    phone.receive(b"what?");
+    assert_eq!(refused(&mut phone).await, (None, ErrorCode::ParseError));
+    call(&mut phone, 44, "agent.fly", &json!({}));
+    assert_eq!(refused(&mut phone).await, (Some(Id::Number(44)), ErrorCode::MethodNotFound));
 
     // A watched screen comes whole first.
-    owner.receive(ClientMessage::WatchScreens { panes: vec![pane] });
+    call(&mut owner, 1, "terminal.watch", &json!({ "panes": [pane] }));
     let screen = next_message(&mut owner, |m| match m {
-        ServerMessage::Screen { pane: shown, update } => Some((shown, update.full)),
+        ServerMessage::Notification(Notification::Screen { pane: shown, update }) => {
+            Some((shown, update.full))
+        }
         _ => None,
     });
     assert_eq!(screen.await, (pane, true));
@@ -390,17 +469,10 @@ async fn clients_in_other_processes_speak_the_wire_protocol() {
 async fn clients_of_another_protocol_are_refused() {
     let dir = tempfile::tempdir().unwrap();
     let started = engine::start(Saved::default(), None, dir.path());
-    let mut phone =
-        engine::WireClient::new(started.handle.clone(), started.screens.clone(), Grant::Owner, "1");
-    let hello = Hello {
-        protocol: PROTOCOL_VERSION + 1,
-        client: "test".into(),
-        version: "1".into(),
-        sessions_on_request: false,
-        follow_view: false,
-    };
-    phone.receive(ClientMessage::Hello(hello));
-    assert!(matches!(phone.next().await, Some(ServerMessage::Refused { .. })));
+    let (handle, screens) = (started.handle.clone(), started.screens.clone());
+    let mut phone = engine::WireClient::new(handle, screens, Grant::Owner, "1");
+    initialize(&mut phone, PROTOCOL_VERSION + 1);
+    assert_eq!(refused(&mut phone).await, (Some(Id::Number(0)), ErrorCode::UnsupportedProtocol));
     assert!(phone.ended());
     assert_eq!(phone.next().await, None);
     started.client.connection.send(Command::Shutdown);
@@ -464,11 +536,7 @@ async fn a_guest_joins_one_session_sees_only_it_and_writes_when_let() {
         person: None,
     };
     let request = owner.connection.send(join);
-    let ask = next(&mut owner.events, |event| match event {
-        Event::Asked { request: asked, ask } if asked == request => Some(ask),
-        _ => None,
-    })
-    .await;
+    let ask = asked(&mut owner.events, request).await;
     owner.connection.send(Command::Allow { ask });
     let ana = next(&mut owner.events, |event| match event {
         Event::Joined { ask: joined, person } if joined == ask => person,
@@ -477,7 +545,7 @@ async fn a_guest_joins_one_session_sees_only_it_and_writes_when_let() {
     .await;
 
     // The guest is told their session, and nothing of the rest.
-    let mut guest = started.handle.connect(ClientOptions::device(Grant::Guest(ana)));
+    let mut guest = started.handle.connect(device(Grant::Guest(ana)));
     let sessions = next(&mut guest.events, |event| match event {
         Event::Model { .. } | Event::Sessions { .. } | Event::GitBusy { .. } => {
             panic!("a guest told the owner's state: {event:?}")
@@ -496,7 +564,7 @@ async fn a_guest_joins_one_session_sees_only_it_and_writes_when_let() {
     .await;
     assert!(activity.panes.keys().all(|pane| *pane == shared), "{activity:?}");
     // An owner's device connecting now is told the sharing as it is.
-    let mut phone = started.handle.connect(ClientOptions::device(Grant::Owner));
+    let mut phone = started.handle.connect(device(Grant::Owner));
     let online = next(&mut phone.events, |event| match event {
         Event::Sharing { presence, .. } => Some(presence.online.clone()),
         _ => None,
@@ -547,28 +615,18 @@ async fn a_guest_joins_one_session_sees_only_it_and_writes_when_let() {
     started.client.connection.send(Command::Shutdown);
 }
 
-/// Waits until `request` is taken; panics if it is refused.
+/// Waits until `request` is done; panics if it is refused.
 async fn taken(events: &mut UnboundedReceiver<Event>, request: RequestId) {
-    next(events, |event| match event {
-        Event::Taken { request: taken } if taken == request => Some(()),
-        Event::Error { request: Some(id), message, .. } if id == request => {
-            panic!("refused: {message}")
-        }
-        _ => None,
-    })
-    .await;
+    assert_eq!(answer_to(events, request).await, Answer::Done);
 }
 
 /// Opens an invite to `pane` from `owner`, floon's own interface.
 async fn open_invite(owner: &mut engine::Client, pane: model::PaneId) -> protocol::InviteId {
-    owner.connection.send(Command::Share { pane });
-    next(&mut owner.events, |event| match event {
-        Event::Sharing { invites, .. } => {
-            invites.iter().find(|invite| invite.pane == pane).map(|invite| invite.id)
-        }
-        _ => None,
-    })
-    .await
+    let request = owner.connection.send(Command::Share { pane });
+    match answer_to(&mut owner.events, request).await {
+        Answer::Invited(invited) => invited.invite,
+        answer => panic!("no invite: {answer:?}"),
+    }
 }
 
 /// What floon's service that took a guest's connection says: `name`
@@ -593,11 +651,7 @@ async fn joins(
     known: Option<model::PersonId>,
 ) -> model::PersonId {
     let request = service.connection.send(ask_to_join(invite, name, known));
-    let ask = next(&mut service.events, |event| match event {
-        Event::Asked { request: asked, ask } if asked == request => Some(ask),
-        _ => None,
-    })
-    .await;
+    let ask = asked(&mut service.events, request).await;
     service.connection.send(Command::Allow { ask });
     next(&mut service.events, |event| match event {
         Event::Joined { ask: joined, person } if joined == ask => person,
@@ -622,21 +676,17 @@ async fn joins_are_asked_by_floon_alone_and_answered_by_the_owner() {
     let (mut workspace, mut view) = first_model(&mut started.client.events).await;
     let pane = view.focused_pane(&workspace).unwrap();
     start_agent(&mut started, dir.path(), pane).await;
-    let mut service = started.handle.connect(ClientOptions::SERVICE);
+    let mut service = started.handle.connect(ClientOptions::service(Topics::ALL));
     let invite = open_invite(&mut service, pane).await;
 
     // The owner's phone may not ask for someone to join.
-    let mut phone = started.handle.connect(ClientOptions::device(Grant::Owner));
+    let mut phone = started.handle.connect(device(Grant::Owner));
     let request = phone.connection.send(ask_to_join(invite, "Eve", None));
     assert_eq!(error_for(&mut phone.events, request).await, ErrorCode::NotAllowed);
 
     // Denied, no one joins.
     let request = service.connection.send(ask_to_join(invite, "Eve", None));
-    let ask = next(&mut service.events, |event| match event {
-        Event::Asked { request: asked, ask } if asked == request => Some(ask),
-        _ => None,
-    })
-    .await;
+    let ask = asked(&mut service.events, request).await;
     started.client.connection.send(Command::Deny { ask });
     let person = next(&mut service.events, |event| match event {
         Event::Joined { ask: joined, person } if joined == ask => Some(person),
@@ -698,14 +748,14 @@ async fn guests_out_of_a_session_hear_why_and_nothing_more_of_it() {
     let other = view.focused_pane(&workspace).unwrap();
     start_agent(&mut started, dir.path(), shared).await;
     start_agent(&mut started, dir.path(), other).await;
-    let mut service = started.handle.connect(ClientOptions::SERVICE);
+    let mut service = started.handle.connect(ClientOptions::service(Topics::ALL));
     let invite = open_invite(&mut service, shared).await;
     let ana = joins(&mut service, invite, "Ana", None).await;
     let ben = joins(&mut service, invite, "Ben", None).await;
     let invite = open_invite(&mut service, other).await;
     assert_eq!(joins(&mut service, invite, "Ana", Some(ana)).await, ana);
-    let mut ana_phone = started.handle.connect(ClientOptions::device(Grant::Guest(ana)));
-    let mut ben_phone = started.handle.connect(ClientOptions::device(Grant::Guest(ben)));
+    let mut ana_phone = started.handle.connect(device(Grant::Guest(ana)));
+    let mut ben_phone = started.handle.connect(device(Grant::Guest(ben)));
     let owner = &started.client.connection;
 
     // Ana writes until Ben is let write instead: she is refused then.
@@ -723,18 +773,10 @@ async fn guests_out_of_a_session_hear_why_and_nothing_more_of_it() {
     .await;
     let prompt = Command::Prompt { pane: shared, text: "hi".into(), attachments: Vec::new() };
     let request = ana_phone.connection.send(prompt);
-    let refused = next(&mut ana_phone.events, |event| match event {
-        Event::Error { request: Some(id), message, .. } if id == request => Some(message),
-        _ => None,
-    })
-    .await;
+    let refused = refusal_of(&mut ana_phone.events, request).await;
     assert_eq!(refused, "Ask to write first");
     let request = ana_phone.connection.send(Command::ClosePane { pane: shared });
-    let refused = next(&mut ana_phone.events, |event| match event {
-        Event::Error { request: Some(id), message, .. } if id == request => Some(message),
-        _ => None,
-    })
-    .await;
+    let refused = refusal_of(&mut ana_phone.events, request).await;
     assert_eq!(refused, "Only the owner can do that");
 
     // Removed from one session, Ana keeps the other, and hears nothing
@@ -772,7 +814,7 @@ async fn only_agent_sessions_are_shared_and_a_share_ends_with_its_agent() {
     let mut started = engine::start(Saved::default(), None, dir.path());
     let (workspace, view) = first_model(&mut started.client.events).await;
     let pane = view.focused_pane(&workspace).unwrap();
-    let mut service = started.handle.connect(ClientOptions::SERVICE);
+    let mut service = started.handle.connect(ClientOptions::service(Topics::ALL));
 
     // A plain shell is not shared.
     let request = service.connection.send(Command::Share { pane });
@@ -783,7 +825,7 @@ async fn only_agent_sessions_are_shared_and_a_share_ends_with_its_agent() {
     start_agent(&mut started, dir.path(), pane).await;
     let invite = open_invite(&mut service, pane).await;
     let ana = joins(&mut service, invite, "Ana", None).await;
-    let mut ana_phone = started.handle.connect(ClientOptions::device(Grant::Guest(ana)));
+    let mut ana_phone = started.handle.connect(device(Grant::Guest(ana)));
     next(&mut ana_phone.events, |event| match event {
         Event::Shared { sessions } if !sessions.is_empty() => Some(()),
         _ => None,
@@ -814,7 +856,7 @@ async fn a_share_restored_reaches_its_guests_only_once_its_agent_runs() {
     workspace.give_writing(pane, ana).unwrap();
     let saved = Saved { workspace, view: View::default() };
     let mut started = engine::start(saved, None, dir.path());
-    let mut guest = started.handle.connect(ClientOptions::device(Grant::Guest(ana)));
+    let mut guest = started.handle.connect(device(Grant::Guest(ana)));
 
     // She is in it, waiting: what she types reaches no shell.
     next(&mut guest.events, |event| match event {
@@ -877,7 +919,7 @@ async fn tables_and_consoles_are_tabs_this_computer_alone_sees() {
     assert_eq!(workspace.projects[0].tabs.len(), 3);
 
     // A phone sees the terminals' tabs only, and cannot reach the table's.
-    let mut phone = started.handle.connect(ClientOptions::device(Grant::Owner));
+    let mut phone = started.handle.connect(device(Grant::Owner));
     let (mut phone_workspace, mut phone_view) = first_model(&mut phone.events).await;
     let seen = |w: &Workspace| w.projects[0].tabs.iter().map(|tab| tab.id).collect::<Vec<_>>();
     assert_eq!(seen(&phone_workspace), [first, last]);
@@ -927,7 +969,7 @@ async fn interfaces_manage_the_devices_that_another_part_serves_and_phones_do_no
 
     // Served, what an interface asks goes there, and how they are comes back.
     let mut server = started.handle.serve_devices();
-    let mut phone = started.handle.connect(ClientOptions::device(Grant::Owner));
+    let mut phone = started.handle.connect(device(Grant::Owner));
     started.client.connection.send(pair.clone());
     assert_eq!(server.next().await, Some(DeviceRequest::Pair));
     server.publish(Devices { served: true, ..Devices::default() });
@@ -941,7 +983,9 @@ async fn interfaces_manage_the_devices_that_another_part_serves_and_phones_do_no
         loop {
             match phone.events.recv().await.expect("engine running") {
                 Event::Devices { .. } => panic!("a phone was told of the devices"),
-                Event::Error { request: Some(of), code, .. } if of == request => return code,
+                Event::Answer { request: of, answer: Answer::Failed(failure) } if of == request => {
+                    return failure.code;
+                }
                 _ => {}
             }
         }
@@ -966,7 +1010,7 @@ async fn interfaces_manage_the_devices_that_another_part_serves_and_phones_do_no
 async fn sessions_joined_reach_interfaces_and_not_phones() {
     let dir = tempfile::tempdir().unwrap();
     let mut started = engine::start(Saved::default(), None, dir.path());
-    let mut phone = started.handle.connect(ClientOptions::device(Grant::Owner));
+    let mut phone = started.handle.connect(device(Grant::Owner));
     let (mut server, screens) = started.handle.serve_visits();
     let join = Command::Visit(VisitRequest::Join { link: "l".into(), name: "Ana".into() });
     let request = phone.connection.send(join.clone());
@@ -992,7 +1036,7 @@ async fn sessions_joined_reach_interfaces_and_not_phones() {
         match timeout(Duration::from_secs(10), phone.events.recv()).await.unwrap().unwrap() {
             Event::Visits { .. } => panic!("a phone was told of the sessions joined"),
             Event::Screen { pane: of } if of == pane => panic!("a phone was told of a screen"),
-            Event::Error { request: Some(of), .. } if of == request => break,
+            Event::Answer { request: of, .. } if of == request => break,
             _ => {}
         }
     }
@@ -1003,7 +1047,7 @@ async fn sessions_joined_reach_interfaces_and_not_phones() {
 async fn interfaces_ask_about_the_disk_and_phones_do_not() {
     let dir = tempfile::tempdir().unwrap();
     let mut started = engine::start(Saved::default(), None, dir.path());
-    let mut phone = started.handle.connect(ClientOptions::device(Grant::Owner));
+    let mut phone = started.handle.connect(device(Grant::Owner));
     let folder = DiskRequest::CheckFolder { folder: dir.path().to_owned() };
     let request = phone.connection.send(Command::Disk(folder.clone()));
     assert_eq!(error_for(&mut phone.events, request).await, ErrorCode::NotAllowed);
@@ -1011,7 +1055,7 @@ async fn interfaces_ask_about_the_disk_and_phones_do_not() {
     assert_eq!(error_for(&mut phone.events, request).await, ErrorCode::NotAllowed);
 
     let client = &mut started.client;
-    assert_eq!(ask(client, folder).await, DiskReply::Folder { root: dir.path().to_owned() });
+    assert_eq!(ask(client, folder).await, Ok(DiskReply::Folder { root: dir.path().to_owned() }));
 
     // An image is read only as a screenshot listed: once it is, in the
     // folder told, also when that is another later.
@@ -1022,14 +1066,14 @@ async fn interfaces_ask_about_the_disk_and_phones_do_not() {
     let path = shots.join("one.png");
     let read = DiskRequest::ReadScreenshot { path: path.clone(), width: 8, height: 8 };
     // Answered once the folder is watched, as requests are taken in order.
-    assert!(matches!(ask(client, read.clone()).await, DiskReply::Refused { .. }));
+    assert_eq!(ask(client, read.clone()).await, Err(ErrorCode::CannotReadFile));
     std::fs::write(&path, PNG).unwrap();
     next(&mut client.events, |event| match event {
         Event::Screenshots { screenshots } => (screenshots[0].path == path).then_some(()),
         _ => None,
     })
     .await;
-    assert!(matches!(ask(client, read).await, DiskReply::Picture { .. }));
+    assert!(matches!(ask(client, read).await, Ok(DiskReply::Picture { .. })));
     client.connection.send(Command::Shutdown);
 }
 
@@ -1080,14 +1124,14 @@ async fn changes_to_a_table_are_held_for_every_interface_until_submitted() {
     let reply = ask_database(&mut other, hold(rename("2", "Nobody", "Bea"))).await;
     let DatabaseReply::Held { edits } = reply else { panic!("{reply:?}") };
     assert_eq!(held(&mut client.events).await, edits);
-    let mut phone = started.handle.connect(ClientOptions::device(Grant::Owner));
+    let mut phone = started.handle.connect(device(Grant::Owner));
     let request = phone.connection.send(Command::Database(hold(RowEdit::Clear)));
     timeout(Duration::from_secs(10), async {
         loop {
             match phone.events.recv().await.expect("engine running") {
                 Event::TableEdits { .. } => panic!("a phone was told"),
-                Event::Error { request: Some(refused), code, .. } if refused == request => {
-                    break assert_eq!(code, ErrorCode::NotAllowed);
+                Event::Answer { request: of, answer: Answer::Failed(failure) } if of == request => {
+                    break assert_eq!(failure.code, ErrorCode::NotAllowed);
                 }
                 _ => {}
             }
@@ -1127,21 +1171,20 @@ async fn held(events: &mut UnboundedReceiver<Event>) -> Arc<Edits> {
 /// The answer to what `client` asks of a database.
 async fn ask_database(client: &mut engine::Client, request: DatabaseRequest) -> DatabaseReply {
     let asked = client.connection.send(Command::Database(request));
-    next(&mut client.events, |event| match event {
-        Event::Database { request, reply } if request == asked => Some(reply),
-        _ => None,
-    })
-    .await
+    match answer_to(&mut client.events, asked).await {
+        Answer::Database(reply) => reply,
+        answer => panic!("{answer:?}"),
+    }
 }
 
-/// The answer to what `client` asks about the disk.
-async fn ask(client: &mut engine::Client, request: DiskRequest) -> DiskReply {
+/// The answer to what `client` asks about the disk, or how it failed.
+async fn ask(client: &mut engine::Client, request: DiskRequest) -> Result<DiskReply, ErrorCode> {
     let asked = client.connection.send(Command::Disk(request));
-    next(&mut client.events, |event| match event {
-        Event::Disk { request, reply } if request == asked => Some(reply),
-        _ => None,
-    })
-    .await
+    match answer_to(&mut client.events, asked).await {
+        Answer::Disk(reply) => Ok(reply),
+        Answer::Failed(failure) => Err(failure.code),
+        answer => panic!("{answer:?}"),
+    }
 }
 
 /// One pixel.

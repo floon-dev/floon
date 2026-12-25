@@ -4,20 +4,30 @@
 //! creates is shown; what goes away is replaced by its neighbour when the
 //! engine hands the change to [`View::follow`].
 
-use model::{View, Workspace};
+use model::{PaneId, ProjectId, TabId, View, Workspace};
 use protocol::{Command, ViewCommand};
 
-/// Applies a command to the model. Commands for terminals are not model
-/// changes and do nothing here.
+/// What a command opened, or showed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Made {
+    Nothing,
+    Project(ProjectId),
+    Tab(TabId),
+    Pane(PaneId),
+}
+
+/// Applies a command to the model; says what it opened. Commands for
+/// terminals and the like are not model changes and do nothing here.
 pub(crate) fn apply(
     workspace: &mut Workspace,
     view: &mut View,
     command: Command,
-) -> Result<(), model::Error> {
+) -> Result<Made, model::Error> {
     match command {
         Command::CreateProject { name, root } => {
             let project = workspace.add_project(name, root);
             view.select_project(workspace, project)?;
+            return Ok(Made::Project(project));
         }
         Command::RemoveProject { project } => workspace.remove_project(project)?,
         Command::SetProjectColor { project, color } => {
@@ -37,6 +47,7 @@ pub(crate) fn apply(
         Command::CreateTab { project, cwd, .. } => {
             let tab = workspace.add_tab(project, cwd)?;
             view.reveal_tab(workspace, tab)?;
+            return Ok(Made::Tab(tab));
         }
         Command::OpenSheet { project, sheet } => {
             let tab = match workspace.sheet_tab(project, &sheet) {
@@ -44,6 +55,7 @@ pub(crate) fn apply(
                 None => workspace.add_sheet(project, sheet)?,
             };
             view.reveal_tab(workspace, tab)?;
+            return Ok(Made::Tab(tab));
         }
         Command::CloseTab { tab } => workspace.remove_tab(tab)?,
         Command::MoveTab { tab, index } => workspace.move_tab(tab, index)?,
@@ -51,6 +63,7 @@ pub(crate) fn apply(
         Command::SplitPane { pane, axis, launch: _ } => {
             let new = workspace.split_pane(pane, axis)?;
             view.focus_pane(workspace, new)?;
+            return Ok(Made::Pane(new));
         }
         Command::ClosePane { pane } => workspace.remove_pane(pane)?,
         Command::ResizeSplit { tab, path, ratio } => workspace.resize_split(tab, &path, ratio)?,
@@ -62,7 +75,9 @@ pub(crate) fn apply(
         | Command::Interrupt { .. }
         | Command::WatchFolders { .. }
         | Command::WatchConversations { .. }
-        | Command::WatchSessions { .. }
+        | Command::Subscribe { .. }
+        | Command::WatchScreens { .. }
+        | Command::SetNotifications { .. }
         | Command::ReadEarlier { .. }
         | Command::ReadImage { .. }
         | Command::File(_)
@@ -72,7 +87,6 @@ pub(crate) fn apply(
         | Command::Database(_)
         | Command::Disk(_)
         | Command::Update(_)
-        | Command::Settle
         | Command::DismissScreenshot { .. }
         | Command::ClearScreenshots
         | Command::Share { .. }
@@ -98,7 +112,7 @@ pub(crate) fn apply(
         | Command::WindowUse { .. }
         | Command::Shutdown => {}
     }
-    Ok(())
+    Ok(Made::Nothing)
 }
 
 fn apply_view(

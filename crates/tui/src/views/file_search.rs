@@ -6,7 +6,7 @@
 use std::{path::PathBuf, sync::Arc};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use protocol::{Command, FileMatch, Found};
+use protocol::{Command, FileMatch, Found, RequestId};
 use ratatui::{
     buffer::Buffer,
     layout::{Position, Rect},
@@ -33,6 +33,8 @@ pub struct FileSearch {
     pub list: ListScroll,
     /// The last query sent, and where.
     sent: Option<(Vec<PathBuf>, String)>,
+    /// The request that went out as.
+    request: Option<RequestId>,
     /// Where the field's cursor was drawn while it has the keys.
     pub cursor: Option<Position>,
 }
@@ -98,6 +100,20 @@ impl FileSearch {
         }
         self.sent = Some(ask.clone());
         Some(Command::FindFiles { roots: ask.0, query: ask.1 })
+    }
+
+    /// The command of [`request`](Self::request) went out as `request`.
+    pub fn asked_as(&mut self, request: RequestId) {
+        self.request = Some(request);
+    }
+
+    /// Takes the answer to `request`, if it is the last one made.
+    pub fn answered_by(&mut self, request: RequestId, found: Arc<Found>) -> bool {
+        if self.request != Some(request) {
+            return false;
+        }
+        let Some((roots, query)) = self.sent.clone() else { return false };
+        self.answer(&roots, &query, found)
     }
 
     /// Makes the next [`request`](Self::request) ask again, e.g. after

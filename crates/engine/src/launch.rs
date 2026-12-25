@@ -9,10 +9,10 @@
 use std::path::PathBuf;
 
 use model::{Axis, PaneId, ProjectId, Target};
-use protocol::{ErrorCode, Launch, shell};
+use protocol::{Answer, ErrorCode, Failure, Launch, shell};
 use term::{KeyCode, KeyInput, Modifiers};
 
-use crate::{Engine, Route, agents};
+use crate::{ClientId, Engine, agents, commands};
 
 /// The shell command that carries out `launch`; `None` for an agent floon
 /// cannot start, or a session id not plain enough to type into a shell.
@@ -41,12 +41,12 @@ impl Engine {
     /// focused there instead.
     pub(crate) fn launch(
         &mut self,
-        route: Route,
+        client: ClientId,
         project: ProjectId,
         launch: &Launch,
         cwd: Option<PathBuf>,
-    ) {
-        let (mut workspace, mut view) = self.model(route.client);
+    ) -> Result<Answer, Failure> {
+        let (mut workspace, mut view) = self.model(client);
         // Running there, or about to continue there as floon starts.
         if let Launch::Resume { agent, id } = launch
             && let Some(pane) = self.activity.pane_with_session(*agent, id).or_else(|| {
@@ -57,11 +57,11 @@ impl Engine {
             })
             && view.reveal_pane(&workspace, pane).is_ok()
         {
-            return self.replace(route, workspace, view);
+            self.replace(client, workspace, view);
+            return self.opened(commands::Made::Pane(pane));
         }
         let Some(command) = command(launch) else {
-            let message = "This session cannot be continued".to_owned();
-            return self.answer_error(route, ErrorCode::CannotStart, message);
+            return Err(Failure::new(ErrorCode::CannotStart, "This session cannot be continued"));
         };
         // A session continues in its own folder, which may be below the root.
         let cwd = match launch {
@@ -75,49 +75,48 @@ impl Engine {
         let added = workspace
             .add_tab(project, cwd)
             .and_then(|tab| view.reveal_tab(&workspace, tab).map(|()| tab));
-        let tab = match added {
-            Ok(tab) => tab,
-            Err(err) => return self.answer_error(route, (&err).into(), err.to_string()),
-        };
-        let Some(pane) = workspace.find_tab(tab).and_then(|(_, tab)| tab.first_pane()) else {
-            return;
-        };
-        self.start(route, workspace, view, pane, launch, command);
+        let tab = added.map_err(|err| Failure::from(&err))?;
+        let pane = workspace.find_tab(tab).and_then(|(_, tab)| tab.first_pane());
+        let pane = pane.expect("a new tab has a pane");
+        self.start(client, workspace, view, pane, launch, command)
     }
 
     /// Splits `pane`; the new pane runs `launch`.
-    pub(crate) fn launch_split(&mut self, route: Route, pane: PaneId, axis: Axis, launch: &Launch) {
-        let Some(command) = command(launch) else {
-            let message = "This cannot be started".to_owned();
-            return self.answer_error(route, ErrorCode::CannotStart, message);
-        };
-        let (mut workspace, mut view) = self.model(route.client);
-        let split = workspace
+    pub(crate) fn launch_split(
+        &mut self,
+        client: ClientId,
+        pane: PaneId,
+        axis: Axis,
+        launch: &Launch,
+    ) -> Result<Answer, Failure> {
+        let command = command(launch)
+            .ok_or_else(|| Failure::new(ErrorCode::CannotStart, "This cannot be started"))?;
+        let (mut workspace, mut view) = self.model(client);
+        let new = workspace
             .split_pane(pane, axis)
-            .and_then(|new| view.focus_pane(&workspace, new).map(|()| new));
-        match split {
-            Ok(new) => self.start(route, workspace, view, new, launch, command),
-            Err(err) => self.answer_error(route, (&err).into(), err.to_string()),
-        }
+            .and_then(|new| view.focus_pane(&workspace, new).map(|()| new))
+            .map_err(|err| Failure::from(&err))?;
+        self.start(client, workspace, view, new, launch, command)
     }
 
     /// Takes the workspace with the new `pane`, which is to run `launch`
     /// once its shell is ready.
     fn start(
         &mut self,
-        route: Route,
+        client: ClientId,
         mut workspace: model::Workspace,
         view: model::View,
         pane: PaneId,
         launch: &Launch,
         command: String,
-    ) {
+    ) -> Result<Answer, Failure> {
         if let Some(name) = pane_name(launch) {
             let _ = workspace.rename(Target::Pane(pane), &name);
         }
         // Before the terminal starts: one that cannot start forgets it.
         self.launches.insert(pane, command);
-        self.replace(route, workspace, view);
+        self.replace(client, workspace, view);
+        self.opened(commands::Made::Pane(pane))
     }
 
     /// Types the command waiting for `pane`'s shell, which just drew its

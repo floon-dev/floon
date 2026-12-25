@@ -5,36 +5,32 @@ use std::{fs, io, path::Path};
 
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use image::{ImageFormat, ImageReader};
-use protocol::{DiskReply, DiskRequest, Event};
+use protocol::{Answer, DiskReply, DiskRequest, ErrorCode, Failure};
 
-use crate::{Engine, Route, folders};
+use crate::{Engine, due::Due, folders};
 
 /// The most pixels a side of a picture is asked for with.
 const MOST_PIXELS: u32 = 4096;
 
 impl Engine {
-    pub(crate) fn disk_request(&self, route: Route, request: DiskRequest) {
+    pub(crate) fn disk_request(&self, due: Due, request: DiskRequest) {
         // Only what is listed: no way to read any image on the disk.
-        let unlisted = matches!(&request, DiskRequest::ReadScreenshot { path, .. }
-            if !self.screenshots.lists(path));
-        let outbox = self.clients.outbox().clone();
-        tokio::task::spawn_blocking(move || {
-            let reply = if unlisted {
-                DiskReply::Refused { why: "That screenshot is not listed".to_owned() }
-            } else {
-                answer(&request)
-            };
-            outbox.to(route.client, Event::Disk { request: route.request, reply });
-        });
+        if matches!(&request, DiskRequest::ReadScreenshot { path, .. }
+            if !self.screenshots.lists(path))
+        {
+            return due.fail(ErrorCode::CannotReadFile, "That screenshot is not listed");
+        }
+        tokio::task::spawn_blocking(move || due.settle(answer(&request).map(Answer::Disk)));
     }
 }
 
-fn answer(request: &DiskRequest) -> DiskReply {
-    match request {
-        DiskRequest::CheckFolder { folder } => match folders::project_folder(folder) {
-            Ok(root) => DiskReply::Folder { root },
-            Err(why) => DiskReply::Refused { why },
-        },
+fn answer(request: &DiskRequest) -> Result<DiskReply, Failure> {
+    Ok(match request {
+        DiskRequest::CheckFolder { folder } => {
+            let root = folders::project_folder(folder)
+                .map_err(|why| Failure::new(ErrorCode::NotAFolder, why))?;
+            DiskReply::Folder { root }
+        }
         DiskRequest::InspectFile { path } => DiskReply::File { text: is_text(path) },
         DiskRequest::ReadScreenshot { path, width, height } => {
             match scaled(path, *width, *height) {
@@ -44,11 +40,12 @@ fn answer(request: &DiskRequest) -> DiskReply {
                 },
                 Err(err) => {
                     tracing::debug!(%err, path = %path.display(), "no picture");
-                    DiskReply::Refused { why: "Not an image floon can read".to_owned() }
+                    let why = "Not an image floon can read";
+                    return Err(Failure::new(ErrorCode::CannotReadFile, why));
                 }
             }
         }
-    }
+    })
 }
 
 /// Whether `path` holds text. Like git, a zero byte near the start says
@@ -105,8 +102,8 @@ mod tests {
     fn folders_are_checked_with_the_home_folder_written_out() {
         let home = std::env::home_dir().unwrap();
         let check = |folder: &str| answer(&DiskRequest::CheckFolder { folder: folder.into() });
-        assert_eq!(check("~/"), DiskReply::Folder { root: home });
-        assert!(matches!(check("/no/such/folder"), DiskReply::Refused { .. }));
-        assert!(matches!(check(""), DiskReply::Refused { .. }));
+        assert_eq!(check("~/"), Ok(DiskReply::Folder { root: home }));
+        assert!(check("/no/such/folder").is_err());
+        assert!(check("").is_err());
     }
 }

@@ -13,7 +13,7 @@ use e2e::{
 use engine::{EngineHandle, ScreenSource, WireClient};
 use protocol::{
     Event, Grant,
-    wire::{ClientMessage, PushAddress, ServerMessage},
+    wire::{Notification, PushAddress, ServerMessage},
 };
 use relay::wire::Key;
 use tokio::sync::{OwnedSemaphorePermit, mpsc, oneshot, watch};
@@ -137,7 +137,8 @@ impl Session {
         let guest = grant.guest().is_some();
         let mut client =
             WireClient::new(self.engine.clone(), self.screens.clone(), grant, meta::VERSION)
-                .with_attachments(self.attachments.clone());
+                .with_attachments(self.attachments.clone())
+                .with_notifications(self.keep_notifications());
         let mut web_apps = WebApps::new(grant);
         if guest {
             web_apps.shown(&self.workspace.borrow_and_update());
@@ -164,24 +165,20 @@ impl Session {
                         web_apps.receive(message);
                         continue;
                     }
-                    match serde_json::from_slice::<ClientMessage>(&message) {
-                        Ok(ClientMessage::Notifications { push, away }) => {
-                            let said =
-                                Notifications { device: self.device, session: self.id, push, away };
-                            let _ = self.notifications.send(said);
-                        }
-                        Ok(message) => client.receive(message),
-                        Err(err) => tracing::debug!(%err, "message not understood"),
-                    }
+                    client.receive(&message);
                 }
                 Woke::Message(Some(message)) => {
-                    if let ServerMessage::Event(Event::Model { workspace, .. }) = &message {
+                    let event = match &message {
+                        ServerMessage::Notification(Notification::Event(event)) => Some(event),
+                        _ => None,
+                    };
+                    if let Some(Event::Model { workspace, .. }) = event {
                         web_apps.shown(workspace);
                     }
-                    self.send(&message).await?;
+                    self.tell(&message).await?;
                     // A guest in no session any more has nothing to do here.
                     if guest
-                        && let ServerMessage::Event(Event::Shared { sessions }) = &message
+                        && let Some(Event::Shared { sessions }) = event
                         && sessions.is_empty()
                     {
                         tracing::info!(device = ?self.device, "no session shared any more");
@@ -191,7 +188,9 @@ impl Session {
                 Woke::WebApps(Next::Tunnel(Outgoing { message, held })) => {
                     self.seal(&message, held).await?;
                 }
-                Woke::WebApps(Next::Refused(message)) => self.send(&message).await?,
+                Woke::WebApps(Next::Refused(refused)) => {
+                    self.tell(&ServerMessage::Notification(refused)).await?;
+                }
             }
         }
     }
@@ -210,6 +209,23 @@ impl Session {
                 },
             }
         }
+    }
+
+    /// Where what the device says of its notifications goes.
+    fn keep_notifications(
+        &self,
+    ) -> impl Fn(Option<PushAddress>, bool) + Send + Sync + use<> + 'static {
+        let (device, session, told) = (self.device, self.id, self.notifications.clone());
+        move |push, away| drop(told.send(Notifications { device, session, push, away }))
+    }
+
+    /// Sends a message of the protocol, if it can be told.
+    async fn tell(&mut self, message: &ServerMessage) -> Result<(), String> {
+        let mut json = Vec::new();
+        if let Err(err) = message.write(&mut json) {
+            tracing::warn!(%err, "message not sent");
+        }
+        if json.is_empty() { Ok(()) } else { self.seal(&json, None).await }
     }
 
     async fn send(&mut self, message: &impl serde::Serialize) -> Result<(), String> {
