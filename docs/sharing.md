@@ -163,7 +163,7 @@ them where every command comes in and every event goes out:
 
 | Event | What |
 |---|---|
-| `Shared` (new) | Their shares: pane, agent, title, project name and color, the owner's name, guests and who is looking, writer, their own part, whether the web app comes with it, whether floon is online |
+| `Shared` | Their shares: pane, agent, title, project name and color, the owner's name, guests and who is looking, writer, their own part, whether the web app comes with it, whether floon is online |
 | `Activity` | Of their panes only |
 | `Attention` | Their panes that ask something |
 | `Conversation`, `Screen` | Of their panes, when watched |
@@ -174,7 +174,7 @@ them where every command comes in and every event goes out:
 | Command | When |
 |---|---|
 | `WatchConversations`, `ReadEarlier`, `ReadImage`, `WatchScreens` | For their panes |
-| `AskToWrite`, `GiveBackWriting`, `Leave` (new) | For their panes |
+| `AskToWrite`, `GiveBackWriting`, `Leave` | For their panes |
 | `Prompt`, `Answer`, `Interrupt`, keys, paste and clicks (`Pane` but resizing and scrolling) | As the writer |
 | The web app's tunnel | For the projects of their shares, if the owner shares it and it is on (`Workspace::opens_web_app`, which `SharedSession.web_app` follows too) |
 

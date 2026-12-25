@@ -7,7 +7,7 @@
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use model::{AgentKind, PaneId, ProjectId};
-use protocol::{Activity, AgentActivity, AgentState, Command, ErrorCode, Event, Launch, Right};
+use protocol::{Activity, AgentActivity, AgentState, Command, ErrorCode, Event, Launch};
 
 use super::Continued;
 use crate::{ClientId, Engine, Route};
@@ -134,14 +134,14 @@ impl Engine {
         if state != *self.sync_state {
             self.sync_state = Arc::new(state);
             let sync = Arc::clone(&self.sync_state);
-            self.clients.tell_all(Right::Sync, &Event::Sync { sync });
+            self.emit(&Event::Sync { sync });
         }
     }
 
     /// Tells `client` what syncs, if it may sync.
     pub(crate) fn tell_sync(&self, client: ClientId) {
         let sync = Arc::clone(&self.sync_state);
-        self.clients.tell(client, Right::Sync, Event::Sync { sync });
+        self.clients.to(client, Event::Sync { sync });
     }
 
     /// What is due of syncing: pushes, and listing the projects' versions.

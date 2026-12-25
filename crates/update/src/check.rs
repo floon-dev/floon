@@ -1,4 +1,5 @@
-//! The check for new releases on every start, which can install them too,
+//! The check for new releases, on every start and now and then after it,
+//! which can install them too,
 //! telling the user interface how far it got.
 //!
 //! Several instances may start at once: they check and install one after
@@ -18,8 +19,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Release, Step, current_version, install_with, latest, managed};
 
-/// How long what the release server said holds.
-const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
+/// How long what the release server said holds: looked for again sooner, it
+/// is not asked.
+pub const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
 
 /// What the last check found, kept between starts.
 #[derive(Debug, Default, Serialize, Deserialize)]

@@ -420,15 +420,15 @@ impl Engine {
     }
 
     fn on_problem(&mut self, message: String) {
-        self.clients.tell_all(Right::Host, &Event::Problem { message: message.clone() });
+        self.emit(&Event::Problem { message: message.clone() });
         self.problems.push(message);
     }
 
     /// Tells `client`, newly connected, of the screenshots listed.
     fn tell_screenshots(&self, client: ClientId) {
         let screenshots = self.screenshots.published();
-        if !screenshots.is_empty() {
-            self.clients.tell(client, Right::Disk, Event::Screenshots { screenshots });
+        if !screenshots.is_empty() && self.clients.having(Right::Disk).any(|has| has == client) {
+            self.clients.to(client, Event::Screenshots { screenshots });
         }
     }
 

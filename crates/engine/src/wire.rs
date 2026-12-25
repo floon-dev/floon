@@ -13,7 +13,7 @@ use std::{
 
 use model::PaneId;
 use protocol::{
-    Command, ErrorCode, Event, Grant, ScreenUpdate, VisitRequest,
+    Command, ErrorCode, Event, Grant, Right, Rights, ScreenUpdate, VisitRequest,
     wire::{ClientMessage, Refusal, ServerMessage, greet, refused},
 };
 use term::Screen;
@@ -120,6 +120,19 @@ impl WireClient {
         let options = (ClientOptions::INTERFACE, Duration::ZERO);
         let client = Self::with(handle, screens, Some(visited), options, floon);
         Self { window: Some(window), ..client }
+    }
+
+    /// A client of the owner's with just these `rights`, such as a plugin.
+    #[must_use]
+    pub fn limited(
+        handle: EngineHandle,
+        screens: Arc<dyn ScreenSource>,
+        rights: Rights,
+        floon: impl Into<String>,
+    ) -> Self {
+        let mut options = ClientOptions::device(Grant::Owner);
+        options.permit.rights = rights;
+        Self::with(handle, screens, None, (options, SCREEN_EVERY), floon)
     }
 
     fn with(
@@ -330,7 +343,8 @@ impl WireClient {
 
     /// Watches the screens wanted that the client may see.
     fn watch_screens(&mut self) {
-        let sees = |pane: &PaneId| self.sees.as_ref().is_none_or(|sees| sees.contains(pane));
+        let may = self.options.permit.has(Right::Terminals);
+        let sees = |pane: &PaneId| may && self.sees.as_ref().is_none_or(|sees| sees.contains(pane));
         let mut watched = HashMap::with_capacity(self.wanted.len());
         for pane in self.wanted.iter().filter(|pane| sees(pane)) {
             let screen = self.watched.remove(pane).unwrap_or(Watched { sent: None, changed: true });

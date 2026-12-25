@@ -21,6 +21,7 @@ once the move is done.
   vain. Nobody scans that fast, but `crates/guest/tests/pair_floon.rs`
   fails with it now and then on a busy computer.
 - [x] **A key within about 1 ms of changing panes goes to the pane
-  before.** Fixed with the move: see [architecture.md](architecture.md).
+  before.** Fixed with the move, by `Command::Settle`: an interface
+  that asked for another pane waits for the answer before it sends keys.
 - [x] **A terminal in a folder whose name is not UTF-8** kept the workspace
   from being saved. Its folder now counts as the nearest above it.

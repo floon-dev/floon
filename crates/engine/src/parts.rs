@@ -161,35 +161,36 @@ impl EngineHandle {
 impl Engine {
     pub(crate) fn on_devices(&mut self, from: FromPart<DeviceRequest, Devices>) {
         if let Some(devices) = self.devices.hear(from) {
-            self.clients.tell_all(Right::Devices, &Event::Devices { devices });
+            self.emit(&Event::Devices { devices });
         }
     }
 
     pub(crate) fn on_visits(&mut self, from: FromPart<VisitRequest, Visits>) {
         if let Some(visits) = self.visits.hear(from) {
-            self.clients.tell_all(Right::Visits, &Event::Visits { visits });
+            self.emit(&Event::Visits { visits });
         }
     }
 
     pub(crate) fn on_updates(&mut self, from: FromPart<UpdateRequest, Updates>) {
         if let Some(updates) = self.updates.hear(from) {
-            self.clients.tell_all(Right::Host, &Event::Updates { updates });
+            self.emit(&Event::Updates { updates });
         }
     }
 
     pub(crate) fn on_visited_screen(&self, pane: PaneId) {
-        self.clients.tell_all(Right::Visits, &Event::Screen { pane });
+        for client in self.clients.having(Right::Visits) {
+            self.clients.to(client, Event::Screen { pane });
+        }
     }
 
-    /// Tells `client`, just connected, how things are in the parts it has
-    /// the right to.
+    /// Tells `client`, just connected, how things are in the parts.
     pub(crate) fn tell_of_parts(&self, client: ClientId) {
         let devices = Arc::clone(&self.devices.state);
-        self.clients.tell(client, Right::Devices, Event::Devices { devices });
+        self.clients.to(client, Event::Devices { devices });
         let visits = Arc::clone(&self.visits.state);
-        self.clients.tell(client, Right::Visits, Event::Visits { visits });
+        self.clients.to(client, Event::Visits { visits });
         let updates = Arc::clone(&self.updates.state);
-        self.clients.tell(client, Right::Host, Event::Updates { updates });
+        self.clients.to(client, Event::Updates { updates });
     }
 
     pub(crate) fn device_request(&self, route: Route, request: DeviceRequest) {

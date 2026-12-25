@@ -101,7 +101,7 @@ impl Engine {
         }
         let edits = self.table_edits.hold(tab, edit);
         self.answer_database(route, DatabaseReply::Held { edits: Arc::clone(&edits) });
-        self.tell_others_of_edits(route.client, tab, edits);
+        self.tell_others_of_edits(route.client, tab, &edits);
     }
 
     /// Makes the changes held for `tab` in the database, or says how.
@@ -143,7 +143,7 @@ impl Engine {
         let held = self.table_edits.finish(tab, made);
         self.answer_database(route, reply);
         if let Some(edits) = held.filter(|_| made) {
-            self.tell_others_of_edits(route.client, tab, edits);
+            self.tell_others_of_edits(route.client, tab, &edits);
         }
     }
 
@@ -151,13 +151,15 @@ impl Engine {
     pub(crate) fn tell_table_edits(&self, client: ClientId) {
         for (&tab, held) in &self.table_edits.held {
             let edits = Arc::clone(&held.edits);
-            self.clients.tell(client, Right::Databases, Event::TableEdits { tab, edits });
+            self.clients.to(client, Event::TableEdits { tab, edits });
         }
     }
 
     /// The one who made the change was answered.
-    fn tell_others_of_edits(&self, client: ClientId, tab: TabId, edits: Arc<Edits>) {
-        self.clients.tell_others(client, Right::Databases, &Event::TableEdits { tab, edits });
+    fn tell_others_of_edits(&self, client: ClientId, tab: TabId, edits: &Arc<Edits>) {
+        for other in self.clients.having(Right::Databases).filter(|other| *other != client) {
+            self.clients.to(other, Event::TableEdits { tab, edits: Arc::clone(edits) });
+        }
     }
 
     /// The database and the table that `tab` of `project` shows.

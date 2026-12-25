@@ -253,13 +253,15 @@ impl Drop for InProcess {
 }
 
 /// Delivers events to clients, also from the engine's background jobs.
-/// Every event to a guest passes [`Event::for_guest`] here, whoever sends
-/// it: a guest is told only of the panes shared with them.
+/// Every event passes here, whoever sends it: a client is told only what
+/// its permit lets it hear ([`Permit::hears`]), and a guest only of the
+/// panes shared with them ([`Event::for_guest`]).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Outbox(Arc<RwLock<HashMap<ClientId, Recipient>>>);
 
 #[derive(Debug)]
 struct Recipient {
+    permit: Permit,
     events: UnboundedSender<Event>,
     /// For a guest, the panes they see.
     guest: Option<HashSet<PaneId>>,
@@ -267,6 +269,9 @@ struct Recipient {
 
 impl Recipient {
     fn send(&self, event: Event) {
+        if !self.permit.hears(&event) {
+            return;
+        }
         let event = match &self.guest {
             Some(panes) => event.for_guest(panes),
             None => Some(event),
@@ -278,8 +283,9 @@ impl Recipient {
 }
 
 impl Outbox {
-    fn add(&self, client: ClientId, events: UnboundedSender<Event>, guest: bool) {
-        let recipient = Recipient { events, guest: guest.then(HashSet::new) };
+    fn add(&self, client: ClientId, events: UnboundedSender<Event>, permit: Permit) {
+        let guest = permit.guest().map(|_| HashSet::new());
+        let recipient = Recipient { permit, events, guest };
         self.0.write().unwrap_or_else(std::sync::PoisonError::into_inner).insert(client, recipient);
     }
 
@@ -295,7 +301,7 @@ impl Outbox {
         }
     }
 
-    /// Sends `event` to one client.
+    /// Sends `event` to one client, if it may hear it.
     pub(crate) fn to(&self, client: ClientId, event: Event) {
         let clients = self.0.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(recipient) = clients.get(&client) {
@@ -303,7 +309,7 @@ impl Outbox {
         }
     }
 
-    /// Sends `event` to every client.
+    /// Sends `event` to every client that may hear it.
     fn all(&self, event: &Event) {
         let clients = self.0.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         for recipient in clients.values() {
@@ -369,7 +375,7 @@ pub(crate) struct Clients {
 impl Clients {
     fn add(&mut self, connect: Connect, view: Arc<View>) {
         let Connect { client, options, events } = connect;
-        self.outbox.add(client, events, options.permit.guest().is_some());
+        self.outbox.add(client, events, options.permit);
         let viewer = Viewer {
             options,
             view,
@@ -405,26 +411,9 @@ impl Clients {
         self.iter().filter(|(_, viewer)| viewer.guest().is_none()).map(|(id, _)| id)
     }
 
-    /// Sends `event` to every client that has `right`.
-    pub(crate) fn tell_all(&self, right: Right, event: &Event) {
-        for (client, _) in self.iter().filter(|(_, viewer)| viewer.permit().has(right)) {
-            self.to(client, event.clone());
-        }
-    }
-
-    /// Sends `event` to every client that has `right`, except `client`.
-    pub(crate) fn tell_others(&self, client: ClientId, right: Right, event: &Event) {
-        let others = self.iter().filter(|(id, viewer)| *id != client && viewer.permit().has(right));
-        for (other, _) in others {
-            self.to(other, event.clone());
-        }
-    }
-
-    /// Sends `event` to `client`, if it has `right`.
-    pub(crate) fn tell(&self, client: ClientId, right: Right, event: Event) {
-        if self.get(client).is_some_and(|viewer| viewer.permit().has(right)) {
-            self.to(client, event);
-        }
+    /// Those that have `right`.
+    pub(crate) fn having(&self, right: Right) -> impl Iterator<Item = ClientId> {
+        self.iter().filter(move |(_, viewer)| viewer.permit().has(right)).map(|(id, _)| id)
     }
 
     /// Where events go, for background jobs to answer.
@@ -432,7 +421,7 @@ impl Clients {
         &self.outbox
     }
 
-    /// Sends `event` to one client.
+    /// Sends `event` to one client, if it may hear it.
     pub(crate) fn to(&self, client: ClientId, event: Event) {
         self.outbox.to(client, event);
     }
@@ -528,7 +517,7 @@ impl Engine {
         self.tell_table_edits(client);
         self.tell_screenshots(client);
         for message in &self.problems {
-            self.clients.tell(client, Right::Host, Event::Problem { message: message.clone() });
+            self.clients.to(client, Event::Problem { message: message.clone() });
         }
         self.publish_overviews();
     }

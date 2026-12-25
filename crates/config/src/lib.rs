@@ -159,7 +159,8 @@ impl Default for KeyConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct UpdateConfig {
-    /// Look for new versions in the background, on every start.
+    /// Look for new versions in the background, on every start and every
+    /// hour.
     pub check: bool,
     /// Install new versions in the background; they run from the next
     /// start.

@@ -413,9 +413,9 @@ work in. `floon service install` has systemd run it from boot on, also
 while no one is logged in ([architecture.md](architecture.md)). `floon`
 opens its window on it, `floon device add` pairs a phone.
 
-On a laptop, floon keeps the computer from sleeping while an agent
-works and a device is paired (`systemd-inhibit`, `caffeinate`), as
-long as the system lets it: a closed lid may still put it to sleep.
+On a laptop, floon does not keep the computer from sleeping yet, for
+example while an agent works and a device is paired (`systemd-inhibit`,
+`caffeinate`).
 
 ## Sharing
 
@@ -435,8 +435,8 @@ Steps 1 to 3 are done, and step 4 on Android; the relay runs at
    client in Rust.
 3. **App**: pairing, home, agents, conversations, questions, prompts.
 4. **Push notifications**: on Android; on iOS still to come.
-5. **Codex, OpenCode** conversations; keeping the laptop
-   awake.
+5. **Codex, OpenCode** conversations: done; keeping the laptop awake is
+   still to come.
 6. **`floon serve`** and `floon service`, and the terminal interface as
    its client: done.
 7. **Sharing**: see [sharing.md](sharing.md).

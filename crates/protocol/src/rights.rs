@@ -4,7 +4,7 @@
 
 use model::{PersonId, Target, Workspace};
 
-use crate::{Command, Grant};
+use crate::{Command, Event, Grant};
 
 /// Something a client may do, or be told of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -135,6 +135,13 @@ impl Permit {
         self.rights.has(right)
     }
 
+    /// Whether its client may be told `event`. What of it a guest is told
+    /// is for [`Event::for_guest`] to say.
+    #[must_use]
+    pub fn hears(self, event: &Event) -> bool {
+        self.guest().is_some() || event.right().is_none_or(|right| self.has(right))
+    }
+
     /// Whether its client may send `command`, as `workspace` stands.
     #[must_use]
     pub fn allows(self, command: &Command, workspace: &Workspace) -> bool {
@@ -161,6 +168,40 @@ impl Permit {
                 }
                 _ => "Not shared with you",
             },
+        })
+    }
+}
+
+impl Event {
+    /// The right a client of the owner's needs to be told; none for what
+    /// everyone is. Every event is named, so that a new one is given its
+    /// right with it.
+    #[must_use]
+    pub fn right(&self) -> Option<Right> {
+        Some(match self {
+            Self::Error { .. } | Self::Taken { .. } | Self::ShutdownComplete => return None,
+            Self::Model { .. } | Self::Activity { .. } | Self::Overview { .. } => Right::Workspace,
+            Self::Screen { .. } => Right::Terminals,
+            Self::Attention { .. }
+            | Self::Conversation { .. }
+            | Self::Earlier { .. }
+            | Self::Image { .. }
+            | Self::Attachment { .. }
+            | Self::Sessions { .. } => Right::Agents,
+            Self::Folder { .. } | Self::FilesFound { .. } => Right::Files,
+            Self::Disk { .. } => Right::Disk,
+            Self::GitStatus { .. } | Self::Git { .. } | Self::GitBusy { .. } => Right::Git,
+            Self::Screenshots { .. } => Right::Screenshots,
+            Self::Sharing { .. }
+            | Self::Asked { .. }
+            | Self::Joined { .. }
+            | Self::Shared { .. }
+            | Self::Unshared { .. } => Right::Sharing,
+            Self::Database { .. } | Self::TableEdits { .. } => Right::Databases,
+            Self::Sync { .. } => Right::Sync,
+            Self::Devices { .. } => Right::Devices,
+            Self::Visits { .. } => Right::Visits,
+            Self::Problem { .. } | Self::Updates { .. } => Right::Host,
         })
     }
 }

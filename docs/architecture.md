@@ -1,9 +1,9 @@
 # What lives where
 
-floon is to run as a service that any interface connects to: the terminal
-interface, the phone, later a desktop or web app. This is where each part
-is today, and what is still to move. The crates and the
-protocol itself are in [`protocol.md`](protocol.md).
+floon is a service that any interface connects to: the terminal interface,
+the phone, later a desktop or web app, and plugins. This is where each part
+is, and what is still to build. The protocol itself is in
+[`protocol.md`](protocol.md).
 
 ## The rule
 
@@ -16,7 +16,9 @@ Every command needs one `Right`. A client has a `Permit`: whose it is, and
 its rights. The engine asks for the permit and nothing else about a
 client, so a new kind of client is a new set of rights. Who may send what
 is kept in `crates/protocol/tests/rights.txt`: a test fails when it
-changes.
+changes. Every event needs a right as well (`Event::right`), and one place
+in the engine lets it through or not (`Outbox`): a client hears nothing it
+has no right to.
 
 ## The layers
 
@@ -79,76 +81,47 @@ the service's says so and does not go on.
 - **Screenshots:** listing and dismissing them
 - **Views:** each client's own active tab, panels and open folders
 
-## To move
+## In the core, for floon's own interface
 
-At the wrong place: another interface cannot reach it, or it breaks once
-the service runs without the terminal interface or on another computer.
+Phones and guests have no right to these (`Rights::DEVICE`,
+`Rights::GUEST`); opened to them, they would work as they are.
 
-- [x] **Startup:** in `service`; `cli` opens the terminal interface on it
-- [x] **Devices** (`remote`): pairing, allowing, pausing and removing are
-  `Command::Device`, how they are is `Event::Devices`; the engine passes
-  both on, to and from the part that serves them. Such a part holds a
-  `PartServer`; the engine keeps nothing of it (`engine/src/parts.rs`)
-- [x] **Joining others' sessions** (`guest`), and pairing with another
-  computer: `Command::Visit` and `Event::Visits`. Their screens are apart
-  from floon's own terminals (`Started::visited`), which its devices may
-  watch
-- [x] **The service's settings:** `service` reads and follows its own part
-  of `config.toml`: the screenshots folder, the relay and updates. Keys,
-  icons, animations and the editor are the interface's, in the same file
-- [x] **Updates** (`update`): a part of `service`, asked with
-  `Command::Update`, told with `Event::Updates`
-- [x] **Whether the user is at the computer:** every interface says how its
-  window is used (`Command::WindowUse`); the engine works it out for all of
-  them, and `remote` holds back notifications to phones meanwhile
-- [x] **Changes to a table not submitted:** the engine holds them for each
-  table's tab (`engine/src/table_edits.rs`), in memory: they last as long
-  as the service runs. An interface makes each edit to its own copy at
-  once and asks for the same (`hold`); the rules both follow are
-  `protocol::edits`. `submit` makes what the engine holds
-- [x] **Reading the service's disk** from the terminal interface: whether
-  a folder is there, whether a file is text and a screenshot's picture,
-  scaled, are `Command::Disk`; where a project's link leads is in the
-  activity. The home folder, `~` in paths, is still the interface's own:
-  the same while both run as the same user on one computer
+- **Databases:** connections, queries, tables, and the changes to a table
+  held until they are submitted (`engine/src/table_edits.rs`), in memory:
+  they last as long as the service runs. An interface makes each edit to
+  its own copy at once and asks for the same; both follow
+  `protocol::edits`
+- **Session sync** between the user's computers
+- **Devices, joined sessions, updates:** parts beside the engine, each
+  served by its own crate through a `PartServer`
+  (`engine/src/parts.rs`); the engine passes on what they are asked and
+  how they are. New versions are looked for on start and every hour
+- **The service's settings:** its part of `config.toml` (the screenshots
+  folder, the relay, updates), followed as the file changes
+- **The disk** as the service sees it: whether a folder is there, whether
+  a file is text, a screenshot's picture
+- **Whether the user is at the computer:** each interface says how its
+  window is used; phones are not notified meanwhile
 
-## Opened
+## Plugins, later
 
-Once refused to every client except the terminal interface in floon's own
-process, now to every one that is not floon's own interface, whatever
-process that runs in: databases and the tabs of tables and consoles,
-session sync, asking about the disk, stopping and updating floon, managing
-devices, saying that the user is at the computer, and joining others'
-sessions. The user's phones and guests may do what they always could
-(`protocol/tests/rights.txt`).
+A plugin is to be a program of its own that floon starts, in any language,
+speaking the protocol like every other client: `WireClient::limited` gives
+it just the rights it was granted. `crates/engine/tests/plugin.rs` proves
+that with a small one in Python. Still to design: how plugins are
+installed, asked for their rights and started, and what they may show.
 
-## To build
+## Still to build
 
-- [x] A local connection, beside the relay: `service/src/socket.rs` and
-  `client/src/socket.rs`, around the same `engine::WireClient`
-- [x] A permit for the owner's interface, with full rights
-  (`Permit::INTERFACE`), whatever process it runs in
 - [ ] A rule for several interfaces at once: a terminal has one size and
-  one scroll position for all, and only the terminal interface's view is
-  saved. Of others' sessions, the screens watched are those the last
-  interface asked for
+  one scroll position for all, and only the window's view is saved. Of
+  others' sessions, the screens watched are those the last interface asked
+  for
 - [ ] A table's rows read again by the other interfaces that show it, once
   one submitted changes: they are told the changes are no longer held, not
   that the rows are others now
-- [x] The screenshots listed so far, and what went wrong as floon started
-  (`Event::Problem`), for an interface that connects later
-- [x] The screens of others' sessions on the wire
-  (`ServerMessage::VisitedScreen`)
-- [x] A path that is not UTF-8 cannot be said in JSON, or saved: a terminal
-  in such a folder counts as in the nearest above it
 - [ ] Reading and saving a file's contents, for interfaces with an editor
   of their own
-- [x] **Database requests on the wire:** each names itself in `request`,
-  as git's do. `protocol/tests/round_trip.rs` sends every form of every
-  message through its JSON
-- [x] **Keys right after a change of pane:** an interface that asked for
-  another pane takes no input until the engine answered
-  `Command::Settle`, so what is typed next goes to the new pane
 
 ## The interface's own
 
