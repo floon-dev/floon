@@ -182,6 +182,21 @@ function tear() {
   return shreds;
 }
 
+// Where the browser offers no clipboard, as on a page without https, the
+// command is selected and copied the old way. Fails that too, it stays
+// selected, to be copied by hand.
+async function copy(text, shown) {
+  try { return await navigator.clipboard.writeText(text); } catch {}
+  const selection = getSelection();
+  selection.selectAllChildren(shown);
+  const give = (event) => { event.clipboardData.setData('text/plain', text); event.preventDefault(); };
+  document.addEventListener('copy', give);
+  const done = document.execCommand('copy');
+  document.removeEventListener('copy', give);
+  if (!done) throw new Error('not copied');
+  selection.removeAllRanges();
+}
+
 // Copies the install command; the button says so for a moment, and a
 // small balloon leaves it and pops.
 for (const button of document.querySelectorAll('button[data-copy]')) {
@@ -191,7 +206,7 @@ for (const button of document.querySelectorAll('button[data-copy]')) {
   let timer;
   button.addEventListener('click', async () => {
     try {
-      await navigator.clipboard.writeText(button.dataset.copy);
+      await copy(button.dataset.copy, button.parentElement.parentElement.querySelector('code'));
       label.textContent = 'Copied';
       button.dataset.done = '';
       // Every click sends its own: quick ones rise in a stack.
@@ -210,7 +225,7 @@ for (const button of document.querySelectorAll('button[data-copy]')) {
         button.before(balloon);
       }
     } catch {
-      label.textContent = 'Select it';
+      label.textContent = 'Selected';
     }
     clearTimeout(timer);
     timer = setTimeout(() => { label.textContent = 'Copy'; delete button.dataset.done; }, 2200);
