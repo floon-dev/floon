@@ -1,7 +1,7 @@
 //! Editing a table's rows in its grid, as an IDE has it: a value typed
 //! over its cell, or in an editor of its own when long; NULL set; rows
-//! added and marked to delete. The changes are held in [`Edits`] until
-//! submitted, and shown meanwhile: a changed value tinted, a row added
+//! added and marked to delete. floon holds the changes until submitted;
+//! the grid makes each to its own copy at once ([`Edits`]), and shows them: a changed value tinted, a row added
 //! with a `+`, one to delete struck out. Where the rows can't be edited,
 //! a key that would edit says why.
 //!
@@ -13,8 +13,10 @@
 //! ```
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use edits::{Edits, RowId};
-use protocol::{Cell, ColumnInfo, RowChange, TableKind, Value};
+use protocol::{
+    Cell, ColumnInfo, TableKind, Value,
+    edits::{self, Edits, RowEdit, RowId},
+};
 use ratatui::{
     buffer::Buffer,
     layout::{Margin, Position, Rect},
@@ -34,11 +36,21 @@ pub(super) struct Editing {
     pub view: bool,
     pub writable: bool,
     pub edits: Edits,
+    /// The edits made to them that floon was not asked for yet.
+    pub unsent: Vec<RowEdit>,
     pub editor: Option<CellEditor>,
     /// The changes were sent: until answered, they stay as they are.
     pub sent: bool,
     /// The change that failed: its row, and why.
     pub failed: Option<(RowId, String)>,
+}
+
+impl Editing {
+    /// Makes `edit` at once; floon is asked for it next.
+    fn make(&mut self, edit: RowEdit) {
+        self.edits.apply(edit.clone());
+        self.unsent.push(edit);
+    }
 }
 
 /// A value being edited.
@@ -203,7 +215,8 @@ impl Grid {
     fn hold(&mut self, id: &RowId, info: &ColumnInfo, value: Value) {
         let was = self.was(self.row, self.column);
         if let Some(editing) = &mut self.editing {
-            editing.edits.set(id, &info.name, value, was);
+            let (row, column) = (id.clone(), info.name.clone());
+            editing.make(RowEdit::Set { row, column, value, was });
             editing.failed = None;
         }
     }
@@ -564,7 +577,8 @@ impl Grid {
         };
         let editor = editing.editor.take().expect("editing");
         if editor.touched {
-            editing.edits.set(&editor.id, &column.name, Value::Text(text), editor.was);
+            let (value, was) = (Value::Text(text), editor.was);
+            editing.make(RowEdit::Set { row: editor.id, column: column.name.clone(), value, was });
             editing.failed = None;
         }
         true
@@ -595,7 +609,7 @@ impl Grid {
             return GridOutcome::Note(why.into());
         }
         let Some(editing) = &mut self.editing else { return GridOutcome::None };
-        editing.edits.add_row();
+        editing.make(RowEdit::Add);
         self.row = editing.edits.added() - 1;
         // The first column the database does not fill.
         self.column = self
@@ -616,38 +630,54 @@ impl Grid {
         let Some(id) = self.row_id(self.row) else { return GridOutcome::None };
         let was = self.read_row(self.row);
         let Some(editing) = &mut self.editing else { return GridOutcome::None };
-        editing.edits.toggle_delete(&id, was);
-        let rows = self.total_rows();
-        self.row = self.row.min(rows.saturating_sub(1));
+        editing.make(RowEdit::ToggleDelete { row: id, was });
+        self.keep_row();
         GridOutcome::None
     }
 
     /// Undoes the last change held.
     pub fn undo(&mut self) {
         if let Some(editing) = self.editing.as_mut().filter(|editing| !editing.sent) {
-            editing.edits.undo();
+            editing.make(RowEdit::Undo);
             editing.failed = None;
-            self.row = self.row.min(self.total_rows().saturating_sub(1));
+            self.keep_row();
         }
     }
 
     /// Lets go of every change held.
     pub fn revert(&mut self) {
         if let Some(editing) = self.editing.as_mut().filter(|editing| !editing.sent) {
-            editing.edits.clear();
+            editing.make(RowEdit::Clear);
             editing.editor = None;
             editing.failed = None;
-            self.row = self.row.min(self.total_rows().saturating_sub(1));
+            self.keep_row();
         }
     }
 
-    /// The changes to submit, and the row of each; a value being typed is
-    /// held first.
-    pub fn changes(&mut self) -> Vec<(RowId, RowChange)> {
-        if self.is_editing() && !self.commit_edit() {
-            return Vec::new();
+    /// Holds a value being typed, to submit it with the others; returns
+    /// whether there are changes to submit now.
+    pub fn ready_to_submit(&mut self) -> bool {
+        let settled = !self.is_editing() || self.commit_edit();
+        settled && self.edits().is_some_and(|edits| !edits.is_empty())
+    }
+
+    /// The edits made that floon is to be asked for, in order.
+    pub fn take_unsent(&mut self) -> Vec<RowEdit> {
+        self.editing.as_mut().map(|editing| std::mem::take(&mut editing.unsent)).unwrap_or_default()
+    }
+
+    /// Shows the changes `held` by floon, which count.
+    pub fn show_held(&mut self, held: &Edits) {
+        let Some(editing) = &mut self.editing else { return };
+        if editing.edits != *held {
+            editing.edits.clone_from(held);
+            self.keep_row();
         }
-        self.editing.as_ref().map(|editing| editing.edits.changes()).unwrap_or_default()
+    }
+
+    /// Keeps the selection on a row there is.
+    fn keep_row(&mut self) {
+        self.row = self.row.min(self.total_rows().saturating_sub(1));
     }
 
     /// The changes were sent, or answered: until then nothing is changed,
@@ -658,14 +688,15 @@ impl Grid {
         }
     }
 
-    /// The changes were made: they are read again.
+    /// The changes were made, and floon let go of them: they are read
+    /// again.
     pub fn submitted(&mut self) {
         // Read again where it was: the rows added are no longer above.
         let added = self.added();
         let (row, offset) =
             (self.row.saturating_sub(added), self.rows.offset.saturating_sub(added));
         if let Some(editing) = &mut self.editing {
-            editing.edits.clear();
+            editing.edits.apply(RowEdit::Clear);
             editing.failed = None;
         }
         self.reload();

@@ -424,6 +424,14 @@ impl Clients {
         }
     }
 
+    /// Sends `event` to every client that has `right`, except `client`.
+    pub(crate) fn tell_others(&self, client: ClientId, right: Right, event: &Event) {
+        let others = self.iter().filter(|(id, viewer)| *id != client && viewer.permit().has(right));
+        for (other, _) in others {
+            self.to(other, event.clone());
+        }
+    }
+
     /// Sends `event` to `client`, if it has `right`.
     pub(crate) fn tell(&self, client: ClientId, right: Right, event: Event) {
         if self.get(client).is_some_and(|viewer| viewer.permit().has(right)) {
@@ -527,6 +535,7 @@ impl Engine {
         self.tell_sharing(client);
         self.tell_sync(client);
         self.tell_of_parts(client);
+        self.tell_table_edits(client);
         self.publish_overviews();
     }
 

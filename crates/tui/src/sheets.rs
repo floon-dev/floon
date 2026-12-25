@@ -2,13 +2,19 @@
 //! table's rows, a console's text and results. The tabs are the
 //! workspace's, ordered, listed and kept like any other; what they show is
 //! this interface's own, as a project's databases are reached on this
-//! computer only, never from other devices, nor shared.
+//! computer only, never from other devices, nor shared. The changes to a
+//! table's rows not submitted yet are floon's, for every interface.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use crossterm::event::KeyEvent;
 use model::{ProjectId, Sheet, TabId, Workspace};
-use protocol::{DatabaseConnection, DatabaseReply, DatabaseRequest, TableInfo, TableKind};
+use protocol::{
+    DatabaseConnection, DatabaseReply, DatabaseRequest, TableInfo, TableKind, edits::Edits,
+};
 use ratatui::layout::Position;
 
 use crate::{
@@ -59,11 +65,11 @@ impl SheetView {
         }
     }
 
-    /// The requests that close cursors no longer read; asked even while
-    /// the tab is not shown.
+    /// What is asked even while the tab is not shown: to close cursors no
+    /// longer read, and to hold the last edits.
     pub fn releases(&mut self) -> Vec<GridRequest> {
         match self {
-            Self::Table(viewer) => viewer.grid_mut().releases(),
+            Self::Table(viewer) => viewer.releases(),
             Self::Console(console) => console.releases(),
         }
     }
@@ -274,6 +280,8 @@ pub struct Sheets {
     /// Filters to apply to a table once its tab shows it: of a project,
     /// a database and a table.
     filters: HashMap<(ProjectId, String, String), String>,
+    /// The changes floon holds for tables whose tabs do not show them yet.
+    held: HashMap<TabId, Arc<Edits>>,
 }
 
 /// What [`Sheets::follow`] found to do.
@@ -301,6 +309,7 @@ impl Sheets {
             .collect();
         let gone: Vec<TabId> =
             self.open.keys().filter(|id| !listed.contains(id)).copied().collect();
+        self.held.retain(|id, _| listed.contains(id));
         followed.gone = gone.iter().filter_map(|id| self.open.remove(id)).collect();
         for project in &workspace.projects {
             for tab in &project.tabs {
@@ -319,7 +328,7 @@ impl Sheets {
                     continue;
                 };
                 let tables = self.tables.get(&(project.id, sheet.connection.clone()));
-                let view = make(project.id, database.clone(), sheet, tables);
+                let view = make(project.id, tab.id, database.clone(), sheet, tables);
                 let mut open = SheetTab { id: tab.id, project: project.id, view };
                 match &mut open.view {
                     SheetView::Console(console) => {
@@ -331,6 +340,9 @@ impl Sheets {
                         }
                     }
                     SheetView::Table(viewer) => {
+                        if let Some(held) = self.held.remove(&tab.id) {
+                            viewer.show_held(&held);
+                        }
                         let table = sheet.table.clone().unwrap_or_default();
                         let key = (project.id, sheet.connection.clone(), table);
                         if let Some(filter) = self.filters.remove(&key) {
@@ -362,6 +374,17 @@ impl Sheets {
     /// The tables of `connection` of `project`, as listed.
     pub fn tables(&mut self, project: ProjectId, connection: String, tables: Vec<TableInfo>) {
         self.tables.insert((project, connection), tables);
+    }
+
+    /// The changes floon holds for the table of `tab`.
+    pub fn held(&mut self, tab: TabId, edits: Arc<Edits>) {
+        match self.open.get_mut(&tab).map(|tab| &mut tab.view) {
+            Some(SheetView::Table(viewer)) => viewer.show_held(&edits),
+            Some(SheetView::Console(_)) => {}
+            None => {
+                self.held.insert(tab, edits);
+            }
+        }
     }
 
     /// The databases of `project` could not be listed: asked again when
@@ -426,6 +449,7 @@ impl Sheets {
 /// What shows `sheet`.
 fn make(
     project: ProjectId,
+    tab: TabId,
     database: DatabaseConnection,
     sheet: &Sheet,
     tables: Option<&Vec<TableInfo>>,
@@ -438,7 +462,7 @@ fn make(
                 kind: TableKind::Table,
                 rows: None,
             });
-            SheetView::Table(Box::new(TableViewer::new(project, database, info)))
+            SheetView::Table(Box::new(TableViewer::new(project, tab, database, info)))
         }
         None => SheetView::Console(Box::new(Console::new(project, database))),
     }

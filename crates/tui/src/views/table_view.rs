@@ -16,10 +16,10 @@
 //! ```
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use edits::RowId;
-use model::ProjectId;
+use model::{ProjectId, TabId};
 use protocol::{
-    DatabaseConnection, DatabaseReply, DatabaseRequest, Order, RowChange, TableInfo, TableKind,
+    DatabaseConnection, DatabaseReply, DatabaseRequest, Order, TableInfo, TableKind,
+    edits::{Edits, RowId},
 };
 use ratatui::{
     buffer::Buffer,
@@ -72,9 +72,8 @@ enum Submitting {
         confirmed: bool,
         preview: bool,
     },
-    /// Sent: the rows of each change, in order, to find a failed one by.
+    /// Sent, and not answered yet.
     Sent {
-        rows: Vec<RowId>,
         preview: bool,
     },
     /// The database asked first: once agreed, they are sent again.
@@ -84,6 +83,8 @@ enum Submitting {
 #[derive(Debug)]
 pub struct TableViewer {
     project: ProjectId,
+    /// The tab it shows in, by which floon holds its changes.
+    tab: TabId,
     /// Its database, as listed.
     database: DatabaseConnection,
     /// The table, as its database listed it.
@@ -94,12 +95,20 @@ pub struct TableViewer {
     grid: Grid,
     focus: Focus,
     submitting: Submitting,
+    /// Edits floon was asked for and has not answered yet: until then the
+    /// changes it tells of are older than those shown.
+    unanswered: usize,
     failure: Option<Failure>,
 }
 
 impl TableViewer {
     #[must_use]
-    pub fn new(project: ProjectId, database: DatabaseConnection, info: TableInfo) -> Self {
+    pub fn new(
+        project: ProjectId,
+        tab: TabId,
+        database: DatabaseConnection,
+        info: TableInfo,
+    ) -> Self {
         let source = Source::Table {
             table: info.name.clone(),
             filter: String::new(),
@@ -110,6 +119,7 @@ impl TableViewer {
         grid.set_editable(info.kind, database.writable);
         Self {
             project,
+            tab,
             grid,
             database,
             info,
@@ -117,6 +127,7 @@ impl TableViewer {
             order_input: TextInput::default(),
             focus: Focus::Grid,
             submitting: Submitting::No,
+            unanswered: 0,
             failure: None,
         }
     }
@@ -163,28 +174,52 @@ impl TableViewer {
 
     pub fn requests(&mut self) -> Vec<GridRequest> {
         let mut requests = self.grid.requests();
-        requests.extend(self.edit_request());
+        let submit = self.submit_request();
+        requests.extend(self.edit_requests());
+        requests.extend(submit);
         requests
     }
 
-    /// The changes held, to make or to preview, once wanted.
-    fn edit_request(&mut self) -> Option<GridRequest> {
+    /// What is to be asked for even while its tab is not shown.
+    pub fn releases(&mut self) -> Vec<GridRequest> {
+        let mut requests = self.grid.releases();
+        requests.extend(self.edit_requests());
+        requests
+    }
+
+    /// Asks floon to hold the edits made here.
+    fn edit_requests(&mut self) -> Vec<GridRequest> {
+        let (project, tab, generation) = (self.project, self.tab, self.grid.generation());
+        let edits = self.grid.take_unsent();
+        self.unanswered += edits.len();
+        edits
+            .into_iter()
+            .map(|edit| {
+                let request = DatabaseRequest::Hold { project, tab, edit };
+                GridRequest { generation, want: Want::Hold, request }
+            })
+            .collect()
+    }
+
+    /// Shows the changes floon holds, unless edits made since are on their
+    /// way to it: its answer to them comes.
+    pub fn show_held(&mut self, held: &Edits) {
+        if self.unanswered == 0 {
+            self.grid.show_held(held);
+        }
+    }
+
+    /// Asks to make the changes held, or to preview them, once wanted.
+    fn submit_request(&mut self) -> Option<GridRequest> {
         let Submitting::Wanted { confirmed, preview } = self.submitting else { return None };
-        let (rows, changes): (Vec<RowId>, Vec<RowChange>) = self.grid.changes().into_iter().unzip();
-        if changes.is_empty() {
+        if !self.grid.ready_to_submit() {
             self.submitting = Submitting::No;
             return None;
         }
-        self.submitting = Submitting::Sent { rows, preview };
+        self.submitting = Submitting::Sent { preview };
         self.grid.set_sent(true);
-        let request = DatabaseRequest::Edit {
-            project: self.project,
-            connection: self.database.id.clone(),
-            table: self.info.name.clone(),
-            changes,
-            confirmed,
-            preview,
-        };
+        let (project, tab) = (self.project, self.tab);
+        let request = DatabaseRequest::Submit { project, tab, confirmed, preview };
         let want = if preview { Want::Preview } else { Want::Edit };
         Some(GridRequest { generation: self.grid.generation(), want, request })
     }
@@ -194,7 +229,7 @@ impl TableViewer {
         if matches!(self.submitting, Submitting::Sent { .. }) {
             return SheetOutcome::None;
         }
-        if self.grid.edits().is_none_or(edits::Edits::is_empty) && !self.grid.is_editing() {
+        if self.grid.edits().is_none_or(Edits::is_empty) && !self.grid.is_editing() {
             return SheetOutcome::Note("No changes to submit.".into());
         }
         self.failure = None;
@@ -229,12 +264,18 @@ impl TableViewer {
     }
 
     pub fn answer(&mut self, generation: u64, want: Want, reply: &DatabaseReply) -> SheetOutcome {
+        if want == Want::Hold {
+            self.unanswered = self.unanswered.saturating_sub(1);
+            if let DatabaseReply::Held { edits } = reply {
+                self.show_held(edits);
+            }
+            return SheetOutcome::None;
+        }
         if !matches!(want, Want::Edit | Want::Preview) {
             self.grid.answer(generation, want, reply);
             return SheetOutcome::None;
         }
-        let Submitting::Sent { rows, preview } =
-            std::mem::replace(&mut self.submitting, Submitting::No)
+        let Submitting::Sent { preview } = std::mem::replace(&mut self.submitting, Submitting::No)
         else {
             return SheetOutcome::None;
         };
@@ -256,14 +297,17 @@ impl TableViewer {
                 self.submitting = Submitting::Asked;
                 SheetOutcome::Confirm(message.clone())
             }
-            DatabaseReply::EditFailed { change, message, statement } => {
-                let row = rows.get(*change).cloned();
-                if let Some(row) = &row {
+            DatabaseReply::EditFailed { message, statement, row, .. } => {
+                if let Some(row) = row {
                     self.grid.failed_at(row, message.clone());
                 }
                 let statement = Some(statement.clone()).filter(|statement| !statement.is_empty());
-                self.failure =
-                    Some(Failure { message: message.clone(), statement, details: false, row });
+                self.failure = Some(Failure {
+                    message: message.clone(),
+                    statement,
+                    details: false,
+                    row: row.clone(),
+                });
                 SheetOutcome::None
             }
             DatabaseReply::Failed { message } => {
@@ -288,7 +332,7 @@ impl TableViewer {
     /// How many rows the changes held are of, in words.
     #[must_use]
     pub fn changes(&self) -> String {
-        match self.grid.edits().map_or(0, edits::Edits::rows) {
+        match self.grid.edits().map_or(0, Edits::rows) {
             1 => "1 row changed".to_owned(),
             n => format!("{n} rows changed"),
         }
@@ -711,7 +755,9 @@ impl Field<'_> {
 mod tests {
     use std::sync::Arc;
 
-    use protocol::{Cell, ColumnChange, ColumnInfo, ForeignKey, Page, Value};
+    use protocol::{
+        Cell, ColumnChange, ColumnInfo, ForeignKey, Page, RowChange, Value, edits::RowEdit,
+    };
 
     use super::*;
     use crate::views::grid::CellChoices;
@@ -770,13 +816,19 @@ mod tests {
         viewer
     }
 
-    /// The request of the changes sent.
-    fn sent(viewer: &mut TableViewer) -> GridRequest {
-        let asked = viewer.requests();
-        asked
-            .into_iter()
-            .find(|asked| matches!(asked.want, Want::Edit | Want::Preview))
-            .expect("sent")
+    /// The request to submit the changes, and those floon would then make:
+    /// it was asked before to hold each edit, in order.
+    fn sent(viewer: &mut TableViewer) -> (GridRequest, Vec<RowChange>) {
+        let mut asked = viewer.requests();
+        let submit = asked.pop().expect("sent");
+        assert!(matches!(submit.want, Want::Edit | Want::Preview), "last: {submit:?}");
+        let mut held = Edits::default();
+        for asked in asked {
+            if let DatabaseRequest::Hold { edit, .. } = asked.request {
+                held.apply(edit);
+            }
+        }
+        (submit, held.changes().into_iter().map(|(_, change)| change).collect())
     }
 
     #[test]
@@ -792,19 +844,20 @@ mod tests {
         viewer.key(KeyEvent::from(KeyCode::Down));
         viewer.key(KeyEvent::from(KeyCode::Down));
         viewer.key(key(KeyCode::Enter, KeyModifiers::CONTROL));
-        let asked = sent(&mut viewer);
-        let DatabaseRequest::Edit { changes, confirmed: false, preview: false, table, .. } =
-            &asked.request
-        else {
-            panic!("{asked:?}")
+        let (asked, changes) = sent(&mut viewer);
+        let submit = DatabaseRequest::Submit {
+            project: viewer.project,
+            tab: viewer.tab,
+            confirmed: false,
+            preview: false,
         };
-        assert_eq!(table, "users");
+        assert_eq!(asked.request, submit);
         let set = vec![ColumnChange {
             column: "name".into(),
             value: Value::Text("Ann".into()),
             was: Some(Value::Text("User 1".into())),
         }];
-        assert_eq!(changes, &[RowChange::Update { key: vec![("id".into(), "1".into())], set }]);
+        assert_eq!(changes, [RowChange::Update { key: vec![("id".into(), "1".into())], set }]);
         // Sent once, however often asked.
         assert!(viewer.requests().iter().all(|asked| asked.want != Want::Edit));
         let before = viewer.grid.generation();
@@ -869,11 +922,10 @@ mod tests {
         typed(&mut viewer, "New");
         viewer.key(KeyEvent::from(KeyCode::Enter));
         viewer.click(SheetHit::Submit, false);
-        let asked = sent(&mut viewer);
-        let DatabaseRequest::Edit { changes, .. } = &asked.request else { panic!() };
+        let (asked, changes) = sent(&mut viewer);
         assert_eq!(
             changes,
-            &[
+            [
                 RowChange::Delete {
                     key: vec![("id".into(), "3".into())],
                     // Only while as read.
@@ -892,6 +944,7 @@ mod tests {
             change: 1,
             message: "Field 'x' has no default.".into(),
             statement: "INSERT INTO users …".into(),
+            row: Some(RowId::New(1)),
         };
         viewer.answer(asked.generation, asked.want, &failed);
         let failure = viewer.failure.clone().expect("failure");
@@ -909,22 +962,51 @@ mod tests {
         let mut viewer = with_rows();
         viewer.key(KeyEvent::from(KeyCode::Delete));
         viewer.click(SheetHit::Preview, false);
-        let asked = sent(&mut viewer);
-        assert!(matches!(asked.request, DatabaseRequest::Edit { preview: true, .. }));
+        let (asked, _) = sent(&mut viewer);
+        assert!(matches!(asked.request, DatabaseRequest::Submit { preview: true, .. }));
         let shown = DatabaseReply::Edited { statements: vec!["DELETE …".into()], millis: 0 };
         let outcome = viewer.answer(asked.generation, asked.want, &shown);
         let statements = vec!["DELETE …".into()];
         assert_eq!(outcome, SheetOutcome::Preview { statements, dialect: sql::Dialect::MySql });
         assert!(viewer.has_changes(), "previewed, nothing made");
         viewer.act(SheetAction::Submit);
-        let asked = sent(&mut viewer);
+        let (asked, _) = sent(&mut viewer);
         let ask = DatabaseReply::Confirm { message: "This project runs in production.".into() };
         let outcome = viewer.answer(asked.generation, asked.want, &ask);
         assert_eq!(outcome, SheetOutcome::Confirm("This project runs in production.".into()));
         assert!(viewer.requests().iter().all(|asked| asked.want != Want::Edit), "waits");
         viewer.act(SheetAction::Confirmed);
-        let asked = sent(&mut viewer);
-        assert!(matches!(asked.request, DatabaseRequest::Edit { confirmed: true, .. }));
+        let (asked, _) = sent(&mut viewer);
+        assert!(matches!(asked.request, DatabaseRequest::Submit { confirmed: true, .. }));
+    }
+
+    #[test]
+    fn what_floon_holds_counts_once_it_has_every_edit() {
+        let mut viewer = with_rows();
+        viewer.key(KeyEvent::from(KeyCode::Insert));
+        viewer.key(KeyEvent::from(KeyCode::Insert));
+        let asked: Vec<_> =
+            viewer.requests().into_iter().filter(|asked| asked.want == Want::Hold).collect();
+        assert_eq!(asked.len(), 2);
+        // The first answer is older than what shows, as is what another
+        // interface did before floon had the second.
+        let mut held = Edits::default();
+        held.apply(RowEdit::Add);
+        let answer = |edits: &Edits| DatabaseReply::Held { edits: Arc::new(edits.clone()) };
+        viewer.answer(asked[0].generation, Want::Hold, &answer(&held));
+        viewer.show_held(&held);
+        assert_eq!(viewer.changes(), "2 rows changed");
+        // The last counts: another interface added one more meanwhile.
+        held.apply(RowEdit::Add);
+        held.apply(RowEdit::Add);
+        viewer.answer(asked[1].generation, Want::Hold, &answer(&held));
+        assert_eq!(viewer.changes(), "3 rows changed");
+        // Submitted by the other: gone, and the selection stays on a row.
+        viewer.grid.cell_choices(5, 0);
+        viewer.show_held(&Edits::default());
+        assert!(!viewer.has_changes());
+        assert_eq!(viewer.grid.selected().0, 2);
+        assert!(viewer.requests().iter().all(|asked| asked.want != Want::Hold), "told, not asked");
     }
 
     #[test]
@@ -1013,8 +1095,8 @@ mod tests {
         typed(&mut viewer, "Ann");
         viewer.key(key(KeyCode::Enter, KeyModifiers::ALT));
         assert!(!viewer.grid.is_editing());
-        let asked = sent(&mut viewer);
-        assert!(matches!(asked.request, DatabaseRequest::Edit { .. }));
+        let (asked, _) = sent(&mut viewer);
+        assert!(matches!(asked.request, DatabaseRequest::Submit { .. }));
         // Held, then Alt+Enter in the grid.
         let mut viewer = with_rows();
         viewer.key(KeyEvent::from(KeyCode::Right));
@@ -1050,8 +1132,7 @@ mod tests {
         viewer.key(key(KeyCode::Enter, KeyModifiers::CONTROL));
         assert_eq!(viewer.grid.shown_cell(0, 2), Some(Cell::Text("New".into())), "typed, kept");
         viewer.click(SheetHit::Submit, false);
-        let sent = sent(&mut viewer);
-        let DatabaseRequest::Edit { changes, .. } = &sent.request else { panic!() };
+        let (_, changes) = sent(&mut viewer);
         let RowChange::Update { set, .. } = &changes[0] else { panic!("{changes:?}") };
         assert_eq!(set[0].was, Some(Value::Text("All of it".into())));
     }
@@ -1061,7 +1142,7 @@ mod tests {
         let mut viewer = with_rows();
         viewer.key(KeyEvent::from(KeyCode::Delete));
         viewer.click(SheetHit::Submit, false);
-        let asked = sent(&mut viewer);
+        let (asked, _) = sent(&mut viewer);
         for code in [KeyCode::Insert, KeyCode::Delete, KeyCode::Char('x'), KeyCode::Enter] {
             let outcome = viewer.key(KeyEvent::from(code));
             let wait = "Wait: the changes are being submitted.";
@@ -1138,7 +1219,7 @@ mod tests {
             writable: true,
             production: false,
         };
-        TableViewer::new(ProjectId::new(), database, info)
+        TableViewer::new(ProjectId::new(), TabId::new(), database, info)
     }
 
     #[test]

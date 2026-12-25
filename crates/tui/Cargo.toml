@@ -17,7 +17,6 @@ engine.workspace = true
 futures.workspace = true
 image.workspace = true
 model.workspace = true
-edits.workspace = true
 protocol.workspace = true
 sql.workspace = true
 qrcode.workspace = true

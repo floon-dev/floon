@@ -11,7 +11,7 @@ import zlib
 from floon import Floon
 from services import Relay
 
-LEFT, RIGHT = (0, 30), (118, 150)
+LEFT, MIDDLE, RIGHT = (0, 30), (30, 118), (118, 150)
 SEED = """\
 git init -q -b main . && git config user.email t@example.com && git config user.name Test
 echo one > a.txt; mkdir src; echo hi > src/main.rs; git add .; git commit -qm 'First commit'
@@ -215,6 +215,59 @@ def database():
         f.see("ANA@EXAMPLE.COM")
 
 
+def edits():
+    """Rows changed, added and deleted, held until submitted: undone, kept
+    while another tab shows, previewed, refused as a whole, made, and asked
+    about before quitting."""
+    with open_floon("edits") as f:
+        names = "sqlite3 -cmd '.timeout 2000' shop.sqlite 'select group_concat(name) from (select name from users order by id)'"
+        f.click("DB", within=RIGHT)
+        f.click("users", double=True, within=RIGHT)
+        f.click("Read only")
+        f.see("llow")
+        f.key("Enter")
+        f.gone("Read only")
+        f.click("Ana", double=True)
+        retype(f, "Anna")
+        f.see("1 row changed")
+        # Typed right after the row was added, without a wait between.
+        f.key("Insert", "C", "l", "e", "o", "Enter")
+        f.see("Cleo", "2 rows changed")
+        f.click("Ben")
+        f.key("Delete")
+        f.see("3 rows changed")
+        f.key("C-z")
+        f.see("2 rows changed")
+        f.click("1 project", within=MIDDLE)
+        f.gone("rows changed")
+        f.click("2 ▦ users", within=MIDDLE)
+        f.see("Anna", "Cleo", "2 rows changed")
+        f.click("Preview")
+        f.see("In one transaction", "INSERT INTO", "UPDATE")
+        f.key("Escape")
+        f.gone("In one transaction")
+        # Changed elsewhere meanwhile: none is made, all stay held.
+        f.shell("sqlite3 shop.sqlite \"update users set name = 'Other' where id = 1\"")
+        f.click("Submit")
+        f.see("The row changed or is gone", "2 rows changed")
+        assert f.shell(names) == "Other,Ben\n", "none made"
+        f.shell("sqlite3 shop.sqlite \"update users set name = 'Ana' where id = 1\"")
+        f.click("Submit")
+        f.until(lambda: f.shell(names) == "Anna,Ben,Cleo\n", "both made")
+        f.gone("rows changed")
+        f.see("1–3 of 3")
+        f.click("Ben")
+        f.key("Delete")
+        f.see("1 row changed")
+        f.key("C-q")
+        f.see("Quit floon?", "not submitted")
+        f.key("Escape")
+        f.gone("Quit floon?")
+        f.click("Revert")
+        f.gone("1 row changed")
+        assert f.shell(names) == "Anna,Ben,Cleo\n"
+
+
 def screenshots():
     """A screenshot taken shows, and a click pastes its path."""
     f = Floon("screenshots")
@@ -372,4 +425,4 @@ def startup():
         assert len(kept) == 1, kept
 
 
-ALL = [workspace, startup, files, git, database, screenshots, updates, sharing, devices]
+ALL = [workspace, startup, files, git, database, edits, screenshots, updates, sharing, devices]

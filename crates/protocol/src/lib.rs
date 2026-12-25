@@ -16,6 +16,7 @@ mod conversation;
 mod database;
 mod devices;
 mod disk;
+pub mod edits;
 mod event;
 mod file_op;
 mod files;

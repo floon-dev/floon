@@ -1453,6 +1453,17 @@
             "message": {
               "type": "string"
             },
+            "row": {
+              "description": "The row it was of, of changes held ([`DatabaseRequest::Submit`]).\nAdded in revision 20.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RowId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "statement": {
               "description": "The statement that failed, as a person would write it.",
               "type": "string"
@@ -1467,6 +1478,23 @@
             "change",
             "message",
             "statement"
+          ]
+        },
+        {
+          "description": "The changes now held for the tab. An edit asked for while they were\nbeing submitted is not among them. Added in revision 20.",
+          "type": "object",
+          "properties": {
+            "edits": {
+              "$ref": "#/$defs/Edits"
+            },
+            "type": {
+              "type": "string",
+              "const": "held"
+            }
+          },
+          "required": [
+            "type",
+            "edits"
           ]
         },
         {
@@ -1814,6 +1842,129 @@
             "why"
           ]
         }
+      ]
+    },
+    "Edits": {
+      "description": "The changes held for a table.",
+      "type": "object",
+      "properties": {
+        "added": {
+          "description": "Rows added, each with the values set in it.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/Set"
+                }
+              }
+            ]
+          }
+        },
+        "deleted": {
+          "description": "Rows read marked to delete, each with its values as read.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ]
+                }
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "$ref": "#/$defs/Value"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "next": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "steps": {
+          "description": "What was done, to undo it, the last last.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Step"
+          }
+        },
+        "updates": {
+          "description": "Values set in rows read, by their keys, in the order first set.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ]
+                }
+              },
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/Set"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "updates",
+        "added",
+        "deleted",
+        "next",
+        "steps"
       ]
     },
     "Entry": {
@@ -2207,6 +2358,27 @@
             "type",
             "request",
             "reply"
+          ]
+        },
+        {
+          "description": "The changes held for the table that `tab` shows, not submitted yet:\nfirst, and after another interface changed or submitted them; to\nclients that may use databases. Added in revision 20.",
+          "type": "object",
+          "properties": {
+            "edits": {
+              "$ref": "#/$defs/Edits"
+            },
+            "tab": {
+              "$ref": "#/$defs/TabId"
+            },
+            "type": {
+              "type": "string",
+              "const": "table_edits"
+            }
+          },
+          "required": [
+            "type",
+            "tab",
+            "edits"
           ]
         },
         {
@@ -4906,6 +5078,51 @@
         }
       ]
     },
+    "RowId": {
+      "description": "A row changes are held for: one read, by its key, or one added.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "stored": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "stored"
+          ]
+        },
+        {
+          "description": "Added, by the number it was given.",
+          "type": "object",
+          "properties": {
+            "new": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "new"
+          ]
+        }
+      ]
+    },
     "Run": {
       "description": "Neighbouring cells of one style. `text` takes `width` columns, from\ncolumn `x`; a wide character takes two of them.",
       "type": "object",
@@ -5125,6 +5342,32 @@
         "id",
         "mode",
         "progress"
+      ]
+    },
+    "Set": {
+      "description": "A value set, and the value it replaces as it was read, if known whole.",
+      "type": "object",
+      "properties": {
+        "column": {
+          "type": "string"
+        },
+        "value": {
+          "$ref": "#/$defs/Value"
+        },
+        "was": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Value"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "column",
+        "value"
       ]
     },
     "Share": {
@@ -5466,6 +5709,149 @@
           "description": "An agent asks the user something.",
           "type": "string",
           "const": "needs_input"
+        }
+      ]
+    },
+    "Step": {
+      "description": "One change made, to undo it.",
+      "oneOf": [
+        {
+          "description": "A value set, and what was held for it before, if anything: with\nthe value as read, or undone, the change would be made blindly.",
+          "type": "object",
+          "properties": {
+            "set": {
+              "type": "object",
+              "properties": {
+                "before": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Set"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "column": {
+                  "type": "string"
+                },
+                "row": {
+                  "$ref": "#/$defs/RowId"
+                }
+              },
+              "required": [
+                "row",
+                "column"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "set"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "added": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "added"
+          ]
+        },
+        {
+          "description": "An added row taken away, from where it was, with its values.",
+          "type": "object",
+          "properties": {
+            "removed": {
+              "type": "array",
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "integer",
+                  "format": "uint",
+                  "minimum": 0
+                },
+                {
+                  "type": "array",
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "type": "integer",
+                      "format": "uint64",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/Set"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "removed"
+          ]
+        },
+        {
+          "description": "A row marked to delete, or no longer.",
+          "type": "object",
+          "properties": {
+            "deleted": {
+              "type": "array",
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "maxItems": 2,
+                    "minItems": 2,
+                    "prefixItems": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "string"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "maxItems": 2,
+                    "minItems": 2,
+                    "prefixItems": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "$ref": "#/$defs/Value"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "deleted"
+          ]
         }
       ]
     },
@@ -6106,6 +6492,40 @@
         "name",
         "ahead",
         "behind"
+      ]
+    },
+    "Value": {
+      "description": "A value to write.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "null"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "As text: the database reads it as the column's type.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "text"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ]
+        }
       ]
     },
     "View": {

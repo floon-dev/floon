@@ -2,13 +2,13 @@
 
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
-use model::{PaneId, PersonId, View, Workspace};
+use model::{PaneId, PersonId, TabId, View, Workspace};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     Activity, AgentSessions, Ask, AskId, ConversationUpdate, DatabaseReply, Devices, DiskReply,
     Entry, Folder, Found, GitAction, GitReply, GitStatus, Invite, Overview, Presence, RequestId,
-    Screenshot, SharedSession, SyncState, Unshare, Updates, Visits,
+    Screenshot, SharedSession, SyncState, Unshare, Updates, Visits, edits::Edits,
 };
 
 /// A notification from the engine.
@@ -48,6 +48,10 @@ pub enum Event {
     /// The answer to a [`Command::Database`](crate::Command), to the
     /// client that asked. Added in revision 14.
     Database { request: RequestId, reply: DatabaseReply },
+    /// The changes held for the table that `tab` shows, not submitted yet:
+    /// first, and after another interface changed or submitted them; to
+    /// clients that may use databases. Added in revision 20.
+    TableEdits { tab: TabId, edits: Arc<Edits> },
     /// The repositories where a git operation runs, and which; sent to all
     /// whenever it changes. Another one there waits until it ends.
     GitBusy { busy: BTreeMap<PathBuf, GitAction> },

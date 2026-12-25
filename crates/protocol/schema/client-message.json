@@ -2020,6 +2020,58 @@
             "table",
             "changes"
           ]
+        },
+        {
+          "description": "Makes `edit` to the changes held for the table that `tab` shows,\nuntil submitted. Answered with [`DatabaseReply::Held`]; the other\ninterfaces are told with [`Event::TableEdits`](crate::Event).\nAdded in revision 20.",
+          "type": "object",
+          "properties": {
+            "edit": {
+              "$ref": "#/$defs/RowEdit"
+            },
+            "project": {
+              "$ref": "#/$defs/ProjectId"
+            },
+            "tab": {
+              "$ref": "#/$defs/TabId"
+            },
+            "type": {
+              "type": "string",
+              "const": "hold"
+            }
+          },
+          "required": [
+            "type",
+            "project",
+            "tab",
+            "edit"
+          ]
+        },
+        {
+          "description": "Makes the changes held for `tab`, as [`Self::Edit`] does, and is\nanswered as it is: made, they are no longer held. Added in revision\n20.",
+          "type": "object",
+          "properties": {
+            "confirmed": {
+              "type": "boolean"
+            },
+            "preview": {
+              "type": "boolean"
+            },
+            "project": {
+              "$ref": "#/$defs/ProjectId"
+            },
+            "tab": {
+              "$ref": "#/$defs/TabId"
+            },
+            "type": {
+              "type": "string",
+              "const": "submit"
+            }
+          },
+          "required": [
+            "type",
+            "project",
+            "tab"
+          ]
         }
       ]
     },
@@ -3338,6 +3390,148 @@
           "required": [
             "type",
             "key"
+          ]
+        }
+      ]
+    },
+    "RowEdit": {
+      "description": "A change to those held.",
+      "oneOf": [
+        {
+          "description": "Sets `column` of `row` to `value`; `was` is its value as read, if\nknown whole. Set back to it, the change is no longer held.",
+          "type": "object",
+          "properties": {
+            "set": {
+              "type": "object",
+              "properties": {
+                "column": {
+                  "type": "string"
+                },
+                "row": {
+                  "$ref": "#/$defs/RowId"
+                },
+                "value": {
+                  "$ref": "#/$defs/Value"
+                },
+                "was": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Value"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "row",
+                "column",
+                "value"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "set"
+          ]
+        },
+        {
+          "description": "Adds a row, its columns at their defaults.",
+          "type": "string",
+          "const": "add"
+        },
+        {
+          "description": "Marks `row` to delete, or no longer; a row added goes. `was` is\nwhat its columns held as read: it is deleted only while they still\ndo.",
+          "type": "object",
+          "properties": {
+            "toggle_delete": {
+              "type": "object",
+              "properties": {
+                "row": {
+                  "$ref": "#/$defs/RowId"
+                },
+                "was": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "maxItems": 2,
+                    "minItems": 2,
+                    "prefixItems": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "$ref": "#/$defs/Value"
+                      }
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "row",
+                "was"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "toggle_delete"
+          ]
+        },
+        {
+          "description": "Undoes the last change, if any.",
+          "type": "string",
+          "const": "undo"
+        },
+        {
+          "description": "Lets go of all that is held.",
+          "type": "string",
+          "const": "clear"
+        }
+      ]
+    },
+    "RowId": {
+      "description": "A row changes are held for: one read, by its key, or one added.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "stored": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "stored"
+          ]
+        },
+        {
+          "description": "Added, by the number it was given.",
+          "type": "object",
+          "properties": {
+            "new": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "new"
           ]
         }
       ]

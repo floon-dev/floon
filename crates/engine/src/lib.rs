@@ -42,6 +42,7 @@ mod screenshots;
 mod search;
 mod sharing;
 mod syncing;
+mod table_edits;
 mod terminals;
 #[cfg(feature = "testing")]
 pub mod testing;
@@ -81,6 +82,7 @@ use crate::{
     search::Search,
     sharing::Sharing,
     syncing::Syncer,
+    table_edits::{Submitted, TableEdits},
     terminals::Terminals,
 };
 
@@ -176,6 +178,7 @@ pub fn start_with(
     let (conversations, conversations_read) = Conversations::new();
     let (syncer, sync_jobs) = Syncer::new(options.sync);
     let databases = Arc::new(database::Databases::new(options.databases));
+    let (table_edits, edits_submitted) = TableEdits::new();
     let presence = Presence::default();
 
     let launches = resumes(&workspace);
@@ -197,6 +200,7 @@ pub fn start_with(
         screenshots,
         conversations,
         databases,
+        table_edits,
         sharing: Sharing::default(),
         syncer,
         sync_state: Arc::default(),
@@ -239,6 +243,7 @@ pub fn start_with(
         screenshot_changes,
         conversations_read,
         sync_jobs,
+        edits_submitted,
     };
     tokio::spawn(engine.run(channels));
 
@@ -259,6 +264,7 @@ struct Channels {
     screenshot_changes: UnboundedReceiver<PathBuf>,
     conversations_read: UnboundedReceiver<Done<Readers, Reading>>,
     sync_jobs: UnboundedReceiver<Done<syncing::Kept, syncing::Finished>>,
+    edits_submitted: UnboundedReceiver<Submitted>,
 }
 
 struct Engine {
@@ -288,6 +294,8 @@ struct Engine {
     conversations: Conversations,
     /// Projects' databases, browsed.
     databases: Arc<database::Databases>,
+    /// Changes to their tables' rows, not submitted yet.
+    table_edits: TableEdits,
     /// Invites, and what waits for the owner.
     sharing: Sharing,
     /// The user's devices, which another part of floon serves.
@@ -393,6 +401,7 @@ impl Engine {
                     }
                     self.publish_sync();
                 }
+                Some(submitted) = channels.edits_submitted.recv() => self.on_edits_submitted(submitted),
                 Some(path) = channels.screenshot_changes.recv() => {
                     let list = self.screenshots.changed(path, Instant::now());
                     self.publish_screenshots(list);
@@ -720,6 +729,8 @@ impl Engine {
         self.launches.retain(|pane, _| wanted.iter().any(|(id, _)| id == pane));
         self.agents_seen.retain(|pane| wanted.iter().any(|(id, _)| id == pane));
         self.made_by.retain(|pane, _| wanted.iter().any(|(id, _)| id == pane));
+        let workspace = &self.workspace;
+        self.table_edits.retain(|tab| workspace.find_tab(tab).is_some());
         for pane in self.terminals.ids() {
             if !wanted.iter().any(|(id, _)| *id == pane) {
                 self.stop(pane);

@@ -90,7 +90,9 @@ impl App {
             | DatabaseRequest::Begin { .. }
             | DatabaseRequest::Commit { .. }
             | DatabaseRequest::Rollback { .. }
-            | DatabaseRequest::Edit { .. } => DatabaseAsk::Quiet,
+            | DatabaseRequest::Edit { .. }
+            | DatabaseRequest::Hold { .. }
+            | DatabaseRequest::Submit { .. } => DatabaseAsk::Quiet,
         };
         self.send_database(request, ask);
     }

@@ -1,25 +1,57 @@
 //! Changes to a table's rows, held until the user submits them, as an IDE
 //! holds them: values set, rows added, rows marked to delete. Nothing
 //! here reaches a database: [`Edits::changes`] says what to send, as
-//! [`RowChange`]s, and the engine makes them all in one transaction, or
-//! none. Pure data, for any interface.
+//! [`RowChange`]s, which are all made in one transaction, or none.
+//!
+//! floon holds them, for each table's tab. An interface makes a
+//! [`RowEdit`] to its own copy, to show it at once, and asks floon for the
+//! same ([`DatabaseRequest::Hold`](crate::DatabaseRequest)): both come to
+//! the same, and what floon holds counts.
 //!
 //! A row is found by its primary key, never by where it shows: the rows
 //! shown come and go as they are scrolled and read again, the changes
 //! stay with their rows.
 
-use protocol::{Cell, ColumnChange, ColumnInfo, KeyValues, RowChange, TableKind, Value};
+use serde::{Deserialize, Serialize};
+
+use crate::{Cell, ColumnChange, ColumnInfo, KeyValues, RowChange, TableKind, Value};
 
 /// A row changes are held for: one read, by its key, or one added.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum RowId {
     Stored(KeyValues),
     /// Added, by the number it was given.
     New(u64),
 }
 
+/// A change to those held.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RowEdit {
+    /// Sets `column` of `row` to `value`; `was` is its value as read, if
+    /// known whole. Set back to it, the change is no longer held.
+    Set {
+        row: RowId,
+        column: String,
+        value: Value,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        was: Option<Value>,
+    },
+    /// Adds a row, its columns at their defaults.
+    Add,
+    /// Marks `row` to delete, or no longer; a row added goes. `was` is
+    /// what its columns held as read: it is deleted only while they still
+    /// do.
+    ToggleDelete { row: RowId, was: Vec<(String, Value)> },
+    /// Undoes the last change, if any.
+    Undo,
+    /// Lets go of all that is held.
+    Clear,
+}
+
 /// A value set, and the value it replaces as it was read, if known whole.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 struct Set {
     column: String,
     value: Value,
@@ -27,7 +59,8 @@ struct Set {
 }
 
 /// One change made, to undo it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
 enum Step {
     /// A value set, and what was held for it before, if anything: with
     /// the value as read, or undone, the change would be made blindly.
@@ -47,14 +80,13 @@ enum Step {
 type Added = (u64, Vec<Set>);
 
 /// The changes held for a table.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Edits {
     /// Values set in rows read, by their keys, in the order first set.
     updates: Vec<(KeyValues, Vec<Set>)>,
     /// Rows added, each with the values set in it.
     added: Vec<Added>,
-    /// Rows read marked to delete.
-    /// Each row to delete, with its values as read.
+    /// Rows read marked to delete, each with its values as read.
     deleted: Vec<(KeyValues, Vec<(String, Value)>)>,
     next: u64,
     /// What was done, to undo it, the last last.
@@ -108,9 +140,21 @@ impl Edits {
         self.updates.len() + self.added.len() + self.deleted.len()
     }
 
-    /// Sets `column` of `row` to `value`; `was` is its value as read,
-    /// if known whole. Set back to it, the change is no longer held.
-    pub fn set(&mut self, row: &RowId, column: &str, value: Value, was: Option<Value>) {
+    /// Makes `edit`: the same edits, in the same order, come to the same
+    /// changes.
+    pub fn apply(&mut self, edit: RowEdit) {
+        match edit {
+            RowEdit::Set { row, column, value, was } => self.set(&row, &column, value, was),
+            RowEdit::Add => {
+                self.add_row();
+            }
+            RowEdit::ToggleDelete { row, was } => self.toggle_delete(&row, was),
+            RowEdit::Undo => self.undo(),
+            RowEdit::Clear => self.clear(),
+        }
+    }
+
+    fn set(&mut self, row: &RowId, column: &str, value: Value, was: Option<Value>) {
         let before = self.held(row, column).cloned();
         if before.as_ref().is_some_and(|before| before.value == value) {
             return;
@@ -168,7 +212,7 @@ impl Edits {
     }
 
     /// Adds a row, its columns at their defaults: its number.
-    pub fn add_row(&mut self) -> u64 {
+    fn add_row(&mut self) -> u64 {
         self.next += 1;
         self.added.push((self.next, Vec::new()));
         self.steps.push(Step::Added(self.next));
@@ -187,10 +231,7 @@ impl Edits {
         self.added.get(index).map(|(number, _)| *number)
     }
 
-    /// Marks `row` to delete, or no longer; a row added goes. `was` is
-    /// what its columns held as read: it is deleted only while they still
-    /// do.
-    pub fn toggle_delete(&mut self, row: &RowId, was: Vec<(String, Value)>) {
+    fn toggle_delete(&mut self, row: &RowId, was: Vec<(String, Value)>) {
         match row {
             RowId::New(number) => {
                 if let Some(at) = self.added.iter().position(|(added, _)| added == number) {
@@ -220,8 +261,7 @@ impl Edits {
         matches!(row, RowId::Stored(key) if self.deleted.iter().any(|(held, _)| held == key))
     }
 
-    /// Undoes the last change, if any.
-    pub fn undo(&mut self) {
+    fn undo(&mut self) {
         let Some(step) = self.steps.pop() else { return };
         match step {
             Step::Set { row, column, before } => self.put(&row, &column, before),
@@ -231,8 +271,7 @@ impl Edits {
         }
     }
 
-    /// Lets go of all that is held.
-    pub fn clear(&mut self) {
+    fn clear(&mut self) {
         *self = Self { next: self.next, ..Self::default() };
     }
 

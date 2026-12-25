@@ -63,8 +63,11 @@ the service runs without the terminal interface or on another computer.
 - [x] **Whether the user is at the computer:** every interface says how its
   window is used (`Command::WindowUse`); the engine works it out for all of
   them, and `remote` holds back notifications to phones meanwhile
-- [ ] **Changes to a table not submitted:** the rules are in `edits`, the
-  changes in the terminal interface's memory, lost when it closes
+- [x] **Changes to a table not submitted:** the engine holds them for each
+  table's tab (`engine/src/table_edits.rs`), in memory: they last as long
+  as the service runs. An interface makes each edit to its own copy at
+  once and asks for the same (`hold`); the rules both follow are
+  `protocol::edits`. `submit` makes what the engine holds
 - [x] **Reading the service's disk** from the terminal interface: whether
   a folder is there, whether a file is text and a screenshot's picture,
   scaled, are `Command::Disk`; where a project's link leads is in the
@@ -93,6 +96,9 @@ terminal interface in floon's own process.
   one scroll position for all, and only the terminal interface's view is
   saved. Of others' sessions, the screens watched are those the last
   interface asked for
+- [ ] A table's rows read again by the other interfaces that show it, once
+  one submitted changes: they are told the changes are no longer held, not
+  that the rows are others now
 - [ ] The screenshots listed so far, for an interface that connects later
 - [ ] The screens of others' sessions on the wire: `WireClient` sends
   floon's own

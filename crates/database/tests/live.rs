@@ -544,7 +544,7 @@ async fn edits(databases: &Databases, root: &Path, kind: DatabaseKind) {
         ],
     );
     let reply = ask(databases, root, both).await;
-    let DatabaseReply::EditFailed { change: 1, message, statement } = reply else {
+    let DatabaseReply::EditFailed { change: 1, message, statement, .. } = reply else {
         panic!("{reply:?}")
     };
     assert!(message.to_lowercase().contains("foreign key"), "{message}");

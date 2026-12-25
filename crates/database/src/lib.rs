@@ -219,7 +219,10 @@ impl Databases {
             | DatabaseRequest::Begin { .. }
             | DatabaseRequest::Commit { .. }
             | DatabaseRequest::Rollback { .. }
-            | DatabaseRequest::Edit { .. }) => self.change(root, request).await?,
+            | DatabaseRequest::Edit { .. }
+            // The engine's own, which holds the changes.
+            | DatabaseRequest::Hold { .. }
+            | DatabaseRequest::Submit { .. }) => self.change(root, request).await?,
         })
     }
 
@@ -310,6 +313,7 @@ impl Databases {
                 change: index,
                 message: failed,
                 statement: bound.shown.clone(),
+                row: None,
             });
         }
         transaction.commit().await?;

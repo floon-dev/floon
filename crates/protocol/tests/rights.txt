@@ -75,6 +75,8 @@ database begin                           -              | -     -     -
 database commit                          -              | -     -     -
 database rollback                        -              | -     -     -
 database edit                            -              | -     -     -
+database hold                            -              | -     -     -
+database submit                          -              | -     -     -
 disk check_folder                        -              | -     -     -
 disk inspect_file                        -              | -     -     -
 disk read_screenshot                     -              | -     -     -

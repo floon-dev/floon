@@ -5,8 +5,10 @@ use std::{sync::Arc, time::Duration};
 use engine::{ClientOptions, Connection, SessionsSent};
 use model::{Axis, View, Workspace};
 use protocol::{
-    AskKind, Command, DeviceRequest, Devices, DiskReply, DiskRequest, ErrorCode, Event, Grant,
-    PaneInput, RequestId, Unshare, UpdateRequest, ViewCommand, VisitRequest, Visits, WindowUse,
+    AskKind, Command, DatabaseReply, DatabaseRequest, DeviceRequest, Devices, DiskReply,
+    DiskRequest, ErrorCode, Event, Grant, PaneInput, RequestId, Unshare, UpdateRequest, Value,
+    ViewCommand, VisitRequest, Visits, WindowUse,
+    edits::{Edits, RowEdit, RowId},
     wire::{ClientMessage, Hello, PROTOCOL_VERSION, ServerMessage},
 };
 use store::{Saved, StateStore};
@@ -1027,6 +1029,107 @@ async fn interfaces_ask_about_the_disk_and_phones_do_not() {
     .await;
     assert!(matches!(ask(client, read).await, DiskReply::Picture { .. }));
     client.connection.send(Command::Shutdown);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn changes_to_a_table_are_held_for_every_interface_until_submitted() {
+    let dir = tempfile::tempdir().unwrap();
+    rusqlite::Connection::open(dir.path().join("shop.sqlite"))
+        .unwrap()
+        .execute_batch(
+            "create table users (id integer primary key, name text not null);
+             insert into users values (1, 'Ana'), (2, 'Ben');",
+        )
+        .unwrap();
+    let env = "DB_CONNECTION=sqlite\nDB_DATABASE=shop.sqlite\n";
+    std::fs::write(dir.path().join(".env"), env).unwrap();
+    let mut started = engine::start(Saved::default(), None, dir.path());
+    let client = &mut started.client;
+    let (mut workspace, mut view) = first_model(&mut client.events).await;
+    let project = workspace.projects[0].id;
+    let writable =
+        DatabaseRequest::SetWritable { project, connection: "env".into(), writable: true };
+    assert_eq!(ask_database(client, writable).await, DatabaseReply::Done);
+    let sheet = model::Sheet {
+        connection: "env".into(),
+        database: "shop".into(),
+        table: Some("users".into()),
+    };
+    client.connection.send(Command::OpenSheet { project, sheet });
+    wait_for(&mut client.events, &mut workspace, &mut view, |w, _| w.projects[0].tabs.len() == 2)
+        .await;
+    let tab = workspace.projects[0].tabs[1].id;
+
+    let hold = |edit| DatabaseRequest::Hold { project, tab, edit };
+    let rename = |id: &str, was: &str, name: &str| RowEdit::Set {
+        row: RowId::Stored(vec![("id".into(), id.into())]),
+        column: "name".into(),
+        value: Value::Text(name.into()),
+        was: Some(Value::Text(was.into())),
+    };
+    let reply = ask_database(client, hold(rename("1", "Ana", "Anna"))).await;
+    let DatabaseReply::Held { edits } = reply else { panic!("{reply:?}") };
+    assert_eq!(edits.rows(), 1);
+
+    // One that connects later has them too, and tells of its own; a phone
+    // is not told, and cannot ask.
+    let mut other = started.handle.connect(ClientOptions::INTERFACE);
+    assert_eq!(held(&mut other.events).await, edits);
+    let reply = ask_database(&mut other, hold(rename("2", "Nobody", "Bea"))).await;
+    let DatabaseReply::Held { edits } = reply else { panic!("{reply:?}") };
+    assert_eq!(held(&mut client.events).await, edits);
+    let mut phone = started.handle.connect(ClientOptions::device(Grant::Owner));
+    let request = phone.connection.send(Command::Database(hold(RowEdit::Clear)));
+    timeout(Duration::from_secs(10), async {
+        loop {
+            match phone.events.recv().await.expect("engine running") {
+                Event::TableEdits { .. } => panic!("a phone was told"),
+                Event::Error { request: Some(refused), code, .. } if refused == request => {
+                    break assert_eq!(code, ErrorCode::NotAllowed);
+                }
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("refused");
+
+    // The second row was read otherwise: none is made, both stay.
+    let submit = DatabaseRequest::Submit { project, tab, confirmed: false, preview: false };
+    let reply = ask_database(client, submit.clone()).await;
+    let DatabaseReply::EditFailed { row, .. } = reply else { panic!("{reply:?}") };
+    assert_eq!(row, Some(RowId::Stored(vec![("id".into(), "2".into())])));
+    let reply = ask_database(client, hold(RowEdit::Undo)).await;
+    let DatabaseReply::Held { edits } = reply else { panic!("{reply:?}") };
+    assert_eq!(edits.rows(), 1);
+    assert_eq!(held(&mut other.events).await, edits);
+
+    // Made, they are let go, for the other too.
+    let reply = ask_database(client, submit.clone()).await;
+    assert!(matches!(&reply, DatabaseReply::Edited { statements, .. } if statements.len() == 1));
+    assert!(held(&mut other.events).await.is_empty());
+    let reply = ask_database(client, submit).await;
+    assert_eq!(reply, DatabaseReply::Failed { message: "No changes to submit.".into() });
+    client.connection.send(Command::Shutdown);
+}
+
+/// The changes to a table an interface is told of next.
+async fn held(events: &mut UnboundedReceiver<Event>) -> Arc<Edits> {
+    next(events, |event| match event {
+        Event::TableEdits { edits, .. } => Some(edits),
+        _ => None,
+    })
+    .await
+}
+
+/// The answer to what `client` asks of a database.
+async fn ask_database(client: &mut engine::Client, request: DatabaseRequest) -> DatabaseReply {
+    let asked = client.connection.send(Command::Database(request));
+    next(&mut client.events, |event| match event {
+        Event::Database { request, reply } if request == asked => Some(reply),
+        _ => None,
+    })
+    .await
 }
 
 /// The answer to what `client` asks about the disk.

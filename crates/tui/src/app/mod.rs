@@ -604,6 +604,7 @@ impl App {
             }
             Event::Git { reply, .. } => self.on_git_reply(reply),
             Event::Database { request, reply } => return self.on_database_reply(request, reply),
+            Event::TableEdits { tab, edits } => self.sheets.held(tab, edits),
             Event::GitBusy { busy } => self.tools.changes.running = busy,
             Event::Folder { path, folder } => {
                 // Only listings of folders still shown are kept.

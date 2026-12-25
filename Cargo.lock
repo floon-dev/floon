@@ -1255,13 +1255,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "edits"
-version = "0.1.29"
-dependencies = [
- "protocol",
-]
-
-[[package]]
 name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5593,7 +5586,6 @@ dependencies = [
  "base64 0.22.1",
  "crossterm",
  "e2e",
- "edits",
  "engine",
  "futures",
  "image",

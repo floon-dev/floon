@@ -14,8 +14,10 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use model::ProjectId;
+use model::{ProjectId, TabId};
 use serde::{Deserialize, Serialize};
+
+use crate::edits::{Edits, RowEdit, RowId};
 
 /// The kind of database, which is the driver that reads it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
@@ -602,6 +604,22 @@ pub enum DatabaseRequest {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         preview: bool,
     },
+    /// Makes `edit` to the changes held for the table that `tab` shows,
+    /// until submitted. Answered with [`DatabaseReply::Held`]; the other
+    /// interfaces are told with [`Event::TableEdits`](crate::Event).
+    /// Added in revision 20.
+    Hold { project: ProjectId, tab: TabId, edit: RowEdit },
+    /// Makes the changes held for `tab`, as [`Self::Edit`] does, and is
+    /// answered as it is: made, they are no longer held. Added in revision
+    /// 20.
+    Submit {
+        project: ProjectId,
+        tab: TabId,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        confirmed: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        preview: bool,
+    },
 }
 
 impl DatabaseRequest {
@@ -628,7 +646,9 @@ impl DatabaseRequest {
             | Self::Begin { project, .. }
             | Self::Commit { project, .. }
             | Self::Rollback { project, .. }
-            | Self::Edit { project, .. } => *project,
+            | Self::Edit { project, .. }
+            | Self::Hold { project, .. }
+            | Self::Submit { project, .. } => *project,
         }
     }
 
@@ -741,6 +761,15 @@ pub enum DatabaseReply {
         message: String,
         /// The statement that failed, as a person would write it.
         statement: String,
+        /// The row it was of, of changes held ([`DatabaseRequest::Submit`]).
+        /// Added in revision 20.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        row: Option<RowId>,
+    },
+    /// The changes now held for the tab. An edit asked for while they were
+    /// being submitted is not among them. Added in revision 20.
+    Held {
+        edits: Arc<Edits>,
     },
     /// It could not be done: what went wrong, to show as it is.
     Failed {

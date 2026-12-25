@@ -116,6 +116,8 @@ pub enum Want {
     Release,
     /// The value of a row at a column, whole.
     Value(usize, usize),
+    /// An edit to the changes floon holds.
+    Hold,
     /// Changes made to a table's rows, or only said how, previewed.
     Edit,
     Preview,
@@ -463,7 +465,7 @@ impl Grid {
             return;
         }
         match want {
-            Want::Release | Want::Edit | Want::Preview | Want::Begin | Want::End => {}
+            Want::Release | Want::Hold | Want::Edit | Want::Preview | Want::Begin | Want::End => {}
             Want::Value(row, column) => {
                 if let DatabaseReply::Value { cursor: Some(cursor), .. } = reply {
                     self.reading_from(*cursor);
