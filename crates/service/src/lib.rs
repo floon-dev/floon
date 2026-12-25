@@ -1,21 +1,26 @@
 //! floon without an interface: the engine, and beside it what connects the
-//! user's devices and joins others' sessions. Every way to run floon
-//! starts it here, whatever shows it.
+//! user's devices, joins others' sessions and updates floon. Every way to
+//! run floon starts it here, whatever shows it.
 
 mod claim;
+mod settings;
 mod signals;
+mod updates;
 
 use std::path::{Path, PathBuf};
 
 pub use claim::{Claim, ClaimError};
 use guest::Guest;
 use remote::Remote;
+use store::Config;
 
 /// How the service starts.
 #[derive(Debug)]
 pub struct Options {
-    /// The relay the user's devices connect through.
-    pub relay: String,
+    /// The settings read; the service's own part is followed in
+    /// `config_path`.
+    pub config: Config,
+    pub config_path: PathBuf,
     /// Where the first project opens, in a workspace without any.
     pub cwd: PathBuf,
 }
@@ -55,14 +60,18 @@ pub fn start(paths: &meta::Paths, claim: &Claim, options: Options) -> Service {
         },
     );
     signals::shut_down_on_signals(engine.handle.clone());
+    settings::follow(&engine.handle, options.config_path, &options.config);
+    let checker = update::Checker::new(paths.state_dir());
+    updates::serve(&engine.handle, checker, &options.config.updates);
     let mut service =
         Service { engine, remote: None, guest: None, problems: problem.into_iter().collect() };
     // One window serves phones, so that they see one workspace, and joins
     // others' sessions, with one key for this computer.
     if claim.is_first() {
-        service.remote = start_remote(options.relay, folder.remote, &folder.identity, &service)
-            .map_err(|err| service.problems.push(err))
-            .ok();
+        service.remote =
+            start_remote(options.config.remote.relay, folder.remote, &folder.identity, &service)
+                .map_err(|err| service.problems.push(err))
+                .ok();
         service.guest = start_guest(folder.guest, folder.identity, &service)
             .map_err(|err| service.problems.push(err))
             .ok();

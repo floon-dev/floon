@@ -75,7 +75,9 @@ database begin                           -              | -     -     -
 database commit                          -              | -     -     -
 database rollback                        -              | -     -     -
 database edit                            -              | -     -     -
-watch_screenshots                        -              | -     -     -
+disk check_folder                        -              | -     -     -
+disk inspect_file                        -              | -     -     -
+disk read_screenshot                     -              | -     -     -
 dismiss_screenshot                       yes            | -     -     -
 clear_screenshots                        yes            | -     -     -
 pane key                                 yes            | -     yes   -
@@ -117,5 +119,6 @@ visit pair                               -              | -     -     -
 visit close_pairing                      -              | -     -     -
 visit send                               -              | -     -     -
 visit watch_screens                      -              | -     -     -
+update check                             -              | -     -     -
 window_use                               -              | -     -     -
 shutdown                                 -              | -     -     -

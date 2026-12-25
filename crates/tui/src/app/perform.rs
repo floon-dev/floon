@@ -3,10 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
-use model::{Axis, PaneId, ProjectId, Target, Tool};
-use protocol::{
-    Attention, Command, EntryKind, FileOp, GitRequest, Launch, PaneInput, Status, ViewCommand,
-};
+use model::{PaneId, ProjectId, Target, Tool};
+use protocol::{Attention, Command, EntryKind, FileOp, GitRequest, PaneInput, Status, ViewCommand};
 use ratatui::layout::Position;
 
 use super::App;
@@ -255,6 +253,11 @@ impl App {
     }
 
     pub(super) fn confirm_dialog(&mut self) -> bool {
+        // A folder is checked first; the dialog goes on with the answer.
+        if let Some(folder) = self.folder_to_check() {
+            self.check_folder(folder);
+            return false;
+        }
         let Some(dialog) = self.dialog.take() else { return false };
         let value =
             dialog.input.as_ref().map(|input| input.value().trim().to_owned()).unwrap_or_default();
@@ -263,14 +266,8 @@ impl App {
                 self.engine.send(Command::Rename { target: *target, name: value });
                 None
             }
-            OnConfirm::CreateProject => engine::project_folder(Path::new(&value))
-                .map(|root| self.engine.send(Command::CreateProject { name: None, root }))
-                .err(),
-            OnConfirm::ChangeFolder(project) => engine::project_folder(Path::new(&value))
-                .map(|root| self.engine.send(Command::SetProjectRoot { project: *project, root }))
-                .err(),
             OnConfirm::ProjectSettings(_) => match &dialog.settings {
-                Some(settings) => self.save_project_settings(settings).err(),
+                Some(settings) => self.save_project_settings(settings, None).err(),
                 None => None,
             },
             OnConfirm::NewEntry { folder, kind } => {
@@ -298,13 +295,29 @@ impl App {
                 self.join_as(link, &value);
                 None
             }
-            OnConfirm::Close => None,
+            // Folders are done with once checked.
+            OnConfirm::CreateProject | OnConfirm::ChangeFolder(_) | OnConfirm::Close => None,
         };
         // What cannot be done is said in the dialog, which stays open.
         if let Some(error) = error {
             self.dialog = Some(Dialog { error: Some(error), ..dialog });
         }
         false
+    }
+
+    /// The folder the dialog open names for a project, if it needs a
+    /// check: a project's settings keep theirs unless it was changed, and
+    /// without a name they are not saved anyway.
+    fn folder_to_check(&self) -> Option<String> {
+        let dialog = self.dialog.as_ref()?;
+        if let Some(settings) = &dialog.settings {
+            let project = self.workspace.project(settings.project)?;
+            let kept = settings.folder.value().trim() == views::display_path(&project.root);
+            if kept || settings.name.value().trim().is_empty() {
+                return None;
+            }
+        }
+        dialog.folder().map(str::to_owned)
     }
 
     /// Opens the settings of `project`.
@@ -316,11 +329,13 @@ impl App {
         self.dialog = Some(Dialog::project_settings(project, &folder, &key));
     }
 
-    /// Sends what changed in a project's settings; says what cannot be
-    /// saved, and then saves nothing.
-    fn save_project_settings(
+    /// Sends what changed in a project's settings, with `root` its folder
+    /// if another was typed; says what cannot be saved, and then saves
+    /// nothing.
+    pub(super) fn save_project_settings(
         &mut self,
         settings: &views::project_settings::ProjectSettings,
+        root: Option<PathBuf>,
     ) -> Result<(), String> {
         let Some(project) = self.workspace.project(settings.project) else { return Ok(()) };
         let id = project.id;
@@ -328,12 +343,7 @@ impl App {
         if name.is_empty() {
             return Err("Enter a name for the project".to_owned());
         }
-        let folder = settings.folder.value().trim();
-        let root = if folder == views::display_path(&project.root) {
-            None
-        } else {
-            Some(engine::project_folder(Path::new(folder))?).filter(|root| *root != project.root)
-        };
+        let root = root.filter(|root| *root != project.root);
         let preview = settings.preview()?;
         let mut commands = Vec::new();
         if name != project.name {
@@ -439,35 +449,6 @@ impl App {
         self.engine.send(Command::Pane { pane, input: PaneInput::Paste(text) });
         self.shelf.mark_pasted(path);
         self.selection = None;
-        self.tools.focus(None);
-    }
-
-    /// Opens `file` in the configured editor: in a split beside the
-    /// focused terminal, or in a new tab in the folder `cwd`, where the
-    /// file browser then shows the same. An image or another file that is
-    /// not text opens in the app the system chose for it instead.
-    pub(super) fn edit(&mut self, file: PathBuf, cwd: Option<PathBuf>, split: bool) {
-        if !engine::is_text(&file) {
-            self.perform(Action::OpenWithSystem(file));
-            return;
-        }
-        let editor = match self.options.config.ui.editor.trim() {
-            "" => "nano".to_owned(),
-            editor => editor.to_owned(),
-        };
-        let launch = Launch::Edit { editor, file };
-        let state = self.snapshot();
-        let command = match (split, state.focused_pane(), state.active_project()) {
-            (true, Some(pane), _) => {
-                Command::SplitPane { pane, axis: Axis::Horizontal, launch: Some(launch) }
-            }
-            (_, _, Some(project)) => {
-                Command::CreateTab { project: project.id, launch: Some(launch), cwd }
-            }
-            (_, _, None) => return,
-        };
-        self.engine.send(command);
-        // The editor gets the keys.
         self.tools.focus(None);
     }
 

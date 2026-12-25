@@ -1,6 +1,7 @@
 //! What parts of floon beside the engine do for its interfaces: serving
-//! the user's devices (the `remote` crate), and joining others' sessions
-//! (the `guest` crate). The engine keeps nothing of it: it passes on what
+//! the user's devices (the `remote` crate), joining others' sessions (the
+//! `guest` crate), and updating floon (`service`). The engine keeps nothing
+//! of it: it passes on what
 //! an interface asks, and tells every interface that has the right how
 //! things are. A part holds a [`PartServer`]; the engine's end is a
 //! [`Desk`].
@@ -12,7 +13,8 @@ use std::{
 
 use model::PaneId;
 use protocol::{
-    DeviceRequest, Devices, ErrorCode, Event, Right, ScreenUpdate, VisitRequest, Visits,
+    DeviceRequest, Devices, ErrorCode, Event, Right, ScreenUpdate, UpdateRequest, Updates,
+    VisitRequest, Visits,
 };
 use term::Screen;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
@@ -46,6 +48,8 @@ pub struct PartServer<Request, State> {
 pub type DeviceServer = PartServer<DeviceRequest, Devices>;
 /// The end of the part that joins others' sessions.
 pub type VisitServer = PartServer<VisitRequest, Visits>;
+/// The end of the part that updates floon.
+pub type UpdateServer = PartServer<UpdateRequest, Updates>;
 
 impl<Request, State: Default + PartialEq> PartServer<Request, State> {
     fn start(
@@ -168,6 +172,12 @@ impl EngineHandle {
         let screens = ScreensInto { screens: self.visited(), engine: engine.clone() };
         (PartServer::start(engine, Incoming::Visits), screens)
     }
+
+    /// Takes over updating floon.
+    #[must_use]
+    pub fn serve_updates(&self) -> UpdateServer {
+        PartServer::start(self.incoming(), Incoming::Updates)
+    }
 }
 
 impl Engine {
@@ -183,6 +193,12 @@ impl Engine {
         }
     }
 
+    pub(crate) fn on_updates(&mut self, from: FromPart<UpdateRequest, Updates>) {
+        if let Some(updates) = self.updates.hear(from) {
+            self.clients.tell_all(Right::Host, &Event::Updates { updates });
+        }
+    }
+
     pub(crate) fn on_visited_screen(&self, pane: PaneId) {
         self.clients.tell_all(Right::Visits, &Event::Screen { pane });
     }
@@ -194,6 +210,8 @@ impl Engine {
         self.clients.tell(client, Right::Devices, Event::Devices { devices });
         let visits = Arc::clone(&self.visits.state);
         self.clients.tell(client, Right::Visits, Event::Visits { visits });
+        let updates = Arc::clone(&self.updates.state);
+        self.clients.tell(client, Right::Host, Event::Updates { updates });
     }
 
     pub(crate) fn device_request(&self, route: Route, request: DeviceRequest) {
@@ -205,6 +223,12 @@ impl Engine {
     pub(crate) fn visit_request(&self, route: Route, request: VisitRequest) {
         if !self.visits.ask(request) {
             self.not_served(route, "This floon joins no sessions");
+        }
+    }
+
+    pub(crate) fn update_request(&self, route: Route, request: UpdateRequest) {
+        if !self.updates.ask(request) {
+            self.not_served(route, "This floon does not update itself");
         }
     }
 

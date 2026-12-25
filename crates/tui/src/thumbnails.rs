@@ -1,5 +1,5 @@
-//! Small pictures of image files, made on blocking threads so a large
-//! image never holds up a frame, and drawn the best way the terminal
+//! Small pictures of image files, which the service reads and scales; made
+//! on blocking threads so that none holds up a frame, and drawn the best way the terminal
 //! knows: kitty graphics, sixel or iTerm2 images, else [`Sextants`].
 
 use std::{
@@ -7,6 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use base64::{Engine as _, prelude::BASE64_STANDARD};
 use ratatui::{buffer::Buffer, layout::Rect, widgets::Widget};
 use ratatui_image::{
     FilterType, Image, Resize,
@@ -95,28 +96,48 @@ impl Thumbnails {
         self.made.get(path)
     }
 
-    /// Makes the pictures of `paths` not made yet, and forgets the others.
-    pub fn keep<'a>(&mut self, paths: impl IntoIterator<Item = &'a Path>) {
-        let paths: Vec<&Path> = paths.into_iter().collect();
-        self.made.retain(|path, _| paths.contains(&path.as_path()));
-        for path in paths {
-            if !self.made.contains_key(path) {
-                self.made.insert(path.to_owned(), Thumbnail::Loading);
-                self.start(path.to_owned());
-            }
-        }
+    /// The pixels a picture fits in, twice as fine as the cells show, for
+    /// a clean last step.
+    #[must_use]
+    pub fn pixels(&self) -> (u32, u32) {
+        let (font, (width, height)) = (self.picker.font_size(), self.size);
+        (
+            u32::from(width) * u32::from(font.width) * 2,
+            u32::from(height) * u32::from(font.height) * 2,
+        )
     }
 
-    fn start(&self, path: PathBuf) {
+    /// Keeps the pictures of `paths` only; returns those not there yet,
+    /// which wait for [`Self::make`] or [`Self::failed`].
+    pub fn keep<'a>(&mut self, paths: impl IntoIterator<Item = &'a Path>) -> Vec<PathBuf> {
+        let paths: Vec<&Path> = paths.into_iter().collect();
+        self.made.retain(|path, _| paths.contains(&path.as_path()));
+        let new: Vec<PathBuf> = paths
+            .into_iter()
+            .filter(|path| !self.made.contains_key(*path))
+            .map(Path::to_owned)
+            .collect();
+        self.made.extend(new.iter().map(|path| (path.clone(), Thumbnail::Loading)));
+        new
+    }
+
+    /// Makes the picture of `path` from its image, in base64.
+    pub fn make(&self, path: PathBuf, image: String) {
         let picker = self.picker.clone();
         let (width, height) = self.size;
         let done = self.done_tx.clone();
         tokio::task::spawn_blocking(move || {
-            let made = make(&picker, &path, width, height)
+            let made = make(&picker, &image, width, height)
                 .inspect_err(|err| tracing::debug!(%err, path = %path.display(), "no thumbnail"))
                 .ok();
             let _ = done.send((path, made));
         });
+    }
+
+    /// Notes that `path` has no picture. Returns whether it is still
+    /// wanted.
+    pub fn failed(&mut self, path: &Path) -> bool {
+        self.finished((path.to_owned(), None))
     }
 
     /// The next picture made, for the event loop to wait on.
@@ -133,21 +154,16 @@ impl Thumbnails {
     }
 }
 
-/// Reads the image at `path` and makes its picture, as large as fits in
-/// `width` × `height` cells.
+/// Makes the picture of `image`, in base64, as large as fits in `width` ×
+/// `height` cells.
 fn make(
     picker: &Picker,
-    path: &Path,
+    image: &str,
     width: u16,
     height: u16,
 ) -> Result<Picture, Box<dyn std::error::Error>> {
-    let image = image::ImageReader::open(path)?.with_guessed_format()?.decode()?;
-    // Shrunk roughly first, which is quick, then finely to the cells.
+    let image = image::load_from_memory(&BASE64_STANDARD.decode(image)?)?;
     let font = picker.font_size();
-    let image = image.thumbnail(
-        u32::from(width) * u32::from(font.width) * 2,
-        u32::from(height) * u32::from(font.height) * 2,
-    );
     if picker.protocol_type() == ProtocolType::Halfblocks {
         let cell = (font.width, font.height);
         return Ok(Picture::Text(Sextants::new(&image, width, height, cell)));

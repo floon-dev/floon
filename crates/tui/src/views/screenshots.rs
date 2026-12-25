@@ -81,11 +81,12 @@ impl Shelf {
     }
 
     /// Takes the list the engine sent; a new screenshot comes first.
-    pub fn update(&mut self, list: Arc<Vec<Screenshot>>) {
+    /// Returns those whose pictures are to be made.
+    pub fn update(&mut self, list: Arc<Vec<Screenshot>>) -> Vec<PathBuf> {
         let new = list.iter().filter(|shot| !self.list.contains(shot)).count();
         self.list = list;
         self.pasted.retain(|path| self.list.iter().any(|shot| &shot.path == path));
-        self.thumbnails.keep(self.list.iter().map(|shot| shot.path.as_path()));
+        let pictures = self.thumbnails.keep(self.list.iter().map(|shot| shot.path.as_path()));
         if new > 0 {
             self.first = 0;
         }
@@ -93,6 +94,7 @@ impl Shelf {
             self.unseen += new;
         }
         self.unseen = self.unseen.min(self.list.len());
+        pictures
     }
 
     /// The screenshots shown in `within`: from which, and how many.

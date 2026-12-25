@@ -1312,6 +1312,7 @@ dependencies = [
  "database",
  "engine",
  "ignore",
+ "image",
  "model",
  "notify",
  "nucleo-matcher",
@@ -4443,12 +4444,14 @@ dependencies = [
  "engine",
  "guest",
  "meta",
+ "protocol",
  "remote",
  "store",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "update",
 ]
 
 [[package]]
@@ -5611,7 +5614,6 @@ dependencies = [
  "tracing",
  "ttf-parser",
  "unicode-width 0.2.3",
- "update",
  "zbus",
 ]
 
@@ -5745,6 +5747,7 @@ version = "0.1.29"
 dependencies = [
  "flate2",
  "meta",
+ "protocol",
  "self-replace",
  "semver",
  "serde",

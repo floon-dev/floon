@@ -34,7 +34,7 @@ pub(crate) struct Screenshots {
     root: Option<PathBuf>,
     watched: Vec<PathBuf>,
     /// Files written before are not listed: only screenshots taken while
-    /// the user interface runs.
+    /// floon runs.
     since: SystemTime,
     /// Images written lately, and when last; listed once they settle.
     pending: HashMap<PathBuf, Instant>,
@@ -82,6 +82,11 @@ impl Screenshots {
                 self.watch_folder(entry.path());
             }
         }
+    }
+
+    /// Whether the screenshot at `path` is on the list.
+    pub(crate) fn lists(&self, path: &Path) -> bool {
+        self.list.iter().any(|shot| shot.path == path)
     }
 
     fn watch_folder(&mut self, folder: PathBuf) {

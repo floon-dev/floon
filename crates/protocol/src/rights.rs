@@ -18,6 +18,9 @@ pub enum Right {
     Agents,
     /// Files and folders: listing, finding, creating, renaming, trashing.
     Files,
+    /// What files and folders on the disk hold: whether one is text, the
+    /// picture of a screenshot, whether a folder is there.
+    Disk,
     /// Git, from the changes to pushing.
     Git,
     /// The screenshots taken lately.
@@ -33,8 +36,8 @@ pub enum Right {
     Devices,
     /// Joining others' sessions, and pairing with another computer.
     Visits,
-    /// floon itself on this computer: stopping it, which folder it
-    /// watches for screenshots, and that the user is there.
+    /// floon itself on this computer: stopping and updating it, and that
+    /// the user is there.
     Host,
     /// Telling the engine what came through the relay: links of invites,
     /// and who asks to join.
@@ -60,6 +63,7 @@ impl Rights {
     pub const GUEST: Self = Self::of(&[Right::Terminals, Right::Agents, Right::Sharing]);
     /// What floon's own interface may: everything.
     pub const INTERFACE: Self = Self::DEVICE.and(Self::of(&[
+        Right::Disk,
         Right::Databases,
         Right::Sync,
         Right::Devices,
@@ -193,6 +197,7 @@ impl Command {
             | Self::Answer { .. }
             | Self::Interrupt { .. } => Right::Agents,
             Self::WatchFolders { .. } | Self::File(_) | Self::FindFiles { .. } => Right::Files,
+            Self::Disk(_) => Right::Disk,
             Self::Git(_) => Right::Git,
             Self::DismissScreenshot { .. } | Self::ClearScreenshots => Right::Screenshots,
             Self::Share { .. }
@@ -215,7 +220,7 @@ impl Command {
             | Self::ContinueSynced { .. } => Right::Sync,
             Self::Device(_) => Right::Devices,
             Self::Visit(_) => Right::Visits,
-            Self::Shutdown | Self::WatchScreenshots { .. } | Self::WindowUse { .. } => Right::Host,
+            Self::Shutdown | Self::Update(_) | Self::WindowUse { .. } => Right::Host,
             Self::InviteLink { .. } | Self::AskToJoin { .. } => Right::Relay,
         }
     }

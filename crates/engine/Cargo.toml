@@ -13,6 +13,7 @@ thiserror.workspace = true
 base64.workspace = true
 database.workspace = true
 ignore.workspace = true
+image.workspace = true
 model.workspace = true
 notify.workspace = true
 nucleo-matcher.workspace = true

@@ -204,11 +204,9 @@ impl App {
                 Hit::Project(project) => {
                     let root = &self.workspace.project(project)?.root;
                     let shown = views::display_path(root);
-                    Some(Cow::Owned(match std::fs::canonicalize(root) {
-                        Ok(real) if real != *root => {
-                            format!("{shown} → {}", views::display_path(&real))
-                        }
-                        _ => shown,
+                    Some(Cow::Owned(match self.activity.links.get(&project) {
+                        Some(real) => format!("{shown} → {}", views::display_path(real)),
+                        None => shown,
                     }))
                 }
                 Hit::GitCount(count, index) => {
@@ -304,7 +302,7 @@ impl App {
                 );
                 views::status_bar::render(
                     layout.status_bar,
-                    self.update.as_ref(),
+                    &self.updates,
                     self.update_answered.is_some_and(|until| until > Instant::now()),
                     &self.shelf,
                     self.devices.devices.iter().any(|device| device.connected),

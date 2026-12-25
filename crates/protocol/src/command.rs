@@ -10,8 +10,8 @@ use screen::{GridSize, KeyInput, MouseInput, Scroll};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AskId, DatabaseRequest, DeviceRequest, FileOp, GitRequest, InviteId, Launch, SyncMode,
-    VisitRequest, WindowUse,
+    AskId, DatabaseRequest, DeviceRequest, DiskRequest, FileOp, GitRequest, InviteId, Launch,
+    SyncMode, UpdateRequest, VisitRequest, WindowUse,
 };
 
 /// Names a request of one client: the answers to it repeat it. Clients
@@ -190,14 +190,10 @@ pub enum Command {
     /// with exactly one [`Event::Database`](crate::Event). From floon's
     /// own interface only. Added in revision 14.
     Database(DatabaseRequest),
-    /// Watches for screenshots in `folder`, or where the system saves
-    /// them; those taken from now on are listed in
-    /// [`Event::Screenshots`](crate::Event). Sent again with another
-    /// folder, it watches there instead and keeps the list.
-    WatchScreenshots {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        folder: Option<PathBuf>,
-    },
+    /// Asks about files and folders on floon's disk; answered with exactly
+    /// one [`Event::Disk`](crate::Event). From floon's own interface only.
+    /// Added in revision 19.
+    Disk(DiskRequest),
     /// Takes a screenshot off the list; the file stays.
     DismissScreenshot {
         path: PathBuf,
@@ -368,6 +364,10 @@ pub enum Command {
     /// floon; what came of it shows in [`Event::Visits`](crate::Event).
     /// From floon's own interface only. Added in revision 18.
     Visit(VisitRequest),
+    /// Looks for a new version of floon; how that goes shows in
+    /// [`Event::Updates`](crate::Event). From floon's own interface only.
+    /// Added in revision 19.
+    Update(UpdateRequest),
     /// How the user is at the sender's window. From floon's own interface
     /// only. Added in revision 17.
     WindowUse {
@@ -556,7 +556,8 @@ impl Command {
             | Self::ReadAttachment { .. }
             | Self::Git(_)
             | Self::Database(_)
-            | Self::WatchScreenshots { .. }
+            | Self::Disk(_)
+            | Self::Update(_)
             | Self::DismissScreenshot { .. }
             | Self::ClearScreenshots
             | Self::CancelInvite { .. }

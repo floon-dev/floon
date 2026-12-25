@@ -1,6 +1,9 @@
 //! What runs in the terminals, as the engine observes it.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+};
 
 use model::{PaneId, ProjectId};
 use serde::{Deserialize, Serialize};
@@ -110,6 +113,10 @@ pub struct Activity {
     /// moved: their terminals start in the home folder.
     #[serde(default, skip_serializing_if = "HashSet::is_empty")]
     pub missing: HashSet<ProjectId>,
+    /// Where projects' folders lead that are links, or are in one. Added
+    /// in revision 19.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub links: HashMap<ProjectId, PathBuf>,
 }
 
 impl Activity {

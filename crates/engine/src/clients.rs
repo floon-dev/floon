@@ -16,7 +16,8 @@ use std::{
 use model::{PaneId, PersonId, View, Workspace};
 use protocol::{
     AgentSessions, Attention, Command, DeviceRequest, Devices, ErrorCode, Event, Folder, GitStatus,
-    Grant, Overview, Permit, RequestId, Right, SharedSession, Snapshot, VisitRequest, Visits,
+    Grant, Overview, Permit, RequestId, Right, SharedSession, Snapshot, UpdateRequest, Updates,
+    VisitRequest, Visits,
 };
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
@@ -120,6 +121,11 @@ pub(crate) enum Incoming {
     Devices(FromPart<DeviceRequest, Devices>),
     /// From the part of floon that joins others' sessions.
     Visits(FromPart<VisitRequest, Visits>),
+    /// What the part that updates floon says.
+    Updates(FromPart<UpdateRequest, Updates>),
+    /// Watches for screenshots in this folder, or where the system saves
+    /// them.
+    WatchScreenshots(Option<PathBuf>),
     /// The screen of a session joined changed.
     VisitedScreen(PaneId),
     /// Stop, as the system asks: the window closed, or the process is to
@@ -199,6 +205,13 @@ impl EngineHandle {
         let connection =
             Connection { client, incoming: self.incoming.clone(), next_request: AtomicU64::new(1) };
         (Client { connection, events }, Connect { client, options, events: events_tx })
+    }
+
+    /// Lists the screenshots saved in `folder` from now on, or where the
+    /// system saves them. Told another folder, it watches there instead
+    /// and keeps the list.
+    pub fn watch_screenshots(&self, folder: Option<PathBuf>) {
+        let _ = self.incoming.send(Incoming::WatchScreenshots(folder));
     }
 
     /// Has the engine save and stop, as on quit, without being a client:

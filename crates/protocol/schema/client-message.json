@@ -755,20 +755,15 @@
           ]
         },
         {
-          "description": "Watches for screenshots in `folder`, or where the system saves\nthem; those taken from now on are listed in\n[`Event::Screenshots`](crate::Event). Sent again with another\nfolder, it watches there instead and keeps the list.",
+          "description": "Asks about files and folders on floon's disk; answered with exactly\none [`Event::Disk`](crate::Event). From floon's own interface only.\nAdded in revision 19.",
           "type": "object",
           "properties": {
-            "folder": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
             "type": {
               "type": "string",
-              "const": "watch_screenshots"
+              "const": "disk"
             }
           },
+          "$ref": "#/$defs/DiskRequest",
           "required": [
             "type"
           ]
@@ -1327,6 +1322,20 @@
             }
           },
           "$ref": "#/$defs/VisitRequest",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "Looks for a new version of floon; how that goes shows in\n[`Event::Updates`](crate::Event). From floon's own interface only.\nAdded in revision 19.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "update"
+            }
+          },
+          "$ref": "#/$defs/UpdateRequest",
           "required": [
             "type"
           ]
@@ -2188,6 +2197,74 @@
             "repository",
             "commit",
             "path"
+          ]
+        }
+      ]
+    },
+    "DiskRequest": {
+      "description": "A question about the disk; answered with exactly one [`DiskReply`].",
+      "oneOf": [
+        {
+          "description": "Whether `folder`, as typed, can be a project's: `~` is the home\nfolder. Answered with [`DiskReply::Folder`].",
+          "type": "object",
+          "properties": {
+            "folder": {
+              "type": "string"
+            },
+            "request": {
+              "type": "string",
+              "const": "check_folder"
+            }
+          },
+          "required": [
+            "request",
+            "folder"
+          ]
+        },
+        {
+          "description": "Whether the file at `path` is text. Answered with\n[`DiskReply::File`].",
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "request": {
+              "type": "string",
+              "const": "inspect_file"
+            }
+          },
+          "required": [
+            "request",
+            "path"
+          ]
+        },
+        {
+          "description": "The screenshot at `path`, one of those listed, scaled to fit in\n`width` × `height` pixels. Answered with [`DiskReply::Picture`].",
+          "type": "object",
+          "properties": {
+            "height": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "path": {
+              "type": "string"
+            },
+            "request": {
+              "type": "string",
+              "const": "read_screenshot"
+            },
+            "width": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "request",
+            "path",
+            "width",
+            "height"
           ]
         }
       ]
@@ -3631,6 +3708,24 @@
         "incoming",
         "behind",
         "ahead"
+      ]
+    },
+    "UpdateRequest": {
+      "description": "What the user asks about new versions. What came of it shows in\n[`Updates`].",
+      "oneOf": [
+        {
+          "description": "Looks for a new version, and installs it. Nothing while floon\nlooks for one already.",
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "string",
+              "const": "check"
+            }
+          },
+          "required": [
+            "request"
+          ]
+        }
       ]
     },
     "Value": {

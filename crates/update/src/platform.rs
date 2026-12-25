@@ -1,6 +1,6 @@
 //! Which build to download, and whether this installation updates itself.
 
-use std::fmt;
+use protocol::Managed;
 
 /// Release target of the running executable, if releases exist for it.
 #[must_use]
@@ -18,26 +18,14 @@ pub fn target() -> Option<&'static str> {
     }
 }
 
-/// Why an installation does not update itself.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Managed {
-    /// A development build.
-    Development,
-    /// Disabled through the environment.
-    Disabled,
-    /// Installed by a package manager, which updates it.
-    PackageManager(&'static str),
-}
-
-impl fmt::Display for Managed {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Development => f.write_str("this is a development build"),
-            Self::Disabled => {
-                write!(f, "self-update is disabled by {}", meta::env_var("NO_SELF_UPDATE"))
-            }
-            Self::PackageManager(name) => write!(f, "it was installed with {name}"),
+/// Why an installation does not update itself, for people.
+pub(crate) fn why(managed: &Managed) -> String {
+    match managed {
+        Managed::Development => "this is a development build".to_owned(),
+        Managed::Disabled => {
+            format!("self-update is disabled by {}", meta::env_var("NO_SELF_UPDATE"))
         }
+        Managed::PackageManager { name } => format!("it was installed with {name}"),
     }
 }
 
@@ -66,7 +54,7 @@ pub fn managed() -> Result<(), Managed> {
         return Err(Managed::Disabled);
     }
     if let Some(name) = executable().ok().as_deref().and_then(package_manager) {
-        return Err(Managed::PackageManager(name));
+        return Err(Managed::PackageManager { name: name.to_owned() });
     }
     Ok(())
 }

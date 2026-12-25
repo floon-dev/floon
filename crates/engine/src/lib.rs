@@ -26,6 +26,7 @@ mod clients;
 mod commands;
 mod conversations;
 mod databases;
+mod disk;
 mod file_lock;
 mod file_ops;
 mod folders;
@@ -57,7 +58,7 @@ use std::{
 use model::{PaneId, ProjectId, SessionRef, View, Workspace};
 use protocol::{
     Activity, AgentActivity, AgentSessions, Command, DeviceRequest, Devices, ErrorCode, Event,
-    MOST_NAMED, PaneInput, SyncState, VisitRequest, Visits,
+    MOST_NAMED, PaneInput, SyncState, UpdateRequest, Updates, VisitRequest, Visits,
 };
 use store::{Saved, StateError, StateStore};
 use term::{GhosttyEmulator, GridSize, SpawnSpec, TerminalEvent, TerminalSession};
@@ -83,9 +84,8 @@ use crate::{
     terminals::Terminals,
 };
 
-pub use file_ops::is_text;
-pub use folders::{expand_home, project_folder};
-pub use parts::{DeviceServer, PartServer, ScreensInto, VisitServer};
+pub use folders::expand_home;
+pub use parts::{DeviceServer, PartServer, ScreensInto, UpdateServer, VisitServer};
 pub use syncing::SyncOptions;
 pub use wire::WireClient;
 
@@ -217,6 +217,7 @@ pub fn start_with(
         shutting_down: false,
         devices: Desk::default(),
         visits: Desk::default(),
+        updates: Desk::default(),
         presence: presence.clone(),
     };
     let handle = EngineHandle::new(incoming_tx, presence);
@@ -281,7 +282,7 @@ struct Engine {
     search: Search,
     /// Git operations running, and fetches.
     git_work: GitWork,
-    /// Screenshots taken lately, once a user interface asks for them.
+    /// Screenshots taken lately, once told where to watch for them.
     screenshots: Screenshots,
     /// The agents' conversations that clients watch.
     conversations: Conversations,
@@ -293,6 +294,7 @@ struct Engine {
     devices: Desk<DeviceRequest, Devices>,
     /// Others' sessions joined, also another part's.
     visits: Desk<VisitRequest, Visits>,
+    updates: Desk<UpdateRequest, Updates>,
     /// Whether the user is at the window of an interface.
     presence: Presence,
     /// Agent sessions synced to the projects' remotes.
@@ -339,6 +341,8 @@ impl Engine {
                     Some(Incoming::Disconnect(client)) => self.disconnect(client),
                     Some(Incoming::Devices(told)) => self.on_devices(told),
                     Some(Incoming::Visits(told)) => self.on_visits(told),
+                    Some(Incoming::Updates(told)) => self.on_updates(told),
+                    Some(Incoming::WatchScreenshots(folder)) => self.screenshots.watch(folder),
                     Some(Incoming::VisitedScreen(pane)) => self.on_visited_screen(pane),
                     Some(Incoming::Request { client, request, command }) => {
                         let route = Route { client, request };
@@ -558,7 +562,7 @@ impl Engine {
             }
             Command::Git(request) => self.git(route, request),
             Command::Database(request) => self.database(route, request),
-            Command::WatchScreenshots { folder } => self.screenshots.watch(folder),
+            Command::Disk(request) => self.disk_request(route, request),
             Command::DismissScreenshot { path } => {
                 let list = self.screenshots.dismiss(&path);
                 self.publish_screenshots(list);
@@ -569,6 +573,7 @@ impl Engine {
             }
             Command::Device(request) => self.device_request(route, request),
             Command::Visit(request) => self.visit_request(route, request),
+            Command::Update(request) => self.update_request(route, request),
             Command::WindowUse { change } => {
                 self.presence.note(route.client, change, Instant::now());
             }

@@ -15,6 +15,7 @@ mod command;
 mod conversation;
 mod database;
 mod devices;
+mod disk;
 mod event;
 mod file_op;
 mod files;
@@ -29,6 +30,7 @@ mod sharing;
 pub mod shell;
 mod snapshot;
 mod syncing;
+mod updates;
 mod visits;
 pub mod wire;
 
@@ -55,6 +57,7 @@ pub use devices::{
     DeviceId, DeviceRequest, Devices, PairedDevice, PairingAsk, PairingInvite, RelayState,
     WindowUse,
 };
+pub use disk::{DiskReply, DiskRequest};
 pub use event::{Attention, ErrorCode, Event};
 pub use file_op::{FileOp, NameError, entry_path};
 pub use files::{
@@ -78,6 +81,7 @@ pub use sharing::{
 };
 pub use snapshot::{Snapshot, Status};
 pub use syncing::{Newer, SessionSync, SyncProgress, SyncState, SyncedVersion};
+pub use updates::{Managed, UpdateProgress, UpdateRequest, Updates};
 pub use visits::{
     FloonId, Joining, Notice, Pairing, VisitRequest, VisitedFloon, Visits, WebAppHere,
 };

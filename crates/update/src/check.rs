@@ -12,33 +12,14 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use protocol::UpdateProgress as Progress;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 
-use crate::{Managed, Release, Step, current_version, install_with, latest, managed};
+use crate::{Release, Step, current_version, install_with, latest, managed};
 
 /// How long what the release server said holds.
 const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
-
-/// How far a check got, for the user interface.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Progress {
-    /// Asking the release server.
-    Checking,
-    /// The running version is the latest.
-    UpToDate,
-    /// A newer release exists and is not installed: automatic installs are
-    /// off, or this installation does not update itself (`why`).
-    Available { version: Version, why: Option<Managed> },
-    /// Downloading the release; `percent` once the size is known.
-    Downloading { version: Version, percent: Option<u8> },
-    /// Verifying and putting the new executable in place.
-    Installing { version: Version },
-    /// Installed; it runs from the next start.
-    Installed { from: Version, to: Version },
-    /// The check or the install failed; the next start tries again.
-    Failed { installing: bool, error: String },
-}
 
 /// What the last check found, kept between starts.
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -128,7 +109,7 @@ impl Checker {
             };
         }
         self.save_logged(&record);
-        let version = release.version.clone();
+        let version = release.version.to_string();
         if !release.is_newer() || !release.built {
             if release.is_newer() {
                 tracing::info!(%version, "release not built for this platform yet");
@@ -144,8 +125,8 @@ impl Checker {
             report(Progress::Available { version, why: Some(why) });
             return;
         }
-        if record.installed_here(&version) {
-            report(Progress::Installed { from: current, to: version });
+        if record.installed_here(&release.version) {
+            report(Progress::Installed { from: current.to_string(), to: version });
             return;
         }
         report(Progress::Downloading { version: version.clone(), percent: None });
@@ -162,10 +143,10 @@ impl Checker {
         });
         match result {
             Ok(()) => {
-                record.installed = Some(version.clone());
+                record.installed = Some(release.version.clone());
                 record.installed_as = crate::executable().ok();
                 self.save_logged(&record);
-                report(Progress::Installed { from: current, to: version });
+                report(Progress::Installed { from: current.to_string(), to: version });
             }
             Err(err) => {
                 tracing::warn!(%err, "update not installed");

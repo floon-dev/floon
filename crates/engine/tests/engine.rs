@@ -5,8 +5,8 @@ use std::{sync::Arc, time::Duration};
 use engine::{ClientOptions, Connection, SessionsSent};
 use model::{Axis, View, Workspace};
 use protocol::{
-    AskKind, Command, DeviceRequest, Devices, ErrorCode, Event, Grant, PaneInput, RequestId,
-    Unshare, ViewCommand, VisitRequest, Visits, WindowUse,
+    AskKind, Command, DeviceRequest, Devices, DiskReply, DiskRequest, ErrorCode, Event, Grant,
+    PaneInput, RequestId, Unshare, UpdateRequest, ViewCommand, VisitRequest, Visits, WindowUse,
     wire::{ClientMessage, Hello, PROTOCOL_VERSION, ServerMessage},
 };
 use store::{Saved, StateStore};
@@ -994,3 +994,50 @@ async fn sessions_joined_reach_interfaces_and_not_phones() {
     }
     started.client.connection.send(Command::Shutdown);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn interfaces_ask_about_the_disk_and_phones_do_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut started = engine::start(Saved::default(), None, dir.path());
+    let mut phone = started.handle.connect(ClientOptions::device(Grant::Owner));
+    let folder = DiskRequest::CheckFolder { folder: dir.path().to_owned() };
+    let request = phone.connection.send(Command::Disk(folder.clone()));
+    assert_eq!(error_for(&mut phone.events, request).await, ErrorCode::NotAllowed);
+    let request = phone.connection.send(Command::Update(UpdateRequest::Check));
+    assert_eq!(error_for(&mut phone.events, request).await, ErrorCode::NotAllowed);
+
+    let client = &mut started.client;
+    assert_eq!(ask(client, folder).await, DiskReply::Folder { root: dir.path().to_owned() });
+
+    // An image is read only as a screenshot listed: once it is, in the
+    // folder told, also when that is another later.
+    let shots = dir.path().join("shots");
+    std::fs::create_dir(&shots).unwrap();
+    started.handle.watch_screenshots(Some(dir.path().join("before")));
+    started.handle.watch_screenshots(Some(shots.clone()));
+    let path = shots.join("one.png");
+    let read = DiskRequest::ReadScreenshot { path: path.clone(), width: 8, height: 8 };
+    // Answered once the folder is watched, as requests are taken in order.
+    assert!(matches!(ask(client, read.clone()).await, DiskReply::Refused { .. }));
+    std::fs::write(&path, PNG).unwrap();
+    next(&mut client.events, |event| match event {
+        Event::Screenshots { screenshots } => (screenshots[0].path == path).then_some(()),
+        _ => None,
+    })
+    .await;
+    assert!(matches!(ask(client, read).await, DiskReply::Picture { .. }));
+    client.connection.send(Command::Shutdown);
+}
+
+/// The answer to what `client` asks about the disk.
+async fn ask(client: &mut engine::Client, request: DiskRequest) -> DiskReply {
+    let asked = client.connection.send(Command::Disk(request));
+    next(&mut client.events, |event| match event {
+        Event::Disk { request, reply } if request == asked => Some(reply),
+        _ => None,
+    })
+    .await
+}
+
+/// One pixel.
+const PNG: &[u8] = b"\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90\x77\x53\xde\x00\x00\x00\x0c\x49\x44\x41\x54\x78\x9c\x63\xb8\x60\x60\x00\x00\x03\x04\x01\x31\x74\xbf\x75\x77\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82";

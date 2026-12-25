@@ -39,7 +39,7 @@ clients at once (`crates/engine/src/clients.rs`):
 - What a client may ask is its **permit** (`crates/protocol/src/rights.rs`):
   whose it is, and which rights it has. Every command needs one right. A
   device has neither databases, sync nor the computer floon runs on, so
-  that `shutdown` and `watch_screenshots`, for example, are refused.
+  that `shutdown` and `device`, for example, are refused.
 
 ## Messages
 

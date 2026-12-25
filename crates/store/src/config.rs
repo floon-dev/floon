@@ -2,6 +2,9 @@
 //!
 //! Every field has a default, so an empty or partial file is valid and new
 //! settings never break existing configurations.
+//!
+//! One file for all of floon: `ui` and `keys` are the terminal interface's,
+//! the rest is the service's. Each reads and follows its own part.
 
 use std::path::{Path, PathBuf};
 

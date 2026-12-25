@@ -102,15 +102,42 @@ def files():
         f.see("GNU nano", "two")
         f.key("C-x")
         f.gone("GNU nano")
+        # The menu offers the editor for a text, not for another file.
+        f.shell("printf 'a\\0b' > data.bin")
+        f.wait_at("data.bin", within=RIGHT)
+        f.click("data.bin", button=2, within=RIGHT)
+        f.see("Rename…", "Delete…")
+        assert not f.find("Open in split")
+        f.key("Escape")
+        f.gone("Rename…")
+        f.click("a.txt", button=2, within=RIGHT)
+        f.click("Open in split")
+        # Too narrow for nano's name: its keys tell it.
+        f.see("^X", "two")
+        f.key("C-x")
+        f.gone("^X")
         # A folder that is not there is refused, one that is opens.
-        f.shell("mkdir -p ../other")
+        f.shell("mkdir -p ../other && ln -s other ../linked")
         f.click("+", within=(18, 24))
         f.see("New project")
         retype(f, str(f.dir / "missing"))
-        time.sleep(0.5)
-        f.see("New project", "missing")
+        f.see("New project", "missing is not a f")
         retype(f, str(f.dir / "other"))
         f.wait_at("other", within=LEFT)
+        # Its settings say so too, and save nothing; then another folder.
+        f.click("other", button=2, within=LEFT)
+        f.click("Settings…")
+        f.see("Project settings")
+        f.key("Tab")
+        retype(f, str(f.dir / "missing"))
+        f.see("Project settings", "missing is not a f")
+        retype(f, str(f.dir / "linked"))
+        f.gone("Project settings")
+        # Where a folder leads that is a link.
+        x, y = f.wait_at("other", within=LEFT)
+        time.sleep(1.5)
+        f.mouse(35, x, y)
+        f.see("linked → ")
         f.click("other", button=2, within=LEFT)
         f.click("Remove project")
         f.see("Remove project?")
@@ -202,10 +229,31 @@ def screenshots():
         f.see("Screenshots you take show here")
         (pictures / "shot.png").write_bytes(png(64, 48))
         f.gone("Screenshots you take show here")
-        f.see("shot") if f.find("shot") else None
+        # Drawn in the image's colour.
+        f.until(lambda: "208;48;48" in f.tmux("capture-pane", "-pe", "-t", "main"), "the picture")
+        assert not f.find("No preview")
+        (pictures / "broken.png").write_bytes(b"no image")
+        f.see("No preview")
         # The configuration applies while floon runs.
         f.config.write_text(f.config.read_text().replace('icons = "unicode"', 'icons = "unicode"\neditor = "cat"'))
         f.see("Configuration reloaded")
+        # Another folder too: what is saved there is listed.
+        others = f.dir / "others"
+        others.mkdir()
+        f.config.write_text(f.config.read_text().replace(str(pictures), str(others)))
+        time.sleep(1)
+        for shot in pictures.iterdir():
+            shot.unlink()
+        (others / "late.png").write_bytes(png(48, 64))
+        f.wait_at("just now")
+
+
+def updates():
+    """Asked for, floon looks for a new version, and says what it found."""
+    with open_floon("updates", env={"FLOON_NO_SELF_UPDATE": "1"}) as f:
+        f.click("Check for updates")
+        f.until(lambda: any(said in f.screen() for said in (
+            "No update available", "self-update off", "Could not check")), "an answer", timeout=30)
 
 
 def png(width, height):
@@ -324,4 +372,4 @@ def startup():
         assert len(kept) == 1, kept
 
 
-ALL = [workspace, startup, files, git, database, screenshots, sharing, devices]
+ALL = [workspace, startup, files, git, database, screenshots, updates, sharing, devices]

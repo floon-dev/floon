@@ -70,7 +70,8 @@ pub(crate) fn apply(
         | Command::ReadAttachment { .. }
         | Command::Git(_)
         | Command::Database(_)
-        | Command::WatchScreenshots { .. }
+        | Command::Disk(_)
+        | Command::Update(_)
         | Command::DismissScreenshot { .. }
         | Command::ClearScreenshots
         | Command::Share { .. }

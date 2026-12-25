@@ -1,7 +1,10 @@
 //! The mouse: clicks on the interface's elements, drags of lines and
 //! selections, and what the programs in the terminals asked for.
 
-use std::time::{Duration, Instant};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use crossterm::event::{KeyModifiers, MouseButton as CtButton, MouseEvent, MouseEventKind};
 use model::{Axis, PaneId, PanelKind, ProjectId, Side, TabId, Target, Tool};
@@ -9,7 +12,7 @@ use protocol::{ChangeRowKind, Command, EntryKind, FileStatus, PaneInput, RowKind
 use ratatui::layout::{Position, Rect};
 use screen::{MouseAction, MouseButton, MouseInput, Scroll};
 
-use super::{App, Drag};
+use super::{App, Drag, disk::FileMenu};
 use crate::{
     actions::{self, Action},
     hit::{DialogButton, GitCount, Hit, Movable, PaneButton, SheetHit, ShellButton},
@@ -445,7 +448,7 @@ impl App {
                 return false;
             }
             Hit::UpdateStatus => {
-                self.check_for_updates(true, true);
+                self.check_for_updates();
                 return false;
             }
             Hit::ExpandProjects(expanded) => {
@@ -1074,14 +1077,18 @@ impl App {
                 else {
                     return;
                 };
+                let root = self.tools.files.root_of(index);
+                if !row.is_folder() {
+                    let (file, root) = (row.path.clone(), root.map(Path::to_owned));
+                    return self.ask_file_menu(FileMenu { file, root, at });
+                }
                 let entry = actions::FileEntry {
                     path: &row.path,
-                    kind: if row.is_folder() { EntryKind::Folder } else { EntryKind::File },
+                    kind: EntryKind::Folder,
                     root: matches!(row.kind, RowKind::Root { .. }),
-                    text: row.is_folder() || engine::is_text(&row.path),
+                    text: false,
                     changed: self.tools.files.has_diff(&row.path),
                 };
-                let root = self.tools.files.root_of(index);
                 let project = self.snapshot().active_project().map(|p| p.id);
                 actions::file_menu(entry, root, project)
             }
@@ -1089,11 +1096,15 @@ impl App {
                 self.tools.focus(Some(Tool::Files));
                 self.tools.files.search.select(index);
                 let Some(found) = self.tools.files.search.current() else { return };
+                if found.kind == EntryKind::File {
+                    let (file, root) = (found.path.clone(), Some(found.root.clone()));
+                    return self.ask_file_menu(FileMenu { file, root, at });
+                }
                 let entry = actions::FileEntry {
                     path: &found.path,
                     kind: found.kind,
                     root: false,
-                    text: found.kind == EntryKind::Folder || engine::is_text(&found.path),
+                    text: false,
                     changed: self.tools.files.has_diff(&found.path),
                 };
                 let project = self.snapshot().active_project().map(|p| p.id);

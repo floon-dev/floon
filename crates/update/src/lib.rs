@@ -9,10 +9,11 @@ mod check;
 mod install;
 mod platform;
 
-pub use check::{Checker, Progress};
+pub use check::Checker;
 pub use install::{Step, install, install_with};
-pub use platform::{Managed, executable, managed, target};
+pub use platform::{executable, managed, target};
 
+use protocol::Managed;
 use semver::Version;
 
 /// Errors while looking for or installing updates.
@@ -28,7 +29,7 @@ pub enum Error {
     Checksum,
     #[error("no release is available for this platform")]
     UnsupportedPlatform,
-    #[error("updates are managed elsewhere: {0}")]
+    #[error("updates are managed elsewhere: {}", platform::why(.0))]
     NotManaged(Managed),
     #[error(transparent)]
     Io(#[from] std::io::Error),

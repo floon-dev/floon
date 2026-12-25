@@ -55,20 +55,21 @@ the service runs without the terminal interface or on another computer.
   computer: `Command::Visit` and `Event::Visits`. Their screens are apart
   from floon's own terminals (`Started::visited`), which its devices may
   watch
-- [ ] **The service's settings:** the terminal interface loads and watches
-  `config.toml`, and passes the screenshots folder on. That folder, the
-  relay and updates are the service's; keys, icons and animations are the
-  interface's
-- [ ] **Updates** (`update`): checked and installed by the terminal
-  interface
+- [x] **The service's settings:** `service` reads and follows its own part
+  of `config.toml`: the screenshots folder, the relay and updates. Keys,
+  icons, animations and the editor are the interface's, in the same file
+- [x] **Updates** (`update`): a part of `service`, asked with
+  `Command::Update`, told with `Event::Updates`
 - [x] **Whether the user is at the computer:** every interface says how its
   window is used (`Command::WindowUse`); the engine works it out for all of
   them, and `remote` holds back notifications to phones meanwhile
 - [ ] **Changes to a table not submitted:** the rules are in `edits`, the
   changes in the terminal interface's memory, lost when it closes
-- [ ] **Reading the service's disk** from the terminal interface: whether
-  a project's folder exists and where a link leads, whether a file is
-  text, screenshots' images, the home folder in paths
+- [x] **Reading the service's disk** from the terminal interface: whether
+  a folder is there, whether a file is text and a screenshot's picture,
+  scaled, are `Command::Disk`; where a project's link leads is in the
+  activity. The home folder, `~` in paths, is still the interface's own:
+  the same while both run as the same user on one computer
 
 ## To open
 
@@ -77,8 +78,8 @@ terminal interface in floon's own process.
 
 - [ ] **Databases**, and the tabs of tables and consoles
 - [ ] **Session sync**
-- [ ] **Choosing the screenshots folder**
-- [ ] **Stopping floon**
+- [ ] **Asking about the disk**
+- [ ] **Stopping and updating floon**
 - [ ] **Managing devices**, and saying that the user is at the computer
 - [ ] **Joining others' sessions**
 
@@ -92,6 +93,7 @@ terminal interface in floon's own process.
   one scroll position for all, and only the terminal interface's view is
   saved. Of others' sessions, the screens watched are those the last
   interface asked for
+- [ ] The screenshots listed so far, for an interface that connects later
 - [ ] The screens of others' sessions on the wire: `WireClient` sends
   floon's own
 - [ ] Reading and saving a file's contents, for interfaces with an editor

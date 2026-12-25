@@ -6,9 +6,9 @@ use model::{PaneId, PersonId, View, Workspace};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Activity, AgentSessions, Ask, AskId, ConversationUpdate, DatabaseReply, Devices, Entry, Folder,
-    Found, GitAction, GitReply, GitStatus, Invite, Overview, Presence, RequestId, Screenshot,
-    SharedSession, SyncState, Unshare, Visits,
+    Activity, AgentSessions, Ask, AskId, ConversationUpdate, DatabaseReply, Devices, DiskReply,
+    Entry, Folder, Found, GitAction, GitReply, GitStatus, Invite, Overview, Presence, RequestId,
+    Screenshot, SharedSession, SyncState, Unshare, Updates, Visits,
 };
 
 /// A notification from the engine.
@@ -51,8 +51,10 @@ pub enum Event {
     /// The repositories where a git operation runs, and which; sent to all
     /// whenever it changes. Another one there waits until it ends.
     GitBusy { busy: BTreeMap<PathBuf, GitAction> },
-    /// The screenshots taken since the engine was asked to watch for
-    /// them, the latest first; sent after every change.
+    /// The answer to a [`Command::Disk`](crate::Command), to the client
+    /// that asked. Added in revision 19.
+    Disk { request: RequestId, reply: DiskReply },
+    /// The screenshots taken since floon started, the latest first; sent after every change.
     Screenshots { screenshots: Arc<Vec<Screenshot>> },
     /// The conversation of the agent in a pane the receiver watches
     /// ([`Command::WatchConversations`](crate::Command)): all of it first,
@@ -123,6 +125,9 @@ pub enum Event {
     /// Others' floons the user joined; to clients that may join them,
     /// first and after every change. Added in revision 18.
     Visits { visits: Arc<Visits> },
+    /// How looking for a new version of floon goes; to floon's own
+    /// interface, first and after every change. Added in revision 19.
+    Updates { updates: Arc<Updates> },
     /// All terminals are stopped and the workspace and view are saved.
     ShutdownComplete,
 }

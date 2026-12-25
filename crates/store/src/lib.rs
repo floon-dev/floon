@@ -6,7 +6,9 @@ mod state;
 mod sync_identity;
 mod watch;
 
-pub use config::{Config, ConfigError, IconSet, KeyConfig, RemoteConfig, UiConfig, UpdateConfig};
+pub use config::{
+    Config, ConfigError, IconSet, KeyConfig, RemoteConfig, ScreenshotConfig, UiConfig, UpdateConfig,
+};
 pub use state::{Saved, StateError, StateLock, StateStore};
 pub use sync_identity::{
     load_or_create_computer_id, load_or_create_sync_identity, load_sync_identity,

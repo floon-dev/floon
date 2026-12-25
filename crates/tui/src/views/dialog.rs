@@ -394,6 +394,17 @@ impl Dialog {
         fields + u16::from(self.error_row())
     }
 
+    /// The folder typed for a project, where the dialog asks for one.
+    #[must_use]
+    pub fn folder(&self) -> Option<&str> {
+        let input = match &self.on_confirm {
+            OnConfirm::CreateProject | OnConfirm::ChangeFolder(_) => self.input.as_ref(),
+            OnConfirm::ProjectSettings(_) => self.settings.as_ref().map(|s| &s.folder),
+            _ => None,
+        };
+        input.map(|input| input.value().trim())
+    }
+
     /// Whether what the dialog acts on still exists.
     #[must_use]
     pub fn is_valid(&self, workspace: &model::Workspace) -> bool {

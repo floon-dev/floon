@@ -1,6 +1,6 @@
 [package]
 name = "service"
-description = "floon without an interface: the engine, the user's devices and joined sessions."
+description = "floon without an interface: the engine, the user's devices, joined sessions, updates and settings."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,11 +12,13 @@ publish.workspace = true
 engine.workspace = true
 guest.workspace = true
 meta.workspace = true
+protocol.workspace = true
 remote.workspace = true
 store.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+update.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

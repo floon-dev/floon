@@ -16,5 +16,9 @@ once the move is done.
   found; cancelling the pulse of `StatusDot` does not stop it.
 - [ ] **The app's open conversation does not say that the phone was
   removed;** only the list shows "Offline".
+- [ ] **A pairing link used within milliseconds is not answered:** it shows
+  before the relay has the invite, and a device that asks sooner waits in
+  vain. Nobody scans that fast, but `crates/guest/tests/pair_floon.rs`
+  fails with it now and then on a busy computer.
 - [ ] **A key within about 1 ms of changing panes goes to the pane
   before.** Part of the move itself: see [architecture.md](architecture.md).

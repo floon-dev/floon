@@ -65,6 +65,8 @@ pub(crate) struct Observation {
     pub project_branches: HashMap<ProjectId, String>,
     /// Projects whose folder does not exist.
     pub missing: HashSet<ProjectId>,
+    /// Where projects' folders lead that are links.
+    pub links: HashMap<ProjectId, PathBuf>,
     /// The questions agents wait for, as they keep them.
     pub forms: HashMap<PaneId, Form>,
 }
@@ -92,6 +94,14 @@ pub(crate) fn observe(processes: &mut Processes, targets: &Targets) -> Observati
         .filter(|(_, root)| !root.is_dir())
         .map(|(project, _)| *project)
         .collect();
+    let links = targets
+        .projects
+        .iter()
+        .filter_map(|(project, root)| {
+            let real = std::fs::canonicalize(root).ok()?;
+            (real != *root).then_some((*project, real))
+        })
+        .collect();
     let forms = targets
         .asking
         .iter()
@@ -103,6 +113,7 @@ pub(crate) fn observe(processes: &mut Processes, targets: &Targets) -> Observati
         pane_branches,
         project_branches,
         missing,
+        links,
         forms,
     }
 }
@@ -249,7 +260,13 @@ impl Monitor {
             .filter(|project| workspace.projects.iter().any(|p| p.id == **project))
             .copied()
             .collect();
-        Activity { panes, branches: observation.project_branches.clone(), missing }
+        let links = observation
+            .links
+            .iter()
+            .filter(|(project, _)| workspace.project(**project).is_some())
+            .map(|(project, real)| (*project, real.clone()))
+            .collect();
+        Activity { panes, branches: observation.project_branches.clone(), missing, links }
     }
 
     /// What the agent tells of its state, through its handler; else what

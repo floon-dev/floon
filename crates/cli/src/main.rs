@@ -168,18 +168,18 @@ fn run(paths: &meta::Paths, config_path: std::path::PathBuf) -> miette::Result<(
         service::ClaimError::State(err) => miette::miette!("{err}"),
     })?;
     let cwd = std::env::current_dir().into_diagnostic()?;
-    let update_checker = update::Checker::new(paths.state_dir());
 
     let runtime = tokio::runtime::Runtime::new()
         .into_diagnostic()
         .wrap_err("failed to start the async runtime")?;
     runtime
         .block_on(async {
-            let options = service::Options { relay: config.remote.relay.clone(), cwd };
+            let options =
+                service::Options { config: config.clone(), config_path: config_path.clone(), cwd };
             // The parts beside the engine run until the interface ends.
             let service::Service { engine, remote: _remote, guest: _guest, problems } =
                 service::start(paths, &claim, options);
-            let options = tui::Options { config, config_path, update_checker, problems };
+            let options = tui::Options { config, config_path, problems };
             tui::run(engine, options).await
         })
         .into_diagnostic()

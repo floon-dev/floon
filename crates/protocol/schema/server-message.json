@@ -161,6 +161,13 @@
             "type": "string"
           }
         },
+        "links": {
+          "description": "Where projects' folders lead that are links, or are in one. Added\nin revision 19.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
         "missing": {
           "description": "Projects whose folder does not exist, e.g. as it was renamed or\nmoved: their terminals start in the home folder.",
           "type": "array",
@@ -1732,6 +1739,83 @@
         }
       ]
     },
+    "DiskReply": {
+      "description": "The answer to a [`DiskRequest`].",
+      "oneOf": [
+        {
+          "description": "The folder, with the home folder written out.",
+          "type": "object",
+          "properties": {
+            "reply": {
+              "type": "string",
+              "const": "folder"
+            },
+            "root": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "reply",
+            "root"
+          ]
+        },
+        {
+          "description": "`text`: for an editor, rather than an image or another binary file,\nfor the app the system chose for it. A file that cannot be read\ncounts as text: the editor then says why.",
+          "type": "object",
+          "properties": {
+            "reply": {
+              "type": "string",
+              "const": "file"
+            },
+            "text": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "reply",
+            "text"
+          ]
+        },
+        {
+          "description": "An image, in base64, and its type, e.g. `image/png`.",
+          "type": "object",
+          "properties": {
+            "data": {
+              "type": "string"
+            },
+            "media_type": {
+              "type": "string"
+            },
+            "reply": {
+              "type": "string",
+              "const": "picture"
+            }
+          },
+          "required": [
+            "reply",
+            "media_type",
+            "data"
+          ]
+        },
+        {
+          "description": "It cannot be; `why`, for people.",
+          "type": "object",
+          "properties": {
+            "reply": {
+              "type": "string",
+              "const": "refused"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "reply",
+            "why"
+          ]
+        }
+      ]
+    },
     "Entry": {
       "description": "One thing said or done in a conversation.",
       "type": "object",
@@ -2146,7 +2230,28 @@
           ]
         },
         {
-          "description": "The screenshots taken since the engine was asked to watch for\nthem, the latest first; sent after every change.",
+          "description": "The answer to a [`Command::Disk`](crate::Command), to the client\nthat asked. Added in revision 19.",
+          "type": "object",
+          "properties": {
+            "reply": {
+              "$ref": "#/$defs/DiskReply"
+            },
+            "request": {
+              "$ref": "#/$defs/RequestId"
+            },
+            "type": {
+              "type": "string",
+              "const": "disk"
+            }
+          },
+          "required": [
+            "type",
+            "request",
+            "reply"
+          ]
+        },
+        {
+          "description": "The screenshots taken since floon started, the latest first; sent after every change.",
           "type": "object",
           "properties": {
             "screenshots": {
@@ -2513,6 +2618,23 @@
           "required": [
             "type",
             "visits"
+          ]
+        },
+        {
+          "description": "How looking for a new version of floon goes; to floon's own\ninterface, first and after every change. Added in revision 19.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "updates"
+            },
+            "updates": {
+              "$ref": "#/$defs/Updates"
+            }
+          },
+          "required": [
+            "type",
+            "updates"
           ]
         },
         {
@@ -3344,6 +3466,54 @@
         "context",
         "added",
         "removed"
+      ]
+    },
+    "Managed": {
+      "description": "Why an installation does not update itself.",
+      "oneOf": [
+        {
+          "description": "A development build.",
+          "type": "object",
+          "properties": {
+            "by": {
+              "type": "string",
+              "const": "development"
+            }
+          },
+          "required": [
+            "by"
+          ]
+        },
+        {
+          "description": "Disabled through the environment.",
+          "type": "object",
+          "properties": {
+            "by": {
+              "type": "string",
+              "const": "disabled"
+            }
+          },
+          "required": [
+            "by"
+          ]
+        },
+        {
+          "description": "Installed by a package manager, which updates it.",
+          "type": "object",
+          "properties": {
+            "by": {
+              "type": "string",
+              "const": "package_manager"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "by",
+            "name"
+          ]
+        }
       ]
     },
     "Newer": {
@@ -5745,6 +5915,166 @@
         "behind",
         "ahead"
       ]
+    },
+    "UpdateProgress": {
+      "description": "How far a check for a new version got.",
+      "oneOf": [
+        {
+          "description": "Asking the release server.",
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "checking"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "description": "The running version is the latest.",
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "up_to_date"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "description": "A newer release exists and is not installed: automatic installs are\noff, or this installation does not update itself (`why`).",
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "available"
+            },
+            "version": {
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Managed"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "version"
+          ]
+        },
+        {
+          "description": "Downloading the release; `percent` once the size is known.",
+          "type": "object",
+          "properties": {
+            "percent": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0
+            },
+            "state": {
+              "type": "string",
+              "const": "downloading"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "version"
+          ]
+        },
+        {
+          "description": "Verifying and putting the new executable in place.",
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "installing"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "version"
+          ]
+        },
+        {
+          "description": "Installed; it runs from the next start.",
+          "type": "object",
+          "properties": {
+            "from": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string",
+              "const": "installed"
+            },
+            "to": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "from",
+            "to"
+          ]
+        },
+        {
+          "description": "The check or the install failed; the next start tries again.",
+          "type": "object",
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "installing": {
+              "type": "boolean"
+            },
+            "state": {
+              "type": "string",
+              "const": "failed"
+            }
+          },
+          "required": [
+            "state",
+            "installing",
+            "error"
+          ]
+        }
+      ]
+    },
+    "Updates": {
+      "description": "What floon knows of new versions of itself.",
+      "type": "object",
+      "properties": {
+        "progress": {
+          "description": "How the last check went, or how far the one under way is; none\nbefore the first.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UpdateProgress"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
     },
     "Upstream": {
       "description": "How the checked-out branch stands against the branch it tracks, as of\nthe last fetch.",

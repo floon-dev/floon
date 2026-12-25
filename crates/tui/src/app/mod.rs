@@ -2,6 +2,7 @@
 //! handling, actions and drawing live in the submodules.
 
 mod database;
+mod disk;
 mod draw;
 mod git;
 mod guest;
@@ -24,7 +25,10 @@ use engine::ScreenSource;
 use engine::{Connection, Started};
 use futures::StreamExt;
 use model::{PaneId, PanelKind, PersonId, ProjectId, TabId, View, Workspace};
-use protocol::{Activity, AgentSessions, Command, Event, PaneInput, SyncState, WindowUse};
+use protocol::{
+    Activity, AgentSessions, Command, Event, PaneInput, SyncState, UpdateProgress, UpdateRequest,
+    Updates, WindowUse,
+};
 use ratatui::layout::{Position, Rect};
 use screen::{CursorShape, GridSize, MouseButton};
 use store::Config;
@@ -88,9 +92,6 @@ pub struct Options {
     pub config: Config,
     /// Watched for changes; edits apply without restart.
     pub config_path: PathBuf,
-    /// Looks for new versions and installs them: on start where the
-    /// configuration says so, and when the user asks.
-    pub update_checker: update::Checker,
     /// Problems found while starting, shown as errors.
     pub problems: Vec<String>,
 }
@@ -114,9 +115,6 @@ pub async fn run(started: Started, mut options: Options) -> Result<()> {
     let mut app = App::new(connection, (screens, visited), options, (&theme, picker));
     for problem in problems {
         app.toasts.push(Toast::new(problem, ToastKind::Error).lasting(STARTUP_PROBLEM));
-    }
-    if app.options.config.updates.check {
-        app.check_for_updates(app.options.config.updates.auto_install, false);
     }
     app.run(&mut guard, events, config_changes).await
 }
@@ -276,10 +274,8 @@ struct App {
     picker: Option<Picker>,
     /// The tab switcher, while the user goes through the tabs.
     switcher: Option<TabSwitcher>,
-    /// How the check for a new version went last, for the status bar.
-    update: Option<update::Progress>,
-    /// What the check that runs tells, until it ends.
-    updates: Option<UnboundedReceiver<update::Progress>>,
+    /// How looking for a new version goes, for the status bar.
+    updates: Arc<Updates>,
     /// Whether the check that runs was asked for by the user, who then
     /// gets an answer even when there is nothing new.
     update_asked: bool,
@@ -304,6 +300,8 @@ struct App {
     connection_dialog: Option<crate::views::connection_dialog::ConnectionDialog>,
     /// Requests about databases not answered yet, and what each was for.
     database_asks: HashMap<protocol::RequestId, database::DatabaseAsk>,
+    /// What waits for an answer about the disk.
+    disk_asks: HashMap<protocol::RequestId, disk::DiskAsk>,
     /// The whole screen as last drawn.
     screen: Rect,
     selection: Option<Selection>,
@@ -390,8 +388,7 @@ impl App {
             dialog: None,
             picker: None,
             switcher: None,
-            update: None,
-            updates: None,
+            updates: Arc::default(),
             update_asked: false,
             update_answered: None,
             commits: None,
@@ -402,6 +399,7 @@ impl App {
             sheets: crate::sheets::Sheets::default(),
             connection_dialog: None,
             database_asks: HashMap::new(),
+            disk_asks: HashMap::new(),
             screen: Rect::default(),
             selection: None,
             project_list: ProjectList::default(),
@@ -419,7 +417,6 @@ impl App {
         }
     }
 
-    #[expect(clippy::too_many_lines, reason = "one loop over every source of changes")]
     async fn run(
         &mut self,
         guard: &mut ScreenGuard,
@@ -440,7 +437,6 @@ impl App {
         }
         self.update_title();
         self.refresh_tools();
-        self.watch_screenshots();
         // Input handled since the last frame without drawing it.
         let mut deferred = 0;
         let quit = loop {
@@ -507,10 +503,6 @@ impl App {
                 () = tokio::time::sleep(Duration::from_secs(1)), if self.phone_counting_down() || self.share_counting_down() => {
                     needs_draw = true;
                 }
-                progress = next_update(&mut self.updates), if self.updates.is_some() => {
-                    self.on_update_progress(progress);
-                    needs_draw = true;
-                }
                 () = tokio::time::sleep_until((drawn_at + animation::FRAME).into()),
                     if self.animations.is_running() => {
                     needs_draw = true;
@@ -518,7 +510,7 @@ impl App {
                 () = tokio::time::sleep_until((drawn_at + SPINNER_FRAME).into()), if self.agent_working()
                 || self.tools.changes.is_busy()
                 || self.connection_dialog.as_ref().is_some_and(crate::views::connection_dialog::ConnectionDialog::is_busy)
-                || crate::views::status_bar::busy(self.update.as_ref()) => {
+                || self.updates.busy() => {
                     needs_draw = true;
                 }
                 () = sleep_until(tooltip_due), if tooltip_due.is_some() => {
@@ -635,7 +627,12 @@ impl App {
                     picker.clamp(total, rows);
                 }
             }
-            Event::Screenshots { screenshots } => self.shelf.update(screenshots),
+            Event::Screenshots { screenshots } => {
+                let new = self.shelf.update(screenshots);
+                self.ask_pictures(new);
+            }
+            Event::Disk { request, reply } => return self.on_disk_reply(request, reply),
+            Event::Updates { updates } => self.on_updates(updates),
             Event::Screen { pane } => {
                 let visited = self.guest.visiting.as_ref().is_some_and(|visit| visit.pane == pane);
                 return visited || self.layout.pane(pane).is_some();
@@ -757,46 +754,23 @@ impl App {
         }
     }
 
-    /// Looks for a new version on a thread of its own, and with `install`
-    /// installs it; the status bar shows how far it got. While a check
-    /// runs, another is not started.
-    pub(super) fn check_for_updates(&mut self, install: bool, asked: bool) {
-        if self.updates.is_some() {
+    /// Has floon look for a new version and install it; the status bar
+    /// shows how far it got.
+    pub(super) fn check_for_updates(&mut self) {
+        if self.updates.busy() {
             return;
         }
-        self.update_asked = asked;
+        self.update_asked = true;
         self.update_answered = None;
-        let (sender, receiver) = mpsc::unbounded_channel();
-        let checker = self.options.update_checker.clone();
-        // Detached: an unfinished check is simply repeated on the next start.
-        let thread = std::thread::Builder::new().name("update-check".into()).spawn(move || {
-            checker.run(install, asked, &mut |progress| drop(sender.send(progress)));
-        });
-        match thread {
-            Ok(_) => self.updates = Some(receiver),
-            Err(err) => tracing::warn!(%err, "update check not started"),
-        }
+        self.engine.send(Command::Update(UpdateRequest::Check));
     }
 
-    /// Shows how the update check goes; `None` once it ended.
-    fn on_update_progress(&mut self, progress: Option<update::Progress>) {
-        let Some(progress) = progress else {
-            self.updates = None;
-            return;
-        };
-        if progress == update::Progress::UpToDate && self.update_asked {
-            self.update_answered = Some(Instant::now() + UPDATE_ANSWER);
+    fn on_updates(&mut self, updates: Arc<Updates>) {
+        if !updates.busy() && std::mem::take(&mut self.update_asked) {
+            let none = updates.progress == Some(UpdateProgress::UpToDate);
+            self.update_answered = none.then(|| Instant::now() + UPDATE_ANSWER);
         }
-        self.update = Some(progress);
-    }
-
-    /// Asks the engine for the screenshots in the folder configured, else
-    /// where the system saves them.
-    fn watch_screenshots(&self) {
-        let folder = self.options.config.screenshots.folder.trim();
-        let folder =
-            (!folder.is_empty()).then(|| engine::expand_home(std::path::Path::new(folder)));
-        self.engine.send(Command::WatchScreenshots { folder });
+        self.updates = updates;
     }
 
     fn reload_config(&mut self) {
@@ -810,13 +784,9 @@ impl App {
                 self.screenshots_key = parse_binding(&config.keys.screenshots);
                 self.phone_key = parse_binding(&config.keys.phone);
                 self.hide_key = parse_binding(&config.keys.hide_projects);
-                let folder_changed = config.screenshots != self.options.config.screenshots;
                 self.animations.set_enabled(config.ui.animations);
                 self.theme = self.theme.with_icons(Icons::of(config.ui.icons));
                 self.options.config = config;
-                if folder_changed {
-                    self.watch_screenshots();
-                }
                 self.toast("Configuration reloaded", ToastKind::Info);
             }
             Ok(_) => {}
@@ -848,6 +818,9 @@ impl App {
     /// Handles user input; returns whether the user asked to quit.
     fn on_input(&mut self, event: InputEvent) -> bool {
         self.say_window_use(&event);
+        if is_press(&event) {
+            self.forget_awaited_menu();
+        }
         match event {
             InputEvent::Key(key) => self.on_key(key),
             InputEvent::Mouse(mouse) => self.on_mouse(mouse),
@@ -918,13 +891,15 @@ fn is_click(event: &InputEvent) -> bool {
     )
 }
 
-async fn next_update(
-    updates: &mut Option<UnboundedReceiver<update::Progress>>,
-) -> Option<update::Progress> {
-    match updates {
-        Some(updates) => updates.recv().await,
-        None => std::future::pending().await,
-    }
+/// Whether the user does something with `event`, rather than let go of a
+/// button or move the pointer.
+fn is_press(event: &InputEvent) -> bool {
+    matches!(
+        event,
+        InputEvent::Key(_)
+            | InputEvent::Paste(_)
+            | InputEvent::Mouse(MouseEvent { kind: MouseEventKind::Down(_), .. })
+    )
 }
 
 async fn sleep_until(deadline: Option<Instant>) {

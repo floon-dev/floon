@@ -48,7 +48,7 @@ class Failed(AssertionError):
 
 
 class Floon:
-    def __init__(self, name, *, real_home=False, relay="ws://127.0.0.1:9", size=(150, 42)):
+    def __init__(self, name, *, real_home=False, relay="ws://127.0.0.1:9", size=(150, 42), env=None):
         self.name = name
         self.size = size
         self.dir = RUNS / name
@@ -84,6 +84,7 @@ class Floon:
         self.env = {k: v for k, v in self.env.items() if not k.startswith(("CLAUDE", "ANTHROPIC"))}
         self.env.update({k: str(v) for k, v in folders.items()})
         self.env.update(HOME=str(self.home), SHELL="/bin/bash", TERM="xterm-256color")
+        self.env.update(env or {})
 
     # ---- running ---------------------------------------------------------
 

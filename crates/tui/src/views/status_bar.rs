@@ -2,12 +2,12 @@
 //! goes, and the buttons for the phone, screenshots, shortcuts and
 //! quitting.
 
+use protocol::{Managed, UpdateProgress as Progress, Updates};
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
     style::{Color, Modifier, Style},
 };
-use update::{Managed, Progress};
 
 use super::{
     Button, ICON_BUTTON, ViewContext, buttons_before, fill_row, put, screenshots::Shelf,
@@ -24,7 +24,7 @@ use crate::{
 #[expect(clippy::too_many_arguments, reason = "what the bar shows, each on its own")]
 pub fn render(
     area: Rect,
-    update: Option<&Progress>,
+    updates: &Updates,
     just_checked: bool,
     screenshots: &Shelf,
     phone_connected: bool,
@@ -87,7 +87,7 @@ pub fn render(
     x = put(buf, x, area.y, "  ·  ", ctx.theme.muted, end).right();
 
     // How updates go, as a link: a click looks for one.
-    let (symbol, text, style) = match update {
+    let (symbol, text, style) = match &updates.progress {
         Some(Progress::UpToDate) if just_checked => {
             (None, "No update available".to_owned(), ctx.theme.muted)
         }
@@ -127,7 +127,7 @@ fn describe(update: &Progress, ctx: &ViewContext<'_>) -> (Option<&'static str>, 
         Progress::Available { version, why: Some(Managed::Disabled) } => {
             (None, format!("{version} available · self-update off"), accent)
         }
-        Progress::Available { version, why: Some(Managed::PackageManager(manager)) } => {
+        Progress::Available { version, why: Some(Managed::PackageManager { name: manager }) } => {
             (None, format!("{version} available · update with {manager}"), accent)
         }
         Progress::Downloading { version, percent } => {
@@ -154,13 +154,4 @@ fn describe(update: &Progress, ctx: &ViewContext<'_>) -> (Option<&'static str>, 
             Style::new().fg(ctx.theme.danger),
         ),
     }
-}
-
-/// Whether the update goes on, so that its spinner turns.
-#[must_use]
-pub fn busy(update: Option<&Progress>) -> bool {
-    matches!(
-        update,
-        Some(Progress::Checking | Progress::Downloading { .. } | Progress::Installing { .. })
-    )
 }
