@@ -2,7 +2,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use engine::ScreenSource;
+use client::ScreenSource;
 use protocol::{Snapshot, Status};
 use ratatui::style::Style;
 

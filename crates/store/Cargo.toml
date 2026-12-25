@@ -1,6 +1,6 @@
 [package]
 name = "store"
-description = "Persistence: the user configuration and the saved workspace."
+description = "What the service keeps: the saved workspace, and who syncs sessions."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,16 +9,13 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-meta.workspace = true
 model.workspace = true
-notify.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sync.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
-toml.workspace = true
 tracing.workspace = true
 zeroize.workspace = true
 

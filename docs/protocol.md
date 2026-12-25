@@ -21,7 +21,9 @@ What they share with this repository is the protocol, not code.
 | `protocol` | Commands, events and the messages between processes |
 | `engine` | Runs the terminals and watches agents, folders and git |
 | `term` | Terminal emulation and processes |
-| `store` | Saved state and configuration |
+| `store` | Saved state |
+| `config` | The user's configuration |
+| `client` | How an interface reaches floon: commands, events and screens |
 | `tui` | The terminal interface |
 | `cli` | The `floon` program |
 

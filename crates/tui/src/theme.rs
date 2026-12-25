@@ -560,11 +560,11 @@ impl Icons {
     }
 
     #[must_use]
-    pub fn of(set: store::IconSet) -> &'static Self {
+    pub fn of(set: config::IconSet) -> &'static Self {
         match set {
-            store::IconSet::Auto if meta::icon_font_installed() => &Self::OCTICONS,
-            store::IconSet::Auto | store::IconSet::Unicode => &Self::UNICODE,
-            store::IconSet::Icons => &Self::OCTICONS,
+            config::IconSet::Auto if meta::icon_font_installed() => &Self::OCTICONS,
+            config::IconSet::Auto | config::IconSet::Unicode => &Self::UNICODE,
+            config::IconSet::Icons => &Self::OCTICONS,
         }
     }
 }

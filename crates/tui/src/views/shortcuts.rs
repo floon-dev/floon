@@ -1,6 +1,6 @@
 //! The list of keyboard shortcuts, for the dialog the status bar opens.
 
-use store::KeyConfig;
+use config::KeyConfig;
 
 use crate::keys::label;
 

@@ -10,9 +10,11 @@ mod updates;
 use std::path::{Path, PathBuf};
 
 pub use claim::{Claim, ClaimError};
+use client::Interface;
+use config::Config;
+use engine::EngineHandle;
 use guest::Guest;
 use remote::Remote;
-use store::Config;
 
 /// How the service starts.
 #[derive(Debug)]
@@ -28,7 +30,10 @@ pub struct Options {
 /// The service, running.
 #[derive(Debug)]
 pub struct Service {
-    pub engine: engine::Started,
+    /// Connects further clients.
+    pub engine: EngineHandle,
+    /// For the terminal interface, in this process.
+    pub interface: Interface,
     /// Serves the user's devices until dropped; none in another window
     /// than the first, or where it could not start.
     pub remote: Option<Remote>,
@@ -46,7 +51,7 @@ pub fn start(paths: &meta::Paths, claim: &Claim, options: Options) -> Service {
     let claim::Restored { saved, store, problem } = claim.restore();
     // Every window syncs its agents' sessions; they share what this
     // computer syncs, under a lock.
-    let engine = engine::start_with(
+    let engine::Started { handle: engine, client, screens, visited } = engine::start_with(
         saved,
         store,
         &options.cwd,
@@ -59,12 +64,17 @@ pub fn start(paths: &meta::Paths, claim: &Claim, options: Options) -> Service {
             databases: Some(folder.databases),
         },
     );
-    signals::shut_down_on_signals(engine.handle.clone());
-    settings::follow(&engine.handle, options.config_path, &options.config);
+    signals::shut_down_on_signals(engine.clone());
+    settings::follow(&engine, options.config_path, &options.config);
     let checker = update::Checker::new(paths.state_dir());
-    updates::serve(&engine.handle, checker, &options.config.updates);
-    let mut service =
-        Service { engine, remote: None, guest: None, problems: problem.into_iter().collect() };
+    updates::serve(&engine, checker, &options.config.updates);
+    let mut service = Service {
+        engine,
+        interface: Interface { client, screens, visited },
+        remote: None,
+        guest: None,
+        problems: problem.into_iter().collect(),
+    };
     // One window serves phones, so that they see one workspace, and joins
     // others' sessions, with one key for this computer.
     if claim.is_first() {
@@ -115,7 +125,7 @@ fn start_remote(
         name: remote::host_name(),
         sync_identity: identity.to_owned(),
     };
-    let (handle, screens) = (service.engine.handle.clone(), service.engine.screens.clone());
+    let (handle, screens) = (service.engine.clone(), service.interface.screens.clone());
     remote::start(options, handle, screens).map_err(|err| format!("Phones cannot connect: {err}"))
 }
 
@@ -128,6 +138,5 @@ fn start_guest(folder: PathBuf, identity: PathBuf, service: &Service) -> Result<
             store::save_sync_identity(&identity, given)
         }),
     };
-    guest::start(options, &service.engine.handle)
-        .map_err(|err| format!("Cannot join sessions: {err}"))
+    guest::start(options, &service.engine).map_err(|err| format!("Cannot join sessions: {err}"))
 }

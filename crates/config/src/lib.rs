@@ -6,10 +6,14 @@
 //! One file for all of floon: `ui` and `keys` are the terminal interface's,
 //! the rest is the service's. Each reads and follows its own part.
 
+mod watch;
+
 use std::path::{Path, PathBuf};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+
+pub use watch::{FileWatcher, watch_file};
 
 /// Configuration of the application.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]

@@ -7,8 +7,8 @@ mod logging;
 mod ui;
 
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
+use config::Config;
 use miette::{IntoDiagnostic, WrapErr};
-use store::Config;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -177,10 +177,10 @@ fn run(paths: &meta::Paths, config_path: std::path::PathBuf) -> miette::Result<(
             let options =
                 service::Options { config: config.clone(), config_path: config_path.clone(), cwd };
             // The parts beside the engine run until the interface ends.
-            let service::Service { engine, remote: _remote, guest: _guest, problems } =
+            let service::Service { interface, remote: _remote, guest: _guest, problems, .. } =
                 service::start(paths, &claim, options);
             let options = tui::Options { config, config_path, problems };
-            tui::run(engine, options).await
+            tui::run(interface, options).await
         })
         .into_diagnostic()
 }

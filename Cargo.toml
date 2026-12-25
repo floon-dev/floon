@@ -13,6 +13,8 @@ publish = false
 
 [workspace.dependencies]
 # Internal crates. Neutral names keep a product rename limited to `meta`.
+client = { path = "crates/client" }
+config = { path = "crates/config" }
 database = { path = "crates/database" }
 e2e = { path = "crates/e2e" }
 engine = { path = "crates/engine" }

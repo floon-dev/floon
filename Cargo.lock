@@ -619,6 +619,7 @@ name = "cli"
 version = "0.1.29"
 dependencies = [
  "clap",
+ "config",
  "directories",
  "meta",
  "miette",
@@ -631,6 +632,16 @@ dependencies = [
  "tracing-subscriber",
  "tui",
  "update",
+]
+
+[[package]]
+name = "client"
+version = "0.1.29"
+dependencies = [
+ "model",
+ "protocol",
+ "screen",
+ "tokio",
 ]
 
 [[package]]
@@ -686,6 +697,20 @@ dependencies = [
  "serde",
  "static_assertions",
  "zmij",
+]
+
+[[package]]
+name = "config"
+version = "0.1.29"
+dependencies = [
+ "meta",
+ "notify",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml",
 ]
 
 [[package]]
@@ -1302,6 +1327,7 @@ name = "engine"
 version = "0.1.29"
 dependencies = [
  "base64 0.22.1",
+ "client",
  "database",
  "engine",
  "ignore",
@@ -4434,6 +4460,8 @@ dependencies = [
 name = "service"
 version = "0.1.29"
 dependencies = [
+ "client",
+ "config",
  "engine",
  "guest",
  "meta",
@@ -4906,16 +4934,13 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 name = "store"
 version = "0.1.29"
 dependencies = [
- "meta",
  "model",
- "notify",
  "schemars",
  "serde",
  "serde_json",
  "sync",
  "tempfile",
  "thiserror 2.0.21",
- "toml",
  "tracing",
  "zeroize",
 ]
@@ -5584,9 +5609,10 @@ version = "0.1.29"
 dependencies = [
  "arboard",
  "base64 0.22.1",
+ "client",
+ "config",
  "crossterm",
  "e2e",
- "engine",
  "futures",
  "image",
  "meta",
@@ -5598,7 +5624,6 @@ dependencies = [
  "ratatui-image",
  "screen",
  "sql",
- "store",
  "tachyonfx",
  "terminal-colorsaurus",
  "thiserror 2.0.21",

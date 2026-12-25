@@ -20,9 +20,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+use client::{Client, Connection, Interface, ScreenSource};
+use config::Config;
 use crossterm::event::{Event as InputEvent, EventStream, MouseEvent, MouseEventKind};
-use engine::ScreenSource;
-use engine::{Connection, Started};
 use futures::StreamExt;
 use model::{PaneId, PanelKind, PersonId, ProjectId, TabId, View, Workspace};
 use protocol::{
@@ -31,7 +31,6 @@ use protocol::{
 };
 use ratatui::layout::{Position, Rect};
 use screen::{CursorShape, GridSize, MouseButton};
-use store::Config;
 use tokio::sync::mpsc::{self, UnboundedReceiver};
 
 use crate::{
@@ -97,11 +96,10 @@ pub struct Options {
 }
 
 /// Runs the user interface until the user quits.
-pub async fn run(started: Started, mut options: Options) -> Result<()> {
-    let Started { client, screens, visited, .. } = started;
-    let engine::Client { connection, events } = client;
+pub async fn run(floon: Interface, mut options: Options) -> Result<()> {
+    let Interface { client: Client { connection, events }, screens, visited } = floon;
     let (config_tx, config_changes) = mpsc::unbounded_channel();
-    let _watcher = store::watch_file(&options.config_path, move || {
+    let _watcher = config::watch_file(&options.config_path, move || {
         let _ = config_tx.send(());
     })
     .inspect_err(|err| tracing::warn!(%err, "configuration hot reload unavailable"))
@@ -934,7 +932,7 @@ struct TabKeys {
 }
 
 impl TabKeys {
-    fn of(keys: &store::KeyConfig) -> Self {
+    fn of(keys: &config::KeyConfig) -> Self {
         Self {
             new_tab: parse_binding(&keys.new_tab),
             close_terminal: parse_binding(&keys.close_terminal),
@@ -964,7 +962,7 @@ impl TabKeys {
 struct FocusKeys([(Option<KeyBinding>, model::Side); 4]);
 
 impl FocusKeys {
-    fn of(keys: &store::KeyConfig) -> Self {
+    fn of(keys: &config::KeyConfig) -> Self {
         Self([
             (parse_binding(&keys.focus_left), model::Side::Left),
             (parse_binding(&keys.focus_right), model::Side::Right),
@@ -991,7 +989,7 @@ struct PanelKeys {
 }
 
 impl PanelKeys {
-    fn of(keys: &store::KeyConfig) -> Self {
+    fn of(keys: &config::KeyConfig) -> Self {
         Self {
             left: parse_binding(&keys.toggle_left),
             right: parse_binding(&keys.toggle_right),

@@ -1,9 +1,9 @@
 //! Looks for new versions of floon and installs them: on start where the
 //! settings say so, and when the user asks.
 
+use config::UpdateConfig;
 use engine::{EngineHandle, UpdateServer};
 use protocol::{UpdateProgress, UpdateRequest, Updates};
-use store::UpdateConfig;
 use tokio::sync::mpsc::{self, UnboundedReceiver};
 use update::Checker;
 

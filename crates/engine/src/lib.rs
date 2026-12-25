@@ -65,7 +65,7 @@ use store::{Saved, StateError, StateStore};
 use term::{GhosttyEmulator, GridSize, SpawnSpec, TerminalEvent, TerminalSession};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
-pub use crate::clients::{Client, ClientId, ClientOptions, Connection, EngineHandle, SessionsSent};
+pub use crate::clients::{ClientId, ClientOptions, EngineHandle, SessionsSent};
 use crate::{
     attention::Tracker,
     background::{Done, Worker},
@@ -85,6 +85,7 @@ use crate::{
     table_edits::{Submitted, TableEdits},
     terminals::Terminals,
 };
+pub use client::{Client, Connection, ScreenSource};
 
 pub use folders::expand_home;
 pub use parts::{DeviceServer, PartServer, ScreensInto, UpdateServer, VisitServer};
@@ -107,12 +108,6 @@ const STATUS_EVERY: u32 = 20;
 
 /// Size of a terminal until the user interface reports the real one.
 const INITIAL_SIZE: GridSize = GridSize::new(80, 24);
-
-/// Read access to the latest screen of every pane, for floon's own
-/// interface, in the engine's process.
-pub trait ScreenSource: Send + Sync {
-    fn screen(&self, pane: PaneId) -> Option<Arc<term::Screen>>;
-}
 
 /// A started engine: floon's own interface connected to it, and how to
 /// connect others.

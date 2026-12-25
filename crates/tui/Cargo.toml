@@ -11,9 +11,10 @@ publish.workspace = true
 [dependencies]
 arboard = { workspace = true, features = ["wayland-data-control"] }
 base64.workspace = true
+client.workspace = true
+config.workspace = true
 crossterm.workspace = true
 e2e.workspace = true
-engine.workspace = true
 futures.workspace = true
 image.workspace = true
 model.workspace = true
@@ -23,7 +24,6 @@ qrcode.workspace = true
 ratatui.workspace = true
 ratatui-image.workspace = true
 screen.workspace = true
-store.workspace = true
 tachyonfx.workspace = true
 terminal-colorsaurus.workspace = true
 thiserror.workspace = true

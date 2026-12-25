@@ -1,0 +1,18 @@
+[package]
+name = "client"
+description = "How an interface reaches floon: what it sends, what it is told and the screens it shows, whatever carries them."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+model.workspace = true
+protocol.workspace = true
+screen.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+
+[lints]
+workspace = true

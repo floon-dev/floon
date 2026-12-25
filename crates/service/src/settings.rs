@@ -3,8 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
+use config::{Config, ScreenshotConfig};
 use engine::EngineHandle;
-use store::{Config, ScreenshotConfig};
 use tokio::sync::mpsc;
 
 /// Applies `config`, read from `path`, and what changes in it later.
@@ -12,7 +12,7 @@ pub(crate) fn follow(engine: &EngineHandle, path: PathBuf, config: &Config) {
     let mut applied = config.screenshots.clone();
     watch_screenshots(engine, &applied);
     let (sender, mut changes) = mpsc::unbounded_channel();
-    let watcher = match store::watch_file(&path, move || {
+    let watcher = match config::watch_file(&path, move || {
         let _ = sender.send(());
     }) {
         Ok(watcher) => watcher,

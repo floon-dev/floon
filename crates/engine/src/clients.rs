@@ -13,13 +13,14 @@ use std::{
     time::Instant,
 };
 
+use client::{Client, Connection, Transport};
 use model::{PaneId, PersonId, View, Workspace};
 use protocol::{
     AgentSessions, Attention, Command, DeviceRequest, Devices, ErrorCode, Event, Folder, GitStatus,
     Grant, Overview, Permit, RequestId, Right, SharedSession, Snapshot, UpdateRequest, Updates,
     VisitRequest, Visits,
 };
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+use tokio::sync::mpsc::UnboundedSender;
 
 use crate::{
     Engine, attention,
@@ -202,8 +203,7 @@ impl EngineHandle {
     pub(crate) fn client(&self, options: ClientOptions) -> (Client, Connect) {
         let client = ClientId(self.next_client.fetch_add(1, Ordering::Relaxed));
         let (events_tx, events) = tokio::sync::mpsc::unbounded_channel();
-        let connection =
-            Connection { client, incoming: self.incoming.clone(), next_request: AtomicU64::new(1) };
+        let connection = Connection::new(InProcess { client, incoming: self.incoming.clone() });
         (Client { connection, events }, Connect { client, options, events: events_tx })
     }
 
@@ -221,36 +221,15 @@ impl EngineHandle {
     }
 }
 
-/// A connected client: where it sends requests, and its events.
+/// Carries a client's requests to the engine in the same process.
 #[derive(Debug)]
-pub struct Client {
-    pub connection: Connection,
-    pub events: UnboundedReceiver<Event>,
-}
-
-/// Sends a client's requests; disconnects it when dropped.
-#[derive(Debug)]
-pub struct Connection {
+struct InProcess {
     client: ClientId,
     incoming: UnboundedSender<Incoming>,
-    next_request: AtomicU64,
 }
 
-impl Connection {
-    /// Sends a request; the answers to it carry the id returned. After
-    /// the engine stopped, requests are dropped.
-    pub fn send(&self, command: Command) -> RequestId {
-        let request = RequestId(self.next_request.fetch_add(1, Ordering::Relaxed));
-        self.send_as(request, command);
-        request
-    }
-
-    /// Sends a request under an id the client chose, for clients in
-    /// another process, which number their own. Mixed with [`send`], ids
-    /// may repeat.
-    ///
-    /// [`send`]: Self::send
-    pub fn send_as(&self, request: RequestId, command: Command) {
+impl Transport for InProcess {
+    fn send(&self, request: RequestId, command: Command) {
         let message = Incoming::Request { client: self.client, request, command };
         if self.incoming.send(message).is_err() {
             tracing::debug!("request dropped: engine stopped");
@@ -258,7 +237,7 @@ impl Connection {
     }
 }
 
-impl Drop for Connection {
+impl Drop for InProcess {
     fn drop(&mut self) {
         let _ = self.incoming.send(Incoming::Disconnect(self.client));
     }
