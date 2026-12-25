@@ -9168,7 +9168,7 @@
           },
           {
             "const": "sharing.unshared",
-            "description": "To a guest: they are no longer in a session.",
+            "description": "To a guest: they are no longer in a session. Told to every guest,\nsubscribed or not.",
             "type": "string"
           },
           {
@@ -14886,6 +14886,7 @@
       "x-subscribe": true
     },
     {
+      "description": "The receiver, a guest, is no longer in `pane`. Told without a subscription, as `sharing.shared` is.",
       "name": "sharing.unshared",
       "params": [
         {

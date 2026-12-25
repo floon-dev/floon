@@ -329,7 +329,7 @@ async fn the_guests_floon_joins_shows_the_screen_and_comes_back_after_a_restart(
         (s.floons.is_empty()).then(|| s.notices.last().map(|n| n.text.clone()))
     })
     .await;
-    assert!(told.is_some_and(|text| text.starts_with("Removed from")));
+    assert!(told.as_ref().is_some_and(|text| text.starts_with("Removed from")), "{told:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

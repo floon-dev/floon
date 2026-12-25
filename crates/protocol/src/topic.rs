@@ -55,7 +55,8 @@ topics! {
     /// To a guest: the sessions shared with them. Told to every guest,
     /// subscribed or not.
     Shared = "sharing.shared": Some(Right::Sharing),
-    /// To a guest: they are no longer in a session.
+    /// To a guest: they are no longer in a session. Told to every guest,
+    /// subscribed or not.
     Unshared = "sharing.unshared": Some(Right::Sharing),
     /// What syncs, and the versions to continue.
     Sync = "sync.changed": Some(Right::Sync),
@@ -86,6 +87,10 @@ impl Topics {
     pub const INTERFACE: Self =
         Self::ALL.without(Topic::Overview).without(Topic::Shared).without(Topic::Unshared);
 
+    /// What every guest is told, subscribed or not: what is shared with
+    /// them, and that it no longer is, which may be so before they ask.
+    pub const GUEST: Self = Self::of(&[Topic::Shared, Topic::Unshared]);
+
     /// Just these.
     #[must_use]
     pub const fn of(topics: &[Topic]) -> Self {
@@ -104,9 +109,10 @@ impl Topics {
         Self(self.0 & !(1 << topic as u32))
     }
 
+    /// These and `others`.
     #[must_use]
-    pub const fn with(self, topic: Topic) -> Self {
-        Self(self.0 | 1 << topic as u32)
+    pub const fn and(self, others: Self) -> Self {
+        Self(self.0 | others.0)
     }
 
     #[must_use]

@@ -102,7 +102,8 @@ pub enum Event {
     /// every change. The only view of floon a guest has.
     #[serde(rename = "sharing.shared")]
     Shared { sessions: Arc<Vec<SharedSession>> },
-    /// The receiver, a guest, is no longer in `pane`.
+    /// The receiver, a guest, is no longer in `pane`. Told without a
+    /// subscription, as `sharing.shared` is.
     #[serde(rename = "sharing.unshared")]
     Unshared { pane: PaneId, why: Unshare },
     /// What syncs, and the versions to continue; to floon's own interface,

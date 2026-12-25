@@ -1689,7 +1689,7 @@ Subscribed to with `events.subscribe` · Right: `sharing`
 
 ### `sharing.unshared`
 
-The receiver, a guest, is no longer in `pane`.
+The receiver, a guest, is no longer in `pane`. Told without a subscription, as `sharing.shared` is.
 
 | Parameter | Type | |
 |---|---|---|

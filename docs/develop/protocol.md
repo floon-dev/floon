@@ -136,8 +136,8 @@ Every method needs one right, and every event but a few too
 | The user's device | All but databases, sync, others' sessions, devices, and the computer itself |
 | A guest | What is shared with them ([sharing](../design/sharing.md)) |
 
-A guest is told `sharing.shared`, the sessions shared with them, without
-subscribing. Of events and screens they get what is about those. What they
+A guest is told without subscribing which sessions are shared with them
+(`sharing.shared`), and when one no longer is (`sharing.unshared`). Of events and screens they get what is about those. What they
 may not do is refused with `not_allowed`.
 
 ## A device's connection

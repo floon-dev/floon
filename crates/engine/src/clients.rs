@@ -51,12 +51,12 @@ impl ClientOptions {
     }
 
     /// A device of the owner's, or of a guest's, told of `topics`; a guest
-    /// always of the sessions shared with them.
+    /// always of what is shared with them ([`Topics::GUEST`]).
     #[must_use]
     pub const fn device(grant: Grant, topics: Topics) -> Self {
         let topics = match grant {
             Grant::Owner => topics,
-            Grant::Guest(_) => topics.with(Topic::Shared),
+            Grant::Guest(_) => topics.and(Topics::GUEST),
         };
         Self { permit: Permit::device(grant), topics, keeps_view: false }
     }
@@ -471,7 +471,7 @@ impl Engine {
         let events: Vec<Topic> = topics.iter().copied().filter(may).collect();
         let mut wanted = Topics::of(&events);
         if permit.guest().is_some() {
-            wanted = wanted.with(Topic::Shared);
+            wanted = wanted.and(Topics::GUEST);
         }
         let before = std::mem::replace(&mut viewer.options.topics, wanted);
         if !wanted.has(Topic::Overview) {

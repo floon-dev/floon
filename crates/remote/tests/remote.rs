@@ -571,13 +571,6 @@ async fn join(
     owner.connection.send(protocol::Command::Allow { ask });
     assert_eq!(phone.hear().await, serde_json::json!({ "pairing": "allowed" }));
     phone.initialize().await;
-    // The sessions shared are told unasked, first now: the test reads them.
-    phone
-        .say(&serde_json::json!({
-            "jsonrpc": "2.0", "id": 1, "method": "events.subscribe",
-            "params": { "events": ["sharing.unshared"] },
-        }))
-        .await;
     (phone, secret)
 }
 

@@ -76,10 +76,18 @@ pub fn text(message: &ToRelay) -> Message {
     Message::text(serde_json::to_string(message).expect("relay messages serialize"))
 }
 
-/// The relay's next message while connecting.
+/// The relay's next message while connecting. Its pings, which may come at
+/// any time, are not messages.
 async fn next(socket: &mut Socket) -> Result<FromRelay, Error> {
-    let next =
-        tokio::time::timeout(ANSWER_WITHIN, socket.next()).await.map_err(|_| Error::Silent)?;
+    let message = async {
+        loop {
+            match socket.next().await {
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+                other => return other,
+            }
+        }
+    };
+    let next = tokio::time::timeout(ANSWER_WITHIN, message).await.map_err(|_| Error::Silent)?;
     match next {
         Some(Ok(Message::Text(text))) => {
             serde_json::from_str(&text).map_err(|err| Error::Unexpected(err.to_string()))
@@ -87,5 +95,32 @@ async fn next(socket: &mut Socket) -> Result<FromRelay, Error> {
         Some(Ok(other)) => Err(Error::Unexpected(format!("{other:?}"))),
         Some(Err(err)) => Err(err.into()),
         None => Err(Error::Closed),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_ping_before_the_relay_is_ready_does_not_end_the_connection() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let relay = async {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let relay = Key::of(&wire::new_secret());
+            let say = |message: &FromRelay| Message::text(serde_json::to_string(message).unwrap());
+            let ping = || Message::Ping(tungstenite::Bytes::new());
+            socket.send(ping()).await.unwrap();
+            socket.send(say(&FromRelay::Challenge { relay })).await.unwrap();
+            socket.next().await.unwrap().unwrap();
+            socket.send(ping()).await.unwrap();
+            socket.send(say(&FromRelay::Ready)).await.unwrap();
+            socket
+        };
+        let secret = wire::new_secret();
+        let (connected, _relay) = tokio::join!(connect(&url, &secret), relay);
+        connected.expect("connected");
     }
 }

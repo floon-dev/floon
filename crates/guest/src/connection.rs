@@ -10,7 +10,7 @@ use e2e::{
     link::{Link, Purpose},
 };
 use protocol::{
-    Answer, Command, Event, RequestId, Topic,
+    Answer, Command, Event, RequestId,
     wire::{Calls, INITIALIZING, Initialize, Notification, PROTOCOL_VERSION, Program, Told},
 };
 use relay::wire::{self, Key, RelayError};
@@ -186,8 +186,6 @@ async fn run(
     let who = Initialize { protocol: PROTOCOL_VERSION, client, window: false };
     let first = talk.calls.initialize(who).map_err(|err| End::Lost(err.to_string()))?;
     talk.seal(&first)?;
-    // The sessions shared it is told unasked.
-    talk.ask(&Command::Subscribe { events: vec![Topic::Unshared] })?;
     // What was asked before the welcome was asked of a floon away: it is
     // not for now.
     while outgoing.try_recv().is_ok() {}
