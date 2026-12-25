@@ -1,199 +1,117 @@
 # The protocol
 
-How an interface talks to floon: it connects as a **client**, sends
-commands and receives events. floon's terminal interface does the same
-through the crate `client`; the [mobile
-app](https://github.com/floon-dev/floon-mobile) speaks what this page
-describes. Clients share the protocol with floon, not code.
+How a program talks to floon: an interface, a plugin, a script. It
+connects as a **client**, calls floon's methods and is told events, in
+[JSON-RPC 2.0](https://www.jsonrpc.org/specification). floon's own window
+and the [mobile app](https://github.com/floon-dev/floon-mobile) are clients
+like any other.
 
-Who may do what is in the [architecture](architecture.md#who-may-do-what),
-how devices reach floon in [connection](../design/connection.md), and how
-an interface on the same computer does in
-[the socket](architecture.md#the-socket).
+- [Reference](protocol-reference.md): every method with its parameters,
+  result, errors and the right it needs, and every event.
+- [`openrpc.json`](../../crates/protocol/schema/openrpc.json): the same for
+  programs, as [OpenRPC](https://spec.open-rpc.org) with JSON Schemas
+  (2020-12), to generate a client's types from.
 
-floon serves several clients at once (`crates/engine/src/clients.rs`):
+## A client
 
-- Each client has **its own view**: which project, tab and pane it shows,
-  which panels are open. Its `model` event carries the workspace, which
-  all share, with its own view. The terminal interface's view is the one
-  saved.
-- The **answers** to a request go to the client that asked; everything
-  else goes to all that have the right to it.
-- What a client may ask is its **permit** (`crates/protocol/src/rights.rs`):
-  whose it is, and which rights it has. Every command needs one right. A
-  device has neither databases, sync nor the computer floon runs on, so
-  that `shutdown` and `device`, for example, are refused.
+This one, in Python, says when an agent waits for the user. It speaks
+through its standard input and output, connected to floon:
+
+```python
+import json, sys
+
+def send(**message):
+    print(json.dumps({"jsonrpc": "2.0", **message}), flush=True)
+
+send(id=1, method="initialize",
+     params={"protocol": 3, "client": {"name": "bell", "version": "1.0"}})
+send(id=2, method="events.subscribe", params={"events": ["agent.attention"]})
+
+for line in sys.stdin:
+    message = json.loads(line)
+    if "error" in message:
+        sys.exit(message["error"]["message"])
+    if message.get("method") == "agent.attention":
+        pane, why = message["params"]["pane"], message["params"]["attention"]
+        print(f"{pane}: {why}", file=sys.stderr)
+```
+
+On floon's computer, floon listens on a Unix socket, `state.sock` in its
+state folder, while it runs as a [service](architecture.md#the-socket):
+
+```sh
+socat UNIX-CONNECT:$HOME/.local/state/floon/state.sock EXEC:"python3 bell.py"
+```
+
+Such a client has all rights, as it runs as the user. Devices connect
+through the relay ([connection](../design/connection.md)), with fewer.
 
 ## Messages
 
-A connection carries one JSON message per line, UTF-8, in both
-directions (`crates/protocol/src/wire.rs`):
+One JSON message per line, UTF-8, both ways:
 
 ```text
-client → {"hello":{"protocol":2,"client":"floon-mobile","version":"1.0.0"}}
-floon  → {"welcome":{"protocol":2,"revision":22,"floon":"0.1.29"}}
-floon  → {"event":{"type":"model","workspace":{…},"view":{…}}}
-floon  → {"event":{"type":"overview","overview":{…}}}
-client → {"watch_screens":{"panes":["01M95HMPYWDYKHX7F16SGAHVFN"]}}
-floon  → {"screen":{"pane":"01M95HMPYWDYKHX7F16SGAHVFN","update":{…}}}
-client → {"request":{"id":7,"command":{"type":"create_project","root":"~/code/app"}}}
-floon  → {"event":{"type":"error","request":7,"code":"not_a_folder","message":"…"}}
+→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol":3,"client":{"name":"bell","version":"1.0"}}}
+← {"jsonrpc":"2.0","id":1,"result":{"protocol":3,"revision":0,"server":{"name":"floon","version":"0.2.0"},"rights":["workspace",…]}}
+→ {"jsonrpc":"2.0","id":2,"method":"project.create","params":{"root":"~/code/app"}}
+← {"jsonrpc":"2.0","method":"workspace.changed","params":{"workspace":{…},"view":{…}}}
+← {"jsonrpc":"2.0","id":2,"result":{"project":"01M95…","tab":"01M95…","pane":"01M95…"}}
+→ {"jsonrpc":"2.0","id":3,"method":"agent.interrupt","params":{"pane":"01M95…"}}
+← {"jsonrpc":"2.0","id":3,"error":{"code":-32020,"message":"No agent runs there","data":{"kind":"no_agent"}}}
 ```
 
-- The client speaks first, with `hello`. floon answers `welcome`, or
-  `refused` with why, and closes: `floon_too_old` and `client_too_old` name
-  what needs an update, `window_open` that another window shows the
-  workspace already.
-- Where the client may bring files with prompts, `welcome` says how many
-  and how large (`attachments`); it offers no more.
-- Then floon sends the client's `model` first, what runs (`activity`,
-  `sessions`), what git does (`git_busy`) and the `overview`, then every
-  change, and the `screen` of each pane the client watches.
-- A client that says `sessions_on_request` in its `hello` is sent the
-  saved `sessions` only while it watches them (`watch_sessions`), as the
-  list is long and sent again whenever an agent works: a phone needs it
-  only to start an agent. floon's own interface, and clients that do not
-  say so, are sent it always.
-- A watched `conversation` starts with its last 200 entries and grows
-  from there; past 1000 entries, or about 2 MB, it starts again from its
-  last 200, so that it stays quick to send and to show. What came before
-  a client reads a page at a time (`read_earlier`, before the first
-  entry it has): floon reads the session's file further back only as far
-  as that page needs, and answers with `earlier`.
-- A tool call says how many `images` it returned: a screenshot the agent
-  took, a picture it opened. The conversation does not carry them: a
-  client reads one as it shows it (`read_image`, by the call's id and the
-  image's index), and floon answers with `image`, its data in base64, read
-  back from the end of the session's file.
-- A `folder` listing and a `git_status` go to the clients whose file
-  browser shows that folder (`watch_folders`), at once when another
-  client watched it before.
-- The client sends `request`s: a `Command`, the same the terminal
-  interface sends, with an `id` of its choice.
-- Through a paired device's session, the connections of its browser to a
-  project's web app travel too, as a tunnel next to the JSON messages: a
-  message of the tunnel starts with a zero byte, which no JSON message
-  does (`crates/remote/src/tunnel.rs`,
-  [web apps](../design/web-apps.md)). A client uses it from revision 6.
-- A paired device says how floon reaches it while its app is not open:
-  `notifications`, with its push service's address (`push`) and whether
-  the app is in the background (`away`), when it is welcomed and
-  whenever that changes. While the app is away or not connected, an
-  `attention` becomes a push notification, sealed to the device's key
-  ([notifications](../design/notifications.md)). A client sends it
-  from revision 7.
+- **`initialize` comes first**, and only once. The result says what floon
+  is, what the client may do (`rights`), and which files it may bring with
+  prompts (`attachments`). The client need not wait for it to go on.
+- **Every request gets one response**, a `result` or an `error`, once it is
+  done. What it changed is told before, to those subscribed: with the
+  response, a client knows how things are. Requests may overlap; a slow one,
+  such as a push, does not hold up the next.
+- **Without an `id`**, a message is done and not answered, not even refused:
+  for keys typed and the like.
+- **Parameters go by name.** Batches are not taken, and floon calls nothing
+  of the client.
 
-## What a client can ask
+## Errors
 
-Everything a paired device may send. The parameters are in the
-[schemas](#schemas); floon's own interface has
-[further ones](architecture.md#for-floons-own-interface).
+An error has JSON-RPC's `code`, a `message` to show people, and in
+`data.kind` its name, to act on. Some say more in `data`: why git refuses
+(`refusal`), an SSH server's key to trust. The reference has all
+[errors](protocol-reference.md#errors), and with each method its own.
 
-| About | Commands |
+## Events
+
+A client is told nothing until it subscribes (`events.subscribe`). Of each
+event new to it, it is first told how things are, then every change. The
+result names those it has the right to.
+
+Some events come for what a client watches instead, and need no
+subscription. Each call names all it watches from then on:
+
+| Call | Events |
 |---|---|
-| Projects | `create_project`, `remove_project`, `rename`, `move_project`, `set_project_root`, `set_project_color`, `set_project_hideable`, `set_project_preview`, `allow_preview_origin` |
-| Tabs and panes | `create_tab`, `close_tab`, `move_tab`, `split_pane`, `close_pane`, `resize_split`, `rename` |
-| Its own view | `view` |
-| Terminals | `pane`: keys, mouse, pasted text, size, scrolling |
-| Agents | `prompt`, `answer`, `interrupt`, `watch_conversations`, `read_earlier`, `read_image`, `read_attachment`, `watch_sessions` |
-| Files | `watch_folders`, `find_files`, `file`: create, rename, trash |
-| Git | `git`: diff, commit, push, update, branches, history |
-| Sharing | `share`, `share_web_app`, `cancel_invite`, `allow`, `deny`, `give_writing`, `take_writing`, `remove_guest`, `stop_sharing` |
-| Screenshots | `dismiss_screenshot`, `clear_screenshots` |
-| Order | `settle`: answered with `taken` once every request before it was taken and its changes told |
+| `terminal.watch` | `terminal.screen` |
+| `agent.watch` | `agent.conversation` |
+| `files.watch` | `files.folder`, `git.status` |
+| `files.find` | `files.found`, while folders are still read |
 
-## Requests and answers
-
-A client numbers its requests. Events that answer one carry its id in
-`request`:
-
-| Event | Answers |
-|---|---|
-| `error` | a request that could not be done; `request` is absent for errors of no request |
-| `git` | a `git` request: a plan to confirm, a result, a refusal |
-| `files_found` | a `find_files` request; only the latest query of a client is answered |
-| `taken` | a `prompt`, `answer` or `interrupt` that went to the agent, from revision 8: a client counts it as sent then, also if its connection drops right after |
-| `asked` | an `ask_to_join`, from revision 10: what waits for the owner now |
-
-`error` has a `code` to act on and a `message` to show:
-
-| Code | Meaning |
-|---|---|
-| `not_found` | the project, tab or pane is gone |
-| `not_a_folder` | a project's folder does not exist, or is no folder |
-| `not_allowed` | not allowed from this client |
-| `cannot_start` | a program could not start |
-| `cannot_change_file` | a file or folder could not be made, renamed, moved or deleted |
-| `cannot_save` | the workspace could not be saved |
-| `no_agent` | no agent runs in the pane |
-| `question_gone` | the agent no longer asks the question answered |
-
-## Sharing
-
-From revision 10, a session (a pane) can be shared with people
-([sharing](../design/sharing.md)). From revision 13, only a pane running an
-agent: `share` is refused with `no_agent` otherwise, and a share ends
-when its agent does. While no agent runs in a shared pane, e.g. as the
-owner's floon starts, its `shared` session is `waiting_for_agent`:
-nothing of it reaches the guest, and what they send to it is refused
-with `no_agent`. A client is the owner's or a guest's:
-
-- **The owner's** clients see who is in which pane in the workspace
-  (`people`, each pane's `share`), and get `sharing`: the open invites,
-  what waits for an answer (`asks`: a join, or a guest asking to write)
-  and which guests are connected. They send `share`, `cancel_invite`,
-  `allow`, `deny`, `give_writing`, `take_writing`, `remove_guest` and
-  `stop_sharing`. `joined` says how a join was answered.
-- **A guest's** client gets no `model`, `overview`, `sessions` or folders.
-  It gets `shared`: the sessions shared with it, who is in each and
-  whether it writes; and `unshared` when it is out of one, with why. It
-  is told the activity, attention, conversation and screen of its
-  sessions only. It sends `ask_to_write`, `give_back_writing` and
-  `leave`; it reads its sessions' conversations; it prompts, answers,
-  stops and types only in the one it writes to. Everything else is
-  refused with `not_allowed`, its message saying why (*Ask to write
-  first*, *Only the owner can do that*, *Not shared with you*). A guest
-  in no share any more gets an empty `shared`, and is then forgotten.
-- `invite_link` and `ask_to_join` come from floon itself, from the part
-  that takes the devices' connections: refused from any client.
-  `share` opens at most three invites at once.
-
-## What floon works out
-
-Decisions every interface needs are made once, in floon, so that an app
-only shows them:
-
-- **`overview`**: each pane's and tab's status (`idle`, `ready`, `running`,
-  `working`, `needs_input`) and label, the agents waiting for the user
-  (`waiting`) and those working, the projects shown and how many are
-  hidden. Sent to a client in another process when its overview changed;
-  floon's own interface works it out from the same code. Hidden projects
-  count nowhere.
-- **What an agent asks** (`activity`, an agent's `question`): its text and
-  answers, to show as a card with a button for each, answered with
-  `answer`. Where the agent asks with a tool of its own (Claude Code's
-  `AskUserQuestion`, OpenCode's `question`, Antigravity CLI's
-  `ask_question`, Codex's `request_user_input_async`), floon reads the
-  questions whole from the record of its session, with what each answer
-  means (`descriptions`), whether several may be chosen (`several`,
-  answered with `chosen`), whether the user may write an answer of their
-  own (`own_answer`, answered with `own_answer`) and, where it asks several
-  together, which this is (`part`); the screen tells only which shows.
-  Else, as for a permission, floon reads it off the screen. From revision
-  9.
-- **`attention`**: an agent started to wait for the user (`needs_you`),
-  or finished a turn of at least ten seconds (`done`). Sent once, to each
-  client that shows the agent's project: what an app notifies.
-- **`git_busy`**: which repository runs which git operation; an app
-  disables what would collide. A `commit` with `check_push` checks the
-  push once the commit is made, and answers with the plan to confirm.
-- **Folders**: `create_project` and `set_project_root` take `~` for the
-  home folder; floon checks that the folder exists.
+- **`workspace.changed`** has the projects, tabs and panes, which all share,
+  and the client's **own view**: what it shows and which panels are open.
+- **`workspace.overview`** has what floon works out for every interface:
+  each pane's and tab's status and label, which agents wait and work. Show
+  it rather than working it out again.
+- **`workspace.activity`** has what runs in each pane, and what an agent
+  asks: its `question`, answered with `agent.answer`.
+- **`agent.sessions`**, the saved sessions, is long and sent whenever an
+  agent works: subscribe only while it shows.
+- **`agent.conversation`** starts with the last 200 entries and goes on with
+  what changed. What came before is read a page at a time
+  (`agent.read_earlier`), an image as it shows (`agent.read_image`).
 
 ## Screens
 
-A `screen` message carries what changed on a pane's screen since the last
-one sent to the client (`crates/protocol/src/screen_update.rs`):
+`terminal.screen` has what changed on a pane's screen since the last one
+(`crates/protocol/src/screen_update.rs`):
 
 ```text
 {"cols":80,"rows":24,"full":false,
@@ -201,68 +119,70 @@ one sent to the client (`crates/protocol/src/screen_update.rs`):
  "cursor":{…},"info":{…}}
 ```
 
-- `full` is true for the first screen of a pane and after a new size:
-  then `lines` holds every row; else only the rows that changed, the
-  others staying as they were.
-- A row is runs of text in one style, from its left edge; columns after
-  the last run are blank in the default colours. Colours and attributes
-  left out are the defaults.
+- `full` is true at first and after a new size: then `lines` has every row,
+  else only those that changed.
+- A row is runs of text in one style, from its left edge. Columns after the
+  last run are blank; colours and attributes left out are the defaults.
 - `width` counts columns: a wide character takes two.
+
+## Rights
+
+Every method needs one right, and every event but a few too
+(`crates/protocol/src/rights.rs`):
+
+| Client | Rights |
+|---|---|
+| On floon's computer, as the user | All |
+| The user's device | All but databases, sync, others' sessions, devices, and the computer itself |
+| A guest | What is shared with them ([sharing](../design/sharing.md)) |
+
+A guest is told `sharing.shared`, the sessions shared with them, without
+subscribing. Of events and screens they get what is about those. What they
+may not do is refused with `not_allowed`.
+
+## A device's connection
+
+Through a paired device's connection go also:
+
+- **Web apps:** the browser's connections, as messages that start with a
+  zero byte, which no JSON does ([web apps](../design/web-apps.md)).
+  `project.preview_refused` says that a page reached for a server its
+  project does not allow.
+- **Notifications:** `notifications.set` says how to reach the device while
+  its app is `away` ([notifications](../design/notifications.md)).
 
 ## Values
 
-- Names of messages, fields and enum values are `snake_case`.
-- Ids (`ProjectId`, `TabId`, `PaneId`) are ULID strings; request ids are
-  numbers.
-- Sets of flags are lists of names: modifier keys `["shift","ctrl"]`,
-  text attributes `["bold","underline"]`.
-- Paths are the computer's paths, where floon runs.
-- `Event::Screen`, which tells floon's own interface to read a screen
-  in floon's process, is not part of the protocol and not in the
-  schemas: the `screen` message carries the update itself.
+- Methods and events are `group.name`; names, fields and values are
+  `snake_case`.
+- Ids of projects, tabs and panes are ULIDs, as text. The id of a request is
+  the client's choice: text or a whole number.
+- Sets of flags are lists of names: `["shift","ctrl"]`.
+- Paths are those of floon's computer. `~` is its home folder where a
+  project's folder is given.
 
-## Schemas
+## Versions
 
-`crates/protocol/schema/client-message.json` and `server-message.json` are
-JSON Schemas (draft 2020-12) of the two directions. Generate a client's
-types from them, with any generator for your language; the app uses
-`json-schema-to-typescript`. Every GitHub release of floon carries both
-files.
+- **`PROTOCOL_VERSION`** is raised when something is removed or renamed, or
+  changes its meaning. A client of another version is refused with
+  `unsupported_protocol`, and told floon's.
+- **`PROTOCOL_REVISION`** is raised with every addition: a method, an event,
+  an optional field, a new value.
 
-The schemas are generated from the Rust types, and a test fails when the
-checked-in ones differ. After changing the protocol:
+**Read leniently:** floon may be newer than the client. Skip events, fields
+and values you do not know. A method an older floon does not know is answered
+with `method_not_found`.
+
+## Changing it
+
+The reference and `openrpc.json` are generated from the Rust types and
+their comments, and a test fails when they are out of date. After a change:
 
 ```sh
 mise run protocol-schema
 ```
 
-## Versions
-
-Two numbers in `wire.rs` say what both sides understand:
-
-- **`PROTOCOL_VERSION`** is raised when something is removed or renamed,
-  or changes its meaning. floon keeps speaking the older one for a while
-  (`OLDEST_PROTOCOL_VERSION`), so that apps can be released on their own
-  schedule.
-- **`PROTOCOL_REVISION`** is raised with every addition: a message, a
-  command, an event, an optional field, a new value of an enum (a project
-  colour, a key). floon tells it in `welcome`.
-
-What each side must do:
-
-- **Apps read leniently.** floon may be newer than the app: an app skips
-  messages, events and enum values it does not know, and ignores fields
-  it does not know. Generate decoders that do; most generators have an
-  option for unknown enum values.
-- **Apps send only what floon knows.** An app checks the `revision` floon
-  answered before it uses something added later: an older floon cannot
-  read it.
-- **floon answers what it cannot read** with an `error` event and keeps
-  the connection.
-
-The protocol version is not floon's version: floon 0.4 and 0.5 may well
-speak the same protocol.
-
-A release fails when its schemas differ from the previous release's while
-neither number was raised (`scripts/check-protocol.sh`, run by the release
-workflow). Descriptions do not count: they may change on their own.
+A new method needs its right (`rights.rs`), its result and errors
+(`methods.rs`), and shows up in `crates/protocol/tests/rights.txt`. A release
+fails when the protocol changed since the last one while neither number was
+raised (`scripts/check-protocol.sh`); descriptions do not count.

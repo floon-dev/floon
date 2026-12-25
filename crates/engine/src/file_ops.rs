@@ -1,23 +1,19 @@
 //! Changes to files and folders that file browsers ask for. They run off
 //! the engine's task, since a disk may be slow and trashing a big folder
-//! takes a while; the folder watcher shows the result, and a failure comes
-//! back as [`Event::Error`].
+//! takes a while; the folder watcher shows the result.
 
 use std::{fs, io, path::Path};
 
-use protocol::{ErrorCode, FileOp};
+use protocol::{Answer, ErrorCode, FileOp};
 
-use crate::{Engine, Route};
+use crate::due::Due;
 
-impl Engine {
-    pub(crate) fn file_op(&self, route: Route, op: FileOp) {
-        let outbox = self.clients.outbox().clone();
-        tokio::task::spawn_blocking(move || {
-            if let Err(message) = apply(&op) {
-                outbox.error(route, ErrorCode::CannotChangeFile, message);
-            }
-        });
-    }
+/// Carries out `op`, then answers.
+pub(crate) fn file_op(due: Due, op: FileOp) {
+    tokio::task::spawn_blocking(move || match apply(&op) {
+        Ok(()) => due.answer(Answer::Done),
+        Err(message) => due.fail(ErrorCode::CannotChangeFile, message),
+    });
 }
 
 /// Carries out `op`; says what went wrong if it failed.

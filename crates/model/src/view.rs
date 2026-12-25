@@ -59,7 +59,7 @@ pub enum Tool {
     Files,
     /// What changed in their repositories.
     Git,
-    /// The project's databases. Added in revision 14.
+    /// The project's databases.
     Database,
 }
 

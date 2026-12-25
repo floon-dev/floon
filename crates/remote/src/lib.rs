@@ -39,7 +39,7 @@ pub fn host_name() -> String {
 mod tests {
     #[test]
     fn a_prompts_files_fit_in_one_message() {
-        let total = engine::ATTACHMENT_LIMITS.total.expect("a total") as usize;
+        let total = engine::ATTACHMENT_LIMITS.total as usize;
         // In Base64 a third more, with a megabyte for the prompt and JSON.
         assert!(total.div_ceil(3) * 4 + 1024 * 1024 <= e2e::MAX_PLAIN);
     }

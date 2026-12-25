@@ -1,4 +1,5 @@
 //! Values of the protocol's types, made as its JSON schemas describe them.
+#![allow(dead_code, reason = "each test uses some of it")]
 
 use std::collections::BTreeMap;
 
@@ -14,7 +15,7 @@ pub struct Samples {
 impl Samples {
     pub fn resolve<'a>(&'a self, schema: &'a Value) -> &'a Value {
         match schema["$ref"].as_str() {
-            Some(name) => &self.defs[name.trim_start_matches("#/$defs/")],
+            Some(name) => &self.defs[named(name)],
             None => schema,
         }
     }
@@ -30,10 +31,14 @@ impl Samples {
 
     /// One value of `schema`.
     pub fn one(&self, schema: &Value) -> Value {
-        if let Some(id) = schema["$ref"].as_str().and_then(|name| self.ids.get(&name[8..])) {
+        if let Some(id) = schema["$ref"].as_str().and_then(|name| self.ids.get(named(name))) {
             return id.clone();
         }
+        let id = schema["$ref"].as_str().is_some_and(|name| name.ends_with("Id"));
         let schema = self.forms(schema)[0];
+        if id && schema["type"] == "string" {
+            return json!("01MAQ3SHTDK9TKBQMNVRVW5CSD");
+        }
         if let Some(value) = schema.get("const").or_else(|| schema["enum"].get(0)) {
             return value.clone();
         }
@@ -51,6 +56,23 @@ impl Samples {
         }
     }
 
+    /// A call of `method`, as the `OpenRPC` document has it, with the
+    /// parameters it needs.
+    pub fn call(&self, method: &Value) -> Value {
+        let mut params = Map::new();
+        for param in method["params"].as_array().into_iter().flatten() {
+            if param["required"] == true {
+                params.insert(param["name"].as_str().unwrap().into(), self.one(&param["schema"]));
+            }
+        }
+        let mut call = json!({ "method": method["name"] });
+        // With none at all it is called without.
+        if method["params"].as_array().is_some_and(|params| !params.is_empty()) {
+            call["params"] = params.into();
+        }
+        call
+    }
+
     pub fn object(&self, schema: &Value) -> Value {
         let required = schema["required"].as_array().cloned().unwrap_or_default();
         let mut made = Map::new();
@@ -65,9 +87,7 @@ pub fn parse<T: serde::de::DeserializeOwned>(value: &Value) -> T {
     serde_json::from_value(value.clone()).unwrap_or_else(|err| panic!("{err}: {value}"))
 }
 
-/// What tells a form from the others.
-pub fn tag(form: &Value) -> &str {
-    let mut parts = form["properties"].as_object().into_iter().flatten();
-    let named = parts.clone().find_map(|(_, part)| part["const"].as_str());
-    named.or_else(|| parts.next().map(|(name, _)| name.as_str())).unwrap_or_default()
+/// The type a reference names.
+fn named(reference: &str) -> &str {
+    reference.rsplit('/').next().unwrap_or(reference)
 }

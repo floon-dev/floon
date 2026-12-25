@@ -148,7 +148,7 @@ impl App {
             if self.selection.is_some_and(|selection| selection.pane == pane) {
                 self.selection = None;
             }
-            self.engine.send(Command::Pane { pane, input: PaneInput::Mouse(input) });
+            self.engine.tell(Command::Pane { pane, input: PaneInput::Mouse(input) });
         }
     }
 
@@ -875,7 +875,7 @@ impl App {
             return false;
         };
         let input = MouseInput { action, x, y, modifiers: modifiers(mouse.modifiers) };
-        self.engine.send(Command::Pane { pane, input: PaneInput::Mouse(input) });
+        self.engine.tell(Command::Pane { pane, input: PaneInput::Mouse(input) });
         true
     }
 
@@ -918,7 +918,7 @@ impl App {
         let offset = scrollbar::offset_at(track.height, position, top);
         let max_offset = position.total.saturating_sub(position.visible);
         let scroll = if offset >= max_offset { Scroll::Bottom } else { Scroll::To(offset) };
-        self.engine.send(Command::Pane { pane, input: PaneInput::Scroll(scroll) });
+        self.engine.tell(Command::Pane { pane, input: PaneInput::Scroll(scroll) });
     }
 
     /// Whether the program in a focused pane handles the mouse itself.

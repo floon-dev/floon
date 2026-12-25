@@ -116,7 +116,7 @@ impl App {
             Action::CopySelection => self.perform_copy(),
             Action::Paste(pane) => match self.clipboard.paste() {
                 Some(text) => {
-                    self.engine.send(Command::Pane { pane, input: PaneInput::Paste(text) });
+                    self.engine.tell(Command::Pane { pane, input: PaneInput::Paste(text) });
                 }
                 None => {
                     self.toast(
@@ -437,7 +437,7 @@ impl App {
         };
         let cwd = self.workspace.find_pane(pane).map(|(_, _, pane)| pane.cwd.clone());
         let text = files::shell_path(path, cwd.as_deref());
-        self.engine.send(Command::Pane { pane, input: PaneInput::Paste(text) });
+        self.engine.tell(Command::Pane { pane, input: PaneInput::Paste(text) });
         self.tools.focus(None);
     }
 
@@ -450,7 +450,7 @@ impl App {
             return;
         };
         let text = files::shell_path(&path, None);
-        self.engine.send(Command::Pane { pane, input: PaneInput::Paste(text) });
+        self.engine.tell(Command::Pane { pane, input: PaneInput::Paste(text) });
         self.shelf.mark_pasted(path);
         self.selection = None;
         self.tools.focus(None);
@@ -529,7 +529,7 @@ impl App {
 
     pub(super) fn send_to_focused(&self, input: PaneInput) {
         if let Some(pane) = self.snapshot().focused_pane() {
-            self.engine.send(Command::Pane { pane, input });
+            self.engine.tell(Command::Pane { pane, input });
         }
     }
 

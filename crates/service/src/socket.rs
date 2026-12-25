@@ -8,7 +8,6 @@ use std::{
 };
 
 use engine::{WindowPlace, WireClient};
-use protocol::wire::{ClientMessage, ServerMessage};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     net::{UnixListener, UnixStream},
@@ -109,10 +108,7 @@ async fn serve(stream: UnixStream, mut client: WireClient) {
     loop {
         tokio::select! {
             read = lines.next_line() => match read {
-                Ok(Some(message)) => match serde_json::from_str::<ClientMessage>(&message) {
-                    Ok(message) => client.receive(message),
-                    Err(err) => tracing::warn!(%err, "message not understood"),
-                },
+                Ok(Some(message)) => client.receive(message.as_bytes()),
                 Ok(None) | Err(_) => return,
             },
             sent = write.write(&line[written..]), if written < line.len() => match sent {
@@ -123,20 +119,13 @@ async fn serve(stream: UnixStream, mut client: WireClient) {
                 let Some(message) = message else { return };
                 line.clear();
                 written = 0;
-                encode(&message, &mut line);
+                if let Err(err) = message.write(&mut line) {
+                    tracing::warn!(%err, "message not sent");
+                }
+                if !line.is_empty() {
+                    line.push(b'\n');
+                }
             }
-        }
-    }
-}
-
-/// Puts `message` into `line`; leaves it empty if it cannot be told, e.g.
-/// a path that is not UTF-8.
-fn encode(message: &ServerMessage, line: &mut Vec<u8>) {
-    match serde_json::to_writer(&mut *line, message) {
-        Ok(()) => line.push(b'\n'),
-        Err(err) => {
-            tracing::warn!(%err, "message not sent");
-            line.clear();
         }
     }
 }
@@ -147,7 +136,7 @@ mod tests {
 
     use client::{Client, ConnectError, Interface, Who, connect};
     use model::{Axis, PaneId, View, Workspace};
-    use protocol::{Command, Event, PaneInput, ViewCommand, wire::Refusal};
+    use protocol::{Answer, Command, ErrorCode, Event, PaneInput, Topic, ViewCommand};
 
     use super::*;
 
@@ -221,9 +210,11 @@ mod tests {
         let mut one = window(&path).await.unwrap();
         // One window at a time; others may ask things meanwhile.
         let refused = window(&path).await.unwrap_err();
-        assert!(matches!(refused, ConnectError::Refused(Refusal::WindowOpen)), "{refused:?}");
+        let ConnectError::Refused(refused) = refused else { panic!("{refused:?}") };
+        assert_eq!(refused.code, ErrorCode::WindowOpen);
         let asks = Who { window: false, ..WINDOW };
         let mut asking = connect(&path, asks).await.unwrap().interface;
+        asking.client.connection.send(Command::Subscribe { events: vec![Topic::Workspace] });
         model(&mut asking.client, |_, _| true).await;
         let (workspace, view) = model(&mut one.client, |_, _| true).await;
         let first = view.focused_pane(&workspace).unwrap();
@@ -233,17 +224,18 @@ mod tests {
         })
         .await;
         let split = Command::SplitPane { pane: first, axis: Axis::Vertical, launch: None };
-        one.client.connection.send(split);
-        // Told only once the pane made has the focus.
-        let settled = one.client.connection.settle().expect("the focus moves");
-        assert_eq!(one.client.connection.settle(), None);
+        // Answered only once the pane made has the focus.
+        let asked = one.client.connection.send(split);
         let mut focused = first;
         next(&mut one.client, |event| match event {
             Event::Model { workspace, view } => {
                 focused = view.focused_pane(&workspace).unwrap();
                 None
             }
-            Event::Taken { request } => (request == settled).then_some(()),
+            Event::Answer { request, answer } if request == asked => {
+                assert!(matches!(answer, Answer::Opened(_)), "{answer:?}");
+                Some(())
+            }
             _ => None,
         })
         .await;
@@ -294,23 +286,26 @@ mod tests {
         let pane = view.focused_pane(&workspace).unwrap();
         let mut stream = UnixStream::connect(&path).await.unwrap();
         let hello = format!(
-            r#"{{"hello":{{"protocol":{},"client":"slow","version":"1","follow_view":true}}}}"#,
+            r#"{{"jsonrpc":"2.0","id":0,"method":"initialize","params":{{"protocol":{},"client":{{"name":"slow","version":"1"}}}}}}"#,
             protocol::wire::PROTOCOL_VERSION
         );
-        let ask = |id: u32, command: &Command| {
-            let command = serde_json::to_string(command).unwrap();
-            format!(r#"{{"request":{{"id":{id},"command":{command}}}}}"#)
+        let ask = |id: i64, command: Command| {
+            let id = Some(protocol::wire::Id::Number(id));
+            serde_json::to_string(&protocol::wire::ClientMessage::Request { id, command }).unwrap()
         };
+        let watch = Command::WatchScreens { panes: vec![pane] };
+        let told = Command::Subscribe { events: vec![Topic::Workspace] };
         // Far more is told than the socket holds, and never read.
         let output = PaneInput::Paste("seq 100000".into());
-        let mut said = vec![hello, ask(1, &Command::Pane { pane, input: output })];
-        said.push(ask(2, &Command::Pane { pane, input: enter() }));
+        let mut said = vec![hello, ask(1, told), ask(2, watch)];
+        said.push(ask(3, Command::Pane { pane, input: output }));
+        said.push(ask(4, Command::Pane { pane, input: enter() }));
         let name = "x".repeat(2000);
-        for id in 3..2000 {
+        for id in 5..2000 {
             let target = model::Target::Pane(pane);
-            said.push(ask(id, &Command::Rename { target, name: format!("{name}{id}") }));
+            said.push(ask(id, Command::Rename { target, name: format!("{name}{id}") }));
         }
-        said.push(ask(2000, &Command::Shutdown));
+        said.push(ask(2000, Command::Shutdown));
         let said = said.join("\n") + "\n";
         let mut engine = service.interface.client;
         tokio::time::timeout(Duration::from_secs(20), stream.write_all(said.as_bytes()))

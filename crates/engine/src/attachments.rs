@@ -17,7 +17,7 @@ use protocol::{Attachment, Content, Entry, PromptFile, wire::AttachmentLimits};
 /// What a prompt brings at most, as floon tells the clients that bring
 /// files when they connect.
 pub const LIMITS: AttachmentLimits =
-    AttachmentLimits { files: 10, bytes: 10 * 1024 * 1024, total: Some(TOTAL) };
+    AttachmentLimits { files: 10, bytes: 10 * 1024 * 1024, total: TOTAL };
 
 /// All files together take at most 11 MB: in Base64 a third more, they
 /// fit in one message of 16 MB (`e2e`'s `MAX_PLAIN`) with the prompt.

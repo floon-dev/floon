@@ -14,17 +14,21 @@ use crate::Listings;
 /// [`Event::Error`](crate::Event); file browsers see the result in the
 /// listings of the folders they watch.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case", tag = "op")]
+#[serde(tag = "method", content = "params")]
 pub enum FileOp {
     /// Creates an empty file, and the folders leading to it. Fails if it
     /// exists.
+    #[serde(rename = "files.create_file")]
     CreateFile { path: PathBuf },
     /// Creates a folder, and the folders leading to it. Fails if it exists.
+    #[serde(rename = "files.create_folder")]
     CreateFolder { path: PathBuf },
     /// Renames or moves a file or folder. Fails if `to` exists, instead of
     /// replacing it.
+    #[serde(rename = "files.rename")]
     Rename { from: PathBuf, to: PathBuf },
     /// Moves a file or folder to the trash, where it can be restored from.
+    #[serde(rename = "files.trash")]
     Trash { path: PathBuf },
 }
 

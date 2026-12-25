@@ -5,11 +5,11 @@
 use std::time::{Duration, Instant};
 
 use model::PaneId;
-use protocol::{AgentKind, ErrorCode, Event, PaneInput};
+use protocol::{AgentKind, Answer, ErrorCode, Failure, PaneInput};
 use term::{KeyCode, KeyInput, Modifiers};
 
 use crate::{
-    Engine, Route, agents,
+    Engine, agents,
     agents::{Input, Reply},
 };
 
@@ -27,14 +27,11 @@ const ANSWER_SHOWS: Duration = Duration::from_secs(2);
 
 impl Engine {
     /// Writes `text` to the agent in `pane` and sends it off.
-    pub(crate) fn prompt(&mut self, route: Route, pane: PaneId, text: String) {
-        if self.agent_in(route, pane).is_none() {
-            return;
-        }
+    pub(crate) fn prompt(&mut self, pane: PaneId, text: String) -> Result<Answer, Failure> {
+        self.agent_in(pane)?;
         self.prompt_sent(pane, &text);
         self.send_to_pane(pane, PaneInput::Paste(text));
-        self.taken(route);
-        let Some(terminal) = self.terminals.get(pane) else { return };
+        let Some(terminal) = self.terminals.get(pane) else { return Err(no_agent()) };
         tokio::spawn(async move {
             tokio::time::sleep(SUBMIT_AFTER).await;
             let enter = KeyInput::new(KeyCode::Enter, Modifiers::empty());
@@ -42,28 +39,31 @@ impl Engine {
                 tracing::debug!(%pane, %err, "prompt not sent off");
             }
         });
+        Ok(Answer::Done)
     }
 
     /// Answers `question` of the agent in `pane` with `reply`, if it still
     /// asks it.
-    pub(crate) fn answer(&mut self, route: Route, pane: PaneId, question: &str, reply: Reply) {
-        let Some(kind) = self.agent_in(route, pane) else { return };
-        let Some(terminal) = self.terminals.get(pane) else { return };
+    pub(crate) fn answer(
+        &mut self,
+        pane: PaneId,
+        question: &str,
+        reply: Reply,
+    ) -> Result<Answer, Failure> {
+        let kind = self.agent_in(pane)?;
+        let terminal = self.terminals.get(pane).ok_or_else(no_agent)?;
         let asked = self.monitor.asked(pane, kind, &terminal.screen());
         let now = Instant::now();
         let ids: Vec<String> = asked.iter().map(|asked| asked.question.id.clone()).collect();
         let asked = asked.into_iter().find(|asked| asked.question.id == question);
         let Some(asked) = asked.filter(|_| !self.monitor.answered(pane, question, now)) else {
-            let message = "The agent no longer asks this".to_owned();
-            return self.answer_error(route, ErrorCode::QuestionGone, message);
+            return Err(Failure::new(ErrorCode::QuestionGone, "The agent no longer asks this"));
         };
         let Some(inputs) = asked.inputs(reply) else {
-            let message = "The question has no such answer".to_owned();
-            return self.answer_error(route, ErrorCode::NotFound, message);
+            return Err(Failure::new(ErrorCode::NotFound, "The question has no such answer"));
         };
         let typed = KEY_GAP * u32::try_from(inputs.len()).unwrap_or(u32::MAX);
         self.monitor.answering(pane, ids, now + typed + ANSWER_SHOWS);
-        self.taken(route);
         // Each once the agent took the one before: a form moves to its
         // next question in between, a row opens for the text.
         tokio::spawn(async move {
@@ -81,29 +81,23 @@ impl Engine {
                 }
             }
         });
+        Ok(Answer::Done)
     }
 
     /// Stops the turn of the agent in `pane`.
-    pub(crate) fn interrupt(&mut self, route: Route, pane: PaneId) {
-        if let Some(agent) = self.agent_in(route, pane) {
-            self.send_to_pane(pane, PaneInput::Key(agents::of(agent).interrupt()));
-            self.taken(route);
-        }
+    pub(crate) fn interrupt(&mut self, pane: PaneId) -> Result<Answer, Failure> {
+        let agent = self.agent_in(pane)?;
+        self.send_to_pane(pane, PaneInput::Key(agents::of(agent).interrupt()));
+        Ok(Answer::Done)
     }
 
-    /// The agent that runs in `pane`; else the client that asked is told
-    /// there is none.
-    /// Tells the client that asked that its request went to the agent.
-    fn taken(&self, route: Route) {
-        self.clients.outbox().to(route.client, Event::Taken { request: route.request });
-    }
-
-    fn agent_in(&self, route: Route, pane: PaneId) -> Option<AgentKind> {
+    /// The agent that runs in `pane`.
+    fn agent_in(&self, pane: PaneId) -> Result<AgentKind, Failure> {
         let agent = self.activity.pane(pane).and_then(|activity| activity.agent.as_ref());
-        if agent.is_none() {
-            let message = "No agent runs there".to_owned();
-            self.answer_error(route, ErrorCode::NoAgent, message);
-        }
-        agent.map(|agent| agent.kind)
+        agent.map(|agent| agent.kind).ok_or_else(no_agent)
     }
+}
+
+fn no_agent() -> Failure {
+    Failure::new(ErrorCode::NoAgent, "No agent runs there")
 }

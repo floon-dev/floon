@@ -67,8 +67,8 @@ WebView ──► proxy on the phone's loopback ══ tunnel in the Noise sessi
 What floon refuses, it answers with a page that says why and what to do
 in floon: the web app is off, the server is not allowed, nothing answers
 there. A server a page reached for but may not, floon tells the app
-(`preview_refused`), which offers to allow it with a tap
-(`allow_preview_origin`, which adds that one server): only the web app's
+(`project.preview_refused`), which offers to allow it with a tap
+(`project.allow_preview_origin`, which adds that one server): only the web app's
 address is set in floon beforehand. Servers that control the computer or
 hold its data (SSH, Docker, databases, debuggers:
 `Origin::controls_the_computer` in `crates/model/src/preview.rs`) are

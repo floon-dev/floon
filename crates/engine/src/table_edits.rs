@@ -7,12 +7,12 @@ use std::{collections::HashMap, sync::Arc};
 
 use model::{ProjectId, TabId};
 use protocol::{
-    DatabaseReply, DatabaseRequest, Event, Right, RowChange,
+    Answer, DatabaseReply, DatabaseRequest, Event, Right, RowChange,
     edits::{Edits, RowEdit, RowId},
 };
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
-use crate::{Engine, Route, clients::ClientId};
+use crate::{Engine, clients::ClientId, due::Due};
 
 /// The changes held, by the tab they were made in.
 #[derive(Debug)]
@@ -32,7 +32,7 @@ struct Held {
 /// What the database answered to changes submitted.
 #[derive(Debug)]
 pub(crate) struct Submitted {
-    route: Route,
+    due: Due,
     tab: TabId,
     /// The row of each change, in the order sent.
     rows: Vec<RowId>,
@@ -88,63 +88,54 @@ impl TableEdits {
 impl Engine {
     /// Holds a change to a row of the table `tab` shows, and tells every
     /// interface.
-    pub(crate) fn hold_edit(
-        &mut self,
-        route: Route,
-        project: ProjectId,
-        tab: TabId,
-        edit: RowEdit,
-    ) {
+    pub(crate) fn hold_edit(&mut self, due: Due, project: ProjectId, tab: TabId, edit: RowEdit) {
         if self.table_of(project, tab).is_none() {
-            self.answer_database(route, failed("The table's tab is closed."));
-            return;
+            return due.answer(failed("The table's tab is closed."));
         }
         let edits = self.table_edits.hold(tab, edit);
-        self.answer_database(route, DatabaseReply::Held { edits: Arc::clone(&edits) });
-        self.tell_others_of_edits(route.client, tab, &edits);
+        self.tell_others_of_edits(due.client(), tab, &edits);
+        due.answer(Answer::Database(DatabaseReply::Held { edits }));
     }
 
     /// Makes the changes held for `tab` in the database, or says how.
     pub(crate) fn submit_edits(
         &mut self,
-        route: Route,
+        due: Due,
         project: ProjectId,
         tab: TabId,
         confirmed: bool,
         preview: bool,
     ) {
         let Some((connection, table)) = self.table_of(project, tab) else {
-            self.answer_database(route, failed("The table's tab is closed."));
-            return;
+            return due.answer(failed("The table's tab is closed."));
         };
         let (rows, changes) = match self.table_edits.submit(tab) {
             Ok(sent) => sent,
             Err(why) => {
-                self.answer_database(route, failed(why));
-                return;
+                return due.answer(failed(why));
             }
         };
         let request =
             DatabaseRequest::Edit { project, connection, table, changes, confirmed, preview };
         let submitted = self.table_edits.submitted.clone();
         self.ask_database(request, move |reply| {
-            let _ = submitted.send(Submitted { route, tab, rows, preview, reply });
+            let _ = submitted.send(Submitted { due, tab, rows, preview, reply });
         });
     }
 
     /// The database answered to changes submitted: made, they are no
     /// longer held.
     pub(crate) fn on_edits_submitted(&mut self, submitted: Submitted) {
-        let Submitted { route, tab, rows, preview, mut reply } = submitted;
+        let Submitted { due, tab, rows, preview, mut reply } = submitted;
         if let DatabaseReply::EditFailed { change, row, .. } = &mut reply {
             *row = rows.get(*change).cloned();
         }
         let made = !preview && matches!(reply, DatabaseReply::Edited { .. });
         let held = self.table_edits.finish(tab, made);
-        self.answer_database(route, reply);
         if let Some(edits) = held.filter(|_| made) {
-            self.tell_others_of_edits(route.client, tab, &edits);
+            self.tell_others_of_edits(due.client(), tab, &edits);
         }
+        due.answer(Answer::Database(reply));
     }
 
     /// Tells `client`, newly connected, of the changes held.
@@ -170,8 +161,8 @@ impl Engine {
     }
 }
 
-fn failed(message: &str) -> DatabaseReply {
-    DatabaseReply::Failed { message: message.to_owned() }
+fn failed(message: &str) -> Answer {
+    Answer::Database(DatabaseReply::Failed { message: message.to_owned() })
 }
 
 #[cfg(test)]

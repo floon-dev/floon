@@ -4,9 +4,8 @@
 use serde::{Deserialize, Serialize};
 
 /// A coding agent floon supports: it recognises its process, starts it,
-/// tells its state and continues its sessions. Antigravity (Antigravity
-/// CLI, `agy`) took the place of Gemini CLI in revision 5, when the agents
-/// floon only recognised were left out.
+/// tells its state and continues its sessions. Antigravity
+/// is Google's, `agy` on the command line.
 #[derive(
     Debug,
     Clone,

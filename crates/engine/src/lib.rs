@@ -27,6 +27,7 @@ mod commands;
 mod conversations;
 mod databases;
 mod disk;
+mod due;
 mod file_lock;
 mod file_ops;
 mod folders;
@@ -56,21 +57,24 @@ use std::{
     time::{Duration, Instant},
 };
 
-use model::{PaneId, ProjectId, SessionRef, View, Workspace};
+use model::{PaneId, ProjectId, SessionRef, Tab, View, Workspace};
 use protocol::{
-    Activity, AgentActivity, AgentSessions, Command, DeviceRequest, Devices, ErrorCode, Event,
-    MOST_NAMED, PaneInput, Right, SyncState, UpdateRequest, Updates, VisitRequest, Visits,
+    Activity, AgentActivity, AgentSessions, Answer, Command, DeviceRequest, Devices, ErrorCode,
+    Event, Failure, Opened, PaneInput, RequestId, Right, SyncState, UpdateRequest, Updates,
+    VisitRequest, Visits,
 };
 use store::{Saved, StateError, StateStore};
 use term::{GhosttyEmulator, GridSize, SpawnSpec, TerminalEvent, TerminalSession};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
-pub use crate::clients::{ClientId, ClientOptions, EngineHandle, SessionsSent};
+pub use crate::clients::{ClientId, ClientOptions, EngineHandle};
 use crate::{
     attention::Tracker,
     background::{Done, Worker},
-    clients::{Clients, Incoming, Route},
+    clients::{Clients, Incoming},
+    commands::Made,
     conversations::{Conversations, Readers, Reading, Wants},
+    due::Due,
     folders::{FolderChannels, Folders},
     git_requests::{Finished, GitWork},
     history::History,
@@ -204,8 +208,8 @@ pub fn start_with(
         agent_sessions: Arc::default(),
         launches,
         agents_seen: HashSet::new(),
-        made_by: HashMap::new(),
-        failed: HashSet::new(),
+        asked_for: HashSet::new(),
+        failed: HashMap::new(),
         hidden: HashSet::new(),
         unstarted: VecDeque::new(),
         ticks: 0,
@@ -314,11 +318,11 @@ struct Engine {
     /// Panes in which an agent's session was seen running since floon
     /// started: once it ends there, the pane forgets it.
     agents_seen: HashSet<PaneId>,
-    /// The request that made each pane whose terminal has not started
-    /// yet: if it cannot start, the client that asked is told.
-    made_by: HashMap<PaneId, Route>,
-    /// Panes whose terminal could not start; not tried again.
-    failed: HashSet<PaneId>,
+    /// The panes a client's request being done made: if a terminal of one
+    /// cannot start, its answer says so.
+    asked_for: HashSet<PaneId>,
+    /// Panes whose terminal could not start, and why; not tried again.
+    failed: HashMap<PaneId, String>,
     /// Terminals told that no one sees them: they take snapshots of
     /// their screen less often.
     hidden: HashSet<PaneId>,
@@ -352,8 +356,7 @@ impl Engine {
                     Some(Incoming::Problem(message)) => self.on_problem(message),
                     Some(Incoming::VisitedScreen(pane)) => self.on_visited_screen(pane),
                     Some(Incoming::Request { client, request, command }) => {
-                        let route = Route { client, request };
-                        if self.request(route, command) {
+                        if self.request(client, request, command) {
                             break;
                         }
                     }
@@ -424,10 +427,10 @@ impl Engine {
         self.problems.push(message);
     }
 
-    /// Tells `client`, newly connected, of the screenshots listed.
+    /// Tells `client`, new to them, of the screenshots listed.
     fn tell_screenshots(&self, client: ClientId) {
         let screenshots = self.screenshots.published();
-        if !screenshots.is_empty() && self.clients.having(Right::Disk).any(|has| has == client) {
+        if !screenshots.is_empty() {
             self.clients.to(client, Event::Screenshots { screenshots });
         }
     }
@@ -448,11 +451,7 @@ impl Engine {
                     self.save_failing = true;
                     tracing::error!(%err, "could not save the workspace");
                     let message = format!("Could not save the workspace: {err}");
-                    self.emit(&Event::Error {
-                        request: None,
-                        code: ErrorCode::CannotSave,
-                        message,
-                    });
+                    self.emit(&Event::Failed { code: ErrorCode::CannotSave, message });
                 }
             }
             Some(Ok(())) => self.save_failing = false,
@@ -484,24 +483,45 @@ impl Engine {
     }
 
     /// Takes a client's request; returns whether the engine is to stop.
-    fn request(&mut self, route: Route, mut command: Command) -> bool {
-        let Some(viewer) = self.clients.get(route.client) else { return false };
-        let permit = viewer.permit();
-        if let Some(refusal) = permit.refusal(&command, &self.workspace) {
-            self.answer_error(route, ErrorCode::NotAllowed, refusal.to_owned());
+    fn request(
+        &mut self,
+        client: ClientId,
+        request: Option<RequestId>,
+        mut command: Command,
+    ) -> bool {
+        let due = Due::new(client, request, self.clients.outbox().clone());
+        if let Err(refusal) = self.check(client, &mut command) {
+            due.answer(refusal);
             return false;
         }
-        if !permit.has(protocol::Right::Databases) {
+        if command == Command::Shutdown {
+            due.answer(Answer::Done);
+            return true;
+        }
+        self.execute(due, command);
+        false
+    }
+
+    /// Whether `client` may do `command`. What it names in its own terms
+    /// is made the engine's: where it moves a tab among those it sees.
+    fn check(&self, client: ClientId, command: &mut Command) -> Result<(), Failure> {
+        let refuse = |code, why: &str| Err(Failure::new(code, why));
+        let Some(viewer) = self.clients.get(client) else {
+            return refuse(ErrorCode::NotAllowed, "Not connected");
+        };
+        let permit = viewer.permit();
+        if let Some(refusal) = permit.refusal(command, &self.workspace) {
+            return refuse(ErrorCode::NotAllowed, refusal);
+        }
+        if !permit.has(Right::Databases) {
             // Without databases, a client neither sees the tabs of sheets
             // nor reaches them, and counts tabs without them.
             if let Some(model::Target::Tab(tab)) = command.target()
                 && self.workspace.find_tab(tab).is_some_and(|(_, tab)| tab.sheet().is_some())
             {
-                let message = "That tab is not here".to_owned();
-                self.answer_error(route, ErrorCode::NotAllowed, message);
-                return false;
+                return refuse(ErrorCode::NotAllowed, "That tab is not here");
             }
-            if let Command::MoveTab { tab, index } = &mut command {
+            if let Command::MoveTab { tab, index } = command {
                 *index = self.workspace.index_among_all(*tab, *index);
             }
         }
@@ -512,78 +532,71 @@ impl Engine {
                 .iter()
                 .all(|pane| sharing::runs_agent(&self.activity, *pane))
         {
-            self.answer_error(route, ErrorCode::NoAgent, "No agent runs there".to_owned());
-            return false;
+            return refuse(ErrorCode::NoAgent, "No agent runs there");
         }
-        if command.names_too_many() {
-            let message = format!("At most {MOST_NAMED} folders or panes at once");
-            self.answer_error(route, ErrorCode::NotAllowed, message);
-            return false;
-        }
-        if command == Command::Shutdown {
-            return true;
-        }
-        self.execute(route, command);
-        false
-    }
-
-    fn execute(&mut self, route: Route, mut command: Command) {
+        command.check_named()?;
         // A project's folder is checked here, where it is, for every
         // interface; `~` is the home folder.
-        let new_folder = command.project_root_mut().is_some();
         if let Some(root) = command.project_root_mut() {
-            match folders::project_folder(root) {
-                Ok(checked) => *root = checked,
-                Err(message) => return self.answer_error(route, ErrorCode::NotAFolder, message),
-            }
+            *root = folders::project_folder(root)
+                .map_err(|why| Failure::new(ErrorCode::NotAFolder, why))?;
         }
+        Ok(())
+    }
+
+    /// Does `command`: what takes long goes to the background with the
+    /// answer due, the rest is done and answered at once.
+    fn execute(&mut self, due: Due, command: Command) {
         match command {
-            Command::Pane { pane, input } => self.send_to_pane(pane, input),
-            Command::Prompt { pane, text, attachments } => {
-                if attachments.is_empty() {
-                    self.prompt(route, pane, text);
-                } else {
-                    // Kept by the client's connection where it takes them.
-                    let message = "Files come with prompts only from paired devices".to_owned();
-                    self.answer_error(route, ErrorCode::NotAllowed, message);
-                }
-            }
-            Command::ReadAttachment { .. } => {
-                // Read by the client's connection, where they are kept.
-                let message = "Files are read only by paired devices".to_owned();
-                self.answer_error(route, ErrorCode::NotAllowed, message);
-            }
-            Command::Answer { pane, question, option, chosen, own_answer } => {
-                // A client before revision 9 chooses one.
-                let chosen =
-                    if chosen.is_empty() && own_answer.is_none() { vec![option] } else { chosen };
-                let reply = agents::Reply { chosen: &chosen, written: own_answer.as_deref() };
-                self.answer(route, pane, &question, reply);
-            }
-            Command::Interrupt { pane } => self.interrupt(route, pane),
-            Command::CreateTab { project, launch: Some(launch), cwd } => {
-                self.launch(route, project, &launch, cwd);
-            }
-            Command::SplitPane { pane, axis, launch: Some(launch) } => {
-                self.launch_split(route, pane, axis, &launch);
-            }
-            Command::WatchFolders { folders } => self.show_folders(route.client, folders),
-            Command::WatchConversations { panes } => self.watch_conversations(route.client, panes),
-            Command::WatchSessions { watch } => self.watch_sessions(route.client, watch),
             Command::ReadEarlier { pane, session, before } => {
-                self.read_more(route, pane, session, Wants::Earlier(before));
+                self.read_more(due, pane, session, Wants::Earlier(before));
             }
             Command::ReadImage { pane, session, tool, index } => {
                 let index = usize::try_from(index).unwrap_or(usize::MAX);
-                self.read_more(route, pane, session, Wants::Image(tool, index));
+                self.read_more(due, pane, session, Wants::Image(tool, index));
             }
-            Command::File(op) => self.file_op(route, op),
+            Command::File(op) => file_ops::file_op(due, op),
             Command::FindFiles { roots, query } => {
-                self.search.find(route, roots, query, self.clients.outbox());
+                self.search.find(due, roots, query, self.clients.outbox());
             }
-            Command::Git(request) => self.git(route, request),
-            Command::Database(request) => self.database(route, request),
-            Command::Disk(request) => self.disk_request(route, request),
+            Command::Git(request) => self.git(due, request),
+            Command::Database(request) => self.database(due, request),
+            Command::Disk(request) => self.disk_request(due, request),
+            command if command.is_sync() => self.sync_command(due, command),
+            command => {
+                let outcome = self.carry_out(due.client(), command);
+                due.settle(outcome);
+            }
+        }
+    }
+
+    fn carry_out(&mut self, client: ClientId, command: Command) -> Result<Answer, Failure> {
+        match command {
+            Command::Subscribe { events } => return Ok(self.subscribe(client, &events)),
+            Command::Pane { pane, input } => self.send_to_pane(pane, input),
+            Command::Prompt { pane, text, attachments } if attachments.is_empty() => {
+                return self.prompt(pane, text);
+            }
+            // The client's connection does these, where it can.
+            Command::Prompt { .. }
+            | Command::ReadAttachment { .. }
+            | Command::WatchScreens { .. }
+            | Command::SetNotifications { .. } => {
+                return Err(Failure::new(ErrorCode::NotAllowed, "Not on this connection"));
+            }
+            Command::Answer { pane, question, chosen, own_answer } => {
+                let reply = agents::Reply { chosen: &chosen, written: own_answer.as_deref() };
+                return self.answer(pane, &question, reply);
+            }
+            Command::Interrupt { pane } => return self.interrupt(pane),
+            Command::CreateTab { project, launch: Some(launch), cwd } => {
+                return self.launch(client, project, &launch, cwd);
+            }
+            Command::SplitPane { pane, axis, launch: Some(launch) } => {
+                return self.launch_split(client, pane, axis, &launch);
+            }
+            Command::WatchFolders { folders } => self.show_folders(client, folders),
+            Command::WatchConversations { panes } => self.watch_conversations(client, panes),
             Command::DismissScreenshot { path } => {
                 let list = self.screenshots.dismiss(&path);
                 self.publish_screenshots(list);
@@ -592,30 +605,57 @@ impl Engine {
                 let list = self.screenshots.clear();
                 self.publish_screenshots(list);
             }
-            Command::Device(request) => self.device_request(route, request),
-            Command::Visit(request) => self.visit_request(route, request),
-            Command::Update(request) => self.update_request(route, request),
-            Command::Settle => {
-                self.clients.to(route.client, Event::Taken { request: route.request });
-            }
-            Command::WindowUse { change } => {
-                self.presence.note(route.client, change, Instant::now());
-            }
-            command if command.is_sharing() => self.share_command(route, command),
-            command if command.is_sync() => self.sync_command(route, command),
-            command => {
-                let (mut workspace, mut view) = self.model(route.client);
-                match commands::apply(&mut workspace, &mut view, command) {
-                    Ok(()) => self.replace(route, workspace, view),
-                    Err(err) => self.answer_error(route, (&err).into(), err.to_string()),
-                }
-            }
+            Command::Device(request) => return self.device_request(request),
+            Command::Visit(request) => return self.visit_request(request),
+            Command::Update(request) => return self.update_request(request),
+            Command::WindowUse { change } => self.presence.note(client, change, Instant::now()),
+            command if command.is_sharing() => return self.share_command(client, command),
+            command => return self.change_model(client, command),
         }
+        Ok(Answer::Done)
+    }
+
+    /// Changes the workspace, or the client's view of it.
+    fn change_model(&mut self, client: ClientId, mut command: Command) -> Result<Answer, Failure> {
+        let new_folder = command.project_root_mut().is_some();
+        let (mut workspace, mut view) = self.model(client);
+        let made = commands::apply(&mut workspace, &mut view, command)
+            .map_err(|err| Failure::from(&err))?;
+        self.replace(client, workspace, view);
         if new_folder {
             self.scan();
             // Its branch, and whether the folder exists, show at once.
             self.observe();
         }
+        self.opened(made)
+    }
+
+    /// Answers with what was `made`; fails where its terminal did not
+    /// start.
+    fn opened(&self, made: Made) -> Result<Answer, Failure> {
+        let (project, tab, pane) = match made {
+            Made::Nothing => return Ok(Answer::Done),
+            Made::Project(id) => {
+                let tab = self.workspace.project(id).and_then(|project| project.tabs.first());
+                (id, tab.map(|tab| tab.id), tab.and_then(Tab::first_pane))
+            }
+            Made::Tab(id) => {
+                let Some((project, tab)) = self.workspace.find_tab(id) else {
+                    return Ok(Answer::Done);
+                };
+                (project.id, Some(id), tab.first_pane())
+            }
+            Made::Pane(id) => {
+                let Some((project, tab, _)) = self.workspace.find_pane(id) else {
+                    return Ok(Answer::Done);
+                };
+                (project.id, Some(tab.id), Some(id))
+            }
+        };
+        if let Some(why) = pane.and_then(|pane| self.failed.get(&pane)) {
+            return Err(Failure::new(ErrorCode::CannotStart, why.clone()));
+        }
+        Ok(Answer::Opened(Opened { project, tab, pane }))
     }
 
     fn send_to_pane(&mut self, pane: PaneId, input: PaneInput) {
@@ -673,8 +713,9 @@ impl Engine {
 
     /// Takes a changed workspace and the changed view of the client that
     /// asked.
-    fn replace(&mut self, route: Route, workspace: Workspace, view: View) {
-        self.change(workspace, Some((route, view)));
+    fn replace(&mut self, client: ClientId, workspace: Workspace, view: View) {
+        self.change(workspace, Some((client, view)));
+        self.asked_for.clear();
     }
 
     /// Takes a workspace that changed without a client's asking, e.g. a
@@ -686,19 +727,17 @@ impl Engine {
     /// Every change of the model goes through here: each view follows what
     /// went away, terminals start and stop to match, and each client
     /// learns what changed for it.
-    fn change(&mut self, mut workspace: Workspace, asked: Option<(Route, View)>) {
+    fn change(&mut self, mut workspace: Workspace, mut asked: Option<(ClientId, View)>) {
         // Who is in no session any more, removed or with its pane closed.
         workspace.forget_people();
         let before = Arc::clone(&self.workspace);
         let workspace_changed = workspace != *before;
-        // A terminal that cannot start is told to the client that made
-        // its pane.
-        if let Some((route, _)) = &asked {
-            for pane in workspace.panes().filter(|pane| before.find_pane(pane.id).is_none()) {
-                self.made_by.insert(pane.id, *route);
-            }
+        // A terminal that cannot start is told to the client that asked for
+        // its pane, with the answer.
+        if asked.is_some() {
+            let new = workspace.panes().map(|pane| pane.id);
+            self.asked_for.extend(new.filter(|pane| before.find_pane(*pane).is_none()));
         }
-        let mut asked = asked.map(|(route, view)| (route.client, view));
         let mut changed = Vec::new();
         for (id, viewer) in self.clients.iter_mut() {
             let mut view = match asked.take_if(|(client, _)| *client == id) {
@@ -739,11 +778,10 @@ impl Engine {
     fn reconcile(&mut self) {
         let wanted: Vec<_> =
             self.workspace.panes().map(|pane| (pane.id, pane.cwd.clone())).collect();
-        self.failed.retain(|pane| wanted.iter().any(|(id, _)| id == pane));
+        self.failed.retain(|pane, _| wanted.iter().any(|(id, _)| id == pane));
         // A command waits only for a terminal that exists or will.
         self.launches.retain(|pane, _| wanted.iter().any(|(id, _)| id == pane));
         self.agents_seen.retain(|pane| wanted.iter().any(|(id, _)| id == pane));
-        self.made_by.retain(|pane, _| wanted.iter().any(|(id, _)| id == pane));
         let workspace = &self.workspace;
         self.table_edits.retain(|tab| workspace.find_tab(tab).is_some());
         for pane in self.terminals.ids() {
@@ -757,7 +795,7 @@ impl Engine {
         let shown = self.shown_panes();
         self.unstarted.retain(|pane| wanted.iter().any(|(id, _)| id == pane));
         for (pane, cwd) in wanted {
-            if self.terminals.get(pane).is_some() || self.failed.contains(&pane) {
+            if self.terminals.get(pane).is_some() || self.failed.contains_key(&pane) {
                 continue;
             }
             if shown.contains(&pane) {
@@ -775,19 +813,15 @@ impl Engine {
         let sink = Box::new(move |event| {
             let _ = events.send((pane, event));
         });
-        let made_by = self.made_by.remove(&pane);
         match TerminalSession::spawn(&spec, INITIAL_SIZE, GhosttyEmulator::factory(), sink) {
             Ok(handle) => self.terminals.insert(pane, handle),
             Err(err) => {
                 tracing::error!(%pane, %err, "could not start terminal");
-                self.failed.insert(pane);
                 self.launches.remove(&pane);
                 let message = format!("Could not start a terminal: {err}");
-                let code = ErrorCode::CannotStart;
-                if let Some(route) = made_by {
-                    self.answer_error(route, code, message);
-                } else {
-                    self.emit(&Event::Error { request: None, code, message });
+                self.failed.insert(pane, message.clone());
+                if !self.asked_for.contains(&pane) {
+                    self.emit(&Event::Failed { code: ErrorCode::CannotStart, message });
                 }
             }
         }
@@ -949,7 +983,7 @@ impl Engine {
     fn on_scan(&mut self, sessions: AgentSessions) {
         if sessions != *self.agent_sessions {
             self.agent_sessions = Arc::new(sessions);
-            self.clients.publish_sessions(&self.agent_sessions);
+            self.emit(&Event::Sessions { sessions: Arc::clone(&self.agent_sessions) });
             // Labels follow the sessions' titles.
             self.publish_overviews();
         }

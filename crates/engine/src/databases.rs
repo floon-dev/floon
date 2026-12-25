@@ -5,24 +5,21 @@
 
 use std::sync::Arc;
 
-use protocol::{DatabaseReply, DatabaseRequest, Event};
+use protocol::{Answer, DatabaseReply, DatabaseRequest};
 
-use crate::{Engine, Route};
+use crate::{Engine, due::Due};
 
 impl Engine {
-    pub(crate) fn database(&mut self, route: Route, request: DatabaseRequest) {
+    pub(crate) fn database(&mut self, due: Due, request: DatabaseRequest) {
         match request {
             DatabaseRequest::Hold { project, tab, edit } => {
-                self.hold_edit(route, project, tab, edit);
+                self.hold_edit(due, project, tab, edit);
             }
             DatabaseRequest::Submit { project, tab, confirmed, preview } => {
-                self.submit_edits(route, project, tab, confirmed, preview);
+                self.submit_edits(due, project, tab, confirmed, preview);
             }
             request => {
-                let outbox = self.clients.outbox().clone();
-                self.ask_database(request, move |reply| {
-                    outbox.to(route.client, Event::Database { request: route.request, reply });
-                });
+                self.ask_database(request, |reply| due.answer(Answer::Database(reply)));
             }
         }
     }
@@ -40,9 +37,5 @@ impl Engine {
         let root = crate::folders::expand_home(&project.root);
         let databases = Arc::clone(&self.databases);
         tokio::spawn(async move { answer(databases.answer(&root, request).await) });
-    }
-
-    pub(crate) fn answer_database(&self, route: Route, reply: DatabaseReply) {
-        self.clients.to(route.client, Event::Database { request: route.request, reply });
     }
 }

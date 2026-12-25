@@ -7,8 +7,8 @@ use std::collections::HashMap;
 use model::{AgentKind, ProjectId, SyncMode};
 use serde::{Deserialize, Serialize};
 
-/// What syncs: sent to floon's own interface first and after every
-/// change, in [`Event::Sync`](crate::Event).
+/// What syncs: sent to floon's own interface first and after every change,
+/// in `sync.changed`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SyncState {
     /// Whether this floon syncs sessions at all.
@@ -90,7 +90,7 @@ pub struct Newer {
 /// A version on the project's remote, to continue here.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SyncedVersion {
-    /// The version's id, for [`Command::ContinueSynced`](crate::Command).
+    /// The version's id, for `sync.continue`.
     pub version: String,
     pub agent: AgentKind,
     /// The agent's id of the session.

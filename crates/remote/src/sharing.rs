@@ -12,7 +12,7 @@ use std::{
 use e2e::hello::DeviceHello;
 use engine::{Client, ClientOptions, EngineHandle};
 use model::{PaneId, PersonId, Workspace};
-use protocol::{AskId, Command, Event, InviteId, RequestId};
+use protocol::{Answer, AskId, Command, Event, InviteId, RequestId, Topic, Topics};
 use relay::wire::{Key, Token};
 use tokio::sync::watch;
 
@@ -73,7 +73,8 @@ pub(crate) struct Sharer {
 
 impl Sharer {
     pub(crate) fn start(engine: &EngineHandle) -> Self {
-        let client = engine.connect(ClientOptions::SERVICE);
+        let topics = Topics::of(&[Topic::Workspace, Topic::Sharing, Topic::Joined]);
+        let client = engine.connect(ClientOptions::service(topics));
         Self {
             client,
             workspace: Arc::default(),
@@ -232,7 +233,7 @@ impl Sharer {
                 let tokens = self.tokens();
                 self.changes.extend(tokens.into_iter().map(Change::Invite));
             }
-            Event::Asked { request, ask } => {
+            Event::Answer { request, answer: Answer::Asked(ask) } => {
                 if let Some(join) = self.sent.remove(&request) {
                     if self.withdrawn.remove(&request) {
                         self.client.connection.send(Command::Deny { ask });
@@ -245,10 +246,10 @@ impl Sharer {
                     self.changes.push(Change::Answered { device, pane, person });
                 }
             }
-            Event::Error { request: Some(request), message, .. } => {
+            Event::Answer { request, answer: Answer::Failed(failure) } => {
                 self.withdrawn.remove(&request);
                 if let Some(Join { device, pane }) = self.sent.remove(&request) {
-                    tracing::info!(%message, "join refused");
+                    tracing::info!(message = failure.message, "join refused");
                     self.changes.push(Change::Answered { device, pane, person: None });
                 }
             }

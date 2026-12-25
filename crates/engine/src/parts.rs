@@ -11,15 +11,12 @@ use std::sync::Arc;
 use client::Screens;
 use model::PaneId;
 use protocol::{
-    DeviceRequest, Devices, ErrorCode, Event, Right, ScreenUpdate, UpdateRequest, Updates,
-    VisitRequest, Visits,
+    Answer, DeviceRequest, Devices, ErrorCode, Event, Failure, Right, ScreenUpdate, Topic,
+    UpdateRequest, Updates, VisitRequest, Visits,
 };
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
-use crate::{
-    ClientId, Engine, EngineHandle,
-    clients::{Incoming, Route},
-};
+use crate::{Engine, EngineHandle, clients::Incoming};
 
 /// What reaches the engine from a part that takes `Request`s and tells its
 /// `State`.
@@ -183,35 +180,29 @@ impl Engine {
         }
     }
 
-    /// Tells `client`, just connected, how things are in the parts.
-    pub(crate) fn tell_of_parts(&self, client: ClientId) {
-        let devices = Arc::clone(&self.devices.state);
-        self.clients.to(client, Event::Devices { devices });
-        let visits = Arc::clone(&self.visits.state);
-        self.clients.to(client, Event::Visits { visits });
-        let updates = Arc::clone(&self.updates.state);
-        self.clients.to(client, Event::Updates { updates });
-    }
-
-    pub(crate) fn device_request(&self, route: Route, request: DeviceRequest) {
-        if !self.devices.ask(request) {
-            self.not_served(route, "This floon serves no devices");
+    /// How things are in the part `topic` is about.
+    pub(crate) fn state_of_part(&self, topic: Topic) -> Event {
+        match topic {
+            Topic::Devices => Event::Devices { devices: Arc::clone(&self.devices.state) },
+            Topic::Visits => Event::Visits { visits: Arc::clone(&self.visits.state) },
+            _ => Event::Updates { updates: Arc::clone(&self.updates.state) },
         }
     }
 
-    pub(crate) fn visit_request(&self, route: Route, request: VisitRequest) {
-        if !self.visits.ask(request) {
-            self.not_served(route, "This floon joins no sessions");
-        }
+    pub(crate) fn device_request(&self, request: DeviceRequest) -> Result<Answer, Failure> {
+        served(self.devices.ask(request), "This floon serves no devices")
     }
 
-    pub(crate) fn update_request(&self, route: Route, request: UpdateRequest) {
-        if !self.updates.ask(request) {
-            self.not_served(route, "This floon does not update itself");
-        }
+    pub(crate) fn visit_request(&self, request: VisitRequest) -> Result<Answer, Failure> {
+        served(self.visits.ask(request), "This floon joins no sessions")
     }
 
-    fn not_served(&self, route: Route, why: &str) {
-        self.answer_error(route, ErrorCode::NotAllowed, why.to_owned());
+    pub(crate) fn update_request(&self, request: UpdateRequest) -> Result<Answer, Failure> {
+        served(self.updates.ask(request), "This floon does not update itself")
     }
+}
+
+/// Done once a part has it: what comes of it shows in how things are.
+fn served(passed_on: bool, why_not: &str) -> Result<Answer, Failure> {
+    if passed_on { Ok(Answer::Done) } else { Err(Failure::new(ErrorCode::NotAllowed, why_not)) }
 }

@@ -10,8 +10,8 @@ use e2e::{
     link::{Link, Purpose},
 };
 use protocol::{
-    Event,
-    wire::{ClientMessage, Hello, PROTOCOL_VERSION, ServerMessage},
+    Answer, Command, Event, RequestId, Topic,
+    wire::{Calls, INITIALIZING, Initialize, Notification, PROTOCOL_VERSION, Program, Told},
 };
 use relay::wire::{self, Key, RelayError};
 use tokio::{sync::mpsc, task::AbortHandle};
@@ -40,7 +40,7 @@ pub enum Incoming {
     /// In: the floon's name.
     Welcome { floon: String },
     /// A message of the protocol.
-    Message(Box<ServerMessage>),
+    Told(Box<Told>),
     /// A message of the web apps' tunnel ([`preview::wire`]).
     Tunnel(Vec<u8>),
     /// It ended; nothing follows.
@@ -73,7 +73,7 @@ pub struct Connection {
 /// What goes to the floon.
 #[derive(Debug)]
 enum Outgoing {
-    Message(ClientMessage),
+    Request(Command),
     Tunnel(Vec<u8>),
 }
 
@@ -95,9 +95,9 @@ impl Connection {
         Self { incoming, sender: Sender(outgoing), running: Running(task.abort_handle()) }
     }
 
-    /// Sends a message of the protocol; lost once the connection ended.
-    pub fn send(&self, message: ClientMessage) {
-        self.sender.send(message);
+    /// Asks the floon for `command`; lost once the connection ended.
+    pub fn send(&self, command: Command) {
+        self.sender.send(command);
     }
 
     /// What sends, what tells, and what keeps it running, apart.
@@ -123,9 +123,9 @@ impl Drop for Running {
 pub struct Sender(mpsc::UnboundedSender<Outgoing>);
 
 impl Sender {
-    /// Sends a message of the protocol; lost once the connection ended.
-    pub fn send(&self, message: ClientMessage) {
-        let _ = self.0.send(Outgoing::Message(message));
+    /// Asks the floon for `command`; lost once the connection ended.
+    pub fn send(&self, command: Command) {
+        let _ = self.0.send(Outgoing::Request(command));
     }
 
     /// Sends a message of the web apps' tunnel; lost once the connection
@@ -180,14 +180,14 @@ async fn run(
         }
     }
 
-    let hello = Hello {
-        protocol: PROTOCOL_VERSION,
-        client: format!("{}-guest", meta::APP_NAME),
-        version: meta::VERSION.into(),
-        sessions_on_request: true,
-        follow_view: false,
-    };
-    say(&route, &mut channel, &ClientMessage::Hello(hello))?;
+    let mut talk = Talk { route, channel, calls: Calls::default(), last: INITIALIZING };
+    let client =
+        Program { name: format!("{}-guest", meta::APP_NAME), version: meta::VERSION.into() };
+    let who = Initialize { protocol: PROTOCOL_VERSION, client, window: false };
+    let first = talk.calls.initialize(who).map_err(|err| End::Lost(err.to_string()))?;
+    talk.seal(&first)?;
+    // The sessions shared it is told unasked.
+    talk.ask(&Command::Subscribe { events: vec![Topic::Unshared] })?;
     // What was asked before the welcome was asked of a floon away: it is
     // not for now.
     while outgoing.try_recv().is_ok() {}
@@ -195,17 +195,83 @@ async fn run(
 
     loop {
         tokio::select! {
-            message = next_message(&mut route, &mut channel) => {
-                if !pass_on(message?, incoming)? {
+            message = next_message(&mut talk.route, &mut talk.channel) => {
+                if !talk.pass_on(message?, incoming)? {
                     return Ok(());
                 }
             }
             message = outgoing.recv() => match message {
-                Some(Outgoing::Message(message)) => say(&route, &mut channel, &message)?,
-                Some(Outgoing::Tunnel(bytes)) => seal(&route, &mut channel, &bytes)?,
+                Some(Outgoing::Request(command)) => talk.ask(&command)?,
+                Some(Outgoing::Tunnel(bytes)) => talk.seal(&bytes)?,
                 None => return Ok(()),
             },
         }
+    }
+}
+
+/// A connection the floon let in: what is said through it.
+struct Talk {
+    route: Route,
+    channel: Channel,
+    calls: Calls,
+    /// The last request made.
+    last: RequestId,
+}
+
+impl Talk {
+    fn ask(&mut self, command: &Command) -> Result<(), End> {
+        self.last.0 += 1;
+        match self.calls.write(Some(self.last), command) {
+            Ok(message) => self.seal(&Zeroizing::new(message)),
+            Err(err) => {
+                tracing::warn!(%err, "request not sent");
+                Ok(())
+            }
+        }
+    }
+
+    /// Sends `plain`, sealed.
+    fn seal(&mut self, plain: &[u8]) -> Result<(), End> {
+        let frames = self.channel.seal(plain).map_err(|err| End::Lost(err.to_string()))?;
+        for frame in frames {
+            self.route.send(frame);
+        }
+        Ok(())
+    }
+
+    /// Passes a message from the floon on; whether anyone still listens.
+    fn pass_on(
+        &mut self,
+        message: Vec<u8>,
+        incoming: &mpsc::UnboundedSender<Incoming>,
+    ) -> Result<bool, End> {
+        if message.first() == Some(&preview::wire::MARK) {
+            return Ok(incoming.send(Incoming::Tunnel(message)).is_ok());
+        }
+        let text = String::from_utf8_lossy(&message);
+        let told = match self.calls.read(&text) {
+            Ok(Some(told)) => told,
+            Ok(None) => return Ok(true),
+            Err(err) => {
+                tracing::debug!(%err, "a message not understood");
+                return Ok(true);
+            }
+        };
+        match &told {
+            // Of another version: it ends the connection.
+            Told::Answer { request: INITIALIZING, answer: Answer::Failed(failure) } => {
+                return Err(End::Lost(failure.message.clone()));
+            }
+            // It ends the session after telling the guest they are in none.
+            Told::Notification(Notification::Event(Event::Shared { sessions }))
+                if sessions.is_empty() =>
+            {
+                let _ = incoming.send(Incoming::Told(Box::new(told)));
+                return Err(End::Out);
+            }
+            _ => {}
+        }
+        Ok(incoming.send(Incoming::Told(Box::new(told))).is_ok())
     }
 }
 
@@ -265,29 +331,6 @@ pub async fn pair(
     Ok(Paired { floon: link.floon, name, identity })
 }
 
-/// Passes a message from the floon on; whether anyone still listens.
-fn pass_on(message: Vec<u8>, incoming: &mpsc::UnboundedSender<Incoming>) -> Result<bool, End> {
-    if message.first() == Some(&preview::wire::MARK) {
-        return Ok(incoming.send(Incoming::Tunnel(message)).is_ok());
-    }
-    let message = match serde_json::from_slice::<ServerMessage>(&message) {
-        Ok(message) => message,
-        Err(err) => {
-            tracing::debug!(%err, "a message not understood");
-            return Ok(true);
-        }
-    };
-    // Floon ends the session after telling the guest they are in none.
-    let out = matches!(
-        &message,
-        ServerMessage::Event(Event::Shared { sessions }) if sessions.is_empty()
-    );
-    if incoming.send(Incoming::Message(Box::new(message))).is_err() {
-        return Ok(false);
-    }
-    if out { Err(End::Out) } else { Ok(true) }
-}
-
 /// Waits until the floon is at the relay, and reachable.
 async fn until_online(route: &mut Route) -> Result<(), End> {
     loop {
@@ -336,19 +379,4 @@ async fn next_message(route: &mut Route, channel: &mut Channel) -> Result<Vec<u8
             return Ok(message);
         }
     }
-}
-
-/// Sends a message of the protocol, sealed.
-fn say(route: &Route, channel: &mut Channel, message: &ClientMessage) -> Result<(), End> {
-    let plain = Zeroizing::new(serde_json::to_vec(message).expect("messages serialize"));
-    seal(route, channel, &plain)
-}
-
-/// Sends `plain`, sealed.
-fn seal(route: &Route, channel: &mut Channel, plain: &[u8]) -> Result<(), End> {
-    let frames = channel.seal(plain).map_err(|err| End::Lost(err.to_string()))?;
-    for frame in frames {
-        route.send(frame);
-    }
-    Ok(())
 }

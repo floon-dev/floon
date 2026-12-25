@@ -15,9 +15,9 @@ use e2e::{hello::DeviceHello, link::Link};
 use engine::{EngineHandle, ScreensInto, VisitServer};
 use model::{PaneId, ProjectId};
 use protocol::{
-    Command, Event, FloonId, Joining, Notice, Pairing, RequestId, SharedSession, SharedWebApp,
+    Answer, Command, Event, FloonId, Joining, Notice, Pairing, SharedSession, SharedWebApp,
     Unshare, VisitRequest, VisitedFloon, Visits, WebAppHere,
-    wire::{ClientMessage, ServerMessage},
+    wire::{Notification, Told},
 };
 use relay::wire::{Key, RelayError};
 use tokio::sync::{mpsc, oneshot};
@@ -397,9 +397,8 @@ impl Service {
             }
             return;
         }
-        let id = RequestId(self.number());
         if let Some(live) = self.live.get(&floon) {
-            live.sender.send(ClientMessage::Request { id, command });
+            live.sender.send(command);
         }
     }
 
@@ -409,7 +408,7 @@ impl Service {
         let unwatched: Vec<PaneId> =
             live.watched.iter().filter(|pane| !panes.contains(pane)).copied().collect();
         live.watched.clone_from(&panes);
-        live.sender.send(ClientMessage::WatchScreens { panes });
+        live.sender.send(Command::WatchScreens { panes });
         self.screens.forget(unwatched);
     }
 
@@ -566,7 +565,7 @@ impl Service {
                 self.welcome(join, name);
             }
             // Messages come after the welcome, as the floon's.
-            Incoming::Message(_) | Incoming::Tunnel(_) => {}
+            Incoming::Told(_) | Incoming::Tunnel(_) => {}
             Incoming::Ended(end) => {
                 let Some((_, Some(join))) = self.joining.take() else { return };
                 self.joining = Some((Joining::Failed { why: not_joined(end) }, None));
@@ -601,7 +600,7 @@ impl Service {
             wait: FIRST_WAIT,
         };
         if !live.watched.is_empty() {
-            live.sender.send(ClientMessage::WatchScreens { panes: live.watched.clone() });
+            live.sender.send(Command::WatchScreens { panes: live.watched.clone() });
         }
         self.live.insert(join.floon, live);
         self.set_online(join.floon, true);
@@ -614,8 +613,7 @@ impl Service {
                 if let Some(live) = self.live.get_mut(&key) {
                     live.wait = FIRST_WAIT;
                     if !live.watched.is_empty() {
-                        live.sender
-                            .send(ClientMessage::WatchScreens { panes: live.watched.clone() });
+                        live.sender.send(Command::WatchScreens { panes: live.watched.clone() });
                     }
                 }
                 if let Some(floon) = self.floon_mut(key) {
@@ -623,7 +621,7 @@ impl Service {
                 }
                 self.set_online(key, true);
             }
-            Incoming::Message(message) => self.message(key, *message),
+            Incoming::Told(told) => self.message(key, *told),
             Incoming::Ended(End::Out) => self.forget(key),
             Incoming::Ended(end) => {
                 tracing::debug!(?end, "a joined floon's connection ended");
@@ -641,9 +639,16 @@ impl Service {
     }
 
     /// A message of the protocol from `key`.
-    fn message(&mut self, key: Key, message: ServerMessage) {
-        match message {
-            ServerMessage::Event(Event::Shared { sessions }) => {
+    fn message(&mut self, key: Key, message: Told) {
+        let told = match message {
+            Told::Notification(told) => told,
+            Told::Answer { answer: Answer::Failed(failure), .. } => {
+                return self.notice(failure.message);
+            }
+            Told::Answer { .. } | Told::Initialized(_) => return,
+        };
+        match told {
+            Notification::Event(Event::Shared { sessions }) => {
                 let sessions = self.left_away(key, sessions);
                 if let Some((_, floon)) = self.floons.iter_mut().find(|(known, _)| *known == key) {
                     let gone: Vec<PaneId> = floon
@@ -657,7 +662,7 @@ impl Service {
                 }
                 self.serve_web_apps(key);
             }
-            ServerMessage::Event(Event::Unshared { pane, why }) => {
+            Notification::Event(Event::Unshared { pane, why }) => {
                 // Left while away: the guest heard of it then.
                 if self.joined.leaving(key).contains(&pane) {
                     self.keep_leaving(key, pane, false);
@@ -676,8 +681,7 @@ impl Service {
                 };
                 self.notice(text);
             }
-            ServerMessage::Event(Event::Error { message, .. }) => self.notice(message),
-            ServerMessage::Screen { pane, update } => self.screens.update(pane, &update),
+            Notification::Screen { pane, update } => self.screens.update(pane, &update),
             _ => {}
         }
     }
@@ -717,11 +721,10 @@ impl Service {
                 self.keep_leaving(key, pane, false);
                 continue;
             }
-            let id = RequestId(self.number());
             if let Some(live) = self.live.get_mut(&key)
                 && live.told_left.insert(pane)
             {
-                live.sender.send(ClientMessage::Request { id, command: Command::Leave { pane } });
+                live.sender.send(Command::Leave { pane });
             }
         }
         Arc::new(

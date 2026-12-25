@@ -4,10 +4,13 @@
 
 use model::{PersonId, Target, Workspace};
 
-use crate::{Command, Event, Grant};
+use serde::{Deserialize, Serialize};
+
+use crate::{Command, Event, Grant, Topic};
 
 /// Something a client may do, or be told of.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
 #[repr(u8)]
 pub enum Right {
     /// Projects, tabs and splits: seeing, arranging and naming them.
@@ -42,6 +45,25 @@ pub enum Right {
     /// Telling the engine what came through the relay: links of invites,
     /// and who asks to join.
     Relay,
+}
+
+impl Right {
+    pub const ALL: [Self; 14] = [
+        Self::Workspace,
+        Self::Terminals,
+        Self::Agents,
+        Self::Files,
+        Self::Disk,
+        Self::Git,
+        Self::Screenshots,
+        Self::Sharing,
+        Self::Databases,
+        Self::Sync,
+        Self::Devices,
+        Self::Visits,
+        Self::Host,
+        Self::Relay,
+    ];
 }
 
 /// A set of [`Right`]s.
@@ -135,6 +157,17 @@ impl Permit {
         self.rights.has(right)
     }
 
+    /// The rights its client has, to tell it. A guest's hold in the
+    /// sessions shared with them.
+    #[must_use]
+    pub fn rights(self) -> Vec<Right> {
+        let of_guests = [Right::Terminals, Right::Agents, Right::Sharing];
+        let has = |right: &Right| {
+            self.has(*right) && (self.guest().is_none() || of_guests.contains(right))
+        };
+        Right::ALL.into_iter().filter(has).collect()
+    }
+
     /// Whether its client may be told `event`. What of it a guest is told
     /// is for [`Event::for_guest`] to say.
     #[must_use]
@@ -145,7 +178,7 @@ impl Permit {
     /// Whether its client may send `command`, as `workspace` stands.
     #[must_use]
     pub fn allows(self, command: &Command, workspace: &Workspace) -> bool {
-        self.has(command.right())
+        command.right().is_none_or(|right| self.has(right))
             && match self.grant {
                 Grant::Owner => !command.from_guests(),
                 Grant::Guest(person) => command.allowed_for_guest(person, workspace),
@@ -174,44 +207,30 @@ impl Permit {
 
 impl Event {
     /// The right a client of the owner's needs to be told; none for what
-    /// everyone is. Every event is named, so that a new one is given its
-    /// right with it.
+    /// everyone is.
     #[must_use]
     pub fn right(&self) -> Option<Right> {
-        Some(match self {
-            Self::Error { .. } | Self::Taken { .. } | Self::ShutdownComplete => return None,
-            Self::Model { .. } | Self::Activity { .. } | Self::Overview { .. } => Right::Workspace,
-            Self::Screen { .. } => Right::Terminals,
-            Self::Attention { .. }
-            | Self::Conversation { .. }
-            | Self::Earlier { .. }
-            | Self::Image { .. }
-            | Self::Attachment { .. }
-            | Self::Sessions { .. } => Right::Agents,
-            Self::Folder { .. } | Self::FilesFound { .. } => Right::Files,
-            Self::Disk { .. } => Right::Disk,
-            Self::GitStatus { .. } | Self::Git { .. } | Self::GitBusy { .. } => Right::Git,
-            Self::Screenshots { .. } => Right::Screenshots,
-            Self::Sharing { .. }
-            | Self::Asked { .. }
-            | Self::Joined { .. }
-            | Self::Shared { .. }
-            | Self::Unshared { .. } => Right::Sharing,
-            Self::Database { .. } | Self::TableEdits { .. } => Right::Databases,
-            Self::Sync { .. } => Right::Sync,
-            Self::Devices { .. } => Right::Devices,
-            Self::Visits { .. } => Right::Visits,
-            Self::Problem { .. } | Self::Updates { .. } => Right::Host,
-        })
+        match self {
+            Self::Screen { .. } => Some(Right::Terminals),
+            Self::Conversation { .. } => Some(Right::Agents),
+            Self::Folder { .. } | Self::FilesFound { .. } => Some(Right::Files),
+            Self::GitStatus { .. } => Some(Right::Git),
+            // Checked when it was asked for.
+            Self::Answer { .. } => None,
+            event => event.topic().and_then(Topic::right),
+        }
     }
 }
 
 impl Command {
-    /// The right it needs. Every command is named, so that a new one is
-    /// given its right with it.
+    /// The right it needs, if any. Every command is named, so that a new
+    /// one is given its right with it.
     #[must_use]
-    pub fn right(&self) -> Right {
-        match self {
+    pub fn right(&self) -> Option<Right> {
+        Some(match self {
+            // Of the events asked for, a client is told those it has the
+            // right to.
+            Self::Subscribe { .. } => return None,
             Self::CreateProject { .. }
             | Self::RemoveProject { .. }
             | Self::SetProjectColor { .. }
@@ -227,11 +246,10 @@ impl Command {
             | Self::ClosePane { .. }
             | Self::ResizeSplit { .. }
             | Self::Rename { .. }
-            | Self::View(_)
-            | Self::Settle => Right::Workspace,
-            Self::Pane { .. } => Right::Terminals,
+            | Self::View(_) => Right::Workspace,
+            Self::Pane { .. } | Self::WatchScreens { .. } => Right::Terminals,
             Self::WatchConversations { .. }
-            | Self::WatchSessions { .. }
+            | Self::SetNotifications { .. }
             | Self::ReadEarlier { .. }
             | Self::ReadImage { .. }
             | Self::ReadAttachment { .. }
@@ -264,6 +282,6 @@ impl Command {
             Self::Visit(_) => Right::Visits,
             Self::Shutdown | Self::Update(_) | Self::WindowUse { .. } => Right::Host,
             Self::InviteLink { .. } | Self::AskToJoin { .. } => Right::Relay,
-        }
+        })
     }
 }

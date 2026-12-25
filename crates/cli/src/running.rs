@@ -4,10 +4,7 @@ use std::{io::ErrorKind, sync::Arc, time::Duration};
 
 use client::{Client, ConnectError, Connected, Who};
 use miette::{IntoDiagnostic, miette};
-use protocol::{
-    Activity, Command, Event,
-    wire::{PROTOCOL_REVISION, Refusal},
-};
+use protocol::{Activity, Answer, Command, ErrorCode, Event, Topic, wire::PROTOCOL_REVISION};
 
 use crate::background;
 
@@ -30,7 +27,7 @@ pub async fn window(paths: &meta::Paths) -> miette::Result<Found> {
     let end = tokio::time::Instant::now() + PLACE;
     loop {
         match connect(paths, true).await {
-            Err(ConnectError::Refused(Refusal::WindowOpen)) => {
+            Err(ConnectError::Refused(refused)) if refused.code == ErrorCode::WindowOpen => {
                 if tokio::time::Instant::now() > end {
                     return Ok(Found::InUse);
                 }
@@ -38,7 +35,7 @@ pub async fn window(paths: &meta::Paths) -> miette::Result<Found> {
             }
             found => {
                 return match checked(found)? {
-                    Some(connected) if connected.revision != PROTOCOL_REVISION => {
+                    Some(connected) if connected.floon.revision != PROTOCOL_REVISION => {
                         Err(other_version())
                     }
                     found => Ok(found.map_or(Found::Nothing, Found::Service)),
@@ -135,7 +132,7 @@ impl Running {
     /// Connects to it, and learns how things are.
     pub async fn connect(paths: &meta::Paths) -> miette::Result<Self> {
         match checked(connect(paths, false).await)? {
-            Some(connected) if connected.revision == PROTOCOL_REVISION => {
+            Some(connected) if connected.floon.revision == PROTOCOL_REVISION => {
                 return Self::on(connected).await;
             }
             Some(_) => return Err(other_version()),
@@ -153,14 +150,15 @@ impl Running {
 
     async fn on(connected: Connected) -> miette::Result<Self> {
         let mut running = Self {
-            version: connected.floon,
+            version: connected.floon.server.version,
             client: connected.interface.client,
             workspace: Arc::default(),
             activity: Arc::default(),
             devices: Arc::default(),
         };
-        // All it tells on connecting comes before the answer.
-        running.ask(Command::Settle).await?;
+        // How things are comes before the answer.
+        let events = vec![Topic::Workspace, Topic::Activity, Topic::Devices];
+        running.ask(Command::Subscribe { events }).await?;
         Ok(running)
     }
 
@@ -178,14 +176,15 @@ impl Running {
     /// Has it carry out `command`, and waits until it did.
     pub async fn ask(&mut self, command: Command) -> miette::Result<()> {
         let asked = self.client.connection.send(command);
-        let settled = self.client.connection.send(Command::Settle);
         let answered = async {
             loop {
                 match self.next().await? {
-                    Event::Error { request: Some(request), message, .. } if request == asked => {
-                        return Err(miette!("{message}"));
+                    Event::Answer { request, answer } if request == asked => {
+                        return match answer {
+                            Answer::Failed(failure) => Err(miette!("{}", failure.message)),
+                            _ => Ok(()),
+                        };
                     }
-                    Event::Taken { request } if request == settled => return Ok(()),
                     _ => {}
                 }
             }

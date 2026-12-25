@@ -68,9 +68,9 @@ message, so a change applies to the next one.
 
 | They are told | |
 |---|---|
-| `shared` | Their sessions: name, status, project, who is in each and online, who writes, the web app if shared |
-| `activity`, `attention`, `conversation`, `screen` | Of their panes only |
-| Answers to their requests | Errors, `taken`, an earlier page or an image of a conversation they watch |
+| `sharing.shared` | Their sessions: name, status, project, who is in each and online, who writes, the web app if shared |
+| `workspace.activity`, `agent.attention`, `agent.conversation`, `terminal.screen` | Of their panes only |
+| Answers to their requests | That it is done or why not, an earlier page or an image of a conversation they watch |
 
 | They may | When |
 |---|---|

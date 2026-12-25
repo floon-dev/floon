@@ -10,7 +10,10 @@ use std::{
 };
 
 use engine::WireClient;
-use protocol::{Event, Right, Rights};
+use protocol::{
+    Attention, Event, Right, Rights,
+    wire::{Notification, ServerMessage},
+};
 use serde_json::{Value, json};
 
 #[tokio::test(flavor = "multi_thread")]
@@ -30,7 +33,7 @@ async fn a_program_does_and_hears_only_what_its_rights_allow() {
     let (said, mut hears) = tokio::sync::mpsc::unbounded_channel();
     std::thread::spawn(move || {
         for line in BufReader::new(output).lines().map_while(Result::ok) {
-            let _ = said.send(serde_json::from_str(&line).expect("a message of the protocol"));
+            let _ = said.send(line);
         }
     });
 
@@ -40,7 +43,7 @@ async fn a_program_does_and_hears_only_what_its_rights_allow() {
         loop {
             tokio::select! {
                 message = hears.recv() => match message {
-                    Some(message) => wire.receive(message),
+                    Some(message) => wire.receive(message.as_bytes()),
                     None => return,
                 },
                 message = wire.next() => {
@@ -58,15 +61,18 @@ async fn a_program_does_and_hears_only_what_its_rights_allow() {
     let report: Value = serde_json::from_str(&report).unwrap();
 
     let refused = json!("not_allowed");
-    let answers = json!({ "rename": null, "type": refused, "find": refused, "stop": refused });
+    let answers = json!({
+        "rename": {}, "watch": refused, "type": refused, "find": refused, "stop": refused,
+    });
     assert_eq!(report["answers"], answers);
-    let told: Vec<&str> =
-        report["told"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
-    assert!(told.contains(&"model") && told.contains(&"overview"), "{told:?}");
-    for kind in &told {
-        let allowed = ["welcome", "model", "activity", "overview", "sessions", "error", "taken"];
-        assert!(allowed.contains(kind), "told of {kind}");
-    }
+    assert_eq!(report["rights"], json!(["workspace", "agents"]));
+    // Told of all it asked for and may know, and of nothing else.
+    let may = json!(["workspace.changed", "workspace.overview", "agent.sessions"]);
+    assert_eq!(report["may"], may);
+    let told = json!(["agent.sessions", "workspace.changed", "workspace.overview"]);
+    assert_eq!(report["told"], told);
+    // What it opened, it can go on with.
+    assert!(report["opened"]["pane"].is_string(), "{report}");
 
     // What it did is done, for all to see.
     let renamed = async {
@@ -79,5 +85,45 @@ async fn a_program_does_and_hears_only_what_its_rights_allow() {
         }
     };
     tokio::time::timeout(Duration::from_secs(10), renamed).await.expect("the tab is renamed");
+    client.connection.send(protocol::Command::Shutdown);
+}
+
+/// The client `docs/develop/protocol.md` shows, as it is there.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_client_in_the_docs_works() {
+    let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/develop/protocol.md");
+    let docs = std::fs::read_to_string(docs).unwrap();
+    let program = docs.split("```python\n").nth(1).unwrap().split("```").next().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let engine::Started { handle, client, screens, .. } =
+        engine::start(store::Saved::default(), None, folder.path());
+
+    let mut shown = Command::new("python3")
+        .args(["-c", program])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("python3");
+    let mut input = shown.stdin.take().unwrap();
+    let mut said = BufReader::new(shown.stdout.take().unwrap()).lines();
+    let mut wire = WireClient::limited(handle, screens, Rights::of(&[Right::Agents]), "1");
+    let mut tell = |message: &ServerMessage| {
+        writeln!(input, "{}", serde_json::to_string(message).unwrap()).unwrap();
+    };
+    // Who it is, and what it wants to be told.
+    for _ in 0..2 {
+        wire.receive(said.next().unwrap().unwrap().as_bytes());
+        let answer = tokio::time::timeout(Duration::from_secs(10), wire.next()).await;
+        tell(&answer.expect("an answer").expect("floon runs"));
+    }
+    let pane = model::PaneId::new();
+    let attention = Event::Attention { pane, attention: Attention::NeedsYou };
+    tell(&ServerMessage::Notification(Notification::Event(attention)));
+    drop(input);
+    let ended = shown.wait_with_output().unwrap();
+    let told = String::from_utf8(ended.stderr).unwrap();
+    assert!(ended.status.success(), "{told}");
+    assert_eq!(told, format!("{pane}: needs_you\n"));
     client.connection.send(protocol::Command::Shutdown);
 }

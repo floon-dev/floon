@@ -144,7 +144,7 @@ impl App {
         }
     }
 
-    fn ask_devices(&self, request: DeviceRequest) {
+    fn ask_devices(&mut self, request: DeviceRequest) {
         self.engine.send(Command::Device(request));
     }
 

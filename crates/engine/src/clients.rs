@@ -1,7 +1,6 @@
 //! The user interfaces connected to the engine: floon's own terminal
 //! interface, and later apps in other processes. Each has its own view of
-//! the workspace and receives its own events; the answers to a request go
-//! to the client that asked, the rest to all.
+//! the workspace and is told the events it subscribed to.
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -16,9 +15,9 @@ use std::{
 use client::{Client, Connection, Screens, Transport};
 use model::{PaneId, PersonId, View, Workspace};
 use protocol::{
-    AgentSessions, Attention, Command, DeviceRequest, Devices, ErrorCode, Event, Folder, GitStatus,
-    Grant, Overview, Permit, RequestId, Right, SharedSession, Snapshot, UpdateRequest, Updates,
-    VisitRequest, Visits,
+    Answer, Attention, Command, DeviceRequest, Devices, Event, Folder, GitStatus, Grant, Overview,
+    Permit, RequestId, Right, SharedSession, Snapshot, Subscribed, Topic, Topics, UpdateRequest,
+    Updates, VisitRequest, Visits,
 };
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -32,42 +31,34 @@ pub struct ClientId(pub(crate) u64);
 #[derive(Debug, Clone, Copy)]
 pub struct ClientOptions {
     pub permit: Permit,
-    /// When it is sent the saved agent sessions.
-    pub sessions: SessionsSent,
-    /// Whether it is sent its [`Overview`]; an interface that keeps a
-    /// [`Snapshot`] works it out itself.
-    pub overview: bool,
+    /// The events it is told, until it chooses others
+    /// ([`Command::Subscribe`]).
+    pub topics: Topics,
     /// Whether its view is the one saved.
     pub keeps_view: bool,
 }
 
 impl ClientOptions {
     /// floon's own interface.
-    pub const INTERFACE: Self = Self {
-        permit: Permit::INTERFACE,
-        sessions: SessionsSent::Always,
-        overview: false,
-        keeps_view: true,
-    };
-    /// A part of floon working for the owner's devices, such as their
-    /// notifications and invites.
-    pub const SERVICE: Self = Self {
-        permit: Permit::SERVICE,
-        sessions: SessionsSent::WhileWatched,
-        overview: true,
-        keeps_view: false,
-    };
+    pub const INTERFACE: Self =
+        Self { permit: Permit::INTERFACE, topics: Topics::INTERFACE, keeps_view: true };
 
-    /// A device of the owner's, or of a guest's: guests are told of their
-    /// sessions in place of an overview.
+    /// A part of floon working for the owner's devices, such as their
+    /// notifications and invites, told of `topics`.
     #[must_use]
-    pub const fn device(grant: Grant) -> Self {
-        Self {
-            permit: Permit::device(grant),
-            sessions: SessionsSent::Always,
-            overview: matches!(grant, Grant::Owner),
-            keeps_view: false,
-        }
+    pub const fn service(topics: Topics) -> Self {
+        Self { permit: Permit::SERVICE, topics, keeps_view: false }
+    }
+
+    /// A device of the owner's, or of a guest's, told of `topics`; a guest
+    /// always of the sessions shared with them.
+    #[must_use]
+    pub const fn device(grant: Grant, topics: Topics) -> Self {
+        let topics = match grant {
+            Grant::Owner => topics,
+            Grant::Guest(_) => topics.with(Topic::Shared),
+        };
+        Self { permit: Permit::device(grant), topics, keeps_view: false }
     }
 }
 
@@ -110,7 +101,7 @@ pub(crate) enum Incoming {
     Connect(Connect),
     Request {
         client: ClientId,
-        request: RequestId,
+        request: Option<RequestId>,
         command: Command,
     },
     Disconnect(ClientId),
@@ -138,18 +129,6 @@ pub(crate) struct Connect {
     client: ClientId,
     options: ClientOptions,
     events: UnboundedSender<Event>,
-}
-
-/// When a client is sent the saved agent sessions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SessionsSent {
-    /// First and after every change: floon's own interface, and apps
-    /// that do not ask for them.
-    Always,
-    /// While it watches them ([`Command::WatchSessions`]): a phone, which
-    /// needs them only to start an agent, and is spared a long list
-    /// sent again whenever an agent works.
-    WhileWatched,
 }
 
 /// Connects clients to a running engine.
@@ -186,8 +165,8 @@ impl EngineHandle {
         self.presence.at_the_computer(Instant::now())
     }
 
-    /// Connects a client: it receives its [`Event::Model`] first, then
-    /// what runs and what git does, then every change.
+    /// Connects a client: it is told how things are, then every change, of
+    /// the topics it is connected with; the workspace first.
     #[must_use]
     pub fn connect(&self, options: ClientOptions) -> Client {
         let (client, connect) = self.client(options);
@@ -238,7 +217,7 @@ struct InProcess {
 }
 
 impl Transport for InProcess {
-    fn send(&self, request: RequestId, command: Command) {
+    fn send(&self, request: Option<RequestId>, command: Command) {
         let message = Incoming::Request { client: self.client, request, command };
         if self.incoming.send(message).is_err() {
             tracing::debug!("request dropped: engine stopped");
@@ -254,14 +233,16 @@ impl Drop for InProcess {
 
 /// Delivers events to clients, also from the engine's background jobs.
 /// Every event passes here, whoever sends it: a client is told only what
-/// its permit lets it hear ([`Permit::hears`]), and a guest only of the
-/// panes shared with them ([`Event::for_guest`]).
+/// its permit lets it hear ([`Permit::hears`]), of that what it subscribed
+/// to, and a guest only of the panes shared with them
+/// ([`Event::for_guest`]).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Outbox(Arc<RwLock<HashMap<ClientId, Recipient>>>);
 
 #[derive(Debug)]
 struct Recipient {
     permit: Permit,
+    topics: Topics,
     events: UnboundedSender<Event>,
     /// For a guest, the panes they see.
     guest: Option<HashSet<PaneId>>,
@@ -269,7 +250,8 @@ struct Recipient {
 
 impl Recipient {
     fn send(&self, event: Event) {
-        if !self.permit.hears(&event) {
+        let told = event.topic().is_none_or(|topic| self.topics.has(topic));
+        if !told || !self.permit.hears(&event) {
             return;
         }
         let event = match &self.guest {
@@ -283,14 +265,23 @@ impl Recipient {
 }
 
 impl Outbox {
-    fn add(&self, client: ClientId, events: UnboundedSender<Event>, permit: Permit) {
+    fn add(&self, client: ClientId, events: UnboundedSender<Event>, options: ClientOptions) {
+        let ClientOptions { permit, topics, .. } = options;
         let guest = permit.guest().map(|_| HashSet::new());
-        let recipient = Recipient { permit, events, guest };
+        let recipient = Recipient { permit, topics, events, guest };
         self.0.write().unwrap_or_else(std::sync::PoisonError::into_inner).insert(client, recipient);
     }
 
     fn remove(&self, client: ClientId) {
         self.0.write().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&client);
+    }
+
+    /// Sets the events a client is told.
+    fn subscribe(&self, client: ClientId, topics: Topics) {
+        let mut clients = self.0.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(recipient) = clients.get_mut(&client) {
+            recipient.topics = topics;
+        }
     }
 
     /// Sets the panes a guest's client sees.
@@ -316,18 +307,6 @@ impl Outbox {
             recipient.send(event.clone());
         }
     }
-
-    /// Tells `route`'s client that its request could not be done.
-    pub(crate) fn error(&self, route: Route, code: ErrorCode, message: String) {
-        self.to(route.client, Event::Error { request: Some(route.request), code, message });
-    }
-}
-
-/// Where the answers to a request go.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Route {
-    pub(crate) client: ClientId,
-    pub(crate) request: RequestId,
 }
 
 /// What the engine keeps of a connected client.
@@ -341,8 +320,6 @@ pub(crate) struct Viewer {
     folders: Vec<PathBuf>,
     /// The panes whose agents' conversations it shows.
     pub(crate) conversations: Vec<PaneId>,
-    /// Whether it watches the saved sessions, where it is sent them only then.
-    watches_sessions: bool,
     /// For a guest, the sessions shared with them as last told.
     pub(crate) shared: Option<Arc<Vec<SharedSession>>>,
 }
@@ -357,11 +334,6 @@ impl Viewer {
     pub(crate) fn guest(&self) -> Option<PersonId> {
         self.permit().guest()
     }
-
-    /// Whether it is sent the saved sessions now.
-    fn wants_sessions(&self) -> bool {
-        self.options.sessions == SessionsSent::Always || self.watches_sessions
-    }
 }
 
 /// The connected clients, each with its own view, and where their events
@@ -375,14 +347,13 @@ pub(crate) struct Clients {
 impl Clients {
     fn add(&mut self, connect: Connect, view: Arc<View>) {
         let Connect { client, options, events } = connect;
-        self.outbox.add(client, events, options.permit);
+        self.outbox.add(client, events, options);
         let viewer = Viewer {
             options,
             view,
             overview: None,
             folders: Vec::new(),
             conversations: Vec::new(),
-            watches_sessions: false,
             shared: None,
         };
         self.viewers.insert(client, viewer);
@@ -445,24 +416,6 @@ impl Clients {
         Some(new)
     }
 
-    /// Takes whether `client` watches the saved sessions; returns whether
-    /// it is sent them now and was not before.
-    fn watch_sessions(&mut self, client: ClientId, watch: bool) -> bool {
-        let Some(viewer) = self.viewers.get_mut(&client) else { return false };
-        let before = viewer.wants_sessions();
-        viewer.watches_sessions = watch;
-        viewer.wants_sessions() && !before
-    }
-
-    /// Sends the saved sessions to the clients that want them.
-    pub(crate) fn publish_sessions(&self, sessions: &Arc<AgentSessions>) {
-        for (&id, viewer) in &self.viewers {
-            if viewer.wants_sessions() {
-                self.outbox.to(id, Event::Sessions { sessions: Arc::clone(sessions) });
-            }
-        }
-    }
-
     /// The panes whose conversations any client shows.
     pub(crate) fn conversations_watched(&self) -> HashSet<PaneId> {
         self.viewers.values().flat_map(|viewer| viewer.conversations.iter().copied()).collect()
@@ -479,7 +432,7 @@ impl Clients {
     /// `snapshot` with the client's own view, where it changed.
     fn publish_overviews(&mut self, snapshot: Snapshot<'_>) {
         for (&id, viewer) in &mut self.viewers {
-            if !viewer.options.overview {
+            if !viewer.options.topics.has(Topic::Overview) {
                 continue;
             }
             let overview = Snapshot { view: &viewer.view, ..snapshot }.overview();
@@ -496,37 +449,82 @@ impl Engine {
     /// Connects a client: it starts from the view saved, and learns what
     /// there is.
     pub(crate) fn connect(&mut self, connect: Connect) {
-        let (client, permit) = (connect.client, connect.options.permit);
-        tracing::info!(?client, ?permit, "client connected");
+        let (client, options) = (connect.client, connect.options);
+        tracing::info!(?client, permit = ?options.permit, "client connected");
         let mut view = (*self.saved_view).clone();
         view.prune(&self.workspace);
-        let view = Arc::new(view);
-        self.clients.add(connect, Arc::clone(&view));
-        let model = Seen::new(&self.workspace).model(permit, &view);
-        self.clients.to(client, model);
+        self.clients.add(connect, Arc::new(view));
         // Its tab's terminals may have been hidden so far.
         self.show_terminals();
-        self.clients.to(client, Event::Activity { activity: Arc::clone(&self.activity) });
-        if self.clients.get(client).is_some_and(Viewer::wants_sessions) {
-            self.clients.to(client, Event::Sessions { sessions: Arc::clone(&self.agent_sessions) });
-        }
-        self.clients.to(client, Event::GitBusy { busy: self.git_work.busy() });
-        self.tell_sharing(client);
-        self.tell_sync(client);
-        self.tell_of_parts(client);
-        self.tell_table_edits(client);
-        self.tell_screenshots(client);
-        for message in &self.problems {
-            self.clients.to(client, Event::Problem { message: message.clone() });
-        }
+        self.tell_topics(client, options.topics);
         self.publish_overviews();
     }
 
-    /// Takes whether `client` watches the saved sessions, and sends them
-    /// to it at once if it starts to.
-    pub(crate) fn watch_sessions(&mut self, client: ClientId, watch: bool) {
-        if self.clients.watch_sessions(client, watch) {
-            self.clients.to(client, Event::Sessions { sessions: Arc::clone(&self.agent_sessions) });
+    /// Tells `client` the events in `topics` from now on, and no others;
+    /// answers with those it has the right to.
+    pub(crate) fn subscribe(&mut self, client: ClientId, topics: &[Topic]) -> Answer {
+        let Some(viewer) = self.clients.viewers.get_mut(&client) else { return Answer::Done };
+        let permit = viewer.permit();
+        let may = |topic: &Topic| {
+            permit.guest().is_some() || topic.right().is_none_or(|right| permit.has(right))
+        };
+        let events: Vec<Topic> = topics.iter().copied().filter(may).collect();
+        let mut wanted = Topics::of(&events);
+        if permit.guest().is_some() {
+            wanted = wanted.with(Topic::Shared);
+        }
+        let before = std::mem::replace(&mut viewer.options.topics, wanted);
+        if !wanted.has(Topic::Overview) {
+            viewer.overview = None;
+        }
+        self.clients.outbox.subscribe(client, wanted);
+        let new: Vec<Topic> = wanted.iter().filter(|topic| !before.has(*topic)).collect();
+        self.tell_topics(client, Topics::of(&new));
+        if new.contains(&Topic::Overview) {
+            self.publish_overviews();
+        }
+        Answer::Subscribed(Subscribed { events })
+    }
+
+    /// Tells `client`, new to them, how things are in `topics`. Its
+    /// overview is told when they are published.
+    fn tell_topics(&self, client: ClientId, topics: Topics) {
+        let Some(viewer) = self.clients.get(client) else { return };
+        let tell = |event| self.clients.to(client, event);
+        for topic in topics.iter() {
+            match topic {
+                Topic::Workspace => {
+                    tell(Seen::new(&self.workspace).model(viewer.permit(), &viewer.view));
+                }
+                Topic::Activity => tell(Event::Activity { activity: Arc::clone(&self.activity) }),
+                Topic::Sessions => {
+                    tell(Event::Sessions { sessions: Arc::clone(&self.agent_sessions) });
+                }
+                Topic::GitBusy => tell(Event::GitBusy { busy: self.git_work.busy() }),
+                Topic::Sharing => self.tell_sharing(client),
+                Topic::Shared => {
+                    if let Some(sessions) = &viewer.shared {
+                        tell(Event::Shared { sessions: Arc::clone(sessions) });
+                    }
+                }
+                Topic::Sync => self.tell_sync(client),
+                Topic::Devices | Topic::Visits | Topic::Updates => {
+                    tell(self.state_of_part(topic));
+                }
+                Topic::TableEdits => self.tell_table_edits(client),
+                Topic::Screenshots => self.tell_screenshots(client),
+                Topic::Problem => {
+                    for message in &self.problems {
+                        tell(Event::Problem { message: message.clone() });
+                    }
+                }
+                // These tell what happens, not how things are.
+                Topic::Overview
+                | Topic::Attention
+                | Topic::Joined
+                | Topic::Unshared
+                | Topic::Failed => {}
+            }
         }
     }
 
@@ -647,10 +645,5 @@ impl Engine {
     /// Tells every client.
     pub(crate) fn emit(&self, event: &Event) {
         self.clients.all(event);
-    }
-
-    /// Tells the client that asked that its request could not be done.
-    pub(crate) fn answer_error(&self, route: Route, code: ErrorCode, message: String) {
-        self.clients.outbox().error(route, code, message);
     }
 }

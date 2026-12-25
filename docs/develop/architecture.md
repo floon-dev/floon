@@ -98,7 +98,7 @@ first window's workspace, whose floon serves the user's devices. `floon`
 opens its window on it, and closing that leaves all running. Without a
 service, `floon` runs one in its own process, which ends with the window
 and does not listen. One window at a time shows a workspace
-(`Refusal::WindowOpen`): a further `floon` has a workspace of its own.
+(`window_open`): a further `floon` has a workspace of its own.
 `floon device` and `floon project` connect, ask and go
 (`cli/src/running.rs`). A window or command whose protocol revision is not
 the service's says so and does not go on.

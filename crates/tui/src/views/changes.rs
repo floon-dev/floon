@@ -250,7 +250,7 @@ impl ChangesView {
 
     /// The commits to make of the ticked files, one per repository, with
     /// the message typed; or why there is none.
-    pub fn commits(&self, push: bool) -> Result<Vec<GitRequest>, String> {
+    pub fn commits(&self) -> Result<Vec<GitRequest>, String> {
         let files = self.inclusion.files(&self.changes);
         if files.is_empty() {
             return Err("Tick the files to commit".into());
@@ -268,7 +268,6 @@ impl ChangesView {
                 repository,
                 files,
                 message: message.clone(),
-                check_push: push,
             })
             .collect())
     }
@@ -767,7 +766,7 @@ mod tests {
         view.select(4);
         view.key(key(KeyCode::Char(' ')));
         assert_eq!(view.ticked(), 1);
-        assert_eq!(view.commits(false), Err("Enter a commit message".into()));
+        assert_eq!(view.commits(), Err("Enter a commit message".into()));
         view.key(key(KeyCode::Tab));
         for c in "Add it".chars() {
             view.key(key(KeyCode::Char(c)));
@@ -775,12 +774,11 @@ mod tests {
         let alt_enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT);
         assert_eq!(view.key(alt_enter), Some(ChangeOutcome::Commit { push: false }));
         assert_eq!(
-            view.commits(false),
+            view.commits(),
             Ok(vec![GitRequest::Commit {
                 repository: "/r".into(),
                 files: vec!["/r/new.rs".into()],
                 message: "Add it".into(),
-                check_push: false,
             }])
         );
     }

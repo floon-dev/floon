@@ -474,7 +474,7 @@ impl App {
                 ..GridSize::new(area.body.width, area.body.height)
             };
             if self.pane_sizes.insert(area.pane, size) != Some(size) {
-                self.engine.send(Command::Pane { pane: area.pane, input: PaneInput::Resize(size) });
+                self.engine.tell(Command::Pane { pane: area.pane, input: PaneInput::Resize(size) });
             }
         }
     }
