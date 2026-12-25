@@ -13,5 +13,6 @@ the home screen icon `apple-touch-icon.png`, are drawn by code, not in a design 
 - The clouds are `clouds.html`, a volume of noise with light through it.
   Their shapes and colors are in `render.mjs`.
 
-Needs `google-chrome` and `node`, nothing else. After changing the balloon
+Needs `google-chrome`, `node`, and Python with Pillow, which packs the
+clouds small (`slim.py`). After changing the balloon
 or the hero, run `screenshots/og.sh` as well.

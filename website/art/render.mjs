@@ -7,6 +7,7 @@
 // The balloon is the page's own (src/parts/balloon.js.html), so the still
 // that shows before it, or in its place, is the same picture. Needs
 // google-chrome; it draws without a graphics card.
+import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +15,10 @@ import { open } from './chrome.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const save = (name, data) => { writeFileSync(join(HERE, '..', 'img', `${name}.webp`), Buffer.from(data, 'base64')); console.log(name, `${Math.round(data.length * 3 / 4096)} KB`); };
+
+// Chrome keeps a picture's transparency without loss, which is most of a
+// cloud's size; soft as they are, they lose nothing one can see.
+const slim = (name) => console.log(name, execFileSync('python3', [join(HERE, 'slim.py'), join(HERE, '..', 'img', `${name}.webp`)], { encoding: 'utf8' }).trim());
 
 const SUN = [-0.5, 0.8, 0.35];
 const DAY = { lit: [1, 0.988, 0.972], shade: [0.97, 0.735, 0.655], sun: SUN };
@@ -34,7 +39,7 @@ const pages = [];
 const page = async (file) => { const it = await open(`file://${file}`); pages.push(it); return it; };
 
 const work = Object.entries(CLOUDS).filter(([name]) => !wanted.length || wanted.includes(name))
-  .map(async ([name, cloud]) => save(name, await (await page(join(HERE, 'clouds.html'))).run(`cloud(${JSON.stringify(cloud)})`)));
+  .map(async ([name, cloud]) => { save(name, await (await page(join(HERE, 'clouds.html'))).run(`cloud(${JSON.stringify(cloud)})`)); slim(name); });
 
 if (!wanted.length || wanted.some((name) => ['balloon', 'lantern', 'icon', 'touch'].includes(name))) work.push((async () => {
   const file = join(HERE, 'balloon.tmp.html');
