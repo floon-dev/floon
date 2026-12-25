@@ -8,10 +8,12 @@ under `target/e2e`: a floon in use on the computer is never touched.
 |---|---|---|
 | `run.py [name…]` | Projects, tabs, splits, files, git, a database, screenshots, sharing, devices | tmux, `floon-relay` |
 | `databases.py` | MySQL, MariaDB, PostgreSQL and SQLite read and changed, and MySQL through SSH | Docker, `seed.sh up`, sshd |
-| `agents.py [name…]` | Claude, Codex, OpenCode and Antigravity prompted, answered, interrupted and continued | the agents, signed in |
+| `agents.py [--background] [name…]` | Claude, Codex, OpenCode and Antigravity prompted, answered, interrupted and continued; or in a floon that systemd runs | the agents, signed in |
 | `notifications.py` | A phone told what Claude asks once the user left the window, not before | Claude, signed in |
 | `phone.py [--service] [name…]` | The app in the emulator: paired, prompts, answers, a web app, removed; or with floon running without a window | `emulator.sh up` |
 | `service.py [name…]` | `floon serve`: its window closed, killed and opened again, projects and devices from the command line | `floon-relay` |
+| `background.py` | `floon service` with this user's systemd, under a name of its own: installed, killed, restarted, removed | systemd |
+| `server.py` | `floon service` on a server, in a container: goes on after the logout, starts at boot | Docker, and a build no newer than Ubuntu 26.04's glibc |
 | `speed.py` | Startup, key to screen, heavy output, tabs, a large table, memory | nothing else running |
 
 First `cargo build --release --workspace --bins --example over_socket`.

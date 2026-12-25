@@ -58,6 +58,7 @@ class Floon:
         self.project = self.dir / "project"
         self.socket = f"floon-e2e-{name}"
         self.service = None
+        self.binary = BINARY
         folders = {
             "XDG_CONFIG_HOME": self.dir / "config",
             "XDG_DATA_HOME": self.dir / "data",
@@ -115,12 +116,14 @@ class Floon:
         raise Failed(f"[{self.name}] floon serve ended: {self.service.wait()}")
 
     def cli(self, *args, code=0):
-        """What `floon args…` prints; it has to end with `code`."""
+        """What `floon args…` prints; it has to end with `code`. Errors, which
+        are wrapped to the terminal, come as one line."""
         done = subprocess.run([BINARY, *map(str, args)], env=self.env, cwd=self.project, text=True,
                               stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
         if done.returncode != code:
             raise Failed(f"[{self.name}] floon {args} ended with {done.returncode}: {done.stdout}{done.stderr}")
-        return done.stdout + done.stderr
+        said = done.stdout + done.stderr
+        return " ".join(said.split()) if code else said
 
     def copied(self):
         """What floon copied last."""

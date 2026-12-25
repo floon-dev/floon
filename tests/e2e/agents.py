@@ -3,7 +3,9 @@
 each answers, asks, is interrupted, and continues after floon restarts.
 They run as the user signed in here; only the sessions made are deleted.
 
-    agents.py [claude codex opencode antigravity]
+    agents.py [--background] [claude codex opencode antigravity]
+
+With `--background` systemd runs floon, by `floon service`.
 """
 
 import json
@@ -16,6 +18,7 @@ import traceback
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
+from background import installed
 from floon import Failed, Floon
 
 NAMES = {"claude": "Claude Code", "codex": "Codex", "opencode": "OpenCode", "antigravity": "Antigravity"}
@@ -104,7 +107,8 @@ def main_area(floon):
 
 
 def agent(name):
-    with Floon(f"agent-{name}", real_home=True) as f:
+    background = "--background" in sys.argv
+    with (installed(f"floon-e2e-{name}") if background else Floon(f"agent-{name}", real_home=True)) as f:
         made = []
         try:
             f.start()
@@ -141,6 +145,8 @@ def agent(name):
             f.until(lambda: not working(f), "interrupted", 20)
             f.quit()
             made = list({*made, *sessions(f)})
+            if background:
+                f.cli("service", "restart", "--force")
             f.start()
             f.until(lambda: sessions(f) and re.search(r"count|pong|noted|\d", main_area(f), re.I), "continued", 40)
             time.sleep(4)
@@ -149,6 +155,8 @@ def agent(name):
             return f"asked with its tool: {asked}"
         finally:
             f.kill()
+            if background:
+                f.cli("service", "stop", "--force")
             delete(f, made)
 
 
@@ -170,7 +178,7 @@ def attempt(name):
 
 
 def main():
-    names = sys.argv[1:] or list(NAMES)
+    names = [name for name in sys.argv[1:] if name != "--background"] or list(NAMES)
     with ProcessPoolExecutor(4) as pool:
         done = list(pool.map(attempt, names))
     print("\n".join(told for _, told in done))

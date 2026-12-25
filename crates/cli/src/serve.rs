@@ -10,6 +10,11 @@ use crate::{running, ui, window};
 
 pub fn run(paths: &meta::Paths, config_path: PathBuf) -> miette::Result<()> {
     let _log_guard = crate::start_log(paths)?;
+    // Started by the system, no one sees what it prints.
+    serve(paths, config_path).inspect_err(|err| tracing::error!("floon serve: {err}"))
+}
+
+fn serve(paths: &meta::Paths, config_path: PathBuf) -> miette::Result<()> {
     let config = Config::load(&config_path).into_diagnostic()?;
     // The first window's, whose floon serves the user's devices. Held until
     // the end.

@@ -8,7 +8,7 @@ use config::Config;
 use miette::{IntoDiagnostic, WrapErr};
 use tui::Ended;
 
-use crate::{font, launcher, running, running::Found, ui};
+use crate::{background, font, launcher, running, running::Found, ui};
 
 pub fn run(paths: &meta::Paths, config_path: PathBuf) -> miette::Result<()> {
     let _log_guard = crate::start_log(paths)?;
@@ -60,10 +60,10 @@ fn on_its_own(
 async fn on_service(connected: Connected, mut options: tui::Options) -> miette::Result<()> {
     if connected.floon != meta::VERSION {
         options.notice = Some(format!(
-            "The service still runs {} {}: restart it to use {}",
+            "The service still runs {} {}. {}",
             meta::APP_DISPLAY_NAME,
             connected.floon,
-            meta::VERSION
+            background::how_to_restart()
         ));
     }
     let ended = tokio::select! {

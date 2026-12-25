@@ -9,6 +9,8 @@ use protocol::{
     wire::{PROTOCOL_REVISION, Refusal},
 };
 
+use crate::background;
+
 /// How long to wait for an answer.
 const ANSWER: Duration = Duration::from_secs(10);
 
@@ -34,7 +36,14 @@ pub async fn window(paths: &meta::Paths) -> miette::Result<Found> {
                 }
                 tokio::time::sleep(Duration::from_millis(25)).await;
             }
-            found => return Ok(checked(found)?.map_or(Found::Nothing, Found::Service)),
+            found => {
+                return match checked(found)? {
+                    Some(connected) if connected.revision != PROTOCOL_REVISION => {
+                        Err(other_version())
+                    }
+                    found => Ok(found.map_or(Found::Nothing, Found::Service)),
+                };
+            }
         }
     }
 }
@@ -47,31 +56,52 @@ async fn connect(paths: &meta::Paths, window: bool) -> Result<Connected, Connect
         .unwrap_or_else(|_| Err(std::io::Error::from(ErrorKind::TimedOut).into()))
 }
 
-/// The service connected to; none where none runs. Fails for one that says
-/// things this floon does not know, or the other way round.
+/// The service connected to; none where none runs.
 fn checked(found: Result<Connected, ConnectError>) -> miette::Result<Option<Connected>> {
-    let name = meta::APP_DISPLAY_NAME;
-    let restart = || {
-        miette!(
-            help = format!(
-                "Restart it: stop `{0} serve` with Ctrl+C, then start it again.",
-                meta::APP_NAME
-            ),
-            "The {name} service is of another version than this {name}, {}",
-            meta::VERSION
-        )
-    };
     match found {
-        Ok(connected) if connected.revision == PROTOCOL_REVISION => Ok(Some(connected)),
-        Ok(_) | Err(ConnectError::Refused(_)) => Err(restart()),
+        Ok(connected) => Ok(Some(connected)),
+        Err(ConnectError::Refused(_)) => Err(other_version()),
         // Left by one that did not end by itself.
         Err(ConnectError::Io(err))
             if matches!(err.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) =>
         {
             Ok(None)
         }
-        Err(err) => Err(miette!("Could not reach the {name} service: {err}")),
+        Err(err) => Err(miette!("Could not reach the {} service: {err}", meta::APP_DISPLAY_NAME)),
     }
+}
+
+/// The service that runs says things this floon does not know, or the other
+/// way round.
+fn other_version() -> miette::Report {
+    miette!(
+        help = background::how_to_restart(),
+        "The {0} service is of another version than this {0}, {1}",
+        meta::APP_DISPLAY_NAME,
+        meta::VERSION
+    )
+}
+
+/// How floon runs on the user's first workspace.
+pub enum State {
+    Service(Running),
+    /// In a window, in its process.
+    Window,
+    Nothing,
+}
+
+/// Looks how floon runs. A service may be of another version: what it said
+/// before, it still says.
+pub async fn look(paths: &meta::Paths) -> miette::Result<State> {
+    match checked(connect(paths, false).await)? {
+        Some(connected) => Running::on(connected).await.map(State::Service),
+        None => Ok(without_service(paths)),
+    }
+}
+
+/// How floon runs where no service answers.
+fn without_service(paths: &meta::Paths) -> State {
+    if service::Claim::first(paths).is_ok() { State::Nothing } else { State::Window }
 }
 
 /// Why `serve` cannot start: floon runs.
@@ -92,6 +122,8 @@ pub fn open_already(paths: &meta::Paths) -> miette::Report {
 
 /// The service, asked something from the command line.
 pub struct Running {
+    /// floon's version.
+    pub version: String,
     client: Client,
     /// How things are, as last told.
     pub workspace: Arc<model::Workspace>,
@@ -102,18 +134,26 @@ pub struct Running {
 impl Running {
     /// Connects to it, and learns how things are.
     pub async fn connect(paths: &meta::Paths) -> miette::Result<Self> {
-        let name = meta::APP_NAME;
-        let Some(connected) = checked(connect(paths, false).await)? else {
-            return Err(if service::Claim::first(paths).is_ok() {
-                miette!(help = format!("Start it with `{name} serve`."), "No {name} service runs")
-            } else {
-                miette!(
-                    help = "Do this in its window.",
-                    "{name} is open in a window, not as a service"
-                )
-            });
-        };
+        match checked(connect(paths, false).await)? {
+            Some(connected) if connected.revision == PROTOCOL_REVISION => {
+                return Self::on(connected).await;
+            }
+            Some(_) => return Err(other_version()),
+            None => {}
+        }
+        let name = meta::APP_DISPLAY_NAME;
+        Err(match without_service(paths) {
+            State::Window => miette!(
+                help = "Do this in its window.",
+                "{name} is open in a window, not as a service"
+            ),
+            _ => miette!(help = background::how_to_start(), "No {name} service runs"),
+        })
+    }
+
+    async fn on(connected: Connected) -> miette::Result<Self> {
         let mut running = Self {
+            version: connected.floon,
             client: connected.interface.client,
             workspace: Arc::default(),
             activity: Arc::default(),
@@ -122,6 +162,17 @@ impl Running {
         // All it tells on connecting comes before the answer.
         running.ask(Command::Settle).await?;
         Ok(running)
+    }
+
+    /// How many terminals of `project` run a program.
+    pub fn busy(&self, project: &model::Project) -> usize {
+        let panes = project.tabs.iter().flat_map(model::Tab::panes);
+        panes.filter(|pane| self.activity.pane(pane.id).is_some_and(|pane| pane.busy)).count()
+    }
+
+    /// How many terminals run a program, in all projects.
+    pub fn all_busy(&self) -> usize {
+        self.workspace.projects.iter().map(|project| self.busy(project)).sum()
     }
 
     /// Has it carry out `command`, and waits until it did.

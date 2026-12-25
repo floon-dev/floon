@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 
 use clap::Subcommand;
 use miette::miette;
-use model::Project;
 use protocol::Command;
 
 use crate::{
@@ -86,7 +85,7 @@ fn list(floon: &Running, json: bool) -> miette::Result<()> {
                 name: &project.name,
                 folder: &project.root,
                 tabs: project.tabs.len(),
-                busy: busy(floon, project),
+                busy: floon.busy(project),
             })
             .collect();
         return ui::json(&listed);
@@ -95,7 +94,7 @@ fn list(floon: &Running, json: bool) -> miette::Result<()> {
         ui::skip("None", &format!("add one with `{} project add <folder>`", meta::APP_NAME));
     }
     for project in projects {
-        let busy = busy(floon, project);
+        let busy = floon.busy(project);
         let runs = if busy > 0 { format!("  ·  {busy} running") } else { String::new() };
         ui::entry(busy > 0, &project.name, &format!("{}{runs}", ui::short_path(&project.root)));
     }
@@ -109,7 +108,7 @@ async fn remove(floon: &mut Running, named: &str, force: bool) -> miette::Result
         let here = (folder.as_ref() == Some(&project.root)).then(|| named.to_owned());
         [project.id.to_string(), project.name.clone()].into_iter().chain(here).collect()
     })?;
-    let running = busy(floon, project);
+    let running = floon.busy(project);
     if running > 0 && !force {
         let programs = if running == 1 { "A program runs" } else { "Programs run" };
         return Err(miette!(
@@ -122,10 +121,4 @@ async fn remove(floon: &mut Running, named: &str, force: bool) -> miette::Result
     floon.ask(Command::RemoveProject { project: id }).await?;
     ui::step("Removed", &name);
     Ok(())
-}
-
-/// How many of its terminals run a program.
-fn busy(floon: &Running, project: &Project) -> usize {
-    let panes = project.tabs.iter().flat_map(model::Tab::panes);
-    panes.filter(|pane| floon.activity.pane(pane.id).is_some_and(|pane| pane.busy)).count()
 }

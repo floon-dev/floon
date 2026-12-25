@@ -1,5 +1,6 @@
 //! Command-line entry point.
 
+mod background;
 mod device;
 mod font;
 mod launcher;
@@ -34,6 +35,11 @@ enum CliCommand {
     /// `floon` then opens its window on it; closing that leaves everything
     /// running. Ctrl+C stops it.
     Serve,
+    /// Run floon in the background, started at login or boot.
+    Service {
+        #[command(subcommand)]
+        action: background::Action,
+    },
     /// Your phones and computers paired with the running floon.
     Device {
         #[command(subcommand)]
@@ -119,6 +125,7 @@ fn main() -> miette::Result<()> {
 
     match cli.command {
         Some(CliCommand::Serve) => serve::run(&paths, config_path),
+        Some(CliCommand::Service { action }) => background::run(&paths, action),
         Some(CliCommand::Device { action }) => device::run(&paths, action),
         Some(CliCommand::Project { action }) => project::run(&paths, action),
         Some(CliCommand::Config { action: ConfigAction::Path }) => {
@@ -129,7 +136,7 @@ fn main() -> miette::Result<()> {
             println!("{}", Config::json_schema());
             Ok(())
         }
-        Some(CliCommand::Update { check }) => self_update(check),
+        Some(CliCommand::Update { check }) => self_update(&paths, check),
         Some(CliCommand::Launcher { action: LauncherAction::Install { pin } }) => {
             ui::title("launcher");
             let path = launcher::install(pin)?;
@@ -186,7 +193,7 @@ fn start_log(paths: &meta::Paths) -> miette::Result<tracing_appender::non_blocki
 }
 
 /// Installs the latest release, or only reports it with `check_only`.
-fn self_update(check_only: bool) -> miette::Result<()> {
+fn self_update(paths: &meta::Paths, check_only: bool) -> miette::Result<()> {
     ui::title("update");
     let release = update::latest().into_diagnostic().wrap_err("could not look for updates")?;
     let current = update::current_version();
@@ -222,8 +229,15 @@ fn self_update(check_only: bool) -> miette::Result<()> {
     if let Ok(exe) = update::executable() {
         ui::step("Installed", &ui::short_path(&exe));
     }
+    // What runs in it is not stopped unasked.
+    let serves = std::os::unix::net::UnixStream::connect(service::socket(paths)).is_ok();
+    let restart = if serves {
+        format!("The service still runs the old one. {}", background::how_to_restart())
+    } else {
+        format!("Restart {name} to use it.")
+    };
     ui::done(&format!(
-        "{}{name} {} is ready{} · restart {name} to use it",
+        "{}{name} {} is ready.{} {restart}",
         ui::bold(),
         release.version,
         ui::reset()

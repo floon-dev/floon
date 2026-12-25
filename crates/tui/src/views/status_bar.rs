@@ -20,12 +20,14 @@ use crate::{
 
 /// `just_checked`: the user asked, and the check just ended; "up to date"
 /// then reads as an answer. `phone_connected`: a paired phone is
-/// connected, which the phone button shows.
+/// connected, which the phone button shows. `on_service`: floon runs on
+/// without this window, and it is what an update waits for.
 #[expect(clippy::too_many_arguments, reason = "what the bar shows, each on its own")]
 pub fn render(
     area: Rect,
     updates: &Updates,
     just_checked: bool,
+    on_service: bool,
     screenshots: &Shelf,
     phone_connected: bool,
     buf: &mut Buffer,
@@ -91,7 +93,7 @@ pub fn render(
         Some(Progress::UpToDate) if just_checked => {
             (None, "No update available".to_owned(), ctx.theme.muted)
         }
-        Some(update) => describe(update, ctx),
+        Some(update) => describe(update, on_service, ctx),
         None => (None, "Check for updates".to_owned(), ctx.theme.muted),
     };
     let start = x;
@@ -111,7 +113,11 @@ const LOGO_COLOR: Color = Color::Rgb(255, 122, 92);
 
 /// What to say about the update: an optional symbol, the text and its
 /// style.
-fn describe(update: &Progress, ctx: &ViewContext<'_>) -> (Option<&'static str>, String, Style) {
+fn describe(
+    update: &Progress,
+    on_service: bool,
+    ctx: &ViewContext<'_>,
+) -> (Option<&'static str>, String, Style) {
     let name = meta::APP_DISPLAY_NAME;
     let accent = Style::new().fg(ctx.theme.accent);
     let spinner = Some(ctx.spinner);
@@ -142,7 +148,7 @@ fn describe(update: &Progress, ctx: &ViewContext<'_>) -> (Option<&'static str>, 
         }
         Progress::Installed { to, .. } => (
             None,
-            format!("{to} installed · restart"),
+            format!("{to} installed · restart{}", if on_service { " the service" } else { "" }),
             Style::new().fg(ctx.theme.attention).add_modifier(Modifier::BOLD),
         ),
         Progress::Failed { installing: false, .. } => {

@@ -41,6 +41,16 @@ curl -fsSL https://floon.dev/install | bash
 Then run `floon`. It keeps itself up to date, and `floon config schema`
 lists every option.
 
+## Without a window
+
+```sh
+floon service install   # run it in the background, on a server from boot on
+floon device add        # pair a phone
+floon                   # open its window; closing it leaves everything running
+```
+
+`floon service --help` tells the rest; `floon serve` runs it until Ctrl+C.
+
 ## Build from source
 
 Needs Rust and Zig 0.15; [mise](https://mise.jdx.dev) installs Zig.

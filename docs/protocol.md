@@ -269,16 +269,14 @@ workflow). Descriptions do not count: they may change on their own.
 
 Paired devices and guests connect from other processes, end to end
 encrypted through the relay ([remote.md](remote.md),
-[sharing.md](sharing.md)). Still to come:
+[sharing.md](sharing.md)); interfaces of the same user on this computer
+through a socket ([architecture.md](architecture.md)). Still to come:
 
-1. **A service in the background**, started at login or boot. `floon
-   serve` runs it in a terminal ([architecture.md](architecture.md)); the
-   desktop app would connect to its socket as floon's window does.
-2. **Terminal sizes**: a pane has one size; when another of the owner's
+1. **Terminal sizes**: a pane has one size; when another of the owner's
    devices shows the same pane as the computer, one of them decides it.
    A guest never does.
-3. **A device that may only watch**: a guest's part is limited, but each
+2. **A device that may only watch**: a guest's part is limited, but each
    of the owner's own devices may do everything a remote client may.
-4. **Screenshots for others**: `screenshots` goes to the owner's clients,
+3. **Screenshots for others**: `screenshots` goes to the owner's clients,
    but only floon's own interface may choose the folder watched; an app
    would need its own way to see them.

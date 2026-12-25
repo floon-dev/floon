@@ -304,6 +304,7 @@ impl App {
                     layout.status_bar,
                     &self.updates,
                     self.update_answered.is_some_and(|until| until > Instant::now()),
+                    self.on_quit == super::OnQuit::LeaveFloon,
                     &self.shelf,
                     self.devices.devices.iter().any(|device| device.connected),
                     buf,

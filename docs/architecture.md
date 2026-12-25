@@ -53,6 +53,19 @@ and does not listen. One window at a time shows a workspace
 (`cli/src/running.rs`). A window or command whose protocol revision is not
 the service's says so and does not go on.
 
+`floon service` has the system run `floon serve` in the background
+(`cli/src/background`): systemd on Linux, launchd on macOS.
+
+- It starts at login; on a computer without a desktop, or with `--boot`,
+  at boot, and goes on while no one is logged in. macOS has login only.
+- It gets the `PATH`, the language and floon's folders of the shell that
+  installed it: installed again after they changed, it gets the new ones.
+- Ended badly, it is started again. A program in it that runs out of memory
+  ends alone, not floon and its other terminals (`OOMPolicy=continue`).
+- `stop`, `restart` and `remove` refuse while programs run in it, unless
+  forced. An update installed waits for a restart; nothing restarts it by
+  itself.
+
 ## In the core, open to other interfaces
 
 - **Workspace:** projects, tabs, splits, names, colors, order; saved and

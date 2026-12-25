@@ -91,8 +91,8 @@ of floon.
 1. In floon, **Devices** in the status bar (or Alt+P), then *Add your
    phone*. floon makes a one-time secret, tells the relay to expect the
    token made from it, and shows a QR code for 5 minutes, good for one
-   pairing. (`floon pair`, for a floon on a server reached over SSH,
-   comes with `floon serve`.)
+   pairing. For a floon without a window, `floon device add` does the
+   same in the command line, also over SSH.
 2. The QR code holds a link:
    `https://floon.dev/pair#1.<relay URL>.<floon key>.<secret>`, each
    part in URL-safe Base64, the `1` its version. The app scans it (the
@@ -409,10 +409,9 @@ All additions to protocol 2; each raises `PROTOCOL_REVISION`.
 
 floon runs the same on a server as on a laptop: installed with the same
 script, the agents installed and signed in there, and the folders they
-work in. `floon serve` runs the engine without a window, under systemd
-(or launchd), so that it keeps running when no one is logged in. The
-terminal interface then connects to it, locally or over SSH, as a
-client, and the app as another.
+work in. `floon service install` has systemd run it from boot on, also
+while no one is logged in ([architecture.md](architecture.md)). `floon`
+opens its window on it, `floon device add` pairs a phone.
 
 On a laptop, floon keeps the computer from sleeping while an agent
 works and a device is paired (`systemd-inhibit`, `caffeinate`), as
@@ -438,5 +437,6 @@ Steps 1 to 3 are done, and step 4 on Android; the relay runs at
 4. **Push notifications**: on Android; on iOS still to come.
 5. **Codex, OpenCode** conversations; keeping the laptop
    awake.
-6. **`floon serve`**, and the terminal interface as its client.
+6. **`floon serve`** and `floon service`, and the terminal interface as
+   its client: done.
 7. **Sharing**: see [sharing.md](sharing.md).

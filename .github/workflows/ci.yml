@@ -39,3 +39,6 @@ jobs:
       - run: scripts/check-layers.sh
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      # systemd is tested by tests/e2e; launchd only here.
+      - if: runner.os == 'macOS'
+        run: cargo build -p cli && scripts/test-service.sh target/debug/floon
