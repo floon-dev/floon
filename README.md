@@ -51,6 +51,11 @@ floon                   # open its window; closing it leaves everything running
 
 `floon service --help` tells the rest; `floon serve` runs it until Ctrl+C.
 
+## Documentation
+
+How floon works, its protocol for other interfaces, and what comes next:
+[docs](docs/README.md).
+
 ## Build from source
 
 Needs Rust and Zig 0.15; [mise](https://mise.jdx.dev) installs Zig.

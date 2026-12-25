@@ -1,8 +1,7 @@
 //! Who can read a version: where on the remote it is kept, and how it is
 //! sealed. Private versions are the person's own, sealed with their sync
 //! key, under `refs/floon/me/<person>/`. Team sync adds an audience of
-//! its own, here and nowhere else (see `docs/sync.md`, *Seams for
-//! later*).
+//! its own, here and nowhere else (see `docs/roadmap.md`, *Sync*).
 
 use sync::{Sealing, SyncKey};
 

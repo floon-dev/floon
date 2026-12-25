@@ -1,6 +1,6 @@
 //! Session sync, as an interface shows it: which sessions sync and how
 //! that goes, and the versions synced to each project's remote, to
-//! continue here. See `docs/sync.md`.
+//! continue here. See `docs/design/sync.md`.
 
 use std::collections::HashMap;
 

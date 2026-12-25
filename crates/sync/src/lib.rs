@@ -1,5 +1,5 @@
 //! Session sync's format: how a session's files are kept in a sync
-//! commit, and put together again (see `docs/sync.md`, *The format*).
+//! commit, and put together again (see `docs/design/sync.md`, *The format*).
 //!
 //! [`pack`] turns a session's files into a tree of objects:
 //!

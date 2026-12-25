@@ -1,43 +1,24 @@
-# floon's protocol, for other user interfaces
+# The protocol
 
-floon has one core and several user interfaces. This repository holds the
-core and the terminal interface; the mobile and the desktop app live in
-repositories of their own and are **clients**: they show and control what
-runs in floon on the user's computer, and never run the core themselves.
-What they share with this repository is the protocol, not code.
+How an interface talks to floon: it connects as a **client**, sends
+commands and receives events. floon's terminal interface does the same
+through the crate `client`; the [mobile
+app](https://github.com/floon-dev/floon-mobile) speaks what this page
+describes. Clients share the protocol with floon, not code.
 
-| Repository | What it is |
-|---|---|
-| `floon` (this one) | The core, the terminal interface, and the protocol's source of truth |
-| `floon-mobile` | The mobile app for Android and iOS, a client |
-| `floon-desktop` | The desktop app, a client |
+Who may do what is in the [architecture](architecture.md#who-may-do-what),
+how devices reach floon in [connection](../design/connection.md), and how
+an interface on the same computer does in
+[the socket](architecture.md#the-socket).
 
-## The core and the terminal interface
-
-| Crate | Part |
-|---|---|
-| `model` | The workspace (projects, tabs, splits, panes) and a view of it |
-| `screen` | Terminal screens and input as plain data |
-| `protocol` | Commands, events and the messages between processes |
-| `engine` | Runs the terminals and watches agents, folders and git |
-| `term` | Terminal emulation and processes |
-| `store` | Saved state |
-| `config` | The user's configuration |
-| `client` | How an interface reaches floon: commands, events and screens |
-| `tui` | The terminal interface |
-| `cli` | The `floon` program |
-
-The terminal interface talks to the engine only through the protocol:
-it connects as a client, sends `Command`s and receives `Event`s. Another
-interface does the same, from another process. The engine serves several
-clients at once (`crates/engine/src/clients.rs`):
+floon serves several clients at once (`crates/engine/src/clients.rs`):
 
 - Each client has **its own view**: which project, tab and pane it shows,
   which panels are open. Its `model` event carries the workspace, which
   all share, with its own view. The terminal interface's view is the one
   saved.
 - The **answers** to a request go to the client that asked; everything
-  else goes to all.
+  else goes to all that have the right to it.
 - What a client may ask is its **permit** (`crates/protocol/src/rights.rs`):
   whose it is, and which rights it has. Every command needs one right. A
   device has neither databases, sync nor the computer floon runs on, so
@@ -50,7 +31,7 @@ directions (`crates/protocol/src/wire.rs`):
 
 ```text
 client → {"hello":{"protocol":2,"client":"floon-mobile","version":"1.0.0"}}
-floon  → {"welcome":{"protocol":2,"revision":0,"floon":"0.2.0"}}
+floon  → {"welcome":{"protocol":2,"revision":22,"floon":"0.1.29"}}
 floon  → {"event":{"type":"model","workspace":{…},"view":{…}}}
 floon  → {"event":{"type":"overview","overview":{…}}}
 client → {"watch_screens":{"panes":["01M95HMPYWDYKHX7F16SGAHVFN"]}}
@@ -60,8 +41,9 @@ floon  → {"event":{"type":"error","request":7,"code":"not_a_folder","message":
 ```
 
 - The client speaks first, with `hello`. floon answers `welcome`, or
-  `refused` with what needs an update (`floon_too_old`,
-  `client_too_old`), and closes.
+  `refused` with why, and closes: `floon_too_old` and `client_too_old` name
+  what needs an update, `window_open` that another window shows the
+  workspace already.
 - Where the client may bring files with prompts, `welcome` says how many
   and how large (`attachments`); it offers no more.
 - Then floon sends the client's `model` first, what runs (`activity`,
@@ -91,15 +73,34 @@ floon  → {"event":{"type":"error","request":7,"code":"not_a_folder","message":
 - Through a paired device's session, the connections of its browser to a
   project's web app travel too, as a tunnel next to the JSON messages: a
   message of the tunnel starts with a zero byte, which no JSON message
-  does (`crates/remote/src/tunnel.rs`, and *Web apps* in
-  [remote.md](remote.md)). A client uses it from revision 6.
+  does (`crates/remote/src/tunnel.rs`,
+  [web apps](../design/web-apps.md)). A client uses it from revision 6.
 - A paired device says how floon reaches it while its app is not open:
   `notifications`, with its push service's address (`push`) and whether
   the app is in the background (`away`), when it is welcomed and
   whenever that changes. While the app is away or not connected, an
   `attention` becomes a push notification, sealed to the device's key
-  (*Push notifications* in [remote.md](remote.md)). A client sends it
+  ([notifications](../design/notifications.md)). A client sends it
   from revision 7.
+
+## What a client can ask
+
+Everything a paired device may send. The parameters are in the
+[schemas](#schemas); floon's own interface has
+[further ones](architecture.md#for-floons-own-interface).
+
+| About | Commands |
+|---|---|
+| Projects | `create_project`, `remove_project`, `rename`, `move_project`, `set_project_root`, `set_project_color`, `set_project_hideable`, `set_project_preview`, `allow_preview_origin` |
+| Tabs and panes | `create_tab`, `close_tab`, `move_tab`, `split_pane`, `close_pane`, `resize_split`, `rename` |
+| Its own view | `view` |
+| Terminals | `pane`: keys, mouse, pasted text, size, scrolling |
+| Agents | `prompt`, `answer`, `interrupt`, `watch_conversations`, `read_earlier`, `read_image`, `read_attachment`, `watch_sessions` |
+| Files | `watch_folders`, `find_files`, `file`: create, rename, trash |
+| Git | `git`: diff, commit, push, update, branches, history |
+| Sharing | `share`, `share_web_app`, `cancel_invite`, `allow`, `deny`, `give_writing`, `take_writing`, `remove_guest`, `stop_sharing` |
+| Screenshots | `dismiss_screenshot`, `clear_screenshots` |
+| Order | `settle`: answered with `taken` once every request before it was taken and its changes told |
 
 ## Requests and answers
 
@@ -124,11 +125,13 @@ A client numbers its requests. Events that answer one carry its id in
 | `cannot_start` | a program could not start |
 | `cannot_change_file` | a file or folder could not be made, renamed, moved or deleted |
 | `cannot_save` | the workspace could not be saved |
+| `no_agent` | no agent runs in the pane |
+| `question_gone` | the agent no longer asks the question answered |
 
 ## Sharing
 
 From revision 10, a session (a pane) can be shared with people
-([sharing.md](sharing.md)). From revision 13, only a pane running an
+([sharing](../design/sharing.md)). From revision 13, only a pane running an
 agent: `share` is refused with `no_agent` otherwise, and a share ends
 when its agent does. While no agent runs in a shared pane, e.g. as the
 owner's floon starts, its `shared` session is `waiting_for_agent`:
@@ -160,24 +163,24 @@ with `no_agent`. A client is the owner's or a guest's:
 Decisions every interface needs are made once, in floon, so that an app
 only shows them:
 
-- **`overview`**: each pane's and tab's status (`idle`, `ready`,
-  `running`, `working`, `needs_input`) and label, the agents waiting for the user
+- **`overview`**: each pane's and tab's status (`idle`, `ready`, `running`,
+  `working`, `needs_input`) and label, the agents waiting for the user
   (`waiting`) and those working, the projects shown and how many are
-  hidden. Sent to a client in another process when its overview
-  changed; floon's own interface works it out from the same code.
-  Hidden projects count nowhere.
-- **What an agent asks** (`activity`, an agent's `question`): its text
-  and answers, to show as a card with a button for each, answered with
+  hidden. Sent to a client in another process when its overview changed;
+  floon's own interface works it out from the same code. Hidden projects
+  count nowhere.
+- **What an agent asks** (`activity`, an agent's `question`): its text and
+  answers, to show as a card with a button for each, answered with
   `answer`. Where the agent asks with a tool of its own (Claude Code's
   `AskUserQuestion`, OpenCode's `question`, Antigravity CLI's
   `ask_question`, Codex's `request_user_input_async`), floon reads the
   questions whole from the record of its session, with what each answer
   means (`descriptions`), whether several may be chosen (`several`,
   answered with `chosen`), whether the user may write an answer of their
-  own (`own_answer`, answered with `own_answer`) and, where it asks
-  several together, which this is (`part`); the screen tells only which
-  shows. Else, as for a
-  permission, floon reads it off the screen. From revision 9.
+  own (`own_answer`, answered with `own_answer`) and, where it asks several
+  together, which this is (`part`); the screen tells only which shows.
+  Else, as for a permission, floon reads it off the screen. From revision
+  9.
 - **`attention`**: an agent started to wait for the user (`needs_you`),
   or finished a turn of at least ten seconds (`done`). Sent once, to each
   client that shows the agent's project: what an app notifies.
@@ -220,12 +223,11 @@ one sent to the client (`crates/protocol/src/screen_update.rs`):
 
 ## Schemas
 
-`crates/protocol/schema/client-message.json` and `server-message.json`
-are JSON Schemas (draft 2020-12) of the two directions. The apps generate
-their types from them, e.g. with
-[quicktype](https://quicktype.io) for Kotlin, Swift or TypeScript, and
-take them from the GitHub release of the floon they are built for: every
-release carries both files.
+`crates/protocol/schema/client-message.json` and `server-message.json` are
+JSON Schemas (draft 2020-12) of the two directions. Generate a client's
+types from them, with any generator for your language; the app uses
+`json-schema-to-typescript`. Every GitHub release of floon carries both
+files.
 
 The schemas are generated from the Rust types, and a test fails when the
 checked-in ones differ. After changing the protocol:
@@ -264,19 +266,3 @@ speak the same protocol.
 A release fails when its schemas differ from the previous release's while
 neither number was raised (`scripts/check-protocol.sh`, run by the release
 workflow). Descriptions do not count: they may change on their own.
-
-## Not there yet
-
-Paired devices and guests connect from other processes, end to end
-encrypted through the relay ([remote.md](remote.md),
-[sharing.md](sharing.md)); interfaces of the same user on this computer
-through a socket ([architecture.md](architecture.md)). Still to come:
-
-1. **Terminal sizes**: a pane has one size; when another of the owner's
-   devices shows the same pane as the computer, one of them decides it.
-   A guest never does.
-2. **A device that may only watch**: a guest's part is limited, but each
-   of the owner's own devices may do everything a remote client may.
-3. **Screenshots for others**: `screenshots` goes to the owner's clients,
-   but only floon's own interface may choose the folder watched; an app
-   would need its own way to see them.

@@ -30,7 +30,7 @@ The script downloads the build for your system, verifies its SHA-256 checksum an
 - Projects with a name and one of 16 colors, tabs, and terminals split to the right or downwards. Projects, tabs and splits are restored on the next start.
 - Git panel: the changed files, a diff for each file with the changed words marked, commit, push and update, branches and history. floon never forces or stashes, and refuses an update that would overwrite local changes.
 - Files: a file tree with fast search across folders; a file opens in the configured editor.
-- Databases: browse the tables of the project's database and run queries, read only. The connection comes from the project's `.env`; a remote database is reached through an SSH tunnel. MySQL, MariaDB, PostgreSQL and SQLite.
+- Databases: browse the tables of the project's database and run queries. Every database is read only until you allow changes; then rows are edited in the table and submitted together. The connection comes from the project's `.env`; a remote database is reached through an SSH tunnel. MySQL, MariaDB, PostgreSQL and SQLite.
 - floon takes its background from the terminal's color scheme, dark or light.
 
 ## Links
@@ -44,5 +44,6 @@ The script downloads the build for your system, verifies its SHA-256 checksum an
 
 ## Optional
 
-- [Protocol](https://github.com/floon-dev/floon/blob/main/docs/protocol.md): the protocol for other interfaces to floon
+- [Protocol](https://github.com/floon-dev/floon/blob/main/docs/develop/protocol.md): the protocol for other interfaces to floon
+- [Documentation](https://github.com/floon-dev/floon/blob/main/docs/README.md): how floon works, and its roadmap
 - [License](https://github.com/floon-dev/floon/blob/main/LICENSE): MIT

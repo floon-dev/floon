@@ -5,10 +5,10 @@
 //!   session's [link](e2e::link), asks to join, and once the owner lets
 //!   it in, speaks the protocol of [`protocol::wire`] with the grant of a
 //!   guest, and comes back later without the link. See
-//!   `docs/sharing.md`.
+//!   `docs/design/sharing.md`.
 //! - As one of the person's computers, paired with floon on another
 //!   ([`pairing`]): it is given the sync key, and keeps that floon, to
-//!   reach it again. See `docs/sync.md`.
+//!   reach it again. See `docs/design/sync.md`.
 //!
 //! All its connections through one relay share one [`RelayLink`].
 

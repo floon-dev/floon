@@ -6,7 +6,7 @@
 //! or a guest of shared sessions), and its browser reaches the projects'
 //! web apps through it ([`preview`]).
 //!
-//! See `docs/remote.md` for the whole design.
+//! See `docs/design/connection.md` for the whole design.
 
 mod devices;
 mod identity;
