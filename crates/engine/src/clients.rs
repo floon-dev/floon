@@ -13,7 +13,7 @@ use std::{
     time::Instant,
 };
 
-use client::{Client, Connection, Transport};
+use client::{Client, Connection, Screens, Transport};
 use model::{PaneId, PersonId, View, Workspace};
 use protocol::{
     AgentSessions, Attention, Command, DeviceRequest, Devices, ErrorCode, Event, Folder, GitStatus,
@@ -22,11 +22,7 @@ use protocol::{
 };
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::{
-    Engine, attention,
-    parts::{FromPart, VisitedScreens},
-    presence::Presence,
-};
+use crate::{Engine, attention, parts::FromPart, presence::Presence};
 
 /// Names a connected client, for as long as it is connected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -127,6 +123,8 @@ pub(crate) enum Incoming {
     /// Watches for screenshots in this folder, or where the system saves
     /// them.
     WatchScreenshots(Option<PathBuf>),
+    /// Something went wrong as floon started.
+    Problem(String),
     /// The screen of a session joined changed.
     VisitedScreen(PaneId),
     /// Stop, as the system asks: the window closed, or the process is to
@@ -160,7 +158,7 @@ pub struct EngineHandle {
     incoming: UnboundedSender<Incoming>,
     next_client: Arc<AtomicU64>,
     presence: Presence,
-    visited: Arc<VisitedScreens>,
+    visited: Arc<Screens>,
 }
 
 impl EngineHandle {
@@ -177,7 +175,7 @@ impl EngineHandle {
         &self.incoming
     }
 
-    pub(crate) fn visited(&self) -> Arc<VisitedScreens> {
+    pub(crate) fn visited(&self) -> Arc<Screens> {
         Arc::clone(&self.visited)
     }
 
@@ -212,6 +210,17 @@ impl EngineHandle {
     /// and keeps the list.
     pub fn watch_screenshots(&self, folder: Option<PathBuf>) {
         let _ = self.incoming.send(Incoming::WatchScreenshots(folder));
+    }
+
+    /// Tells floon's own interfaces, also those that connect later, what
+    /// went wrong as it started.
+    pub fn tell_problem(&self, message: String) {
+        let _ = self.incoming.send(Incoming::Problem(message));
+    }
+
+    /// Waits until the engine saved and stopped.
+    pub async fn stopped(&self) {
+        self.incoming.closed().await;
     }
 
     /// Has the engine save and stop, as on quit, without being a client:
@@ -506,6 +515,8 @@ impl Engine {
         self.clients.add(connect, Arc::clone(&view));
         let model = Seen::new(&self.workspace).model(permit, &view);
         self.clients.to(client, model);
+        // Its tab's terminals may have been hidden so far.
+        self.show_terminals();
         self.clients.to(client, Event::Activity { activity: Arc::clone(&self.activity) });
         if self.clients.get(client).is_some_and(Viewer::wants_sessions) {
             self.clients.to(client, Event::Sessions { sessions: Arc::clone(&self.agent_sessions) });
@@ -515,6 +526,10 @@ impl Engine {
         self.tell_sync(client);
         self.tell_of_parts(client);
         self.tell_table_edits(client);
+        self.tell_screenshots(client);
+        for message in &self.problems {
+            self.clients.tell(client, Right::Host, Event::Problem { message: message.clone() });
+        }
         self.publish_overviews();
     }
 
@@ -529,6 +544,8 @@ impl Engine {
     pub(crate) fn disconnect(&mut self, client: ClientId) {
         tracing::info!(?client, "client disconnected");
         self.presence.forget(client);
+        // Its view is where its next connection goes on.
+        self.remember_view();
         if self.clients.remove(client) {
             self.publish_sharing();
             self.search.forget(client);

@@ -517,7 +517,7 @@ pub enum StatementResult {
 
 /// What a client asks of a project's databases.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case", tag = "type")]
+#[serde(rename_all = "snake_case", tag = "request")]
 pub enum DatabaseRequest {
     /// The databases of the project: the one its `.env` names, if any,
     /// and those saved for it.

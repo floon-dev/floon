@@ -27,7 +27,7 @@ pub const PROTOCOL_VERSION: u32 = 2;
 /// Reset to 0 when the version is raised. A client learns it from
 /// [`ServerMessage::Welcome`]: what it sends must be known at that
 /// revision, as an older floon cannot read what came later.
-pub const PROTOCOL_REVISION: u32 = 20;
+pub const PROTOCOL_REVISION: u32 = 21;
 
 /// The oldest version floon still speaks with: clients get time to update
 /// once the protocol changes. Version 1 never had a client.
@@ -94,6 +94,11 @@ pub struct Hello {
     /// Added in revision 2; a floon before it sends them always.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sessions_on_request: bool,
+    /// The client is sent the screens of the panes its view shows, without
+    /// asking ([`ClientMessage::WatchScreens`]): those of a tab it chose
+    /// come before the event that shows it. Added in revision 21.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub follow_view: bool,
 }
 
 /// A message from floon to a client.
@@ -130,6 +135,14 @@ pub enum ServerMessage {
     /// The screen of a pane the client watches: all of it first, then
     /// what changed.
     Screen { pane: PaneId, update: ScreenUpdate },
+    /// The screen of a session of another floon the user joined, while an
+    /// interface watches it; none once it is no longer watched. Only to
+    /// clients that may join them. Added in revision 21.
+    VisitedScreen {
+        pane: PaneId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        update: Option<ScreenUpdate>,
+    },
     /// A page of the project's web app, opened on this device, reached
     /// for a server on this computer that the project does not allow: a
     /// Vite dev server or a WebSocket server not named in its settings.
@@ -224,6 +237,7 @@ mod tests {
             client: "floon-mobile".into(),
             version: "1.0.0".into(),
             sessions_on_request: false,
+            follow_view: false,
         }
     }
 

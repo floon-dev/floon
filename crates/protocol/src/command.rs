@@ -194,6 +194,11 @@ pub enum Command {
     /// one [`Event::Disk`](crate::Event). From floon's own interface only.
     /// Added in revision 19.
     Disk(DiskRequest),
+    /// Nothing; answered with [`Event::Taken`](crate::Event) once every
+    /// request before it was taken and its changes told. An interface that
+    /// asked for another tab or pane waits for it before it sends what the
+    /// user types next. Added in revision 21.
+    Settle,
     /// Takes a screenshot off the list; the file stays.
     DismissScreenshot {
         path: PathBuf,
@@ -464,6 +469,31 @@ impl Command {
         }
     }
 
+    /// Whether another pane may have the focus once floon took it: what
+    /// the user types next is for that one ([`Command::Settle`]).
+    #[must_use]
+    pub fn moves_focus(&self) -> bool {
+        match self {
+            Self::CreateProject { .. }
+            | Self::RemoveProject { .. }
+            | Self::CreateTab { .. }
+            | Self::OpenSheet { .. }
+            | Self::CloseTab { .. }
+            | Self::SplitPane { .. }
+            | Self::ClosePane { .. } => true,
+            Self::View(command) => matches!(
+                command,
+                ViewCommand::SelectProject { .. }
+                    | ViewCommand::SelectTab { .. }
+                    | ViewCommand::PreviewTab { .. }
+                    | ViewCommand::FocusPane { .. }
+                    | ViewCommand::RevealPane { .. }
+                    | ViewCommand::SetHiding { .. }
+            ),
+            _ => false,
+        }
+    }
+
     /// Whether it is about syncing sessions.
     #[must_use]
     pub fn is_sync(&self) -> bool {
@@ -558,6 +588,7 @@ impl Command {
             | Self::Database(_)
             | Self::Disk(_)
             | Self::Update(_)
+            | Self::Settle
             | Self::DismissScreenshot { .. }
             | Self::ClearScreenshots
             | Self::CancelInvite { .. }

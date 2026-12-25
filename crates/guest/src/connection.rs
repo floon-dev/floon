@@ -185,6 +185,7 @@ async fn run(
         client: format!("{}-guest", meta::APP_NAME),
         version: meta::VERSION.into(),
         sessions_on_request: true,
+        follow_view: false,
     };
     say(&route, &mut channel, &ClientMessage::Hello(hello))?;
     // What was asked before the welcome was asked of a floon away: it is

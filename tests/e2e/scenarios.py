@@ -41,6 +41,11 @@ def workspace():
         f.key("M-Left")
         f.run("echo left-$((1+2))")
         f.see("left-3")
+        # Typed in the same instant as the move: it goes to the pane moved to.
+        for n in range(1, 7):
+            side, to = (("C", (74, 118)) if n % 2 else ("D", (30, 74)))
+            f.type(f"\x1b[1;3{side}: at-{n}\r")
+            f.wait_at(f": at-{n}", within=to)
         f.key("M-n")
         f.see("New terminal")
         f.key("Enter")

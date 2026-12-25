@@ -24,9 +24,26 @@ changes.
 |---|---|
 | `cli` | The program: its arguments, the log, and which interface to open |
 | `tui` | The terminal interface |
+| `client` | All an interface knows of floon: a connection for commands, the events, the screens |
 | `service` | floon without an interface: claims the workspace, starts the parts below |
 | `engine`, `remote`, `guest` | The work: the workspace and agents; the user's devices; sessions joined |
 | `protocol`, `model` | What they say to each other, and the workspace |
+| `screen`, `sql`, `config`, `e2e` | Plain data and rules both sides share: screens, SQL, `config.toml`, links and encryption |
+
+An interface never reaches into the service, not even through another
+crate: `scripts/check-layers.sh` fails CI if it does. In one process,
+`client` hands over the commands, events and screens as they are, nothing
+serialized; what carries them is a `client::Transport`.
+
+An interface in another process of the same user connects to floon's
+socket (`client::connect`, `service::listen`) and speaks the protocol of
+[protocol.md](protocol.md), as phones do, with the rights of floon's own
+interface. Only that user can: the socket's file is theirs alone, and both
+ends check whose process the other is. Screens go out as they change, only
+their changed rows, without the pause phones have between them; an
+interface slow to read is sent the newest, not all. Nothing listens yet
+when floon runs in its window: `crates/cli/examples/over_socket.rs` runs it
+as two processes for the end-to-end tests.
 
 ## In the core, open to other interfaces
 
@@ -74,22 +91,20 @@ the service runs without the terminal interface or on another computer.
   activity. The home folder, `~` in paths, is still the interface's own:
   the same while both run as the same user on one computer
 
-## To open
+## Opened
 
-At the right place, in the engine, but refused to every client except the
-terminal interface in floon's own process.
-
-- [ ] **Databases**, and the tabs of tables and consoles
-- [ ] **Session sync**
-- [ ] **Asking about the disk**
-- [ ] **Stopping and updating floon**
-- [ ] **Managing devices**, and saying that the user is at the computer
-- [ ] **Joining others' sessions**
+Once refused to every client except the terminal interface in floon's own
+process, now to every one that is not floon's own interface, whatever
+process that runs in: databases and the tabs of tables and consoles,
+session sync, asking about the disk, stopping and updating floon, managing
+devices, saying that the user is at the computer, and joining others'
+sessions. The user's phones and guests may do what they always could
+(`protocol/tests/rights.txt`).
 
 ## To build
 
-- [ ] A local connection, beside the relay; `engine::WireClient` does not
-  care how messages travel
+- [x] A local connection, beside the relay: `service/src/socket.rs` and
+  `client/src/socket.rs`, around the same `engine::WireClient`
 - [x] A permit for the owner's interface, with full rights
   (`Permit::INTERFACE`), whatever process it runs in
 - [ ] A rule for several interfaces at once: a terminal has one size and
@@ -99,17 +114,20 @@ terminal interface in floon's own process.
 - [ ] A table's rows read again by the other interfaces that show it, once
   one submitted changes: they are told the changes are no longer held, not
   that the rows are others now
-- [ ] The screenshots listed so far, for an interface that connects later
-- [ ] The screens of others' sessions on the wire: `WireClient` sends
-  floon's own
+- [x] The screenshots listed so far, and what went wrong as floon started
+  (`Event::Problem`), for an interface that connects later
+- [x] The screens of others' sessions on the wire
+  (`ServerMessage::VisitedScreen`)
+- [ ] A file name that is not UTF-8 cannot be said in JSON: a folder with
+  one is not told over a connection. In one process it is
 - [ ] Reading and saving a file's contents, for interfaces with an editor
   of their own
-- [ ] **Database requests on the wire.** A request names itself in `type`,
-  as the command around it does: as JSON, one hides the other. They need a
-  name of their own, as git's have.
-- [ ] **Keys right after a change of pane.** The interface learns from the
-  engine which pane has the focus: a key within that time, a millisecond in
-  one process, goes to the pane before. Over a socket it must not be longer.
+- [x] **Database requests on the wire:** each names itself in `request`,
+  as git's do. `protocol/tests/round_trip.rs` sends every form of every
+  message through its JSON
+- [x] **Keys right after a change of pane:** an interface that asked for
+  another pane takes no input until the engine answered
+  `Command::Settle`, so what is typed next goes to the new pane
 
 ## The interface's own
 

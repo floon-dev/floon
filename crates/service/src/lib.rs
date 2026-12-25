@@ -5,6 +5,7 @@
 mod claim;
 mod settings;
 mod signals;
+mod socket;
 mod updates;
 
 use std::path::{Path, PathBuf};
@@ -15,6 +16,7 @@ use config::Config;
 use engine::EngineHandle;
 use guest::Guest;
 use remote::Remote;
+pub use socket::{Listener, listen};
 
 /// How the service starts.
 #[derive(Debug)]
@@ -39,8 +41,6 @@ pub struct Service {
     pub remote: Option<Remote>,
     /// Joins others' sessions until dropped; none where `remote` is none.
     pub guest: Option<Guest>,
-    /// What went wrong, for the user to know.
-    pub problems: Vec<String>,
 }
 
 /// Starts the service on the workspace claimed. Called within a runtime,
@@ -73,17 +73,19 @@ pub fn start(paths: &meta::Paths, claim: &Claim, options: Options) -> Service {
         interface: Interface { client, screens, visited },
         remote: None,
         guest: None,
-        problems: problem.into_iter().collect(),
     };
+    if let Some(problem) = problem {
+        service.engine.tell_problem(problem);
+    }
     // One window serves phones, so that they see one workspace, and joins
     // others' sessions, with one key for this computer.
     if claim.is_first() {
         service.remote =
             start_remote(options.config.remote.relay, folder.remote, &folder.identity, &service)
-                .map_err(|err| service.problems.push(err))
+                .map_err(|err| service.engine.tell_problem(err))
                 .ok();
         service.guest = start_guest(folder.guest, folder.identity, &service)
-            .map_err(|err| service.problems.push(err))
+            .map_err(|err| service.engine.tell_problem(err))
             .ok();
     }
     service

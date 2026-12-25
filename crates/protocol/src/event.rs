@@ -96,9 +96,13 @@ pub enum Event {
     },
     /// floon took the receiver's `request`, a prompt, an answer or a
     /// stop: it went to the agent. What a client waits for before it
-    /// counts one as sent, also as its connection drops right after.
-    /// Added in revision 8.
+    /// counts one as sent, also as its connection drops right after. Also
+    /// the answer to [`Command::Settle`](crate::Command). Added in
+    /// revision 8.
     Taken { request: RequestId },
+    /// Something went wrong as floon started, e.g. the saved workspace was
+    /// unusable; to its own interfaces, on connecting. Added in revision 21.
+    Problem { message: String },
     /// The open invites, what waits for the owner, and who of the guests
     /// is connected; to the owner's clients, first and after every change.
     /// Who is in which session is in the workspace, with each pane. Added

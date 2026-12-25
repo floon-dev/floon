@@ -769,6 +769,19 @@
           ]
         },
         {
+          "description": "Nothing; answered with [`Event::Taken`](crate::Event) once every\nrequest before it was taken and its changes told. An interface that\nasked for another tab or pane waits for it before it sends what the\nuser types next. Added in revision 21.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "settle"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
           "description": "Takes a screenshot off the list; the file stays.",
           "type": "object",
           "properties": {
@@ -1489,13 +1502,13 @@
             "project": {
               "$ref": "#/$defs/ProjectId"
             },
-            "type": {
+            "request": {
               "type": "string",
               "const": "connections"
             }
           },
           "required": [
-            "type",
+            "request",
             "project"
           ]
         },
@@ -1509,13 +1522,13 @@
             "project": {
               "$ref": "#/$defs/ProjectId"
             },
-            "type": {
+            "request": {
               "type": "string",
               "const": "tables"
             }
           },
           "required": [
-            "type",
+            "request",
             "project",
             "connection"
           ]
@@ -1530,16 +1543,16 @@
             "project": {
               "$ref": "#/$defs/ProjectId"
             },
-            "table": {
-              "type": "string"
-            },
-            "type": {
+            "request": {
               "type": "string",
               "const": "columns"
+            },
+            "table": {
+              "type": "string"
             }
           },
           "required": [
-            "type",
+            "request",
             "project",
             "connection",
             "table"
@@ -1558,16 +1571,16 @@
             "query": {
               "$ref": "#/$defs/RowsQuery"
             },
-            "table": {
-              "type": "string"
-            },
-            "type": {
+            "request": {
               "type": "string",
               "const": "rows"
+            },
+            "table": {
+              "type": "string"
             }
           },
           "required": [
-            "type",
+            "request",
             "project",
             "connection",
             "table",
@@ -1587,16 +1600,16 @@
             "project": {
               "$ref": "#/$defs/ProjectId"
             },
-            "table": {
-              "type": "string"
-            },
-            "type": {
+            "request": {
               "type": "string",
               "const": "count"
+            },
+            "table": {
+              "type": "string"
             }
           },
           "required": [
-            "type",
+            "request",
             "project",
             "connection",
             "table"
@@ -1609,16 +1622,16 @@
             "project": {
               "$ref": "#/$defs/ProjectId"
             },
-            "settings": {
-              "$ref": "#/$defs/ConnectionSettings"
-            },
-            "type": {
+            "request": {
               "type": "string",
               "const": "test"
+            },
+            "settings": {
+              "$ref": "#/$defs/ConnectionSettings"
             }
           },
           "required": [
-            "type",
+            "request",
             "project",
             "settings"
           ]
@@ -1630,16 +1643,16 @@
             "project": {
               "$ref": "#/$defs/ProjectId"
             },
-            "settings": {
-              "$ref": "#/$defs/ConnectionSettings"
-            },
-            "type": {
+            "request": {
               "type": "string",
               "const": "save"
+            },
+            "settings": {
+              "$ref": "#/$defs/ConnectionSettings"
             }
           },
           "required": [
-            "type",
+            "request",
             "project",
             "settings"
           ]
@@ -1654,13 +1667,13 @@
             "project": {
               "$ref": "#/$defs/ProjectId"
             },
-            "type": {
+            "request": {
               "type": "string",
               "const": "remove"
             }
           },
           "required": [
-            "type",
+            "request",
             "project",
             "connection"
           ]
@@ -1675,13 +1688,13 @@
             "project": {
               "$ref": "#/$defs/ProjectId"
             },
-            "type": {
+            "request": {
               "type": "string",
               "const": "settings"
             }
           },
           "required": [
-            "type",
+            "request",
             "project",
             "connection"
           ]
@@ -1715,16 +1728,16 @@
             "project": {
               "$ref": "#/$defs/ProjectId"
             },
-            "statement": {
-              "$ref": "#/$defs/Statement"
-            },
-            "type": {
+            "request": {
               "type": "string",
               "const": "run"
+            },
+            "statement": {
+              "$ref": "#/$defs/Statement"
             }
           },
           "required": [
-            "type",
+            "request",
             "project",
             "connection",
             "statement",
@@ -1749,16 +1762,16 @@
             "project": {
               "$ref": "#/$defs/ProjectId"
             },
-            "statement": {
-              "$ref": "#/$defs/Statement"
-            },
-            "type": {
+            "request": {
               "type": "string",
               "const": "count_run"
+            },
+            "statement": {
+              "$ref": "#/$defs/Statement"
             }
           },
           "required": [
-            "type",
+            "request",
             "project",
             "connection",
             "statement"
@@ -1776,13 +1789,13 @@
             "project": {
               "$ref": "#/$defs/ProjectId"
             },
-            "type": {
+            "request": {
               "type": "string",
               "const": "release"
             }
           },
           "required": [
-            "type",
+            "request",
             "project",
             "cursor"
           ]
@@ -1800,13 +1813,13 @@
             "project": {
               "$ref": "#/$defs/ProjectId"
             },
-            "type": {
+            "request": {
               "type": "string",
               "const": "value"
             }
           },
           "required": [
-            "type",
+            "request",
             "project",
             "connection",
             "of"
@@ -1822,13 +1835,13 @@
             "project": {
               "$ref": "#/$defs/ProjectId"
             },
-            "type": {
+            "request": {
               "type": "string",
               "const": "console"
             }
           },
           "required": [
-            "type",
+            "request",
             "project",
             "connection"
           ]
@@ -1843,16 +1856,16 @@
             "project": {
               "$ref": "#/$defs/ProjectId"
             },
-            "text": {
-              "type": "string"
-            },
-            "type": {
+            "request": {
               "type": "string",
               "const": "save_console"
+            },
+            "text": {
+              "type": "string"
             }
           },
           "required": [
-            "type",
+            "request",
             "project",
             "connection",
             "text"
@@ -1877,13 +1890,13 @@
             "project": {
               "$ref": "#/$defs/ProjectId"
             },
-            "type": {
+            "request": {
               "type": "string",
               "const": "trust_host"
             }
           },
           "required": [
-            "type",
+            "request",
             "project",
             "host",
             "port",
@@ -1900,7 +1913,7 @@
             "project": {
               "$ref": "#/$defs/ProjectId"
             },
-            "type": {
+            "request": {
               "type": "string",
               "const": "set_writable"
             },
@@ -1909,7 +1922,7 @@
             }
           },
           "required": [
-            "type",
+            "request",
             "project",
             "connection",
             "writable"
@@ -1925,13 +1938,13 @@
             "project": {
               "$ref": "#/$defs/ProjectId"
             },
-            "type": {
+            "request": {
               "type": "string",
               "const": "begin"
             }
           },
           "required": [
-            "type",
+            "request",
             "project",
             "connection"
           ]
@@ -1943,18 +1956,18 @@
             "project": {
               "$ref": "#/$defs/ProjectId"
             },
+            "request": {
+              "type": "string",
+              "const": "commit"
+            },
             "transaction": {
               "type": "integer",
               "format": "uint64",
               "minimum": 0
-            },
-            "type": {
-              "type": "string",
-              "const": "commit"
             }
           },
           "required": [
-            "type",
+            "request",
             "project",
             "transaction"
           ]
@@ -1966,18 +1979,18 @@
             "project": {
               "$ref": "#/$defs/ProjectId"
             },
+            "request": {
+              "type": "string",
+              "const": "rollback"
+            },
             "transaction": {
               "type": "integer",
               "format": "uint64",
               "minimum": 0
-            },
-            "type": {
-              "type": "string",
-              "const": "rollback"
             }
           },
           "required": [
-            "type",
+            "request",
             "project",
             "transaction"
           ]
@@ -2005,16 +2018,16 @@
             "project": {
               "$ref": "#/$defs/ProjectId"
             },
-            "table": {
-              "type": "string"
-            },
-            "type": {
+            "request": {
               "type": "string",
               "const": "edit"
+            },
+            "table": {
+              "type": "string"
             }
           },
           "required": [
-            "type",
+            "request",
             "project",
             "connection",
             "table",
@@ -2031,16 +2044,16 @@
             "project": {
               "$ref": "#/$defs/ProjectId"
             },
-            "tab": {
-              "$ref": "#/$defs/TabId"
-            },
-            "type": {
+            "request": {
               "type": "string",
               "const": "hold"
+            },
+            "tab": {
+              "$ref": "#/$defs/TabId"
             }
           },
           "required": [
-            "type",
+            "request",
             "project",
             "tab",
             "edit"
@@ -2059,16 +2072,16 @@
             "project": {
               "$ref": "#/$defs/ProjectId"
             },
-            "tab": {
-              "$ref": "#/$defs/TabId"
-            },
-            "type": {
+            "request": {
               "type": "string",
               "const": "submit"
+            },
+            "tab": {
+              "$ref": "#/$defs/TabId"
             }
           },
           "required": [
-            "type",
+            "request",
             "project",
             "tab"
           ]
@@ -2776,6 +2789,10 @@
         "client": {
           "description": "The client's name, e.g. `floon-mobile`.",
           "type": "string"
+        },
+        "follow_view": {
+          "description": "The client is sent the screens of the panes its view shows, without\nasking ([`ClientMessage::WatchScreens`]): those of a tab it chose\ncome before the event that shows it. Added in revision 21.",
+          "type": "boolean"
         },
         "protocol": {
           "description": "The [`PROTOCOL_VERSION`] the client was built for.",

@@ -13,7 +13,7 @@ use std::{
 
 use model::PaneId;
 use protocol::{
-    Command, ErrorCode, Event, Grant, ScreenUpdate,
+    Command, ErrorCode, Event, Grant, ScreenUpdate, VisitRequest,
     wire::{ClientMessage, ServerMessage, greet},
 };
 use term::Screen;
@@ -29,17 +29,28 @@ const SCREEN_EVERY: Duration = Duration::from_millis(150);
 pub struct WireClient {
     handle: EngineHandle,
     screens: Arc<dyn ScreenSource>,
-    grant: Grant,
+    /// The screens of others' sessions joined, for a client that may join
+    /// them.
+    visited: Option<Arc<dyn ScreenSource>>,
+    options: ClientOptions,
+    /// How often screens are sent at most.
+    screens_every: Duration,
     /// For a guest, the panes shared with them, as the engine last said:
     /// the only screens they are sent.
     sees: Option<HashSet<PaneId>>,
     floon: String,
     /// Connected once the client said hello in a protocol floon speaks.
     client: Option<Client>,
+    /// The screens of the panes its view shows are sent without asking.
+    follows_view: bool,
     /// The screens the client asked for.
     wanted: Vec<PaneId>,
+    /// Whether the client was sent its first model.
+    modelled: bool,
     /// Those it is sent, each as last sent.
     watched: HashMap<PaneId, Watched>,
+    /// Those of others' sessions it is sent.
+    watched_visited: HashMap<PaneId, Watched>,
     /// When the changed screens are sent next.
     screens_due: Option<Instant>,
     last_screens: Option<Instant>,
@@ -59,12 +70,12 @@ struct Watched {
 
 impl std::fmt::Debug for WireClient {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("WireClient").field("grant", &self.grant).finish_non_exhaustive()
+        f.debug_struct("WireClient").field("permit", &self.options.permit).finish_non_exhaustive()
     }
 }
 
 impl WireClient {
-    /// A client with `grant`; `floon` is floon's version, told in the
+    /// A device with `grant`; `floon` is floon's version, told in the
     /// welcome.
     #[must_use]
     pub fn new(
@@ -73,15 +84,43 @@ impl WireClient {
         grant: Grant,
         floon: impl Into<String>,
     ) -> Self {
+        Self::with(handle, screens, None, (ClientOptions::device(grant), SCREEN_EVERY), floon)
+    }
+
+    /// floon's own interface, in a process of its own on this computer: it
+    /// may do all, and is sent every screen as soon as it takes it.
+    #[must_use]
+    pub fn interface(
+        handle: EngineHandle,
+        screens: Arc<dyn ScreenSource>,
+        visited: Arc<dyn ScreenSource>,
+        floon: impl Into<String>,
+    ) -> Self {
+        let options = (ClientOptions::INTERFACE, Duration::ZERO);
+        Self::with(handle, screens, Some(visited), options, floon)
+    }
+
+    fn with(
+        handle: EngineHandle,
+        screens: Arc<dyn ScreenSource>,
+        visited: Option<Arc<dyn ScreenSource>>,
+        (options, screens_every): (ClientOptions, Duration),
+        floon: impl Into<String>,
+    ) -> Self {
         Self {
             handle,
             screens,
-            grant,
-            sees: grant.guest().map(|_| HashSet::new()),
+            visited,
+            options,
+            screens_every,
+            sees: options.permit.guest().map(|_| HashSet::new()),
             floon: floon.into(),
             client: None,
+            follows_view: false,
             wanted: Vec::new(),
+            modelled: false,
             watched: HashMap::new(),
+            watched_visited: HashMap::new(),
             screens_due: None,
             last_screens: None,
             ready: VecDeque::new(),
@@ -113,7 +152,7 @@ impl WireClient {
                     return;
                 }
                 // Files come only where they are kept, from the owner.
-                let takes_files = self.attachments.is_some() && self.grant == Grant::Owner;
+                let takes_files = self.attachments.is_some() && self.sees.is_none();
                 let answer = greet(&hello, &self.floon, takes_files.then_some(attachments::LIMITS));
                 if matches!(answer, ServerMessage::Welcome { .. }) {
                     tracing::info!(
@@ -126,7 +165,8 @@ impl WireClient {
                     } else {
                         SessionsSent::Always
                     };
-                    let options = ClientOptions { sessions, ..ClientOptions::device(self.grant) };
+                    let options = ClientOptions { sessions, ..self.options };
+                    self.follows_view = hello.follow_view && self.sees.is_none();
                     self.client = Some(self.handle.connect(options));
                 } else {
                     self.ended = true;
@@ -140,7 +180,7 @@ impl WireClient {
                 // Files are kept and read here, by the connection of one of
                 // the owner's devices; the engine refuses them from any other
                 // client.
-                let folder = self.attachments.clone().filter(|_| self.grant == Grant::Owner);
+                let folder = self.attachments.clone().filter(|_| self.sees.is_none());
                 let command = match (command, folder) {
                     (Command::ReadAttachment { file }, Some(folder)) => {
                         let event = match attachments::read(&folder, &file) {
@@ -169,6 +209,9 @@ impl WireClient {
                     }
                     (command, _) => command,
                 };
+                if let Command::Visit(VisitRequest::WatchScreens { panes, .. }) = &command {
+                    self.watch_visited(panes);
+                }
                 if let Some(client) = &self.client {
                     client.connection.send_as(id, command);
                 }
@@ -197,6 +240,9 @@ impl WireClient {
                 unreachable!()
             };
             let woke = tokio::select! {
+                // Events that wait first: of screens that changed several
+                // times, only the last is sent.
+                biased;
                 event = client.events.recv() => Woke::Event(event.map(Box::new)),
                 () = sleep_until(due) => Woke::Screens,
             };
@@ -214,7 +260,23 @@ impl WireClient {
                 if let Some(watched) = self.watched.get_mut(&pane) {
                     watched.changed = true;
                     self.schedule_screens();
+                } else if let Some(visited) = &self.visited
+                    && (self.watched_visited.contains_key(&pane) || visited.screen(pane).is_some())
+                {
+                    self.watched_visited.entry(pane).or_default().changed = true;
+                    self.schedule_screens();
                 }
+            }
+            Event::Model { ref workspace, ref view } if self.follows_view => {
+                let shown = view.active_tab(workspace).map(model::Tab::panes);
+                self.wanted = shown.into_iter().flatten().map(|pane| pane.id).collect();
+                self.watch_screens();
+                // A tab's screens come before it shows; the first of all
+                // events is the model.
+                if std::mem::replace(&mut self.modelled, true) && self.screens_due.is_some() {
+                    self.send_screens();
+                }
+                self.ready.push_back(ServerMessage::Event(event));
             }
             Event::Shared { sessions } if self.sees.is_some() => {
                 // Only the screens of those an agent runs in.
@@ -243,10 +305,22 @@ impl WireClient {
         self.schedule_screens();
     }
 
+    /// Sends the screens of others' sessions already there, as another
+    /// interface watched them before: they need not change again.
+    fn watch_visited(&mut self, panes: &[PaneId]) {
+        let Some(visited) = &self.visited else { return };
+        for pane in panes.iter().filter(|pane| visited.screen(**pane).is_some()) {
+            self.watched_visited.entry(*pane).or_default().changed = true;
+        }
+        self.schedule_screens();
+    }
+
     fn schedule_screens(&mut self) {
-        if self.screens_due.is_none() && self.watched.values().any(|w| w.changed) {
+        if self.screens_due.is_none()
+            && self.watched.values().chain(self.watched_visited.values()).any(|w| w.changed)
+        {
             let now = Instant::now();
-            let due = self.last_screens.map_or(now, |last| (last + SCREEN_EVERY).max(now));
+            let due = self.last_screens.map_or(now, |last| (last + self.screens_every).max(now));
             self.screens_due = Some(due);
         }
     }
@@ -264,6 +338,21 @@ impl WireClient {
             }
             watched.sent = Some(screen);
         }
+        let Some(visited) = &self.visited else { return };
+        self.watched_visited.retain(|pane, watched| {
+            if !std::mem::take(&mut watched.changed) {
+                return true;
+            }
+            let screen = visited.screen(*pane);
+            let update = screen
+                .as_deref()
+                .and_then(|screen| ScreenUpdate::between(watched.sent.as_deref(), screen));
+            if update.is_some() || screen.is_none() {
+                self.ready.push_back(ServerMessage::VisitedScreen { pane: *pane, update });
+            }
+            watched.sent = screen;
+            watched.sent.is_some()
+        });
     }
 }
 
@@ -276,6 +365,8 @@ enum Woke {
 /// Waits until `due`, or forever without one.
 async fn sleep_until(due: Option<Instant>) {
     match due {
+        // Due already: a timer would round it up to the next millisecond.
+        Some(due) if due <= Instant::now() => {}
         Some(due) => tokio::time::sleep_until(due).await,
         None => std::future::pending().await,
     }

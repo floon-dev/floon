@@ -272,16 +272,14 @@ encrypted through the relay ([remote.md](remote.md),
 [sharing.md](sharing.md)). Still to come:
 
 1. **A background service** that runs the engine on its own, so that it
-   keeps running when the terminal interface closes, and that the
-   terminal interface connects to like any other.
-2. **A local socket** for the desktop app, which would speak the same
-   messages (`WireClient` in `crates/engine/src/wire.rs`) without the
-   relay.
-3. **Terminal sizes**: a pane has one size; when another of the owner's
+   keeps running when the terminal interface closes. The local socket it
+   needs is there ([architecture.md](architecture.md)): the same messages
+   without the relay, for the terminal interface and the desktop app.
+2. **Terminal sizes**: a pane has one size; when another of the owner's
    devices shows the same pane as the computer, one of them decides it.
    A guest never does.
-4. **A device that may only watch**: a guest's part is limited, but each
+3. **A device that may only watch**: a guest's part is limited, but each
    of the owner's own devices may do everything a remote client may.
-5. **Screenshots for others**: `screenshots` goes to the owner's clients,
+4. **Screenshots for others**: `screenshots` goes to the owner's clients,
    but only floon's own interface may choose the folder watched; an app
    would need its own way to see them.

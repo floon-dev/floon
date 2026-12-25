@@ -188,6 +188,7 @@ impl Phone {
             client: "test".into(),
             version: "1".into(),
             sessions_on_request: false,
+            follow_view: false,
         };
         self.say(&ClientMessage::Hello(hello)).await;
         serde_json::from_value(self.hear().await).unwrap()

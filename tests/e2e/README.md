@@ -11,10 +11,15 @@ under `target/e2e`: a floon in use on the computer is never touched.
 | `agents.py [name…]` | Claude, Codex, OpenCode and Antigravity prompted, answered, interrupted and continued | the agents, signed in |
 | `notifications.py` | A phone told what Claude asks once the user left the window, not before | Claude, signed in |
 | `phone.py [name…]` | The app in the emulator: paired, prompts, answers, a web app, removed | `emulator.sh up` |
+| `reconnect.py` | The service and the terminal interface as two processes, each killed | `FLOON_BIN` as below |
 | `speed.py` | Startup, key to screen, heavy output, tabs, a large table, memory | nothing else running |
 
-First `cargo build --release --workspace`. `FLOON_BIN` tests another
-binary, `FLOON_RELAY_BIN` another relay.
+First `cargo build --release --workspace --bins --example over_socket`.
+`FLOON_BIN` tests another binary, `FLOON_RELAY_BIN` another relay.
+
+Everything is tested twice: as it is, and with
+`FLOON_BIN=target/release/examples/over_socket`, which runs floon as two
+processes, the terminal interface connected to the service's socket.
 
 `agents.py`, `notifications.py` and `phone.py` use the user's own sign-ins and quota, with
 harmless prompts, and delete the sessions they made, only those. A

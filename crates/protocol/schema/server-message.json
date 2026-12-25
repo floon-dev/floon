@@ -124,6 +124,37 @@
       ]
     },
     {
+      "description": "The screen of a session of another floon the user joined, while an\ninterface watches it; none once it is no longer watched. Only to\nclients that may join them. Added in revision 21.",
+      "type": "object",
+      "properties": {
+        "visited_screen": {
+          "type": "object",
+          "properties": {
+            "pane": {
+              "$ref": "#/$defs/PaneId"
+            },
+            "update": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ScreenUpdate"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "pane"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "visited_screen"
+      ]
+    },
+    {
       "description": "A page of the project's web app, opened on this device, reached\nfor a server on this computer that the project does not allow: a\nVite dev server or a WebSocket server not named in its settings.\nTold once per origin and connection, again if it was allowed and\nis taken back; not for servers that control the computer or hold\nits data, such as Docker or a database, which are allowed in floon\nonly. Added in revision 6.",
       "type": "object",
       "properties": {
@@ -2605,7 +2636,7 @@
           ]
         },
         {
-          "description": "floon took the receiver's `request`, a prompt, an answer or a\nstop: it went to the agent. What a client waits for before it\ncounts one as sent, also as its connection drops right after.\nAdded in revision 8.",
+          "description": "floon took the receiver's `request`, a prompt, an answer or a\nstop: it went to the agent. What a client waits for before it\ncounts one as sent, also as its connection drops right after. Also\nthe answer to [`Command::Settle`](crate::Command). Added in\nrevision 8.",
           "type": "object",
           "properties": {
             "request": {
@@ -2619,6 +2650,23 @@
           "required": [
             "type",
             "request"
+          ]
+        },
+        {
+          "description": "Something went wrong as floon started, e.g. the saved workspace was\nunusable; to its own interfaces, on connecting. Added in revision 21.",
+          "type": "object",
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "problem"
+            }
+          },
+          "required": [
+            "type",
+            "message"
           ]
         },
         {

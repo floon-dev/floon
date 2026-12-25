@@ -177,9 +177,9 @@ fn run(paths: &meta::Paths, config_path: std::path::PathBuf) -> miette::Result<(
             let options =
                 service::Options { config: config.clone(), config_path: config_path.clone(), cwd };
             // The parts beside the engine run until the interface ends.
-            let service::Service { interface, remote: _remote, guest: _guest, problems, .. } =
+            let service::Service { interface, remote: _remote, guest: _guest, .. } =
                 service::start(paths, &claim, options);
-            let options = tui::Options { config, config_path, problems };
+            let options = tui::Options { config, config_path };
             tui::run(interface, options).await
         })
         .into_diagnostic()

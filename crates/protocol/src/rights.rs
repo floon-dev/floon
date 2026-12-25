@@ -186,7 +186,8 @@ impl Command {
             | Self::ClosePane { .. }
             | Self::ResizeSplit { .. }
             | Self::Rename { .. }
-            | Self::View(_) => Right::Workspace,
+            | Self::View(_)
+            | Self::Settle => Right::Workspace,
             Self::Pane { .. } => Right::Terminals,
             Self::WatchConversations { .. }
             | Self::WatchSessions { .. }

@@ -12,7 +12,10 @@ publish.workspace = true
 model.workspace = true
 protocol.workspace = true
 screen.workspace = true
-tokio = { workspace = true, features = ["sync"] }
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-util", "net", "rt", "sync"] }
+tracing.workspace = true
 
 [lints]
 workspace = true

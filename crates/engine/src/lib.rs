@@ -59,7 +59,7 @@ use std::{
 use model::{PaneId, ProjectId, SessionRef, View, Workspace};
 use protocol::{
     Activity, AgentActivity, AgentSessions, Command, DeviceRequest, Devices, ErrorCode, Event,
-    MOST_NAMED, PaneInput, SyncState, UpdateRequest, Updates, VisitRequest, Visits,
+    MOST_NAMED, PaneInput, Right, SyncState, UpdateRequest, Updates, VisitRequest, Visits,
 };
 use store::{Saved, StateError, StateStore};
 use term::{GhosttyEmulator, GridSize, SpawnSpec, TerminalEvent, TerminalSession};
@@ -212,6 +212,7 @@ pub fn start_with(
         // Written back once, so that a migrated or repaired state is
         // saved in the current format.
         unsaved: true,
+        problems: Vec::new(),
         save_failing: false,
         shutting_down: false,
         devices: Desk::default(),
@@ -327,6 +328,8 @@ struct Engine {
     ticks: u32,
     /// The workspace or view changed since the last save started.
     unsaved: bool,
+    /// What went wrong as floon started.
+    problems: Vec<String>,
     /// The last save failed; told once.
     save_failing: bool,
     shutting_down: bool,
@@ -346,6 +349,7 @@ impl Engine {
                     Some(Incoming::Visits(told)) => self.on_visits(told),
                     Some(Incoming::Updates(told)) => self.on_updates(told),
                     Some(Incoming::WatchScreenshots(folder)) => self.screenshots.watch(folder),
+                    Some(Incoming::Problem(message)) => self.on_problem(message),
                     Some(Incoming::VisitedScreen(pane)) => self.on_visited_screen(pane),
                     Some(Incoming::Request { client, request, command }) => {
                         let route = Route { client, request };
@@ -413,6 +417,19 @@ impl Engine {
         self.on_written(written);
         self.syncer.quit(&mut channels.sync_jobs).await;
         self.shutdown();
+    }
+
+    fn on_problem(&mut self, message: String) {
+        self.clients.tell_all(Right::Host, &Event::Problem { message: message.clone() });
+        self.problems.push(message);
+    }
+
+    /// Tells `client`, newly connected, of the screenshots listed.
+    fn tell_screenshots(&self, client: ClientId) {
+        let screenshots = self.screenshots.published();
+        if !screenshots.is_empty() {
+            self.clients.tell(client, Right::Disk, Event::Screenshots { screenshots });
+        }
     }
 
     fn publish_screenshots(&self, list: Option<Arc<Vec<protocol::Screenshot>>>) {
@@ -578,6 +595,9 @@ impl Engine {
             Command::Device(request) => self.device_request(route, request),
             Command::Visit(request) => self.visit_request(route, request),
             Command::Update(request) => self.update_request(route, request),
+            Command::Settle => {
+                self.clients.to(route.client, Event::Taken { request: route.request });
+            }
             Command::WindowUse { change } => {
                 self.presence.note(route.client, change, Instant::now());
             }

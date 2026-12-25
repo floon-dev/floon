@@ -6,21 +6,18 @@
 //! things are. A part holds a [`PartServer`]; the engine's end is a
 //! [`Desk`].
 
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
-};
+use std::sync::Arc;
 
+use client::Screens;
 use model::PaneId;
 use protocol::{
     DeviceRequest, Devices, ErrorCode, Event, Right, ScreenUpdate, UpdateRequest, Updates,
     VisitRequest, Visits,
 };
-use term::Screen;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
 use crate::{
-    ClientId, Engine, EngineHandle, ScreenSource,
+    ClientId, Engine, EngineHandle,
     clients::{Incoming, Route},
 };
 
@@ -110,44 +107,25 @@ impl<Request, State> Desk<Request, State> {
     }
 }
 
-/// The screens of others' sessions, as their floons send them: apart from
-/// this floon's own, which its devices may watch.
-#[derive(Debug, Default)]
-pub(crate) struct VisitedScreens(Mutex<HashMap<PaneId, Arc<Screen>>>);
-
-impl VisitedScreens {
-    fn lock(&self) -> MutexGuard<'_, HashMap<PaneId, Arc<Screen>>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-impl ScreenSource for VisitedScreens {
-    fn screen(&self, pane: PaneId) -> Option<Arc<Screen>> {
-        self.lock().get(&pane).cloned()
-    }
-}
-
 /// Where the part that joins others' sessions puts their screens.
 #[derive(Debug)]
 pub struct ScreensInto {
-    screens: Arc<VisitedScreens>,
+    /// Apart from this floon's own, which its devices may watch.
+    screens: Arc<Screens>,
     engine: UnboundedSender<Incoming>,
 }
 
 impl ScreensInto {
     /// Brings the screen of `pane` up to date.
     pub fn update(&self, pane: PaneId, update: &ScreenUpdate) {
-        let mut screens = self.screens.lock();
-        let screen = update.apply(screens.get(&pane).map(Arc::as_ref));
-        screens.insert(pane, Arc::new(screen));
-        drop(screens);
+        self.screens.update(pane, update);
         self.changed(pane);
     }
 
     /// Forgets the screens of `panes`.
     pub fn forget(&self, panes: impl IntoIterator<Item = PaneId>) {
         for pane in panes {
-            if self.screens.lock().remove(&pane).is_some() {
+            if self.screens.forget(pane) {
                 self.changed(pane);
             }
         }

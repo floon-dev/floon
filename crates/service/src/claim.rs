@@ -1,6 +1,6 @@
 //! Which saved workspace this floon works on, and what it holds.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use store::{Saved, StateError, StateLock, StateStore};
 
@@ -55,6 +55,13 @@ impl Claim {
     #[must_use]
     pub fn is_first(&self) -> bool {
         self.window == 1
+    }
+
+    /// Where the floon that holds it listens for interfaces
+    /// ([`listen`](crate::listen)).
+    #[must_use]
+    pub fn socket(&self) -> PathBuf {
+        self.store.path().with_extension("sock")
     }
 
     /// What was saved in it.

@@ -167,7 +167,7 @@ impl Screenshots {
         had.then(|| self.published())
     }
 
-    fn published(&self) -> Arc<Vec<Screenshot>> {
+    pub(crate) fn published(&self) -> Arc<Vec<Screenshot>> {
         Arc::new(self.list.clone())
     }
 }

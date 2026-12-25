@@ -3,14 +3,18 @@
 //!
 //! An interface knows nothing else of floon: not the engine, nor whether
 //! it runs in the same process. What carries the commands is a
-//! [`Transport`]; in one process nothing is serialized, and a screen is
-//! the terminal's own, shared.
+//! [`Transport`]: in one process nothing is serialized, and a screen is
+//! the terminal's own, shared; [`connect`] reaches a floon in another
+//! process of the same user.
+
+mod screens;
+mod socket;
 
 use std::{
     fmt,
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 
@@ -18,6 +22,9 @@ use model::PaneId;
 use protocol::{Command, Event, RequestId};
 use screen::Screen;
 use tokio::sync::mpsc::UnboundedReceiver;
+
+pub use screens::Screens;
+pub use socket::{ConnectError, connect, is_own};
 
 /// Carries a client's requests to floon. Dropped, the client is
 /// disconnected.
@@ -36,12 +43,18 @@ pub trait ScreenSource: Send + Sync {
 pub struct Connection {
     transport: Box<dyn Transport>,
     next_request: AtomicU64,
+    /// Another pane may have the focus since the last [`Connection::settle`].
+    unsettled: AtomicBool,
 }
 
 impl Connection {
     #[must_use]
     pub fn new(transport: impl Transport + 'static) -> Self {
-        Self { transport: Box::new(transport), next_request: AtomicU64::new(1) }
+        Self {
+            transport: Box::new(transport),
+            next_request: AtomicU64::new(1),
+            unsettled: AtomicBool::new(false),
+        }
     }
 
     /// Sends a request; the answers to it carry the id returned. After
@@ -58,7 +71,19 @@ impl Connection {
     ///
     /// [`send`]: Self::send
     pub fn send_as(&self, request: RequestId, command: Command) {
+        if command.moves_focus() {
+            self.unsettled.store(true, Ordering::Relaxed);
+        }
         self.transport.send(request, command);
+    }
+
+    /// If a request sent since the last call may move the focus to another
+    /// pane: asks to be told once floon took it, by an [`Event::Taken`] of
+    /// the id returned. What the user types until then waits, so that it
+    /// goes to the pane it is meant for.
+    pub fn settle(&self) -> Option<RequestId> {
+        let unsettled = self.unsettled.swap(false, Ordering::Relaxed);
+        unsettled.then(|| self.send(Command::Settle))
     }
 }
 

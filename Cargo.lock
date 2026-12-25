@@ -619,6 +619,7 @@ name = "cli"
 version = "0.1.29"
 dependencies = [
  "clap",
+ "client",
  "config",
  "directories",
  "meta",
@@ -641,7 +642,10 @@ dependencies = [
  "model",
  "protocol",
  "screen",
+ "serde_json",
+ "thiserror 2.0.21",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -4465,8 +4469,10 @@ dependencies = [
  "engine",
  "guest",
  "meta",
+ "model",
  "protocol",
  "remote",
+ "serde_json",
  "store",
  "tempfile",
  "thiserror 2.0.21",

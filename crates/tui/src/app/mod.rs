@@ -91,12 +91,10 @@ pub struct Options {
     pub config: Config,
     /// Watched for changes; edits apply without restart.
     pub config_path: PathBuf,
-    /// Problems found while starting, shown as errors.
-    pub problems: Vec<String>,
 }
 
 /// Runs the user interface until the user quits.
-pub async fn run(floon: Interface, mut options: Options) -> Result<()> {
+pub async fn run(floon: Interface, options: Options) -> Result<()> {
     let Interface { client: Client { connection, events }, screens, visited } = floon;
     let (config_tx, config_changes) = mpsc::unbounded_channel();
     let _watcher = config::watch_file(&options.config_path, move || {
@@ -109,11 +107,7 @@ pub async fn run(floon: Interface, mut options: Options) -> Result<()> {
     let theme = Theme::new(Palette::query()).with_icons(Icons::of(options.config.ui.icons));
     let picker = crate::thumbnails::query_picker();
     let mut guard = ScreenGuard::enter()?;
-    let problems = std::mem::take(&mut options.problems);
     let mut app = App::new(connection, (screens, visited), options, (&theme, picker));
-    for problem in problems {
-        app.toasts.push(Toast::new(problem, ToastKind::Error).lasting(STARTUP_PROBLEM));
-    }
     app.run(&mut guard, events, config_changes).await
 }
 
@@ -296,6 +290,8 @@ struct App {
     sheets: crate::sheets::Sheets,
     /// The dialog that adds or changes a database, when open.
     connection_dialog: Option<crate::views::connection_dialog::ConnectionDialog>,
+    /// The answer that input waits for ([`App::settled`]).
+    settling: Option<protocol::RequestId>,
     /// Requests about databases not answered yet, and what each was for.
     database_asks: HashMap<protocol::RequestId, database::DatabaseAsk>,
     /// What waits for an answer about the disk.
@@ -396,6 +392,7 @@ impl App {
             diff_files_width: None,
             sheets: crate::sheets::Sheets::default(),
             connection_dialog: None,
+            settling: None,
             database_asks: HashMap::new(),
             disk_asks: HashMap::new(),
             screen: Rect::default(),
@@ -443,7 +440,7 @@ impl App {
                 // steps, is applied before the frame: a frame per event
                 // would fall behind a fast wheel. Polled in this task, so
                 // that the stream wakes it when input comes later.
-                if deferred < MAX_INPUT_BATCH {
+                if deferred < MAX_INPUT_BATCH && self.settled() {
                     let waiting = tokio::select! {
                         biased;
                         Some(event) = input.next() => Some(event?),
@@ -468,7 +465,7 @@ impl App {
             let tooltip_due = self.tooltip_due().filter(|due| *due > Instant::now());
             let switch_due = self.switcher.as_ref().and_then(|switcher| switcher.until);
             tokio::select! {
-                Some(event) = input.next() => {
+                Some(event) = input.next(), if self.settled() => {
                     let event = event?;
                     deferred = if is_click(&event) { MAX_INPUT_BATCH } else { 0 };
                     if self.on_input(event) {
@@ -536,6 +533,14 @@ impl App {
         Ok(())
     }
 
+    /// Whether the user's input can be taken: not until floon took what
+    /// moves the focus, so that what is typed next goes to the pane it is
+    /// meant for.
+    fn settled(&mut self) -> bool {
+        self.settling = self.engine.settle().or(self.settling);
+        self.settling.is_none()
+    }
+
     /// Tells the engine to stop, and waits a while until it saved.
     async fn shut_down(&self, events: &mut UnboundedReceiver<Event>) {
         self.engine.send(Command::Shutdown);
@@ -587,6 +592,16 @@ impl App {
                 self.follow_sheets();
                 self.update_title();
                 self.refresh_tools();
+            }
+            Event::Taken { request } => {
+                if self.settling == Some(request) {
+                    self.settling = None;
+                }
+                return false;
+            }
+            Event::Problem { message } => {
+                let toast = Toast::new(message, ToastKind::Error).lasting(STARTUP_PROBLEM);
+                self.toasts.push(toast);
             }
             Event::FilesFound { roots, query, found, .. } => {
                 return self.tools.files.search.answer(&roots, &query, found);
@@ -657,7 +672,6 @@ impl App {
             | Event::Earlier { .. }
             | Event::Image { .. }
             | Event::Attachment { .. }
-            | Event::Taken { .. }
             // For a client that asks to join, and guests' clients only.
             | Event::Asked { .. }
             | Event::Shared { .. }

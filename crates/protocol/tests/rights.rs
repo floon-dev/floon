@@ -7,64 +7,17 @@ use std::{collections::BTreeMap, fmt::Write as _, path::Path};
 
 use model::{Axis, Workspace};
 use protocol::{Command, Grant, Permit};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
-/// Makes commands as the schema describes them.
-struct Samples {
-    defs: Map<String, Value>,
-    /// What stands for the ids of this kind.
-    ids: BTreeMap<&'static str, Value>,
+mod samples;
+use samples::{Samples, parse, tag};
+
+/// Every command, as the schema describes them.
+trait Commands {
+    fn commands(&self) -> Vec<(String, Command)>;
 }
 
-impl Samples {
-    fn resolve<'a>(&'a self, schema: &'a Value) -> &'a Value {
-        match schema["$ref"].as_str() {
-            Some(name) => &self.defs[name.trim_start_matches("#/$defs/")],
-            None => schema,
-        }
-    }
-
-    /// The forms `schema` comes in.
-    fn forms<'a>(&'a self, schema: &'a Value) -> Vec<&'a Value> {
-        let schema = self.resolve(schema);
-        match schema.get("oneOf").or_else(|| schema.get("anyOf")).and_then(Value::as_array) {
-            Some(forms) => forms.iter().flat_map(|form| self.forms(form)).collect(),
-            None => vec![schema],
-        }
-    }
-
-    /// One value of `schema`.
-    fn one(&self, schema: &Value) -> Value {
-        if let Some(id) = schema["$ref"].as_str().and_then(|name| self.ids.get(&name[8..])) {
-            return id.clone();
-        }
-        let schema = self.forms(schema)[0];
-        if let Some(value) = schema.get("const").or_else(|| schema["enum"].get(0)) {
-            return value.clone();
-        }
-        let kind = schema["type"].as_str().or_else(|| schema["type"][0].as_str());
-        match kind {
-            Some("object") => self.object(schema),
-            Some("array") => match schema["prefixItems"].as_array() {
-                Some(items) => items.iter().map(|item| self.one(item)).collect(),
-                None => json!([self.one(&schema["items"])]),
-            },
-            Some("integer" | "number") => json!(1),
-            Some("boolean") => json!(true),
-            Some("string") => json!("x"),
-            other => panic!("no sample of {other:?}: {schema}"),
-        }
-    }
-
-    fn object(&self, schema: &Value) -> Value {
-        let required = schema["required"].as_array().cloned().unwrap_or_default();
-        let mut made = Map::new();
-        for name in required.iter().filter_map(Value::as_str) {
-            made.insert(name.to_owned(), self.one(&schema["properties"][name]));
-        }
-        Value::Object(made)
-    }
-
+impl Commands for Samples {
     /// Every command, by name; one that carries another request, or input
     /// of several forms, once for each.
     fn commands(&self) -> Vec<(String, Command)> {
@@ -76,15 +29,9 @@ impl Samples {
             if form.get("$ref").is_some() {
                 for form in self.forms(&json!({ "$ref": form["$ref"] })) {
                     let within = self.object(form);
-                    let command = if name == "database" {
-                        // Both name themselves in `type`.
-                        Command::Database(parse(&within))
-                    } else {
-                        let mut whole = within.clone();
-                        whole["type"] = json!(name);
-                        parse(&whole)
-                    };
-                    made.push((format!("{name} {}", tag(form)), command));
+                    let mut whole = within.clone();
+                    whole["type"] = json!(name);
+                    made.push((format!("{name} {}", tag(form)), parse(&whole)));
                 }
             } else if name == "pane" {
                 for form in self.forms(&form["properties"]["input"]) {
@@ -98,17 +45,6 @@ impl Samples {
         }
         made
     }
-}
-
-fn parse<T: serde::de::DeserializeOwned>(value: &Value) -> T {
-    serde_json::from_value(value.clone()).unwrap_or_else(|err| panic!("{err}: {value}"))
-}
-
-/// What tells a form from the others.
-fn tag(form: &Value) -> &str {
-    let mut parts = form["properties"].as_object().into_iter().flatten();
-    let named = parts.clone().find_map(|(_, part)| part["const"].as_str());
-    named.or_else(|| parts.next().map(|(name, _)| name.as_str())).unwrap_or_default()
 }
 
 fn rights() -> String {

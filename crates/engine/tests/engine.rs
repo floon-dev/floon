@@ -331,6 +331,7 @@ async fn clients_in_other_processes_speak_the_wire_protocol() {
         client: "test".into(),
         version: "1".into(),
         sessions_on_request: false,
+        follow_view: false,
     };
     phone.receive(ClientMessage::Hello(hello.clone()));
     let welcome = next_message(&mut phone, |m| match m {
@@ -396,6 +397,7 @@ async fn clients_of_another_protocol_are_refused() {
         client: "test".into(),
         version: "1".into(),
         sessions_on_request: false,
+        follow_view: false,
     };
     phone.receive(ClientMessage::Hello(hello));
     assert!(matches!(phone.next().await, Some(ServerMessage::Refused { .. })));

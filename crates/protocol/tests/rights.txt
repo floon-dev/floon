@@ -80,6 +80,7 @@ database submit                          -              | -     -     -
 disk check_folder                        -              | -     -     -
 disk inspect_file                        -              | -     -     -
 disk read_screenshot                     -              | -     -     -
+settle                                   yes            | -     -     -
 dismiss_screenshot                       yes            | -     -     -
 clear_screenshots                        yes            | -     -     -
 pane key                                 yes            | -     yes   -
