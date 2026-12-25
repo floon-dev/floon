@@ -40,7 +40,8 @@ prints go into the `width` and `height` of the `<img>`.
   links to floon.dev show where they are shared. Run it again when the
   headline or `hero.webp` changes.
 - `readme.sh` draws `readme-floon.html` and `readme-mobile.html` into the
-  pictures of the two READMEs. Run it again, for both, when `hero.webp`,
+  pictures of the two READMEs, and `social-mobile.html` into the one that
+  links to the floon-mobile repo show. Run it again, for both, when `hero.webp`,
   the phone's pictures or the balloon change.
 - `icons.sh` draws `website/favicon.svg` as `favicon.ico`, for browsers
   that take no SVG. Run it again when the favicon changes. The home
