@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Draws og.html into ../img/og.png: the picture that links to floon.dev
+# Draws og.html into ../img/og.jpg: the picture that links to floon.dev
 # show, 1200 × 630 drawn at twice that. Needs google-chrome and Pillow.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -9,11 +9,14 @@ google-chrome --headless=new --disable-gpu --hide-scrollbars --no-first-run \
   --user-data-dir="$profile" --window-size=1200,630 --force-device-scale-factor=2 \
   --virtual-time-budget=4000 --screenshot="$PWD/../img/og.png" \
   "file://$PWD/og.html" 2>/dev/null
-# Fewer colors make the file small enough for every chat app's preview.
+# A JPEG: the sky needs all its colors, and as a PNG it would be too large
+# for some chat apps' previews.
 python3 - <<'PY'
+import os
+
 from PIL import Image
 
-path = "../img/og.png"
-Image.open(path).convert("RGB").quantize(256, method=Image.MEDIANCUT, dither=Image.NONE).save(path, optimize=True)
+Image.open("../img/og.png").convert("RGB").save("../img/og.jpg", quality=88, optimize=True, progressive=True, subsampling=0)
+os.remove("../img/og.png")
 PY
-echo "img/og.png written"
+echo "img/og.jpg written"

@@ -6,158 +6,156 @@ description: floon is a terminal for working with several coding agents. See wha
 {{part hero}}
 {{part agents-band}}
 
-  <!-- The three directions. Each has a lead, a headline beside its
-       picture, and under it the three things that matter most, as cards. -->
-  <section class="mx-auto max-w-[1120px] -scroll-mt-20 px-6 max-[600px]:-scroll-mt-12 py-24 max-[900px]:py-16 max-[600px]:py-12" id="agents" aria-labelledby="agents-title">
-    <!-- Stacked (below 900px) the text block dissolves into the grid, so each
-         section reads: title, main picture, text. The same in all three. -->
-    <div class="reveal grid grid-cols-[minmax(0,5fr)_minmax(0,7fr)] items-center gap-x-14 gap-y-10 max-[900px]:grid-cols-1 max-[900px]:gap-y-0">
-      <div class="flex flex-col items-start gap-5 max-[900px]:contents">
-        <h2 class="font-round text-[44px] leading-[1.08] font-semibold tracking-[-1px] text-balance max-[900px]:order-1 max-[600px]:text-[34px]" id="agents-title">See what every agent is doing.</h2>
-        <p class="text-[19px] text-balance text-body max-[900px]:order-3 max-[600px]:text-[18px]">Run as many agents as you like, each in its own tab or split. floon shows where each one stands and tells you when one needs you.</p>
-      </div>
-      <!-- Where the states show in floon; the notification and the count
-           are drawn as cards (every desktop draws its own notification). -->
-      <div class="stage flex h-[540px] items-center justify-center rounded-3xl px-8 max-[900px]:order-2 max-[900px]:my-8 max-[900px]:h-auto max-[600px]:my-7 max-[900px]:px-10 max-[900px]:py-16 max-[600px]:px-6 max-[600px]:py-14">
-        <div class="relative w-full max-w-[560px]">
-          <div class="overflow-hidden rounded-2xl border border-ink bg-term shadow-[0_30px_70px_-28px_rgba(22,24,29,0.55)]">
-            {{img pitch-agents | block h-auto w-full max-[600px]:w-[440px] max-[600px]:max-w-none }}
-          </div>
-          {{part card-notification}}
-          {{part card-count}}
+  <!-- The three directions, each in a light of its own: a panel with the
+       headline and one picture, and under it the three things that matter
+       most, as cards. -->
+  <section class="mx-auto max-w-[1200px] -scroll-mt-4 px-6 py-14 max-[600px]:px-3.5 max-[600px]:py-9" id="agents" aria-labelledby="agents-title">
+    <!-- Where the states show in floon; the notification and the count are
+         drawn as cards (every desktop draws its own notification). -->
+    <div class="reveal relative isolate overflow-hidden rounded-[44px] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.55)] max-[600px]:rounded-[32px] sky-morning flex flex-col items-center px-8 pt-20 text-center max-[600px]:px-5 max-[600px]:pt-12">
+      <h2 class="font-round text-[clamp(36px,4.6vw,60px)] leading-[1.03] font-[560] tracking-[-0.038em] text-balance" id="agents-title">See what every agent is doing.</h2>
+      <p class="text-[21px] leading-[1.45] text-balance text-body max-[600px]:text-[18px] mt-5 max-w-[620px]">Run as many agents as you like, each in its own tab or split. floon shows where each one stands and tells you when one needs you.</p>
+      <div class="rise relative mt-20 -mb-24 w-full max-w-[760px] max-[600px]:mt-16 max-[600px]:-mb-8">
+        <div class="window relative rounded-[22px] max-[600px]:rounded-2xl">
+          {{img pitch-agents | block h-auto w-full max-[600px]:w-[440px] max-[600px]:max-w-none }}
         </div>
+        {{part card-count}}
+        {{part card-notification}}
       </div>
     </div>
-    <ul class="mt-6 grid grid-cols-3 gap-5 max-[1000px]:grid-cols-1 max-[900px]:mt-9 max-[600px]:mt-8 max-[600px]:gap-4">
-      <li class="reveal flex flex-col gap-5 rounded-3xl border border-line bg-card p-6 max-[1000px]:flex-row max-[1000px]:items-center max-[1000px]:gap-7 max-[1000px]:p-5 max-[700px]:flex-col max-[700px]:items-stretch max-[700px]:gap-5">
-        <div class="relative h-[236px] shrink-0 overflow-hidden rounded-2xl max-[1000px]:w-[300px] max-[700px]:w-auto max-[600px]:h-[212px] grid place-items-center bg-[#191B20] px-4">
+    <ul class="mt-5 grid grid-cols-3 gap-5 max-[1099px]:grid-cols-1 max-[600px]:gap-4">
+      <li class="reveal card flex flex-col overflow-hidden max-[1099px]:flex-row max-[1099px]:items-center max-[700px]:flex-col max-[700px]:items-stretch">
+        <div class="sky-morning grid place-items-center px-6 relative h-[270px] shrink-0 overflow-hidden max-[1099px]:h-[240px] max-[1099px]:w-[340px] max-[700px]:w-auto">
           {{part card-states}}
         </div>
-        <div class="px-1 pb-1 max-[1000px]:p-0">
-          <h3 class="font-round text-[23px] leading-[1.2] font-medium text-balance">Live agent status</h3>
-          <p class="mt-2 text-[16px] text-balance text-body">Every tab shows whether its agent is working, needs you or is done, across all your projects.</p>
+        <div class="px-7 pt-6 pb-8 max-[600px]:px-6 max-[600px]:pb-7">
+          <h3 class="font-round text-[23px] leading-[1.2] font-[560] tracking-[-0.02em] text-balance">Live agent status</h3>
+          <p class="mt-2 text-[17px] leading-[1.5] text-balance text-body">Every tab shows whether its agent is working, needs you or is done, across all your projects.</p>
         </div>
       </li>
-      <li class="reveal flex flex-col gap-5 rounded-3xl border border-line bg-card p-6 max-[1000px]:flex-row max-[1000px]:items-center max-[1000px]:gap-7 max-[1000px]:p-5 max-[700px]:flex-col max-[700px]:items-stretch max-[700px]:gap-5" style="--d: 90ms">
-        <div class="relative h-[236px] shrink-0 overflow-hidden rounded-2xl max-[1000px]:w-[300px] max-[700px]:w-auto max-[600px]:h-[212px] grid place-items-center bg-well">
+      <li class="reveal card flex flex-col overflow-hidden max-[1099px]:flex-row max-[1099px]:items-center max-[700px]:flex-col max-[700px]:items-stretch" style="--d: 90ms">
+        <div class="sky-morning grid place-items-center relative h-[270px] shrink-0 overflow-hidden max-[1099px]:h-[240px] max-[1099px]:w-[340px] max-[700px]:w-auto">
           {{part card-notifications}}
         </div>
-        <div class="px-1 pb-1 max-[1000px]:p-0">
-          <h3 class="font-round text-[23px] leading-[1.2] font-medium text-balance">Desktop notifications</h3>
-          <p class="mt-2 text-[16px] text-balance text-body">floon tells you when an agent needs you or is done, while its window is in the background.</p>
+        <div class="px-7 pt-6 pb-8 max-[600px]:px-6 max-[600px]:pb-7">
+          <h3 class="font-round text-[23px] leading-[1.2] font-[560] tracking-[-0.02em] text-balance">Desktop notifications</h3>
+          <p class="mt-2 text-[17px] leading-[1.5] text-balance text-body">floon tells you when an agent needs you or is done, while its window is in the background.</p>
         </div>
       </li>
-      <li class="reveal flex flex-col gap-5 rounded-3xl border border-line bg-card p-6 max-[1000px]:flex-row max-[1000px]:items-center max-[1000px]:gap-7 max-[1000px]:p-5 max-[700px]:flex-col max-[700px]:items-stretch max-[700px]:gap-5" style="--d: 180ms">
-        <div class="relative h-[236px] shrink-0 overflow-hidden rounded-2xl max-[1000px]:w-[300px] max-[700px]:w-auto max-[600px]:h-[212px] bg-[#191B20]">
-          {{img sessions | block h-auto w-[560px] max-w-none }}
+      <li class="reveal card flex flex-col overflow-hidden max-[1099px]:flex-row max-[1099px]:items-center max-[700px]:flex-col max-[700px]:items-stretch" style="--d: 180ms">
+        <div class="sky-morning relative h-[270px] shrink-0 overflow-hidden max-[1099px]:h-[240px] max-[1099px]:w-[340px] max-[700px]:w-auto">
+          <div class="window window-small absolute rounded-[16px] top-8 left-8">{{img sessions | block h-auto w-[560px] max-w-none }}</div>
         </div>
-        <div class="px-1 pb-1 max-[1000px]:p-0">
-          <h3 class="font-round text-[23px] leading-[1.2] font-medium text-balance">Sessions come back</h3>
-          <p class="mt-2 text-[16px] text-balance text-body">Start floon again and your agents’ sessions are back in their terminals. A new tab lists older ones.</p>
+        <div class="px-7 pt-6 pb-8 max-[600px]:px-6 max-[600px]:pb-7">
+          <h3 class="font-round text-[23px] leading-[1.2] font-[560] tracking-[-0.02em] text-balance">Sessions come back</h3>
+          <p class="mt-2 text-[17px] leading-[1.5] text-balance text-body">Start floon again and your agents’ sessions are back in their terminals. A new tab lists older ones.</p>
         </div>
       </li>
     </ul>
   </section>
 
-  <section class="mx-auto max-w-[1120px] -scroll-mt-20 px-6 max-[600px]:-scroll-mt-12 py-24 max-[900px]:py-16 max-[600px]:py-12" id="anywhere" aria-labelledby="anywhere-title">
-    <div class="reveal grid grid-cols-[minmax(0,7fr)_minmax(0,5fr)] items-center gap-x-14 gap-y-10 max-[900px]:grid-cols-1 max-[900px]:gap-y-0">
-      <div class="flex h-[540px] justify-center overflow-hidden stage rounded-3xl px-10 pt-14 max-[900px]:order-2 max-[900px]:my-8 max-[600px]:my-7 max-[600px]:h-[460px] max-[600px]:px-6 max-[600px]:pt-10">
-        {{part phone-agents}}
+  <section class="mx-auto max-w-[1200px] -scroll-mt-4 px-6 py-14 max-[600px]:px-3.5 max-[600px]:py-9" id="anywhere" aria-labelledby="anywhere-title">
+    <div class="reveal relative isolate overflow-hidden rounded-[44px] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.55)] max-[600px]:rounded-[32px] sky-gold grid min-h-[660px] grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-center gap-x-10 max-[900px]:grid-cols-1">
+      <div class="relative h-full min-h-[660px] max-[900px]:order-2 max-[900px]:min-h-[520px] max-[600px]:min-h-[440px]">
+        <!-- The clouds lie behind the phone, so that its screen stays clear. -->
+        <div class="sun absolute top-[86px] left-1/2 -z-10 size-[440px] -translate-x-1/2 max-[600px]:top-[50px] max-[600px]:size-[300px]" aria-hidden="true"></div>
+        <img class="pass pointer-events-none absolute bottom-[-30px] left-[-190px] -z-10 w-[620px] max-w-none max-[600px]:bottom-[-20px] max-[600px]:left-[-150px] max-[600px]:w-[430px]" src="img/cloud-1.webp" width="1200" height="520" alt="" loading="lazy" decoding="async">
+        <img class="pass pointer-events-none absolute right-[-130px] bottom-[-14px] -z-10 w-[460px] max-w-none max-[600px]:right-[-110px] max-[600px]:w-[320px]" src="img/cloud-2.webp" width="1000" height="380" alt="" loading="lazy" decoding="async">
+        <div class="absolute inset-x-0 top-[72px] flex justify-center max-[900px]:top-[40px]"><div class="rise">{{part phone| w-[318px] text-[13px] max-[600px]:w-[270px] max-[600px]:text-[11px] |phone-agents}}</div></div>
       </div>
-      <div class="flex flex-col items-start gap-5 max-[900px]:contents">
-        <h2 class="font-round text-[44px] leading-[1.08] font-semibold tracking-[-1px] text-balance max-[900px]:order-1 max-[600px]:text-[34px]" id="anywhere-title">Carry on from anywhere.</h2>
-        <p class="text-[19px] text-balance text-body max-[900px]:order-3 max-[600px]:text-[18px]">Your agents keep working when you leave your desk. Reach them on your phone, with a colleague, or on your other computer.</p>
-        <p class="flex items-center gap-2 font-mono text-[14px] text-muted max-[900px]:order-3 max-[900px]:mt-5"><svg class="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>End-to-end encrypted · No account</p>
-        <a class="mt-2 flex items-center gap-2.5 rounded-full border-2 border-ink bg-card py-2.5 pr-5 pl-4 text-[16px] font-semibold shadow-[3px_3px_0_var(--color-ink)] max-[900px]:order-3 max-[900px]:mt-7 max-[900px]:justify-self-start transition-[translate,box-shadow] hover:translate-x-px hover:translate-y-px hover:shadow-[2px_2px_0_var(--color-ink)] motion-reduce:transition-none" href="https://github.com/floon-dev/floon-mobile/releases/latest"><svg class="size-5 shrink-0" fill="currentColor" aria-hidden="true"><use href="#i-android"/></svg>Download for Android</a>
+      <div class="relative flex flex-col items-start gap-6 py-16 pr-16 max-[900px]:px-10 max-[900px]:pb-4 max-[600px]:gap-5 max-[600px]:px-6 max-[600px]:pt-12">
+        <h2 class="font-round text-[clamp(36px,4.6vw,60px)] leading-[1.03] font-[560] tracking-[-0.038em] text-balance" id="anywhere-title">Carry on from anywhere.</h2>
+        <p class="text-[21px] leading-[1.45] text-balance text-body max-[600px]:text-[18px] text-ink/80">Your agents keep working when you leave your desk. Reach them on your phone, with a colleague, or on your other computer.</p>
+        <a class="button button-ink mt-2 h-[54px] gap-2.5 pr-7 pl-6 text-[17px]" href="https://github.com/floon-dev/floon-mobile/releases/latest"><svg class="size-5 shrink-0" fill="currentColor" aria-hidden="true"><use href="#i-android"/></svg>Download for Android</a>
+        <ul class="facts text-ink/80">
+          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>End-to-end encrypted</li>
+          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="8" r="4"/><path d="M3 20.5c0-3.6 3.1-6 7-6 1.3 0 2.5.3 3.5.7M16.5 16.5l5 5M21.5 16.5l-5 5"/></svg>No account</li>
+        </ul>
       </div>
     </div>
-    <ul class="mt-6 grid grid-cols-3 gap-5 max-[1000px]:grid-cols-1 max-[900px]:mt-9 max-[600px]:mt-8 max-[600px]:gap-4">
-      <li class="reveal flex flex-col gap-5 rounded-3xl border border-line bg-card p-6 max-[1000px]:flex-row max-[1000px]:items-center max-[1000px]:gap-7 max-[1000px]:p-5 max-[700px]:flex-col max-[700px]:items-stretch max-[700px]:gap-5">
-        <div class="relative h-[236px] shrink-0 max-[1000px]:w-[300px] max-[700px]:w-auto max-[600px]:h-[212px]">
-          <div class="absolute inset-0 overflow-hidden rounded-2xl bg-well">
-          <div class="absolute top-[44px] left-1/2 ml-[-6px] w-[150px] rotate-3 rounded-[26px] border-[5px] border-ink bg-ink shadow-[0_24px_50px_-24px_rgba(22,24,29,0.6)]">
-            {{img phone-webapp | block h-auto w-full rounded-[21px] }}
-          </div>
-          <div class="absolute top-[20px] right-1/2 mr-[-22px] w-[150px] -rotate-2 rounded-[26px] border-[5px] border-ink bg-ink shadow-[0_24px_50px_-24px_rgba(22,24,29,0.6)]">
-            {{img phone-conversation | block h-auto w-full rounded-[21px] }}
-          </div>
-          </div>
-          <div class="pop absolute top-2 -right-3.5 flex rotate-3 items-center gap-1.5 rounded-full border-2 border-ink bg-card py-1 pr-3 pl-1 font-mono text-[12px] font-medium whitespace-nowrap text-ink shadow-[3px_3px_0_var(--color-ink)]" role="img" aria-label="The second phone shows the project’s web app in the app’s browser">
-            <span class="flex size-5 shrink-0 items-center justify-center rounded-full bg-ink text-card" aria-hidden="true"><svg class="size-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.7 3.9 5.7 3.9 9s-1.3 6.3-3.9 9c-2.6-2.7-3.9-5.7-3.9-9S9.4 5.7 12 3Z"/></svg></span><span aria-hidden="true">Browser preview</span>
+    <ul class="mt-5 grid grid-cols-3 gap-5 max-[1099px]:grid-cols-1 max-[600px]:gap-4">
+      <li class="reveal card flex flex-col overflow-hidden max-[1099px]:flex-row max-[1099px]:items-center max-[700px]:flex-col max-[700px]:items-stretch">
+        <div class="sky-glow relative h-[270px] shrink-0 overflow-hidden max-[1099px]:h-[240px] max-[1099px]:w-[340px] max-[700px]:w-auto">
+          <div class="absolute top-[52px] left-1/2 ml-[2px] rotate-[5deg]">{{part phone| w-[164px] text-[7px] |phone-webapp}}</div>
+          <div class="absolute top-[30px] right-1/2 mr-[-14px] -rotate-[4deg]">{{part phone| w-[164px] text-[7px] |phone-conversation}}</div>
+          <div class="pop glass absolute top-4 right-4 flex items-center gap-1.5 rounded-full py-1.5 pr-3.5 pl-1.5 text-[13.5px] font-medium whitespace-nowrap" role="img" aria-label="The second phone shows the project’s web app in the app’s browser">
+            <span class="flex size-5.5 shrink-0 items-center justify-center rounded-full bg-ink text-card" aria-hidden="true"><svg class="size-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.7 3.9 5.7 3.9 9s-1.3 6.3-3.9 9c-2.6-2.7-3.9-5.7-3.9-9S9.4 5.7 12 3Z"/></svg></span><span aria-hidden="true">Browser preview</span>
           </div>
         </div>
-        <div class="px-1 pb-1 max-[1000px]:p-0">
-          <h3 class="font-round text-[23px] leading-[1.2] font-medium text-balance">On your phone</h3>
-          <p class="mt-2 text-[16px] text-balance text-body">Read what your agents do and write the next prompt. The app’s browser opens your project’s web app.</p>
+        <div class="px-7 pt-6 pb-8 max-[600px]:px-6 max-[600px]:pb-7">
+          <h3 class="font-round text-[23px] leading-[1.2] font-[560] tracking-[-0.02em] text-balance">On your phone</h3>
+          <p class="mt-2 text-[17px] leading-[1.5] text-balance text-body">Read what your agents do and write the next prompt. The app’s browser opens your project’s web app.</p>
         </div>
       </li>
-      <li class="reveal flex flex-col gap-5 rounded-3xl border border-line bg-card p-6 max-[1000px]:flex-row max-[1000px]:items-center max-[1000px]:gap-7 max-[1000px]:p-5 max-[700px]:flex-col max-[700px]:items-stretch max-[700px]:gap-5" style="--d: 90ms">
-        <div class="relative h-[236px] shrink-0 overflow-hidden rounded-2xl max-[1000px]:w-[300px] max-[700px]:w-auto max-[600px]:h-[212px] bg-[#212328]">
-          {{img share | absolute top-[4px] left-[5px] block h-auto w-[344px] max-w-none max-[600px]:top-[5px] max-[600px]:left-[6px] max-[600px]:w-[306px] }}
+      <li class="reveal card flex flex-col overflow-hidden max-[1099px]:flex-row max-[1099px]:items-center max-[700px]:flex-col max-[700px]:items-stretch" style="--d: 90ms">
+        <div class="sky-glow relative h-[270px] shrink-0 overflow-hidden max-[1099px]:h-[240px] max-[1099px]:w-[340px] max-[700px]:w-auto">
+          <div class="window window-small absolute rounded-[16px] top-8 left-8 bg-[#212328]">{{img share | block h-auto w-[344px] max-w-none }}</div>
         </div>
-        <div class="px-1 pb-1 max-[1000px]:p-0">
-          <h3 class="font-round text-[23px] leading-[1.2] font-medium text-balance">With a colleague</h3>
-          <p class="mt-2 text-[16px] text-balance text-body">Share a live session with a link or a QR code. Guests read along and can ask to write.</p>
+        <div class="px-7 pt-6 pb-8 max-[600px]:px-6 max-[600px]:pb-7">
+          <h3 class="font-round text-[23px] leading-[1.2] font-[560] tracking-[-0.02em] text-balance">With a colleague</h3>
+          <p class="mt-2 text-[17px] leading-[1.5] text-balance text-body">Share a live session with a link or a QR code. Guests read along and can ask to write.</p>
         </div>
       </li>
-      <li class="reveal flex flex-col gap-5 rounded-3xl border border-line bg-card p-6 max-[1000px]:flex-row max-[1000px]:items-center max-[1000px]:gap-7 max-[1000px]:p-5 max-[700px]:flex-col max-[700px]:items-stretch max-[700px]:gap-5" style="--d: 180ms">
-        <div class="relative h-[236px] shrink-0 overflow-hidden rounded-2xl max-[1000px]:w-[300px] max-[700px]:w-auto max-[600px]:h-[212px] bg-[#191B20]">
-          {{img devices | block h-auto w-[420px] max-w-none }}
+      <li class="reveal card flex flex-col overflow-hidden max-[1099px]:flex-row max-[1099px]:items-center max-[700px]:flex-col max-[700px]:items-stretch" style="--d: 180ms">
+        <div class="sky-glow relative h-[270px] shrink-0 overflow-hidden max-[1099px]:h-[240px] max-[1099px]:w-[340px] max-[700px]:w-auto">
+          <div class="window window-small absolute rounded-[16px] top-8 left-8">{{img devices | block h-auto w-[440px] max-w-none }}</div>
         </div>
-        <div class="px-1 pb-1 max-[1000px]:p-0">
-          <h3 class="font-round text-[23px] leading-[1.2] font-medium text-balance">On your other computer</h3>
-          <p class="mt-2 text-[16px] text-balance text-body">Sync continues a session where you left it. Between your own computers for now.</p>
+        <div class="px-7 pt-6 pb-8 max-[600px]:px-6 max-[600px]:pb-7">
+          <h3 class="font-round text-[23px] leading-[1.2] font-[560] tracking-[-0.02em] text-balance">On your other computer</h3>
+          <p class="mt-2 text-[17px] leading-[1.5] text-balance text-body">Continue a session where you left it. Sync goes through your project’s git remote, encrypted.</p>
         </div>
       </li>
     </ul>
   </section>
 
-  <section class="mx-auto max-w-[1120px] -scroll-mt-20 px-6 max-[600px]:-scroll-mt-12 pt-24 pb-28 max-[900px]:pt-16 max-[900px]:pb-20 max-[600px]:pt-12" id="workspace" aria-labelledby="workspace-title">
-    <div class="reveal grid grid-cols-[minmax(0,5fr)_minmax(0,7fr)] items-center gap-x-14 gap-y-10 max-[900px]:grid-cols-1 max-[900px]:gap-y-0">
-      <div class="flex flex-col items-start gap-5 max-[900px]:contents">
-        <h2 class="font-round text-[44px] leading-[1.08] font-semibold tracking-[-1px] text-balance max-[900px]:order-1 max-[600px]:text-[34px]" id="workspace-title">Your everyday terminal, too.</h2>
-        <p class="text-[19px] text-balance text-body max-[900px]:order-3 max-[600px]:text-[18px]">Projects, tabs and splits keep all your codebases in one window. What you need to build and ship sits beside your terminals.</p>
+  <section class="mx-auto max-w-[1200px] -scroll-mt-4 px-6 py-14 max-[600px]:px-3.5 max-[600px]:py-9" id="workspace" aria-labelledby="workspace-title">
+    <!-- Projects and two split terminals, cut from a whole window; the
+         card names what sits beside the terminals. -->
+    <div class="reveal relative isolate overflow-hidden rounded-[44px] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.55)] max-[600px]:rounded-[32px] sky-dusk grid min-h-[620px] grid-cols-[minmax(0,5fr)_minmax(0,7fr)] items-center gap-x-6 max-[900px]:min-h-0 max-[900px]:grid-cols-1">
+      <img class="pass pointer-events-none absolute top-[24px] right-[60px] -z-10 w-[420px] max-w-none opacity-90 max-[900px]:hidden" src="img/cloud-2.webp" width="1000" height="380" alt="" loading="lazy" decoding="async">
+      <div class="flex flex-col items-start gap-6 py-16 pl-16 max-[900px]:px-10 max-[900px]:pb-14 max-[600px]:gap-5 max-[600px]:px-6 max-[600px]:pt-12">
+        <h2 class="font-round text-[clamp(36px,4.6vw,60px)] leading-[1.03] font-[560] tracking-[-0.038em] text-balance" id="workspace-title">Your everyday terminal, too.</h2>
+        <p class="text-[21px] leading-[1.45] text-balance text-body max-[600px]:text-[18px]">Projects, tabs and splits keep all your codebases in one window. What you need to build and ship sits beside your terminals.</p>
       </div>
-      <!-- Projects and two split terminals, cut from a whole window; the
-           card names what sits beside the terminals. -->
-      <div class="stage flex h-[540px] items-center justify-center rounded-3xl px-8 max-[900px]:order-2 max-[900px]:my-8 max-[900px]:h-auto max-[600px]:my-7 max-[900px]:px-10 max-[900px]:py-16 max-[600px]:px-6 max-[600px]:py-14">
-        <div class="relative w-full max-w-[560px]">
-          <div class="overflow-hidden rounded-2xl border border-ink bg-term shadow-[0_30px_70px_-28px_rgba(22,24,29,0.55)]">
-            {{img pitch-workspace | block h-auto w-full max-[600px]:w-[440px] max-[600px]:max-w-none }}
+      <div class="relative self-end pt-24 pl-14 max-[900px]:pt-0 max-[900px]:pl-10 max-[600px]:pl-6">
+        <div class="rise relative -mr-10 -mb-10">
+          <div class="window relative rounded-[22px] max-[600px]:rounded-2xl">
+            {{img pitch-workspace | block h-auto w-[680px] max-w-none max-[600px]:w-[440px] }}
           </div>
-          {{part card-tools}}
+        {{part card-tools}}
         </div>
       </div>
     </div>
-    <ul class="mt-6 grid grid-cols-3 gap-5 max-[1000px]:grid-cols-1 max-[900px]:mt-9 max-[600px]:mt-8 max-[600px]:gap-4">
-      <li class="reveal flex flex-col gap-5 rounded-3xl border border-line bg-card p-6 max-[1000px]:flex-row max-[1000px]:items-center max-[1000px]:gap-7 max-[1000px]:p-5 max-[700px]:flex-col max-[700px]:items-stretch max-[700px]:gap-5">
-        <div class="relative h-[236px] shrink-0 overflow-hidden rounded-2xl max-[1000px]:w-[300px] max-[700px]:w-auto max-[600px]:h-[212px] bg-[#191B20] pt-3 pl-3">
-          {{img search | block h-auto w-[296px] max-w-none }}
+    <ul class="mt-5 grid grid-cols-3 gap-5 max-[1099px]:grid-cols-1 max-[600px]:gap-4">
+      <li class="reveal card flex flex-col overflow-hidden max-[1099px]:flex-row max-[1099px]:items-center max-[700px]:flex-col max-[700px]:items-stretch">
+        <div class="sky-dusk relative h-[270px] shrink-0 overflow-hidden max-[1099px]:h-[240px] max-[1099px]:w-[340px] max-[700px]:w-auto">
+          <div class="window window-small absolute rounded-[16px] top-8 left-8 pt-2 pl-2 bg-[#191B20]">{{img search | block h-auto w-[312px] max-w-none }}</div>
         </div>
-        <div class="px-1 pb-1 max-[1000px]:p-0">
-          <h3 class="font-round text-[23px] leading-[1.2] font-medium text-balance">Files</h3>
-          <p class="mt-2 text-[16px] text-balance text-body">Browse your project’s files and open them in your editor. Type a few letters to search every folder.</p>
-        </div>
-      </li>
-      <li class="reveal flex flex-col gap-5 rounded-3xl border border-line bg-card p-6 max-[1000px]:flex-row max-[1000px]:items-center max-[1000px]:gap-7 max-[1000px]:p-5 max-[700px]:flex-col max-[700px]:items-stretch max-[700px]:gap-5" style="--d: 90ms">
-        <div class="relative h-[236px] shrink-0 overflow-hidden rounded-2xl max-[1000px]:w-[300px] max-[700px]:w-auto max-[600px]:h-[212px] bg-[#212328] pt-2">
-          {{img git-history | block h-auto w-[440px] max-w-none }}
-        </div>
-        <div class="px-1 pb-1 max-[1000px]:p-0">
-          <h3 class="font-round text-[23px] leading-[1.2] font-medium text-balance">Git</h3>
-          <p class="mt-2 text-[16px] text-balance text-body">See what changed, commit and push, switch branches and read the history, all in floon.</p>
+        <div class="px-7 pt-6 pb-8 max-[600px]:px-6 max-[600px]:pb-7">
+          <h3 class="font-round text-[23px] leading-[1.2] font-[560] tracking-[-0.02em] text-balance">Files</h3>
+          <p class="mt-2 text-[17px] leading-[1.5] text-balance text-body">Browse your project’s files and open them in your editor. Type a few letters to search every folder.</p>
         </div>
       </li>
-      <li class="reveal flex flex-col gap-5 rounded-3xl border border-line bg-card p-6 max-[1000px]:flex-row max-[1000px]:items-center max-[1000px]:gap-7 max-[1000px]:p-5 max-[700px]:flex-col max-[700px]:items-stretch max-[700px]:gap-5" style="--d: 180ms">
-        <div class="relative h-[236px] shrink-0 overflow-hidden rounded-2xl max-[1000px]:w-[300px] max-[700px]:w-auto max-[600px]:h-[212px] bg-[#111318] pt-3 pl-4">
-          {{img database | block h-auto w-[440px] max-w-none }}
+      <li class="reveal card flex flex-col overflow-hidden max-[1099px]:flex-row max-[1099px]:items-center max-[700px]:flex-col max-[700px]:items-stretch" style="--d: 90ms">
+        <div class="sky-dusk relative h-[270px] shrink-0 overflow-hidden max-[1099px]:h-[240px] max-[1099px]:w-[340px] max-[700px]:w-auto">
+          <div class="window window-small absolute rounded-[16px] top-8 left-8 pt-2 pb-12 bg-[#212328]">{{img git-history | block h-auto w-[480px] max-w-none }}</div>
         </div>
-        <div class="px-1 pb-1 max-[1000px]:p-0">
-          <h3 class="font-round text-[23px] leading-[1.2] font-medium text-balance">Database</h3>
-          <p class="mt-2 text-[16px] text-balance text-body">Open any table of your project and run your own queries. A remote database is reached through SSH.</p>
+        <div class="px-7 pt-6 pb-8 max-[600px]:px-6 max-[600px]:pb-7">
+          <h3 class="font-round text-[23px] leading-[1.2] font-[560] tracking-[-0.02em] text-balance">Git</h3>
+          <p class="mt-2 text-[17px] leading-[1.5] text-balance text-body">See what changed, commit and push, switch branches and read the history, all in floon.</p>
+        </div>
+      </li>
+      <li class="reveal card flex flex-col overflow-hidden max-[1099px]:flex-row max-[1099px]:items-center max-[700px]:flex-col max-[700px]:items-stretch" style="--d: 180ms">
+        <div class="sky-dusk relative h-[270px] shrink-0 overflow-hidden max-[1099px]:h-[240px] max-[1099px]:w-[340px] max-[700px]:w-auto">
+          <div class="window window-small absolute rounded-[16px] top-8 left-8 pt-2 pl-2">{{img database | block h-auto w-[460px] max-w-none }}</div>
+        </div>
+        <div class="px-7 pt-6 pb-8 max-[600px]:px-6 max-[600px]:pb-7">
+          <h3 class="font-round text-[23px] leading-[1.2] font-[560] tracking-[-0.02em] text-balance">Database</h3>
+          <p class="mt-2 text-[17px] leading-[1.5] text-balance text-body">Open any table of your project and run your own queries. A remote database is reached through SSH.</p>
         </div>
       </li>
     </ul>
   </section>
 
+{{part hood}}
 {{part install}}

@@ -1,33 +1,32 @@
-  <section id="install" class="mx-auto flex max-w-[1120px] flex-col gap-6 px-6 pb-28 max-[600px]:pb-20" aria-labelledby="install-title">
-    <div class="reveal relative overflow-hidden rounded-[32px] border-2 border-ink bg-card p-[clamp(28px,5vw,60px)] shadow-[7px_7px_0_var(--color-ink)]">
-      <div class="relative flex flex-wrap items-start gap-x-16 gap-y-10">
-        <div class="flex min-w-0 flex-[999_1_420px] flex-col gap-5">
-          <h2 class="font-round text-[44px] leading-[1.08] font-semibold tracking-[-1px] text-balance max-[600px]:text-[34px]" id="install-title">Up and floating in a minute.</h2>
-          <div class="flex flex-wrap items-center gap-3 rounded-2xl border-2 border-ink bg-well py-2 pr-2 pl-5 max-[600px]:gap-2.5 max-[600px]:p-2.5">
-            <code class="min-w-0 flex-[1_1_280px] overflow-x-auto text-[15px] whitespace-nowrap max-[600px]:px-0.5 max-[600px]:pt-0.5 max-[600px]:text-[min(13px,calc((100vw-138px)/19.2))] max-[600px]:whitespace-normal"><span class="text-muted select-none">$ </span>curl -fsSL https://floon.dev/install | bash</code>
-            <span class="relative max-[600px]:flex-1">
-              <button class="min-h-11 w-full min-w-[92px] cursor-pointer rounded-[10px] border-2 border-ink bg-accent px-5 text-[15px] leading-[normal] font-semibold text-on-accent transition-transform hover:brightness-95 active:translate-y-px motion-reduce:transition-none" type="button" data-copy="curl -fsSL https://floon.dev/install | bash">Copy</button>
+  <section id="install" class="relative mx-auto max-w-[1200px] px-6 pt-6 pb-28 max-[600px]:px-3.5 max-[600px]:pb-20" aria-labelledby="install-title">
+    <div class="reveal card relative overflow-hidden rounded-[44px]! max-[600px]:rounded-[32px]!">
+      <div class="flex flex-wrap items-start gap-x-16 gap-y-10 p-[clamp(24px,5.4vw,68px)] max-[600px]:pt-10">
+        <div class="flex min-w-0 flex-[999_1_460px] flex-col gap-7 max-[600px]:gap-6">
+          <h2 class="font-round text-[clamp(36px,4.6vw,60px)] leading-[1.03] font-[560] tracking-[-0.038em] text-balance" id="install-title">Up and floating in a minute.</h2>
+          <div class="flex items-center gap-3 rounded-full bg-well py-2 pr-2 pl-7 shadow-[inset_0_1px_3px_rgba(96,44,22,0.10),inset_0_0_0_1px_rgba(60,30,16,0.05)] max-[600px]:flex-col max-[600px]:items-stretch max-[600px]:rounded-[26px] max-[600px]:p-3">
+            <code class="min-w-0 flex-1 overflow-x-auto text-[15.5px] whitespace-nowrap max-[600px]:px-2 max-[600px]:pt-1 max-[600px]:text-[min(14px,calc((100vw-138px)/19.2))] max-[600px]:whitespace-normal"><span class="text-muted select-none">$ </span>curl -fsSL https://floon.dev/install | bash</code>
+            <span class="relative isolate shrink-0">
+              <button class="relative z-10 button button-coral h-12 w-full min-w-[96px] px-6 text-[16px]" type="button" data-copy="curl -fsSL https://floon.dev/install | bash">Copy</button>
             </span>
           </div>
-          <a class="-mt-2 flex items-center gap-1 self-end text-[14px] text-muted transition-colors hover:text-ink" href="https://floon.dev/install.txt" target="_blank" rel="noopener">View install script<svg class="size-[13px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></a>
+          <a class="-mt-3 mr-3 flex items-center gap-1 self-end text-[15px] text-muted transition-colors hover:text-ink" href="https://floon.dev/install.txt" target="_blank" rel="noopener">View install script<svg class="size-[13px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></a>
         </div>
-        <ol class="flex flex-[1_1_300px] flex-col gap-[18px] text-[16px] text-body max-[600px]:gap-2.5 max-[600px]:text-[14px] max-[359px]:text-[12px] [&>li]:flex [&>li]:gap-3.5 max-[600px]:[&>li]:gap-2.5 [&>li>span:first-child]:font-mono [&>li>span:first-child]:text-accent-ink">
-          <li><span>01</span><span class="text-balance">Downloads floon and verifies it.</span></li>
-          <li><span>02</span><span class="text-balance">Installs to ~/.local/bin, no sudo.</span></li>
-          <li><span>03</span><span class="text-balance">Offers to install an icon font.</span></li>
-          <li><span>04</span><span class="text-balance">Offers to add floon to your apps.</span></li>
+        <ol class="flex flex-[1_1_336px] flex-col gap-4 pt-2 text-[18px] text-body max-[600px]:gap-3 max-[600px]:text-[16px] [&>li]:flex [&>li]:items-center [&>li]:gap-4">
+          <li><span class="tile size-9 rounded-[12px] font-round text-[15px] font-[600] text-accent-ink">01</span><span class="text-balance">Downloads floon and verifies it.</span></li>
+          <li><span class="tile size-9 rounded-[12px] font-round text-[15px] font-[600] text-accent-ink">02</span><span class="text-balance">Installs to ~/.local/bin, no sudo.</span></li>
+          <li><span class="tile size-9 rounded-[12px] font-round text-[15px] font-[600] text-accent-ink">03</span><span class="text-balance">Offers to install an icon font.</span></li>
+          <li><span class="tile size-9 rounded-[12px] font-round text-[15px] font-[600] text-accent-ink">04</span><span class="text-balance">Offers to add floon to your apps.</span></li>
         </ol>
       </div>
-      <div class="stage-ground relative -mx-[clamp(28px,5vw,60px)] mt-[clamp(36px,5vw,60px)] min-[760px]:mt-[60px] -mb-[clamp(28px,5vw,60px)] flex flex-wrap items-center gap-x-8 gap-y-5 border-t-2 border-ink px-[clamp(28px,5vw,60px)] py-8 min-[760px]:pl-[calc(clamp(28px,5vw,60px)+232px)] min-[1000px]:pl-[calc(clamp(28px,5vw,60px)+212px)] max-[600px]:py-7">
-        <!-- The phone hangs from the card's lower edge, so the cut falls just above the screenshot's orange button however tall the band is. -->
-        <div class="absolute bottom-[-253px] left-[clamp(28px,5vw,60px)] w-[200px] -rotate-3 rounded-[32px] border-[7px] min-[1000px]:bottom-[-227px] min-[1000px]:w-[180px] border-ink bg-ink shadow-[0_24px_50px_-24px_rgba(22,24,29,0.6)] max-[759px]:hidden" aria-hidden="true">
-          <img class="block h-auto w-full rounded-[25px]" src="img/phone-agents.webp" width="270" height="600" alt="" loading="lazy" decoding="async">
+      <div class="sky-gold relative flex flex-wrap items-center gap-x-8 gap-y-5 px-[clamp(24px,5.4vw,68px)] py-11 min-[760px]:pl-[calc(clamp(24px,5.4vw,68px)+240px)] max-[600px]:py-9">
+        <div class="absolute top-[-64px] left-[clamp(24px,5.4vw,68px)] -rotate-3 max-[759px]:hidden" aria-hidden="true">
+          <div class="phone w-[196px] text-[8.2px]"><span><img class="block" src="img/phone-agents.webp" width="270" height="600" alt="" loading="lazy" decoding="async"></span></div>
         </div>
         <div class="min-w-0 flex-[999_1_300px]">
-          <h3 class="font-round text-[26px] leading-[1.2] font-medium text-balance max-[600px]:text-[23px]">Also on your phone</h3>
-          <p class="mt-1 text-[16px] text-balance text-body">Scan a QR code to pair the app with floon. No account.</p>
+          <h3 class="font-round text-[30px] leading-[1.15] font-[560] tracking-[-0.03em] text-balance max-[600px]:text-[26px]">Also on your phone</h3>
+          <p class="mt-1.5 text-[18px] leading-[1.45] text-balance text-ink/80 max-[600px]:text-[17px]">Scan a QR code to pair the app with floon. No account.</p>
         </div>
-        <a class="flex items-center gap-2.5 rounded-full border-2 border-ink bg-card py-2.5 pr-5 pl-4 text-[16px] font-semibold whitespace-nowrap shadow-[3px_3px_0_var(--color-ink)] max-[359px]:text-[14px] transition-[translate,box-shadow] hover:translate-x-px hover:translate-y-px hover:shadow-[2px_2px_0_var(--color-ink)] motion-reduce:transition-none" href="https://github.com/floon-dev/floon-mobile/releases/latest"><svg class="size-5 shrink-0" fill="currentColor" aria-hidden="true"><use href="#i-android"/></svg>Download for Android</a>
+        <a class="button button-ink h-[54px] gap-2.5 pr-7 pl-6 text-[17px]" href="https://github.com/floon-dev/floon-mobile/releases/latest"><svg class="size-5 shrink-0" fill="currentColor" aria-hidden="true"><use href="#i-android"/></svg>Download for Android</a>
       </div>
     </div>
   </section>

@@ -1,0 +1,81 @@
+<!doctype html>
+<!-- Clouds for the website's skies: a volume of noise, marched through with
+     the light. render.mjs opens this page and calls cloud(). -->
+<canvas id="c"></canvas>
+<script>
+const FRAGMENT = `#version 300 es
+precision highp float;
+uniform vec2 size; uniform float seed; uniform vec4 blobs[14];
+uniform vec3 lit, shade; uniform vec3 sun;
+out vec4 color;
+float hash(vec3 p) { p = fract(p * .3183099 + .1); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float noise(vec3 x) {
+  vec3 i = floor(x), f = fract(x); f = f * f * f * (f * (f * 6. - 15.) + 10.);
+  return mix(mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x), mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
+}
+float fbm(vec3 p, int octaves) {
+  float a = .5, s = 0.;
+  for (int i = 0; i < octaves; i++) { s += a * noise(p); p = p * 2.03 + vec3(3.1, 1.7, 4.2); a *= .5; }
+  return s;
+}
+float dense(vec3 p, int octaves) {
+  float d = 1e3;
+  for (int i = 0; i < 14; i++) {
+    if (blobs[i].w <= 0.) continue;
+    vec3 q = p - blobs[i].xyz; q.y *= q.y < 0. ? 1.75 : 1.;
+    float e = length(q) - blobs[i].w;
+    float h = clamp(.5 + .5 * (d - e) / .16, 0., 1.);
+    d = mix(d, e, h) - .16 * h * (1. - h);
+  }
+  if (d > .34) return 0.;
+  float n = fbm(p * 2.7 + seed, octaves) - .47;
+  return clamp((-d + n * .56) * 4.2, 0., 1.);
+}
+void main() {
+  vec2 uv = (gl_FragCoord.xy - .5 * size) / size.y * 2.;
+  vec3 p = vec3(uv, 1.); float through = 1.; vec3 c = vec3(0.);
+  const float STEP = 2. / 56.;
+  p.z -= STEP * hash(vec3(gl_FragCoord.xy, seed));
+  for (int i = 0; i < 56; i++) {
+    float d = dense(p, 5);
+    if (d > .004) {
+      float s = 0.;
+      for (int j = 1; j <= 6; j++) s += dense(p + sun * .075 * float(j), 3);
+      float light = exp(-s * .62) * .82 + exp(-s * .16) * .24;
+      light *= mix(1., 1. - exp(-d * 5.), .35);
+      vec3 l = mix(shade, lit, clamp(light + .12 * p.y, 0., 1.));
+      float a = 1. - exp(-d * STEP * 26.);
+      c += through * a * l; through *= 1. - a;
+      if (through < .01) break;
+    }
+    p.z -= STEP;
+  }
+  float a = 1. - through;
+  vec2 e = smoothstep(vec2(0.), vec2(.10), gl_FragCoord.xy / size) * smoothstep(vec2(0.), vec2(.10), 1. - gl_FragCoord.xy / size);
+  color = vec4(c, a) * e.x * e.y;
+}`;
+async function cloud({ width, height, seed, blobs, lit, shade, sun, quality = .82 }) {
+  const canvas = document.getElementById('c'); canvas.width = width; canvas.height = height;
+  const gl = canvas.getContext('webgl2', { premultipliedAlpha: true, preserveDrawingBuffer: true });
+  const program = gl.createProgram();
+  for (const [kind, source] of [[gl.VERTEX_SHADER, '#version 300 es\nin vec2 at; void main() { gl_Position = vec4(at, 0., 1.); }'], [gl.FRAGMENT_SHADER, FRAGMENT]]) {
+    const shader = gl.createShader(kind); gl.shaderSource(shader, source); gl.compileShader(shader); gl.attachShader(program, shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
+  }
+  gl.linkProgram(program); gl.useProgram(program);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(gl.getAttribLocation(program, 'at'), 2, gl.FLOAT, false, 0, 0);
+  const u = (name) => gl.getUniformLocation(program, name);
+  gl.viewport(0, 0, width, height);
+  gl.uniform2f(u('size'), width, height); gl.uniform1f(u('seed'), seed);
+  const all = new Float32Array(56); blobs.forEach((b, i) => all.set(b, i * 4)); gl.uniform4fv(u('blobs'), all);
+  gl.uniform3fv(u('lit'), lit); gl.uniform3fv(u('shade'), shade);
+  const l = Math.hypot(...sun); gl.uniform3fv(u('sun'), sun.map((v) => v / l));
+  // In tiles, so that no single draw takes too long for the driver.
+  gl.enable(gl.SCISSOR_TEST);
+  for (let y = 0; y < height; y += 64) for (let x = 0; x < width; x += 256) { gl.scissor(x, y, 256, 64); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.finish(); }
+  return canvas.toDataURL('image/webp', quality).split(',')[1];
+}
+</script>

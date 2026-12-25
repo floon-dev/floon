@@ -54,7 +54,7 @@ def expand(text, images, seen=()):
             text = text.replace(f"${number}", value)
         return expand(text, images, (*seen, name))
 
-    text = re.sub(r"\{\{part ([\w-]+(?:\|[^}]*)?)\}\}", part, text)
+    text = re.sub(r"\{\{part ([\w.-]+(?:\|[^}]*)?)\}\}", part, text)
     return re.sub(r"\{\{img ([\w-]+)(?: \| ([^|}]*?))?(?: \| (\w+))? \}\}", lambda m: picture(images, m.group(1), m.group(2) or "", m.group(3) or "lazy"), text)
 
 

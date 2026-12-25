@@ -1,0 +1,72 @@
+  <!-- Night, and the balloon is lit: what floon is under the hood, a
+       service that goes on while nobody looks. -->
+  <section class="mx-auto max-w-[1440px] px-6 pt-10 pb-20 max-[600px]:px-3.5 max-[600px]:pb-14" id="always-on" aria-labelledby="hood-title">
+    <div class="sky-night relative isolate overflow-hidden rounded-[52px] text-white max-[600px]:rounded-[32px]">
+      <div class="stars absolute inset-0 -z-10" aria-hidden="true"></div>
+      <img class="pointer-events-none absolute bottom-[-70px] left-1/2 -z-10 w-[max(1500px,112%)] max-w-none -translate-x-1/2 opacity-60 max-[600px]:bottom-[-30px] max-[600px]:w-[1000px]" src="img/cloud-night.webp" width="1800" height="482" alt="" loading="lazy" decoding="async">
+      <div class="mx-auto max-w-[1152px] px-6 max-[600px]:px-6">
+        <div class="grid grid-cols-[minmax(0,1fr)_minmax(0,430px)] items-center gap-x-10 pt-24 max-[900px]:grid-cols-1 max-[900px]:pt-14">
+          <div class="reveal flex flex-col items-start gap-6 max-[600px]:gap-5">
+            <h2 class="font-round text-[clamp(64px,8.2vw,112px)] max-[389px]:text-[54px] leading-[0.95] font-[560] tracking-[-0.045em]" id="hood-title">Always <span class="lit">on.</span></h2>
+            <p class="max-w-[520px] text-[21px] leading-[1.45] text-balance text-white/70 max-[600px]:text-[18px]">Run floon as a service on your computer or server. Close its window and your agents keep going.</p>
+            <ul class="glass-night mt-3 w-full max-w-[560px] divide-y divide-white/8 rounded-[26px]">
+              <li class="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-0.5 px-6 py-4 max-[600px]:px-5"><code class="text-[15.5px] whitespace-nowrap text-white max-[600px]:text-[14px]"><span class="text-white/35 select-none">$ </span>floon service install</code><span class="text-[15px] text-white/55">Keeps floon running</span></li>
+              <li class="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-0.5 px-6 py-4 max-[600px]:px-5"><code class="text-[15.5px] whitespace-nowrap text-white max-[600px]:text-[14px]"><span class="text-white/35 select-none">$ </span>floon</code><span class="text-[15px] text-white/55">Opens your workspace</span></li>
+              <li class="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-0.5 px-6 py-4 max-[600px]:px-5"><code class="text-[15.5px] whitespace-nowrap text-white max-[600px]:text-[14px]"><span class="text-white/35 select-none">$ </span>floon device add</code><span class="text-[15px] text-white/55">Pairs your phone</span></li>
+            </ul>
+          </div>
+          <div class="reveal relative flex justify-center max-[900px]:order-first max-[900px]:mb-10 max-[900px]:justify-start" aria-hidden="true">
+            <span class="absolute top-1/2 left-1/2 size-[640px] -translate-1/2 rounded-full bg-[radial-gradient(circle,rgba(255,136,96,0.36),rgba(255,110,78,0.12)_42%,transparent_68%)] max-[900px]:hidden"></span>
+            <div class="relative flex flex-col items-center">
+              <div class="relative z-10 origin-[50%_95%] motion-safe:animate-float"><span class="w-[300px] [&>img]:drop-shadow-[0_0_60px_rgba(255,128,88,0.55)] max-[900px]:w-[124px]" data-balloon="lantern"><img src="img/lantern.webp" width="648" height="744" alt="" loading="lazy" decoding="async"></span></div>
+              {{part string| h-[190px] text-[#FF9A7E] mask-b-from-20% mask-b-to-100% max-[900px]:h-[90px] max-[900px]:w-6 }}
+            </div>
+          </div>
+        </div>
+        <ul class="grid grid-cols-[repeat(4,auto)] justify-between gap-x-10 gap-y-14 pt-24 pb-28 max-[1000px]:grid-cols-2 max-[600px]:gap-x-6 max-[600px]:gap-y-10 max-[600px]:pt-14 max-[600px]:pb-20 max-[420px]:grid-cols-1">
+        <!-- First row: how it runs. Second row: whose it is. Each viewBox
+             starts where its icon does, so that all line up with the titles. -->
+        <li class="reveal flex flex-col items-start">
+          <svg class="-ml-1 size-12" viewBox="2 0 48 48" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="9" width="34" height="13" rx="3.5"/><rect x="7" y="26" width="34" height="13" rx="3.5"/><path d="M20 15.5h14M20 32.5h14"/><circle cx="13.5" cy="15.5" r="2" fill="#FF8E72" stroke="none"/><circle cx="13.5" cy="32.5" r="2" fill="#FF8E72" stroke="none"/></svg>
+          <h3 class="mt-5 font-round text-[20px] leading-[1.25] font-[560] tracking-[-0.015em] max-[600px]:mt-3.5 max-[600px]:text-[18px]">On your server</h3>
+          <p class="mt-1.5 text-[16px] leading-[1.45] text-balance text-white/60 max-[600px]:text-[15px]"><span class="inline-block min-[1001px]:block">No desktop needed.</span> <span class="inline-block min-[1001px]:block">Starts with the machine.</span></p>
+        </li>
+        <li class="reveal flex flex-col items-start" style="--d: 70ms">
+          <svg class="-ml-1 size-12" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="9" width="38" height="30" rx="5"/><path d="M5 17h38M13 24l4.500 4-4.500 4"/><rect x="22" y="25" width="4" height="8" rx="1" fill="#FF8E72" stroke="none"/></svg>
+          <h3 class="mt-5 font-round text-[20px] leading-[1.25] font-[560] tracking-[-0.015em] max-[600px]:mt-3.5 max-[600px]:text-[18px]">Fast and solid</h3>
+          <p class="mt-1.5 text-[16px] leading-[1.45] text-balance text-white/60 max-[600px]:text-[15px]"><span class="inline-block min-[1001px]:block">Written in Rust,</span> <span class="inline-block min-[1001px]:block">on Ghostty’s core.</span></p>
+        </li>
+        <li class="reveal flex flex-col items-start" style="--d: 140ms">
+          <svg class="-ml-1 size-12" viewBox="-2 0 48 48" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="25" width="19" height="13" rx="2.5"/><path d="M3 41h23"/><rect x="33" y="23" width="10" height="18" rx="2.8"/><path d="M14.5 20c0-5 3-8.500 7-9.300M38 18.500c-.6-4-3-6.800-6.500-7.700" stroke-dasharray="2.200 2.800"/><circle cx="26.500" cy="10" r="3" fill="#FF8E72" stroke="none"/></svg>
+          <h3 class="mt-5 font-round text-[20px] leading-[1.25] font-[560] tracking-[-0.015em] max-[600px]:mt-3.5 max-[600px]:text-[18px]">No open ports</h3>
+          <p class="mt-1.5 text-[16px] leading-[1.45] text-balance text-white/60 max-[600px]:text-[15px]"><span class="inline-block min-[1001px]:block">Your devices connect out,</span> <span class="inline-block min-[1001px]:block">from any network.</span></p>
+        </li>
+        <li class="reveal flex flex-col items-start" style="--d: 210ms">
+          <svg class="-ml-1 size-12" viewBox="5 0 48 48" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="10" y="21" width="28" height="19" rx="4.5"/><path d="M16 21v-5a8 8 0 0 1 16 0v5"/><circle cx="24" cy="29" r="2.2" fill="#FF8E72" stroke="none"/><path d="M24 31v3.5" stroke="#FF8E72"/></svg>
+          <h3 class="mt-5 font-round text-[20px] leading-[1.25] font-[560] tracking-[-0.015em] max-[600px]:mt-3.5 max-[600px]:text-[18px]">Encrypted</h3>
+          <p class="mt-1.5 text-[16px] leading-[1.45] text-balance text-white/60 max-[600px]:text-[15px]"><span class="inline-block min-[1001px]:block">End to end, so the relay</span> <span class="inline-block min-[1001px]:block">can’t read a thing.</span></p>
+        </li>
+        <li class="reveal flex flex-col items-start">
+          <svg class="-ml-1 size-12" viewBox="1 0 48 48" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 14 6 24l10 10M32 14l10 10-10 10"/><path d="m27 10-6 28" stroke="#FF8E72"/></svg>
+          <h3 class="mt-5 font-round text-[20px] leading-[1.25] font-[560] tracking-[-0.015em] max-[600px]:mt-3.5 max-[600px]:text-[18px]">Open source</h3>
+          <p class="mt-1.5 text-[16px] leading-[1.45] text-balance text-white/60 max-[600px]:text-[15px]"><span class="inline-block min-[1001px]:block">floon, the app, the relay.</span> <span class="inline-block min-[1001px]:block">All MIT licensed.</span></p>
+        </li>
+        <li class="reveal flex flex-col items-start" style="--d: 70ms">
+          <svg class="-ml-1 size-12" viewBox="6.5 0 48 48" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M24 6c8 0 12.500 6 12.500 12.500C36.500 26 30.500 31 24 32c-6.500-1-12.500-6-12.500-13.500C11.500 12 16 6 24 6Z"/><path d="m22 35.500 2-3.500 2 3.500Z"/><path d="M24 35.500c-3 3 3 4.500 0 8" stroke="#FF8E72"/></svg>
+          <h3 class="mt-5 font-round text-[20px] leading-[1.25] font-[560] tracking-[-0.015em] max-[600px]:mt-3.5 max-[600px]:text-[18px]">Independent</h3>
+          <p class="mt-1.5 text-[16px] leading-[1.45] text-balance text-white/60 max-[600px]:text-[15px]"><span class="inline-block min-[1001px]:block">Built for you,</span> <span class="inline-block min-[1001px]:block">not for investors.</span></p>
+        </li>
+        <li class="reveal flex flex-col items-start" style="--d: 140ms">
+          <svg class="-ml-1 size-12" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 24s7-12 19-12 19 12 19 12-7 12-19 12S5 24 5 24Z"/><circle cx="24" cy="24" r="5"/><path d="M9 39 39 9" stroke="#FF8E72"/></svg>
+          <h3 class="mt-5 font-round text-[20px] leading-[1.25] font-[560] tracking-[-0.015em] max-[600px]:mt-3.5 max-[600px]:text-[18px]">No tracking</h3>
+          <p class="mt-1.5 text-[16px] leading-[1.45] text-balance text-white/60 max-[600px]:text-[15px]"><span class="inline-block min-[1001px]:block">Needs no account,</span> <span class="inline-block min-[1001px]:block">collects no usage data.</span></p>
+        </li>
+        <li class="reveal flex flex-col items-start" style="--d: 210ms">
+          <svg class="-ml-1 size-12" viewBox="4 0 48 48" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M31 31.5V37a2 2 0 0 1-2 2H11a2 2 0 0 1-2-2V19a2 2 0 0 1 2-2h5.5a4.5 4.5 0 1 1 7 0H29a2 2 0 0 1 2 2v5.5"/><path d="M31 24.5a4.5 4.5 0 1 1 0 7" stroke="#FF8E72"/></svg>
+          <h3 class="mt-5 font-round text-[20px] leading-[1.25] font-[560] tracking-[-0.015em] max-[600px]:mt-3.5 max-[600px]:text-[18px]">Plugins<span class="ml-2.5 inline-block rounded-full bg-white/10 px-2.5 py-0.5 align-[2px] font-sans text-[13px] leading-[1.4] font-medium tracking-normal text-[#FFB59F]">Soon</span></h3>
+          <p class="mt-1.5 text-[16px] leading-[1.45] text-balance text-white/60 max-[600px]:text-[15px]"><span class="inline-block min-[1001px]:block">Something missing?</span> <span class="inline-block min-[1001px]:block">Let your agent build it.</span></p>
+        </li>
+        </ul>
+      </div>
+    </div>
+  </section>

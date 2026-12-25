@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# Draws ../favicon.svg as the pictures for browsers and phones that do not
-# take an SVG: ../favicon.ico (16, 32 and 48 pixels) and
-# ../apple-touch-icon.png (180 pixels, on the page's background, since iOS
-# fills what is see-through with black). Needs google-chrome and Pillow.
+# Draws ../favicon.svg as ../favicon.ico (16, 32 and 48 pixels), for browsers
+# that do not take an SVG. The home screen icon, apple-touch-icon.png, comes
+# from ../art/render.mjs. Needs google-chrome and Pillow.
 set -euo pipefail
 cd "$(dirname "$0")"
 work=$(mktemp -d)
@@ -17,9 +16,5 @@ from PIL import Image
 
 icon = Image.open(sys.argv[1]).convert("RGBA")
 icon.save("../favicon.ico", sizes=[(16, 16), (32, 32), (48, 48)])
-touch = Image.new("RGB", (180, 180), "#F7F5F1")
-small = icon.resize((132, 132), Image.LANCZOS)
-touch.paste(small, (24, 24), small)
-touch.save("../apple-touch-icon.png", optimize=True)
 PY
-echo "favicon.ico and apple-touch-icon.png written"
+echo "favicon.ico written"

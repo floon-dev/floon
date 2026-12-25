@@ -1,58 +1,57 @@
-  <!-- The balloon floats beside the pitch; its string runs down to the
-       window below, which it carries. -->
-  <section class="relative" aria-label="floon">
-    <div class="pointer-events-none absolute inset-x-0 -top-24 bottom-0 -z-10 overflow-hidden" aria-hidden="true">
-      <svg class="absolute top-[110px] left-0 h-[60px] w-[150px] opacity-90 motion-safe:animate-drift motion-safe:[animation-delay:-52s] motion-reduce:left-[58%]"><use href="#i-cloud"/></svg>
-      <svg class="absolute top-[300px] left-0 h-[40px] w-[100px] opacity-70 motion-safe:animate-drift motion-safe:[animation-delay:-18s] motion-safe:[animation-duration:95s] motion-reduce:left-[38%] max-[600px]:hidden"><use href="#i-cloud"/></svg>
-      <svg class="absolute top-[470px] left-0 h-[72px] w-[180px] opacity-80 motion-safe:animate-drift motion-safe:[animation-delay:-70s] motion-safe:[animation-duration:120s] motion-reduce:left-[72%] max-[900px]:hidden"><use href="#i-cloud"/></svg>
+  <!-- Dawn. The balloon floats beside the pitch; its string runs down to
+       the window below, which it carries out of the clouds. -->
+  <section class="sky-dawn relative -mt-[76px] overflow-x-clip pt-[76px]" aria-label="floon">
+    <div class="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
+      <div class="pass absolute top-[88px] left-[44%] w-[440px] opacity-80 max-[900px]:top-[60px] max-[900px]:left-[52%] max-[900px]:w-[260px]"><img class="w-full motion-safe:animate-drift" src="img/cloud-2.webp" width="1000" height="380" alt="" decoding="async"></div>
+      <div class="pass absolute top-[350px] right-[-150px] w-[640px] max-[900px]:top-[330px] max-[900px]:right-[-190px] max-[900px]:w-[420px]"><img class="w-full motion-safe:animate-drift motion-safe:[animation-delay:-30s]" src="img/cloud-1.webp" width="1200" height="520" alt="" decoding="async"></div>
+      <div class="absolute top-[560px] left-[-230px] w-[600px] opacity-90 max-[900px]:top-[520px] max-[900px]:w-[440px]"><img class="w-full -scale-x-100" src="img/cloud-1.webp" width="1200" height="520" alt="" decoding="async"></div>
+      <img class="absolute bottom-[70px] left-1/2 w-[max(1800px,118vw)] max-w-none -translate-x-1/2 max-[900px]:bottom-[20px] max-[900px]:w-[1200px]" src="img/cloud-bank.webp" width="2200" height="588" alt="" decoding="async">
+      <div class="absolute inset-x-0 bottom-0 h-[220px] bg-linear-to-b from-transparent to-ground max-[900px]:h-[120px]"></div>
     </div>
 
-    <div class="mx-auto grid max-w-[1120px] grid-cols-[minmax(0,1fr)_300px] gap-x-10 px-6 max-[900px]:grid-cols-1">
-      <div class="flex min-w-0 flex-col gap-7 pt-16 pb-16 max-[900px]:pb-2 max-[600px]:pt-8">
-        <h1 class="font-round text-[clamp(44px,6vw,72px)] leading-[1.02] font-semibold tracking-[-2px] motion-safe:animate-up motion-safe:[animation-delay:80ms]">The terminal workspace for <em class="whitespace-nowrap text-accent not-italic">coding agents.</em></h1>
-        <p class="max-w-[560px] text-[20px] text-balance text-body motion-safe:animate-up motion-safe:[animation-delay:160ms]">See what every agent is doing, carry on from your phone, and share a live session with a colleague.</p>
-        <div class="flex max-w-[600px] flex-wrap items-center gap-3 rounded-2xl border-2 border-ink bg-card py-2 pr-2 pl-5 shadow-[5px_5px_0_var(--color-ink)] motion-safe:animate-up motion-safe:[animation-delay:240ms] max-[600px]:flex-nowrap max-[600px]:gap-2 max-[600px]:py-1.5 max-[600px]:pr-1.5 max-[600px]:pl-3">
-          <code class="min-w-0 flex-[1_1_280px] overflow-x-auto text-[15px] whitespace-nowrap max-[600px]:basis-0 max-[600px]:text-[min(13px,calc((100vw-120px)/27))]"><span class="text-muted select-none">$ </span>curl -fsSL https://floon.dev/install | bash</code>
-          <span class="relative shrink-0">
-            <button class="group/copy grid min-h-11 w-full min-w-[92px] cursor-pointer place-items-center max-[600px]:size-10 max-[600px]:min-h-0 max-[600px]:min-w-0 max-[600px]:px-0 rounded-[10px] border-2 border-ink bg-accent px-5 text-[15px] leading-[normal] font-semibold text-on-accent transition-transform hover:brightness-95 active:translate-y-px motion-reduce:transition-none" type="button" data-copy="curl -fsSL https://floon.dev/install | bash"><span class="max-[600px]:sr-only" data-label>Copy</span>
+    <div class="relative mx-auto grid max-w-[1200px] grid-cols-[minmax(0,1fr)_330px] gap-x-10 px-6 max-[900px]:grid-cols-1">
+      <div class="flex min-w-0 flex-col gap-7 pt-24 pb-24 max-[900px]:pt-14 max-[900px]:pb-2 max-[600px]:gap-6 max-[600px]:pt-9">
+        <h1 class="font-round text-[clamp(46px,6.7vw,88px)] leading-[0.99] font-[560] tracking-[-0.042em] motion-safe:animate-up motion-safe:[animation-delay:60ms]">The terminal workspace for <em class="whitespace-nowrap text-accent-deep not-italic">coding agents.</em></h1>
+        <p class="max-w-[540px] text-[22px] leading-[1.45] text-balance text-body motion-safe:animate-up motion-safe:[animation-delay:140ms] max-[600px]:text-[19px]">See what every agent is doing, carry on from your phone, and share a live session with a colleague.</p>
+        <div class="glass mt-1 flex max-w-[570px] items-center gap-3 rounded-full py-2 pr-2 pl-7 motion-safe:animate-up motion-safe:[animation-delay:220ms] max-[600px]:gap-2 max-[600px]:py-1.5 max-[600px]:pr-1.5 max-[600px]:pl-4.5">
+          <code class="min-w-0 flex-1 overflow-x-auto text-[15.5px] whitespace-nowrap max-[600px]:text-[min(13px,calc((100vw-130px)/27))]"><span class="text-muted select-none">$ </span>curl -fsSL https://floon.dev/install | bash</code>
+          <span class="relative isolate shrink-0">
+            <button class="relative z-10 button button-coral group/copy h-12 w-full min-w-[96px] px-6 text-[16px] max-[600px]:size-10 max-[600px]:min-w-0 max-[600px]:px-0" type="button" data-copy="curl -fsSL https://floon.dev/install | bash"><span class="max-[600px]:sr-only" data-label>Copy</span>
               <svg class="hidden size-[18px] max-[600px]:block max-[600px]:group-data-[done]/copy:hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5.5 15H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v.5"/></svg>
               <svg class="hidden size-[18px] max-[600px]:group-data-[done]/copy:block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
             </button>
           </span>
         </div>
-        <div class="-mt-1 flex flex-wrap gap-x-4 gap-y-2 font-mono text-[14px] text-muted motion-safe:animate-up motion-safe:[animation-delay:320ms] max-[600px]:text-[13px]"><span class="flex items-center gap-2"><svg class="size-[15px] shrink-0" fill="currentColor" aria-hidden="true"><use href="#i-linux"/></svg>Linux</span><span class="flex items-center gap-2"><svg class="size-[15px] shrink-0" fill="currentColor" aria-hidden="true"><use href="#i-apple"/></svg>macOS</span><span class="max-[480px]:hidden" aria-hidden="true">·</span><span class="max-[480px]:hidden">MIT licensed</span><span aria-hidden="true">·</span><span>No account</span></div>
+        <!-- What someone asks before pasting the command: does it run here,
+             and what is the catch. -->
+        <ul class="facts text-body motion-safe:animate-up motion-safe:[animation-delay:300ms] max-[430px]:gap-x-3! max-[430px]:text-[14px]! max-[430px]:[&>li]:gap-1.5! max-[369px]:gap-x-2.5! max-[369px]:text-[13px]! max-[369px]:[&_svg]:size-[15px]!">
+          <li><svg fill="currentColor" aria-hidden="true"><use href="#i-linux"/></svg>Linux</li>
+          <li><svg fill="currentColor" aria-hidden="true"><use href="#i-apple"/></svg>macOS</li>
+          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 7-5 5 5 5M16 7l5 5-5 5M13.5 5l-3 14"/></svg>Free and open source</li>
+        </ul>
       </div>
 
-      <div class="flex flex-col items-center pt-14 motion-safe:animate-float max-[900px]:pt-6">
-        <svg class="h-auto w-[216px] shrink-0 motion-safe:animate-up motion-safe:[animation-delay:300ms] max-[900px]:w-[124px]" viewBox="0 0 120 124" role="img" aria-label="The floon mascot: a smiling balloon whose eyes are two cursors">
-          <path d="M60 6 C92 6 108 32 108 58 C108 88 84 108 60 112 C36 108 12 88 12 58 C12 32 28 6 60 6 Z" fill="#FF7A5C"/>
-          <ellipse cx="36" cy="32" rx="7" ry="12" transform="rotate(30 36 32)" fill="#FFFFFF" opacity="0.4"/>
-          <g class="transition-transform duration-200 ease-out motion-reduce:transition-none" data-face>
-            <rect class="origin-center [transform-box:fill-box] motion-safe:animate-blink" x="40" y="48" width="9" height="18" rx="2.5" fill="#1A1206"/>
-            <rect class="origin-center [transform-box:fill-box] motion-safe:animate-blink" x="71" y="48" width="9" height="18" rx="2.5" fill="#1A1206"/>
-            <path d="M51 78 Q60 85 69 78" fill="none" stroke="#1A1206" stroke-width="3.5" stroke-linecap="round"/>
-          </g>
-          <path d="M54 121 L66 121 L60 111 Z" fill="#FF7A5C"/>
-        </svg>
-        <!-- The string: as long as the room down to the window, behind
-             whose top edge it ends. -->
-        <svg class="-mt-1 -mb-6 min-h-16 w-10 flex-1 max-[900px]:h-20 max-[900px]:flex-none" viewBox="0 0 40 100" preserveAspectRatio="none" aria-hidden="true">
-          <path d="M20 0 C7 16 33 34 20 52 S7 84 20 100" fill="none" stroke="#4A4F59" stroke-width="2.5" stroke-linecap="round" vector-effect="non-scaling-stroke"/>
-        </svg>
+      <!-- Balloon, string and window come in as one: same way, same moment. -->
+      <div class="flex flex-col items-center pt-16 motion-safe:animate-up motion-safe:[animation-delay:260ms] max-[900px]:pt-8">
+        <div class="relative z-10 origin-[50%_95%] motion-safe:animate-float"><span class="w-[310px] shrink-0 [&>img]:drop-shadow-[0_34px_38px_rgba(176,66,36,0.30)] max-[900px]:w-[176px]" data-balloon role="img" aria-label="The floon mascot: a smiling balloon whose eyes are two cursors"><img src="img/balloon.webp" width="648" height="744" alt="" fetchpriority="high"></span></div>
+        <!-- As long as the room down to the pin on the window. -->
+        {{part string| min-h-20 flex-1 max-[900px]:h-28 max-[900px]:w-7 max-[900px]:flex-none }}
       </div>
     </div>
-  </section>
 
-  <!-- floon itself: a screenshot, in the window that the balloon carries. -->
-  <section class="mx-auto max-w-[1120px] px-6 pb-14 max-[600px]:pb-10" aria-label="floon at work">
-    <div class="relative z-10 motion-safe:animate-up motion-safe:[animation-delay:380ms]">
-      <span class="absolute -top-[7px] right-[143px] z-20 size-3.5 rounded-full border-[3px] border-body bg-ground max-[900px]:right-1/2 max-[900px]:translate-x-1/2" aria-hidden="true"></span>
-      <div class="block overflow-hidden rounded-2xl border border-ink bg-term-bar shadow-[0_30px_70px_-28px_rgba(22,24,29,0.55)]">
-        <span class="flex items-center gap-2 border-b border-term-line px-4 py-2.5" aria-hidden="true">
-          <span class="size-3 rounded-full bg-term-dot"></span><span class="size-3 rounded-full bg-term-dot"></span><span class="size-3 rounded-full bg-term-dot"></span>
-          <span class="flex-1 pr-[52px] text-center font-mono text-[12px] text-term-dim">(1) floon — shop</span>
-        </span>
-        <img class="block h-auto w-full" src="img/hero.webp" width="1280" height="810" alt="floon in a terminal window. On the left, the projects shop, api, docs and dotfiles with their tabs: one tab shows a spinner, one says Needs you. In the middle, a Claude Code session edits a file beside a dev server and a test run. On the right, the project's file tree. The top bar says 2 working, 1 needs you." fetchpriority="high">
+    <!-- floon itself: a screenshot, in the window that the balloon carries. -->
+    <div class="relative mx-auto max-w-[1200px] px-6 pb-28 max-[600px]:pb-16">
+      <div class="motion-safe:animate-up motion-safe:[animation-delay:260ms]">
+        <div class="straighten relative">
+          <span class="absolute -top-[6px] right-[159px] z-20 size-3 rounded-full bg-[radial-gradient(circle_at_35%_30%,#FFF,#C9BFB8_45%,#6E645E)] shadow-[0_1px_3px_rgba(60,24,12,0.6)] max-[900px]:right-1/2 max-[900px]:translate-x-1/2" aria-hidden="true"></span>
+          <div class="window relative rounded-[20px] max-[600px]:rounded-xl" role="group" aria-label="floon at work">
+            <span class="flex items-center gap-2 border-b border-term-line bg-linear-to-b from-[#1E2128] to-term-bar px-4.5 py-3 max-[600px]:gap-1.5 max-[600px]:px-3 max-[600px]:py-2" aria-hidden="true">
+              <span class="size-3 rounded-full bg-term-dot max-[600px]:size-2"></span><span class="size-3 rounded-full bg-term-dot max-[600px]:size-2"></span><span class="size-3 rounded-full bg-term-dot max-[600px]:size-2"></span>
+              <span class="flex-1 pr-[52px] text-center font-mono text-[12px] text-term-dim max-[600px]:text-[10px]">(1) floon — shop</span>
+            </span>
+            <img class="block h-auto w-full" src="img/hero.webp" width="1280" height="810" alt="floon in a terminal window. On the left, the projects shop, api, docs and dotfiles with their tabs: one tab shows a spinner, one says Needs you. In the middle, a Claude Code session edits a file beside a dev server and a test run. On the right, the project's file tree. The top bar says 2 working, 1 needs you." fetchpriority="high">
+          </div>
+        </div>
       </div>
     </div>
   </section>
