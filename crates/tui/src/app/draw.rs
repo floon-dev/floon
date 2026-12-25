@@ -223,7 +223,7 @@ impl App {
 
     #[expect(clippy::too_many_lines, reason = "draws each layer of the screen in turn")]
     pub(super) fn draw(&mut self, guard: &mut ScreenGuard) -> Result<()> {
-        let size = guard.terminal().size()?;
+        let size = guard.size()?;
         let screen = Rect::new(0, 0, size.width, size.height);
         let layout = ScreenLayout::compute(screen, &self.workspace, &self.view);
         let mut hits = HitMap::default();
@@ -247,7 +247,7 @@ impl App {
         let mut resized = false;
         {
             let ctx = self.view_context();
-            guard.terminal().draw(|frame| {
+            guard.draw(|frame| {
                 if frame.area() != screen {
                     resized = true;
                     return;
