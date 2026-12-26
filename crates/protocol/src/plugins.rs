@@ -30,6 +30,15 @@ pub enum PluginRequest {
     /// Starts a plugin again, also one that failed.
     #[serde(rename = "plugin.restart")]
     Restart { plugin: PluginId },
+    /// Fetches the newest version of a plugin that comes from a git
+    /// repository, and has it run instead. Where it asks for more than it
+    /// was allowed, it waits for the user.
+    #[serde(rename = "plugin.update")]
+    Update { plugin: PluginId },
+    /// Looks whether there are newer versions of the plugins now, as floon
+    /// does by itself once a day. Answered once it knows.
+    #[serde(rename = "plugin.look_for_updates")]
+    LookForUpdates,
     /// Removes a plugin and what it kept. The folder of one used in place
     /// stays as it is.
     #[serde(rename = "plugin.remove")]
@@ -136,6 +145,85 @@ pub enum PluginSource {
     /// A folder on floon's computer, used in place: the plugin starts again
     /// when its files change.
     Folder(PathBuf),
+    /// A git repository with the plugin in it. floon keeps a copy of it.
+    Repository(PluginRepository),
+}
+
+/// Where a plugin's code is for others.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PluginRepository {
+    /// Its address as git takes it, over https or ssh.
+    pub address: String,
+    /// The tag, branch or commit to use, instead of the newest of its main
+    /// branch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+}
+
+impl PluginSource {
+    /// What someone typed: a folder, or the address of a repository, with
+    /// `#` and a version after it or not. `https://` may be left out.
+    #[must_use]
+    pub fn typed(text: &str) -> Self {
+        let text = text.trim();
+        let (address, version) = match text.split_once('#') {
+            Some((address, version)) => (address, Some(version.to_owned())),
+            None => (text, None),
+        };
+        let repository = |address: String| {
+            Self::Repository(PluginRepository { address, version: version.clone() })
+        };
+        // As in `git@github.com:me/plugin`.
+        let ssh = address.split_once('@').and_then(|(_, rest)| rest.split_once(':'));
+        if address.contains("://") || ssh.is_some_and(|(host, _)| !host.contains('/')) {
+            return repository(address.to_owned());
+        }
+        // As in `github.com/me/plugin`: a folder starts with /, ~ or a dot.
+        let host = address.split_once('/').map(|(host, _)| host);
+        let is_host = |host: &str| {
+            host.contains('.')
+                && host.starts_with(|c: char| c.is_ascii_alphanumeric())
+                && host.chars().all(|c| c.is_ascii_alphanumeric() || ".-:".contains(c))
+        };
+        if host.is_some_and(is_host) {
+            return repository(format!("https://{}", address.trim_end_matches('/')));
+        }
+        Self::Folder(text.into())
+    }
+
+    /// As people read it; `path` says how a path reads.
+    pub fn for_people(&self, path: impl Fn(&Path) -> String) -> String {
+        match self {
+            Self::Folder(folder) => path(folder),
+            Self::Repository(PluginRepository { address, version }) => {
+                let address = address.strip_prefix("https://").unwrap_or(address);
+                match version {
+                    Some(version) => format!("{address}#{version}"),
+                    None => address.to_owned(),
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_plugin_is_named_by_its_folder_or_its_address() {
+    let path = |path: &Path| path.display().to_string();
+    for folder in ["~/Code/one", "/srv/one", "./one", "../one", "one", "one/two", ".one/two"] {
+        assert_eq!(PluginSource::typed(folder), PluginSource::Folder(folder.into()), "{folder}");
+    }
+    for (typed, address, version, read) in [
+        ("github.com/me/one", "https://github.com/me/one", None, "github.com/me/one"),
+        (" https://a.b/c#v1 ", "https://a.b/c", Some("v1"), "a.b/c#v1"),
+        ("git@github.com:me/one", "git@github.com:me/one", None, "git@github.com:me/one"),
+        ("ssh://git@host/one", "ssh://git@host/one", None, "ssh://git@host/one"),
+    ] {
+        let source = PluginSource::typed(typed);
+        assert_eq!(source.for_people(path), read);
+        let version = version.map(str::to_owned);
+        let repository = PluginRepository { address: address.to_owned(), version };
+        assert_eq!(source, PluginSource::Repository(repository));
+    }
 }
 
 /// What a plugin may do, beside its own folder and what it keeps.
@@ -147,6 +235,9 @@ pub struct PluginAccess {
     pub net: Vec<String>,
     /// Files and folders it may read.
     pub read: Vec<PathBuf>,
+    /// It may read the files of the user's projects, whichever these are.
+    #[serde(default)]
+    pub read_projects: bool,
     /// Files and folders it may read and change.
     pub write: Vec<PathBuf>,
     /// Its program is held to none of this: it may do all the user may, as
@@ -170,6 +261,9 @@ impl PluginAccess {
             let any = self.net.iter().any(|host| host == "*");
             let hosts = if any { "any website".to_owned() } else { self.net.join(", ") };
             lines.push(format!("Reach {hosts}"));
+        }
+        if self.read_projects {
+            lines.push("Read the files of your projects".into());
         }
         for (what, paths) in [("Read", &self.read), ("Read and change", &self.write)] {
             lines.extend(paths.iter().map(|at| format!("{what} {}", path(at))));
@@ -233,6 +327,9 @@ pub struct Plugin {
     pub id: PluginId,
     pub about: PluginAbout,
     pub source: PluginSource,
+    /// A newer version there is, if floon found one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update: Option<String>,
     /// What it asks for.
     pub access: PluginAccess,
     /// Whether that lets it do all the user may, if only in a roundabout
@@ -452,8 +549,14 @@ pub struct PluginLog {
 fn what_a_plugin_may_do_is_said_once() {
     let path = |path: &Path| path.display().to_string();
     let rights = vec![Right::AgentsRead, Right::Agents, Right::GitRead];
-    let access = PluginAccess { rights, write: vec!["/tmp/a".into()], ..PluginAccess::default() };
-    let said = [Right::Agents.for_people(), Right::GitRead.for_people(), "Read and change /tmp/a"];
+    let write = vec!["/tmp/a".into()];
+    let access = PluginAccess { rights, write, read_projects: true, ..PluginAccess::default() };
+    let said = [
+        Right::Agents.for_people(),
+        Right::GitRead.for_people(),
+        "Read the files of your projects",
+        "Read and change /tmp/a",
+    ];
     assert_eq!(access.for_people(path), said);
     assert_eq!(PluginAccess::default().for_people(path), ["Nothing but run"]);
 }
@@ -468,6 +571,9 @@ fn requests_travel_as_json_inside_a_command() {
         PluginRequest::Enable { plugin: plugin.clone(), enabled: false },
         PluginRequest::Restart { plugin: plugin.clone() },
         PluginRequest::Remove { plugin: plugin.clone() },
+        PluginRequest::Add { source: PluginSource::typed("https://a.b/c#v1") },
+        PluginRequest::Update { plugin: plugin.clone() },
+        PluginRequest::LookForUpdates,
         PluginRequest::ReadLog { plugin: plugin.clone() },
         PluginRequest::Run {
             plugin: plugin.clone(),

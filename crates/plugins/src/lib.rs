@@ -10,6 +10,7 @@
 //! `docs/develop/plugins.md` for how a plugin is made.
 
 mod access;
+mod copies;
 mod fetch;
 mod fit;
 mod kept;
@@ -72,6 +73,16 @@ impl Folders {
     /// What `plugin` keeps, the one folder it may write to.
     fn data_of(&self, plugin: &protocol::PluginId) -> PathBuf {
         self.data.join("data").join(&plugin.0)
+    }
+
+    /// floon's copy of `plugin`, if it comes from a repository.
+    fn copy_of(&self, plugin: &protocol::PluginId) -> PathBuf {
+        self.data.join("copies").join(&plugin.0)
+    }
+
+    /// Copies on their way in or out.
+    fn fetching(&self) -> PathBuf {
+        self.data.join("fetching")
     }
 
     /// Programs fetched to run and check plugins.

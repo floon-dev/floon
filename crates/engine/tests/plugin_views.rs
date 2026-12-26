@@ -41,10 +41,13 @@ async fn content(hears: &mut Client) -> Arc<PluginContent> {
 }
 
 async fn shown(plugins: &mut PluginServer) -> BTreeSet<PluginViewIn> {
-    let asked = tokio::time::timeout(Duration::from_secs(10), plugins.next()).await;
-    match asked.expect("asked").expect("floon runs") {
-        ForPlugins::Shown(views) => views,
-        other => panic!("{other:?}"),
+    loop {
+        let asked = tokio::time::timeout(Duration::from_secs(10), plugins.next()).await;
+        match asked.expect("asked").expect("floon runs") {
+            ForPlugins::Shown(views) => return views,
+            ForPlugins::Projects(_) => {}
+            other => panic!("{other:?}"),
+        }
     }
 }
 

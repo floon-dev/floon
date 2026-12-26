@@ -42,6 +42,8 @@ plugin.open_tab                          -              | -     -     -
 plugin.allow                             -              | -     -     -
 plugin.enable                            -              | -     -     -
 plugin.restart                           -              | -     -     -
+plugin.update                            -              | -     -     -
+plugin.look_for_updates                  -              | -     -     -
 plugin.remove                            -              | -     -     -
 plugin.set                               -              | -     -     -
 plugin.watch_views                       -              | -     -     -

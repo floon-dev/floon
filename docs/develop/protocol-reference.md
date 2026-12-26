@@ -52,6 +52,8 @@ The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrp
 | [`plugin.allow`](#pluginallow) | Allows a plugin what it asks for: `access`, as it was shown to the user. |
 | [`plugin.enable`](#pluginenable) | Turns a plugin on or off. |
 | [`plugin.restart`](#pluginrestart) | Starts a plugin again, also one that failed. |
+| [`plugin.update`](#pluginupdate) | Fetches the newest version of a plugin that comes from a git repository, and has it run instead. |
+| [`plugin.look_for_updates`](#pluginlook_for_updates) | Looks whether there are newer versions of the plugins now, as floon does by itself once a day. |
 | [`plugin.remove`](#pluginremove) | Removes a plugin and what it kept. |
 | [`plugin.set`](#pluginset) | Sets one of a plugin's settings; without a value, back to its default. |
 | [`plugin.watch_views`](#pluginwatch_views) | Sets the plugins' views the client shows, in place of those before: it is told what they show (`plugin.view`), now and after every change. |
@@ -732,6 +734,22 @@ Starts a plugin again, also one that failed.
 | `plugin` | PluginId | |
 
 Result: `{}` · Right: `plugins` · Errors: `not_found`
+
+### `plugin.update`
+
+Fetches the newest version of a plugin that comes from a git repository, and has it run instead. Where it asks for more than it was allowed, it waits for the user.
+
+| Parameter | Type | |
+|---|---|---|
+| `plugin` | PluginId | |
+
+Result: `{}` · Right: `plugins` · Errors: `not_found`, `plugin_refused`
+
+### `plugin.look_for_updates`
+
+Looks whether there are newer versions of the plugins now, as floon does by itself once a day. Answered once it knows.
+
+Result: `{}` · Right: `plugins` · Errors: `plugin_refused`
 
 ### `plugin.remove`
 

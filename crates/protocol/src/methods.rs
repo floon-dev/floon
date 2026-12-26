@@ -143,6 +143,8 @@ methods! {
     "plugin.allow" [NotFound, PluginRefused],
     "plugin.enable" [NotFound],
     "plugin.restart" [NotFound],
+    "plugin.update" [NotFound, PluginRefused],
+    "plugin.look_for_updates" [PluginRefused],
     "plugin.remove" [NotFound],
     "plugin.set" [NotFound, PluginRefused],
     "plugin.watch_views",

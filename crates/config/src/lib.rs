@@ -172,7 +172,7 @@ impl Default for KeyConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct UpdateConfig {
     /// Look for new versions in the background, on every start and every
-    /// hour.
+    /// hour; for those of plugins once a day.
     pub check: bool,
     /// Install new versions in the background; they run from the next
     /// start.

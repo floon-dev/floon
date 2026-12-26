@@ -166,6 +166,141 @@ def limits():
         assert not f.listed("troublemaker")["full_access"]
 
 
+def projects():
+    """One that may read projects reads those there are, and no other."""
+    with Plugins("plugin-projects") as f:
+        f.start()
+        f.see("project$")
+        (f.project / "a.txt").write_text("a")
+        other, hidden = f.dir / "other", f.dir / "hidden"
+        for folder in (other, hidden):
+            folder.mkdir()
+            (folder / "b.txt").write_text("b")
+        f.plugin("new", "reader")
+        folder = f.project / "reader"
+        manifest = folder / "plugin.toml"
+        manifest.write_text(manifest.read_text().replace("net = []", 'net = []\nread = ["projects"]'))
+        (folder / "main.ts").write_text(f"""import {{ floon }} from "floon";
+import {{ existsSync, writeFileSync }} from "node:fs";
+
+const {{ workspace }} = await floon.now("workspace.changed");
+const reads = (file: string) => existsSync(file);
+let writes = true;
+try {{ writeFileSync("{f.project}/new.txt", "x"); }} catch {{ writes = false; }}
+console.log(workspace.projects.length, reads("{f.project}/a.txt"), reads("{other}/b.txt"), reads("{hidden}/b.txt"), writes);
+""")
+        asked = f.is_("reader", "asks")
+        assert asked["access"]["read_projects"] and not asked["full_access"]
+        assert "Read the files of your projects" in f.plugin("allow", "reader", "--yes")
+        f.logs("reader", "1 true false false false")
+        f.cli("project", "add", other)
+        f.logs("reader", "2 true true false false")
+        f.cli("project", "remove", "other")
+        f.until(lambda: f.log("reader").rstrip().endswith("1 true false false false"), "the removed one is out of reach")
+
+
+def installs():
+    """From a git repository: copied, limited, updated when the user says
+    so, removed with its copy; on the command line and in the window."""
+    with Plugins("plugin-installs") as f:
+        there = f.dir / "ci-status"
+        f.cli("plugin", "new", there, code=1)
+
+        def git(*args):
+            who = ["-c", "user.name=Test", "-c", "user.email=test@example.com"]
+            subprocess.run(["git", "-C", there, *who, *args], check=True, capture_output=True)
+
+        def release(version, net="[]", says="hello"):
+            manifest = there / "plugin.toml"
+            text = re.sub(r'version = ".*"', f'version = "{version}"', manifest.read_text())
+            manifest.write_text(re.sub(r"net = .*", f"net = {net}", text))
+            (there / "main.ts").write_text(f'import "floon";\nconsole.log("{says}", import.meta.dir);\n')
+            git("add", ".")
+            git("commit", "--quiet", "--message", version)
+
+        git("init", "--quiet", "--initial-branch=main")
+        (there / "link").symlink_to("/etc/passwd")
+        release("1.0.0")
+        git("tag", "v1")
+        f.start()
+        f.see("project$")
+        address = f"file://{there}"
+        assert "once the user allows it" in f.plugin("add", address)
+        asks = f.is_("ci-status", "asks")
+        assert asks["source"] == {"repository": {"address": address}}
+        f.plugin("allow", "ci-status", "--yes")
+        copy = f.data / "plugins/copies/ci-status"
+        f.logs("ci-status", f"hello {copy}")
+        assert not (copy / ".git").exists() and not (copy / "link").is_symlink()
+        # No other of its name takes its place.
+        assert "There is a plugin ci-status already" in f.plugin("add", there, code=1)
+        # Up to date, and a change that is no release is not news.
+        assert "up to date" in f.plugin("update")
+        (there / "README.md").write_text("more")
+        git("add", ".")
+        git("commit", "--quiet", "--message", "more")
+        assert "up to date" in f.plugin("update")
+        # A release is, and it takes the place of the old one; another
+        # plugin whose repository is gone does not hold it up.
+        lost = f.dir / "lost"
+        shutil.copytree(there, lost, symlinks=True)
+        (lost / "plugin.toml").write_text((lost / "plugin.toml").read_text().replace('"ci-status"', '"lost"'))
+        subprocess.run(["git", "-C", lost, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit",
+                        "--quiet", "--all", "--message", "lost"], check=True)
+        f.plugin("add", f"file://{lost}", "--yes")
+        shutil.rmtree(lost)
+        release("1.1.0", says="newer")
+        said = f.plugin("update", code=1)
+        assert "1.0.0 to 1.1.0" in said and "There is no repository" in said, said
+        f.plugin("remove", "lost")
+        f.logs("ci-status", f"newer {copy}")
+        # One that wants more waits; found by itself after a start.
+        release("1.2.0", '["example.com"]', "wants more")
+        f.quit()
+        f.config.write_text(f.config.read_text().replace("check = false", "check = true"))
+        f.start()
+        f.see("project$")
+        f.until(lambda: f.listed("ci-status").get("update") == "1.2.0", "the newer version is found")
+        assert "1.2.0 is out" in f.plugin("list")
+        f.click("Plugins")
+        f.see("Version 1.2.0 is out")
+        # The button, below what says so.
+        f.click("Update", nth=len(f.find("Update")) - 1)
+        f.see("Ci status wants to")
+        f.see("Reach example.com")
+        time.sleep(0.6)
+        f.click(" Allow ")
+        f.logs("ci-status", "wants more")
+        assert f.listed("ci-status")["about"]["version"] == "1.2.0"
+        f.key("Escape")
+        # Gone with its copy; where it is from stays.
+        f.plugin("remove", "ci-status")
+        f.until(lambda: not copy.exists(), "the copy is gone")
+        assert (there / "main.ts").exists()
+        # An older version, added in the window, stays that.
+        f.click("Plugins")
+        f.click("Add one", dx=2)
+        f.type(f"{address}#v1")
+        f.key("Enter")
+        f.see("Ci status wants to")
+        assert f.listed("ci-status")["about"]["version"] == "1.0.0"
+        # What is no plugin, or is not there, is said and leaves nothing.
+        f.key("Escape")
+        f.plugin("remove", "ci-status")
+        empty = f.dir / "empty"
+        shutil.copytree(there, empty)
+        there = empty
+        (there / "plugin.toml").unlink()
+        git("commit", "--quiet", "--all", "--message", "none")
+        for wrong, why in ((f"file://{empty}", "holds no plugin"), (f"file://{f.dir}/nowhere", "There is no repository"),
+                           (f"{address}#v9", "has no version v9"), ("http://localhost/x", "not http")):
+            # The error goes on in a line of its own, after a mark.
+            said = f.plugin("add", wrong, code=1).replace(" │ ", " ")
+            assert why in said, said
+        assert f.plugin("list", "--json").strip() == "[]"
+        assert not list((f.data / "plugins/fetching").iterdir()) and not list((f.data / "plugins/copies").iterdir())
+
+
 def trouble():
     """Whatever goes wrong with a plugin stays with it."""
     with Plugins("plugin-trouble") as f:
@@ -650,8 +785,8 @@ def dialog():
         f.click("Plugins")
         f.see("No plugins yet")
         # A folder that is none, and then one.
-        f.click("Add one you have")
-        f.see("The one with its plugin.toml")
+        f.click("Add one")
+        f.see("The address of its git repository")
         f.type("~/no-plugin-here")
         f.key("Enter")
         f.see("is not a folder")
@@ -860,7 +995,7 @@ def agent(name):
             delete(f, made)
 
 
-SCENARIOS = [life, limits, trouble, crashes, ends, commands, settings, used, panel, page, dialog, service]
+SCENARIOS = [life, limits, projects, installs, trouble, crashes, ends, commands, settings, used, panel, page, dialog, service]
 AGENTS = ["claude", "codex", "opencode", "antigravity"]
 
 

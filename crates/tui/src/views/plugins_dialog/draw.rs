@@ -212,9 +212,9 @@ fn start_card(
         (
             PluginsButton::Add,
             icons.folder,
-            "Add one you have",
+            "Add one",
             "",
-            "From the folder it is in",
+            "From its git address, or a folder you have",
             theme.muted,
         ),
     ];
@@ -254,7 +254,7 @@ fn below(area: Rect, rows: u16) -> Rect {
     Rect { y: area.y + rows, height: area.height - rows, ..area }
 }
 
-/// Asks for the folder of a plugin; returns where the cursor is.
+/// Asks where a plugin is; returns where the cursor is.
 fn add_card(
     dialog: &PluginsDialog,
     screen: Rect,
@@ -262,24 +262,27 @@ fn add_card(
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
 ) -> Option<Position> {
-    const LABEL: u16 = 8;
-    let Page::Add(folder) = &dialog.page else { return None };
-    let (says, style) = match &dialog.error {
-        Some(error) => (error.as_str(), Style::new().fg(ctx.theme.danger)),
-        None => ("The one with its plugin.toml. It is used from there.", ctx.theme.muted),
+    const LABEL: u16 = 6;
+    let Page::Add(typed) = &dialog.page else { return None };
+    let (says, style) = match (&dialog.error, dialog.waits) {
+        (Some(error), _) => (error.as_str(), Style::new().fg(ctx.theme.danger)),
+        (None, Some(waits)) => (waits, Style::new().fg(ctx.theme.accent)),
+        (None, None) => {
+            ("The address of its git repository, or its folder on this computer.", ctx.theme.muted)
+        }
     };
     let says = wrap(says, card_room(screen).saturating_sub(usize::from(LABEL) + 1).max(1));
     let area = open_card(dialog, ("Add a plugin", 1 + says.len()), screen, buf, ctx, hits);
     if area.is_empty() {
         return None;
     }
-    put(buf, area.x, area.y, "Folder", label_style(true, ctx), area.right());
+    put(buf, area.x, area.y, "From", label_style(true, ctx), area.right());
     let from = Rect { x: area.x + LABEL, width: area.width.saturating_sub(LABEL), ..area };
     // In line with what is typed.
     let text = Rect { x: from.x + 1, width: from.width.saturating_sub(1), ..from };
     put_lines(buf, below(text, 1), &says, style);
     let field = Rect { height: 1, ..from };
-    text_box(folder, (true, false), Some("~/Code/my-plugin"), field, buf, ctx)
+    text_box(typed, (true, false), Some("github.com/someone/their-plugin"), field, buf, ctx)
 }
 
 /// Asks whether to remove `plugin`.
@@ -294,7 +297,9 @@ fn remove_card(
     let room = card_room(screen).max(1);
     let title = format!("Remove {}?", truncate(&plugin.about.name, room.saturating_sub(12)));
     let mut lines = wrap("Its settings and what it kept are deleted.", room);
-    lines.extend(wrap("Its folder stays as it is.", room));
+    if matches!(plugin.source, PluginSource::Folder(_)) {
+        lines.extend(wrap("Its folder stays as it is.", room));
+    }
     let area = open_card(dialog, (&title, lines.len()), screen, buf, ctx, hits);
     put_lines(buf, area, &lines, ctx.theme.secondary);
 }
@@ -386,7 +391,18 @@ fn render_list(
         if line % ITEM == 0 {
             let (tile, style) = plugin_tile(plugin, ctx);
             put(buf, row.x + 1, y, &tile, style, right);
-            put(buf, x, y, &truncate(&plugin.about.name, room), bold(), right);
+            let newer = if plugin.update.is_some() { 2 } else { 0 };
+            put(
+                buf,
+                x,
+                y,
+                &truncate(&plugin.about.name, room.saturating_sub(newer)),
+                bold(),
+                right,
+            );
+            if newer > 0 {
+                put(buf, right - 1, y, "↑", Style::new().fg(theme.accent), right);
+            }
         } else {
             let (state, tone) = state_of(plugin);
             let x = put(buf, x, y, symbols::DOT, tone_style(tone, ctx), right).right() + 1;
@@ -470,10 +486,14 @@ fn render_footer(
         let pressed = dialog.focus == Focus::Button(button);
         x = render_button(button, label, pressed, (x, row.y), buf, ctx, hits).right() + 1;
     }
-    if let Some(error) = &dialog.error {
-        let error = truncate(error, usize::from(row.width));
-        let style = Style::new().fg(ctx.theme.danger);
-        put(buf, row.x, row.y.saturating_sub(1), &error, style, row.right());
+    let says = match (&dialog.error, dialog.waits) {
+        (Some(error), _) => Some((error.as_str(), ctx.theme.danger)),
+        (None, waits) => waits.map(|waits| (waits, ctx.theme.accent)),
+    };
+    if let Some((says, color)) = says {
+        let says = truncate(says, usize::from(row.width));
+        let style = Style::new().fg(color);
+        put(buf, row.x, row.y.saturating_sub(1), &says, style, row.right());
     }
 }
 
@@ -574,6 +594,14 @@ impl Lines<'_, '_> {
             self.text(4, message, Style::new(), Some(fill));
             self.all.push(Line::Texts(Vec::new(), Some(fill)));
         }
+        if let Some(newer) = plugin.update.as_ref().filter(|_| plugin.state != PluginState::Asks) {
+            let accent = Style::new().fg(theme.accent).add_modifier(Modifier::BOLD);
+            let fill = Some(theme.wash(theme.accent, 0.14));
+            self.blank();
+            self.all.push(Line::Texts(Vec::new(), fill));
+            self.marked(("↑", accent), (&format!("Version {newer} is out"), accent), 2, fill);
+            self.all.push(Line::Texts(Vec::new(), fill));
+        }
         if plugin.state == PluginState::Asks {
             self.asks(plugin);
         } else {
@@ -606,10 +634,13 @@ impl Lines<'_, '_> {
             }
         }
         self.section("About");
-        let PluginSource::Folder(folder) = &plugin.source;
-        let folder = display_path(folder);
+        let from = plugin.source.for_people(display_path);
+        let label = match plugin.source {
+            PluginSource::Folder(_) => "Folder",
+            PluginSource::Repository(_) => "From",
+        };
         let of = [
-            ("Folder", Some(&folder)),
+            (label, Some(&from)),
             ("Website", about.homepage.as_ref()),
             ("Code", about.repository.as_ref()),
         ];

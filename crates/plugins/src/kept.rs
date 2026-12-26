@@ -11,6 +11,9 @@ use serde::{Deserialize, Serialize};
 pub(crate) struct Kept {
     pub(crate) id: PluginId,
     pub(crate) source: PluginSource,
+    /// The commit floon's copy is of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) commit: Option<String>,
     pub(crate) enabled: bool,
     /// Nothing runs before the user allowed it.
     pub(crate) allowed: Option<PluginAccess>,
@@ -42,6 +45,7 @@ fn what_is_kept_is_read_again() {
     let kept = Kept {
         id: PluginId("one".into()),
         source: PluginSource::Folder("/tmp/one".into()),
+        commit: None,
         enabled: true,
         allowed: Some(PluginAccess { net: vec!["x.com".into()], ..PluginAccess::default() }),
     };

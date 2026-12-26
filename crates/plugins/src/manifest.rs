@@ -25,6 +25,9 @@ const MOST_ENTRIES: usize = 30;
 const ICON_BYTES: u64 = 512 * 1024;
 const IMAGE_BYTES: u64 = 5 * 1024 * 1024;
 
+/// In `read`, the folders of the user's projects.
+const PROJECTS: &str = "projects";
+
 /// A manifest, read and found right.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Manifest {
@@ -168,10 +171,13 @@ impl Manifest {
                 wrong.add("net", why);
             }
         }
+        let (projects, read): (Vec<_>, _) =
+            written.read.into_iter().partition(|path| path == PROJECTS);
         let access = PluginAccess {
             rights: written.rights,
             net: written.net,
-            read: paths(&mut wrong, "read", written.read),
+            read: paths(&mut wrong, "read", read),
+            read_projects: !projects.is_empty(),
             write: paths(&mut wrong, "write", written.write),
             unlimited: matches!(written.access, Some(Access::Full)),
         };
@@ -391,7 +397,8 @@ impl Wrong {
                 && !path.contains(char::is_control)
         });
         if full.is_none() {
-            self.add(key, format!("a path from / or ~/ without .., not {path:?}"));
+            let projects = if key == "read" { ", or \"projects\"" } else { "" };
+            self.add(key, format!("a path from / or ~/ without ..{projects}, not {path:?}"));
         }
         full
     }
@@ -481,7 +488,7 @@ main = "main.ts"
             + r#"
 rights = ["workspace.read", "agents"]
 net = ["api.github.com", "*.example.com", "localhost:8080"]
-read = ["~/notes"]
+read = ["~/notes", "projects"]
 write = ["/srv/out"]
 author = "Someone"
 license = "MIT"
@@ -493,6 +500,7 @@ images = ["one.png"]
         let manifest = read(&folder, &text).unwrap();
         assert_eq!(manifest.access.rights, [Right::WorkspaceRead, Right::Agents]);
         assert_eq!(manifest.access.read, [PathBuf::from("/home/me/notes")]);
+        assert!(manifest.access.read_projects);
         assert_eq!(manifest.about.categories, [PluginCategory::Git, PluginCategory::Agents]);
         assert_eq!(manifest.about.images, [PathBuf::from("one.png")]);
     }

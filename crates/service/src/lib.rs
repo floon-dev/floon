@@ -93,8 +93,9 @@ pub fn start(paths: &meta::Paths, claim: &Claim, options: Options) -> Service {
         service.guest = start_guest(folder.guest, folder.identity, &service)
             .map_err(|err| service.engine.tell_problem(err))
             .ok();
-        service.plugins =
-            start_plugins(paths, &service).map_err(|err| service.engine.tell_problem(err)).ok();
+        service.plugins = start_plugins(paths, options.config.updates.check, &service)
+            .map_err(|err| service.engine.tell_problem(err))
+            .ok();
     }
     service
 }
@@ -151,13 +152,18 @@ fn start_guest(folder: PathBuf, identity: PathBuf, service: &Service) -> Result<
     guest::start(options, &service.engine).map_err(|err| format!("Cannot join sessions: {err}"))
 }
 
-fn start_plugins(paths: &meta::Paths, service: &Service) -> Result<Plugins, String> {
+fn start_plugins(
+    paths: &meta::Paths,
+    look_for_updates: bool,
+    service: &Service,
+) -> Result<Plugins, String> {
     let options = plugins::Options {
         folders: plugins::Folders::of(paths),
         hidden: [paths.config_dir(), paths.data_dir(), paths.state_dir()]
             .map(Path::to_owned)
             .into(),
         helper: update::executable().map_err(|err| format!("Plugins cannot run: {err}"))?,
+        look_for_updates,
     };
     plugins::start(options, &service.engine, service.interface.screens.clone())
         .map_err(|err| format!("Plugins cannot run: {err}"))

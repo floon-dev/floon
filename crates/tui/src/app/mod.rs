@@ -799,7 +799,7 @@ impl App {
             // others are for apps that show agents as a chat, and within
             // floon.
             Answer::Done => {
-                self.plugins_asks.remove(&request);
+                self.on_plugins_done(request);
                 return false;
             }
             Answer::Opened(_)

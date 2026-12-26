@@ -95,6 +95,7 @@ pub use client::{Client, Connection, ScreenSource};
 
 pub use due::Due;
 pub use folders::expand_home;
+pub use git::{copy_repository, newest_commit};
 pub use parts::{
     DeviceServer, ForPlugins, PartServer, PluginServer, ScreensInto, UpdateServer, VisitServer,
 };
@@ -520,8 +521,6 @@ impl Engine {
         false
     }
 
-    /// Whether `client` may do `command`. What it names in its own terms
-    /// is made the engine's: where it moves a tab among those it sees.
     /// Whether all `command` names on the disk is in a project, and not in
     /// one of `floons`. In a repository of its own making, a plugin could
     /// have git run what it likes, outside its sandbox.
@@ -551,6 +550,8 @@ impl Engine {
         }
     }
 
+    /// Whether `client` may do `command`. What it names in its own terms
+    /// is made the engine's: where it moves a tab among those it sees.
     fn check(&self, client: ClientId, command: &mut Command) -> Result<(), Failure> {
         let refuse = |code, why: &str| Err(Failure::new(code, why));
         let Some(viewer) = self.clients.get(client) else {
@@ -831,6 +832,12 @@ impl Engine {
         if workspace_changed {
             self.workspace = Arc::new(workspace);
             self.reconcile();
+            let roots = |workspace: &Workspace| -> Vec<PathBuf> {
+                workspace.projects.iter().map(|project| project.root.clone()).collect()
+            };
+            if roots(&before) != roots(&self.workspace) {
+                self.tell_projects();
+            }
         }
         self.remember_view();
         self.show_terminals();

@@ -6991,6 +6991,13 @@
           "state": {
             "$ref": "#/components/schemas/PluginState"
           },
+          "update": {
+            "description": "A newer version there is, if floon found one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "views": {
             "description": "What it can show.",
             "items": {
@@ -7094,6 +7101,11 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "read_projects": {
+            "default": false,
+            "description": "It may read the files of the user's projects, whichever these are.",
+            "type": "boolean"
           },
           "rights": {
             "description": "What it may do in floon.",
@@ -7682,6 +7694,26 @@
         },
         "type": "object"
       },
+      "PluginRepository": {
+        "description": "Where a plugin's code is for others.",
+        "properties": {
+          "address": {
+            "description": "Its address as git takes it, over https or ssh.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The tag, branch or commit to use, instead of the newest of its main\nbranch.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "address"
+        ],
+        "type": "object"
+      },
       "PluginRequest": {
         "description": "What the user does about their plugins. What comes of it shows in\n`Plugins`.",
         "oneOf": [
@@ -7790,6 +7822,44 @@
             "required": [
               "method",
               "params"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Fetches the newest version of a plugin that comes from a git\nrepository, and has it run instead. Where it asks for more than it\nwas allowed, it waits for the user.",
+            "properties": {
+              "method": {
+                "const": "plugin.update",
+                "type": "string"
+              },
+              "params": {
+                "properties": {
+                  "plugin": {
+                    "$ref": "#/components/schemas/PluginId"
+                  }
+                },
+                "required": [
+                  "plugin"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "method",
+              "params"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Looks whether there are newer versions of the plugins now, as floon\ndoes by itself once a day. Answered once it knows.",
+            "properties": {
+              "method": {
+                "const": "plugin.look_for_updates",
+                "type": "string"
+              }
+            },
+            "required": [
+              "method"
             ],
             "type": "object"
           },
@@ -8159,6 +8229,19 @@
             },
             "required": [
               "folder"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A git repository with the plugin in it. floon keeps a copy of it.",
+            "properties": {
+              "repository": {
+                "$ref": "#/components/schemas/PluginRepository"
+              }
+            },
+            "required": [
+              "repository"
             ],
             "type": "object"
           }
@@ -14070,6 +14153,55 @@
         }
       },
       "summary": "Starts a plugin again, also one that failed.",
+      "x-right": "plugins"
+    },
+    {
+      "description": "Fetches the newest version of a plugin that comes from a git repository, and has it run instead. Where it asks for more than it was allowed, it waits for the user.",
+      "errors": [
+        {
+          "$ref": "#/components/errors/not_found"
+        },
+        {
+          "$ref": "#/components/errors/plugin_refused"
+        }
+      ],
+      "name": "plugin.update",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "plugin",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/PluginId"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Done"
+        }
+      },
+      "summary": "Fetches the newest version of a plugin that comes from a git repository, and has it run instead.",
+      "x-right": "plugins"
+    },
+    {
+      "description": "Looks whether there are newer versions of the plugins now, as floon does by itself once a day. Answered once it knows.",
+      "errors": [
+        {
+          "$ref": "#/components/errors/plugin_refused"
+        }
+      ],
+      "name": "plugin.look_for_updates",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Done"
+        }
+      },
+      "summary": "Looks whether there are newer versions of the plugins now, as floon does by itself once a day.",
       "x-right": "plugins"
     },
     {

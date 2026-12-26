@@ -432,6 +432,20 @@ export interface Methods {
     plugin: PluginId;
   }; result: Done };
   /**
+   * Fetches the newest version of a plugin that comes from a git repository, and has it run instead. Where it asks for more than it was allowed, it waits for the user.
+   * Needs the right `plugins`.
+   * Fails with `not_found`, `plugin_refused`.
+   */
+  "plugin.update": { params: {
+    plugin: PluginId;
+  }; result: Done };
+  /**
+   * Looks whether there are newer versions of the plugins now, as floon does by itself once a day. Answered once it knows.
+   * Needs the right `plugins`.
+   * Fails with `plugin_refused`.
+   */
+  "plugin.look_for_updates": { params: {}; result: Done };
+  /**
    * Removes a plugin and what it kept. The folder of one used in place stays as it is.
    * Needs the right `plugins`.
    * Fails with `not_found`.
@@ -3287,6 +3301,8 @@ export type Plugin = {
   settings?: Array<PluginSetting>;
   source: PluginSource;
   state: PluginState;
+  /** A newer version there is, if floon found one. */
+  update?: string | null;
   /** What it can show. */
   views?: Array<PluginViewInfo>;
 };
@@ -3317,6 +3333,8 @@ export type PluginAccess = {
   net: Array<string>;
   /** Files and folders it may read. */
   read: Array<string>;
+  /** It may read the files of the user's projects, whichever these are. */
+  read_projects?: boolean;
   /** What it may do in floon. */
   rights: Array<Right>;
   /**
@@ -3502,6 +3520,17 @@ export type PluginRan = {
   show?: Target | null;
 };
 
+/** Where a plugin's code is for others. */
+export type PluginRepository = {
+  /** Its address as git takes it, over https or ssh. */
+  address: string;
+  /**
+   * The tag, branch or commit to use, instead of the newest of its main
+   * branch.
+   */
+  version?: string | null;
+};
+
 /**
  * What the user does about their plugins. What comes of it shows in
  * `Plugins`.
@@ -3528,6 +3557,13 @@ export type PluginRequest = {
   params: {
     plugin: PluginId;
   };
+} | {
+  method: "plugin.update";
+  params: {
+    plugin: PluginId;
+  };
+} | {
+  method: "plugin.look_for_updates";
 } | {
   method: "plugin.remove";
   params: {
@@ -3620,6 +3656,8 @@ export type PluginSettingKind = "text" | "secret" | "number" | "switch" | "choic
 /** Where a plugin comes from. */
 export type PluginSource = {
   folder: string;
+} | {
+  repository: PluginRepository;
 };
 
 /** How a plugin is. */

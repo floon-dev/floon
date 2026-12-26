@@ -2,6 +2,7 @@
 //! starts it again after a crash, more and more rarely.
 
 use std::{
+    collections::BTreeSet,
     ffi::OsString,
     io,
     path::{Path, PathBuf},
@@ -53,8 +54,12 @@ pub(crate) struct Host {
 pub(crate) struct Plugin {
     pub(crate) manifest: Manifest,
     pub(crate) folder: PathBuf,
+    /// Whether that is floon's own copy, and not where someone works on it.
+    pub(crate) is_copy: bool,
     /// What it may do.
     pub(crate) access: PluginAccess,
+    /// The projects it may read, if it may read projects.
+    pub(crate) projects: BTreeSet<PathBuf>,
     pub(crate) settings: watch::Receiver<Values>,
     pub(crate) shown: watch::Receiver<Vec<ShownView>>,
 }
@@ -241,7 +246,7 @@ async fn prepare(
     log: &Log,
     tell: &(impl Fn(PluginState) + Send + Sync),
 ) -> io::Result<Start> {
-    let Plugin { manifest, folder, access, .. } = plugin;
+    let Plugin { manifest, folder, access, projects, .. } = plugin;
     let data = host.folders.data_of(&manifest.id);
     std::fs::create_dir_all(&data)?;
     let mut start = Start {
@@ -256,6 +261,7 @@ async fn prepare(
         hidden: Arc::clone(&host.hidden),
         helper: host.helper.clone(),
     };
+    start.access.read.extend(projects.iter().cloned());
     match &manifest.program {
         Program::Command(command) => {
             let (program, args) = command.split_first().ok_or(io::ErrorKind::InvalidInput)?;
@@ -276,7 +282,9 @@ async fn prepare(
             let bun = blocking(move || fetch::bun(&tools)).await?;
             let sdk = sdk::write(&host.folders)?;
             drop(one_at_a_time);
-            sdk::set_up_editor(&host.folders, folder)?;
+            if !plugin.is_copy {
+                sdk::set_up_editor(&host.folders, folder)?;
+            }
             start.needs = vec![bun.clone(), sdk.clone()];
             start.program = bun;
             // Libraries are there already or not used: none is fetched by
@@ -288,7 +296,7 @@ async fn prepare(
             if libraries_missing(folder) {
                 tell(PluginState::Preparing);
                 log.note("Fetching its libraries");
-                install_libraries(&start, log).await?;
+                install_libraries(&start, plugin.is_copy, log).await?;
             }
         }
     }
@@ -331,13 +339,17 @@ fn libraries_missing(folder: &Path) -> bool {
 }
 
 /// Fetches the libraries `start`'s plugin names, without running scripts of
-/// theirs, and with nothing in reach but npm's registry and its folder.
-async fn install_libraries(start: &Start, log: &Log) -> io::Result<()> {
+/// theirs, and with nothing in reach but npm's registry and its folder. In
+/// a copy, those its author had, if they are written down.
+async fn install_libraries(start: &Start, is_copy: bool, log: &Log) -> io::Result<()> {
     let mut install = start.clone();
     let registry = "registry.npmjs.org".to_owned();
     install.access.net = vec![registry];
     install.access.rights.clear();
     install.args = ["install", "--ignore-scripts"].map(OsString::from).into();
+    if is_copy && start.folder.join("bun.lock").exists() {
+        install.args.push("--frozen-lockfile".into());
+    }
     install.writes_folder = true;
     let mut started = sandbox::start(&install).await?;
     let proxy = started.proxy.take().map(|listener| serve_proxy(listener, &install.access, log));

@@ -2,18 +2,19 @@
 //! interfaces ask about them, keeps them running, and tells how they are.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     io,
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 
 use engine::{Due, EngineHandle, ForPlugins, PluginServer, ScreenSource};
 use notify::RecommendedWatcher;
 use protocol::{
     Answer, ErrorCode, Failure, Plugin, PluginAbout, PluginAccess, PluginAdded, PluginCall,
-    PluginContent, PluginId, PluginLog, PluginMark, PluginRequest, PluginSource, PluginState,
-    PluginValue, PluginView, PluginViewIn, ShownView, UiRequest,
+    PluginContent, PluginId, PluginLog, PluginMark, PluginRepository, PluginRequest, PluginSource,
+    PluginState, PluginValue, PluginView, PluginViewIn, ShownView, UiRequest,
 };
 use tokio::{
     sync::{
@@ -22,11 +23,13 @@ use tokio::{
         watch::Sender,
     },
     task::JoinHandle,
+    time::MissedTickBehavior,
 };
 
 use crate::{
     Folders, Manifest,
     access::{self, covers, is_full},
+    copies::{self, Copy},
     fit,
     kept::{self, Kept},
     log::{self, Log},
@@ -41,6 +44,9 @@ use crate::{
 /// How much of a plugin's log is told: some hundred lines.
 const LOG_BYTES: u64 = 32 * 1024;
 
+/// How long between two looks for newer versions of plugins.
+const LOOK_AGAIN: Duration = Duration::from_secs(24 * 60 * 60);
+
 /// What plugins are run with.
 #[derive(Debug)]
 pub struct Options {
@@ -50,6 +56,8 @@ pub struct Options {
     /// A program that calls [`run_helper`](crate::run_helper) first, such as
     /// floon itself.
     pub helper: PathBuf,
+    /// Whether to look for newer versions of plugins by itself.
+    pub look_for_updates: bool,
 }
 
 /// Runs the user's plugins until dropped.
@@ -70,6 +78,8 @@ pub fn start(
 ) -> io::Result<Plugins> {
     let kept = kept::load(&options.folders.list())?;
     let settings = Settings::load(options.folders.settings())?;
+    copies::clear(&options.folders);
+    let looks = options.look_for_updates;
     let (say, told) = mpsc::unbounded_channel();
     let host = Host {
         engine: engine.clone(),
@@ -85,6 +95,7 @@ pub fn start(
         plugins: Vec::new(),
         settings,
         showing: Showing::default(),
+        projects: None,
         leaving: HashMap::new(),
         limits: Limits::Unknown,
         runs: 0,
@@ -95,7 +106,7 @@ pub fn start(
         service.take_in(kept);
     }
     service.publish();
-    Ok(Plugins(tokio::spawn(service.serve(told))))
+    Ok(Plugins(tokio::spawn(service.serve(told, looks))))
 }
 
 /// What the plugins' own tasks tell.
@@ -104,7 +115,21 @@ enum Told {
     Run(PluginId, u64, Says),
     /// Its files changed.
     Changed(PluginId),
+    /// What was to be fetched is here, or why not.
+    Fetched(Fetching, Box<Result<Copy, String>>, Due),
+    /// Which newer plugins there are, and who asked, if someone did.
+    Looked(Vec<(PluginId, Looked)>, Option<Due>),
 }
+
+/// What is fetched from a repository.
+enum Fetching {
+    New(PluginRepository),
+    Update(PluginId),
+}
+
+/// What is at a plugin's repository, if that is news: the commit and its
+/// version.
+type Looked = Result<Option<(String, String)>, String>;
 
 /// A plugin the user added.
 struct Entry {
@@ -119,6 +144,8 @@ struct Entry {
     shown: Sender<Vec<ShownView>>,
     marks: Vec<PluginMark>,
     notices: Notices,
+    /// What was found at its repository last: the commit, and its version.
+    newer: Option<(String, String)>,
     /// Its run, by its number.
     run: Option<(u64, Run)>,
     /// Watches for as long as it is kept.
@@ -140,6 +167,8 @@ struct Service {
     plugins: Vec<Entry>,
     settings: Settings,
     showing: Showing,
+    /// The projects that plugins may read; none before they were told.
+    projects: Option<BTreeSet<PathBuf>>,
     /// Runs that were stopped, and may not have ended yet.
     leaving: HashMap<PluginId, JoinHandle<()>>,
     limits: Limits,
@@ -149,14 +178,10 @@ struct Service {
 }
 
 impl Service {
-    async fn serve(mut self, mut told: UnboundedReceiver<Told>) {
-        if !self.plugins.is_empty() {
-            self.look_whether_limited().await;
-            for at in 0..self.plugins.len() {
-                self.start(at);
-            }
-            self.publish();
-        }
+    async fn serve(mut self, mut told: UnboundedReceiver<Told>, looks: bool) {
+        // At first right away.
+        let mut daily = tokio::time::interval(LOOK_AGAIN);
+        daily.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
             tokio::select! {
                 request = self.server.next() => match request {
@@ -168,17 +193,53 @@ impl Service {
                         self.showing.set_views(views);
                         (0..self.plugins.len()).for_each(|at| self.tell_shown(at));
                     }
+                    Some(ForPlugins::Projects(projects)) => self.take_projects(&projects).await,
                     // floon stops, and its plugins with it.
                     None => return,
                 },
-                Some(told) = told.recv() => self.hear(told),
+                Some(told) = told.recv() => self.hear(told).await,
+                _ = daily.tick(), if looks => self.look_for_updates(None),
             }
         }
     }
 
+    /// Takes which projects there are: the first time, the plugins start,
+    /// and later those that read projects start again to have the others in
+    /// reach, and what was removed no more.
+    async fn take_projects(&mut self, projects: &[PathBuf]) {
+        let readable = access::readable(projects, access::home().as_deref(), &self.host.hidden);
+        let first = self.projects.is_none();
+        if self.projects.as_ref() == Some(&readable) {
+            return;
+        }
+        self.projects = Some(readable);
+        if first && !self.plugins.is_empty() {
+            self.look_whether_limited().await;
+        }
+        for at in 0..self.plugins.len() {
+            let reads = |access: PluginAccess| access.read_projects && !access.unlimited;
+            if first || self.plugins[at].run.is_some() && self.asks_for(at).is_some_and(reads) {
+                self.start(at);
+            }
+        }
+        self.publish();
+    }
+
     async fn request(&mut self, request: PluginRequest, due: Due) {
         let outcome = match request {
-            PluginRequest::Add { source } => self.add(source).await,
+            PluginRequest::Add { source: PluginSource::Folder(folder) } => self.add(&folder).await,
+            // Answered once it is here.
+            PluginRequest::Add { source: PluginSource::Repository(from) } => {
+                match copies::check(&from) {
+                    Ok(()) => return self.fetch(Fetching::New(from.clone()), from, due),
+                    Err(why) => Err(refused(why)),
+                }
+            }
+            PluginRequest::Update { plugin } => match self.repository_of(&plugin) {
+                Ok(from) => return self.fetch(Fetching::Update(plugin), from, due),
+                Err(failure) => Err(failure),
+            },
+            PluginRequest::LookForUpdates => return self.look_for_updates(Some(due)),
             PluginRequest::Allow { plugin, access } => self.allow(&plugin, access),
             PluginRequest::Enable { plugin, enabled } => self.enable(&plugin, enabled),
             PluginRequest::Restart { plugin } => self.restart(&plugin),
@@ -212,8 +273,35 @@ impl Service {
         self.server.answer(due, outcome);
     }
 
-    fn hear(&mut self, told: Told) {
+    async fn hear(&mut self, told: Told) {
         match told {
+            Told::Fetched(what, copy, due) => {
+                let outcome = match *copy {
+                    Ok(copy) => self.take_copy(what, copy).await,
+                    Err(why) => Err(refused(why)),
+                };
+                self.publish();
+                self.server.answer(due, outcome);
+            }
+            Told::Looked(found, due) => {
+                let mut outcome = Ok(Answer::Done);
+                for (id, looked) in found {
+                    // It may have been removed by now.
+                    let Ok(at) = self.find(&id) else { continue };
+                    match looked {
+                        Ok(Some(newer)) => self.plugins[at].newer = Some(newer),
+                        Ok(None) => {}
+                        Err(why) => {
+                            tracing::info!(plugin = %id, %why, "no look for a newer version");
+                            outcome = Err(refused(why));
+                        }
+                    }
+                }
+                self.publish();
+                if let Some(due) = due {
+                    self.server.answer(due, outcome);
+                }
+            }
             Told::Run(id, run, says) => {
                 let entry = self.plugins.iter_mut().find(|entry| entry.kept.id == id);
                 // One that was stopped may have had something left to say.
@@ -251,11 +339,136 @@ impl Service {
         }
     }
 
-    async fn add(&mut self, source: PluginSource) -> Result<Answer, Failure> {
-        let PluginSource::Folder(folder) = source;
-        let refused = |why: String| Failure::new(ErrorCode::PluginRefused, why);
+    /// Fetches what is at `from`, without holding up anything else.
+    fn fetch(&self, what: Fetching, from: PluginRepository, due: Due) {
+        let (folders, say) = (self.host.folders.clone(), self.say.clone());
+        tokio::task::spawn_blocking(move || {
+            let copy = Box::new(copies::fetch(&folders, &from));
+            drop(say.send(Told::Fetched(what, copy, due)));
+        });
+    }
+
+    fn repository_of(&self, id: &PluginId) -> Result<PluginRepository, Failure> {
+        let entry = &self.plugins[self.find(id)?];
+        match &entry.kept.source {
+            PluginSource::Repository(from) => Ok(from.clone()),
+            PluginSource::Folder(_) => Err(refused(format!(
+                "{} is used from its folder, where its changes count at once",
+                entry.about.name
+            ))),
+        }
+    }
+
+    /// Has a plugin that was fetched run from now on, once it is allowed
+    /// what it asks for.
+    async fn take_copy(&mut self, what: Fetching, copy: Copy) -> Result<Answer, Failure> {
+        let id = copy.manifest.id.clone();
+        let (from, answer) = match what {
+            Fetching::Update(old) if id != old => {
+                let why = format!("Its id is {id} now, not {old}: remove {old}, and add it again");
+                return Err(refused(why));
+            }
+            Fetching::Update(_) => (None, Answer::Done),
+            Fetching::New(from) => {
+                let added = PluginAdded { plugin: id.clone() };
+                (Some(PluginSource::Repository(from)), Answer::PluginAdded(added))
+            }
+        };
+        match (self.find(&id), from) {
+            (Ok(at), from) => {
+                if let Some(from) = from {
+                    self.is_same(at, &from)?;
+                }
+                // Its author may have taken the newer one back.
+                self.plugins[at].newer = None;
+                if self.plugins[at].kept.commit.as_ref() != Some(&copy.commit) {
+                    self.stop(at);
+                    self.put_copy(&copy, |service, commit| {
+                        service.plugins[at].kept.commit = Some(commit);
+                        service.read(at);
+                        at
+                    })?;
+                }
+            }
+            (Err(_), Some(source)) => {
+                self.look_whether_limited().await;
+                self.put_copy(&copy, |service, commit| {
+                    let commit = Some(commit);
+                    service.take_in(Kept { id, source, commit, enabled: true, allowed: None });
+                    service.plugins.len() - 1
+                })?;
+            }
+            // Removed while it was fetched.
+            (Err(gone), None) => return Err(gone),
+        }
+        Ok(answer)
+    }
+
+    /// Puts `copy` in its place, has it `taken` in with its commit, and
+    /// starts it.
+    fn put_copy(
+        &mut self,
+        copy: &Copy,
+        taken: impl FnOnce(&mut Self, String) -> usize,
+    ) -> Result<(), Failure> {
+        let id = &copy.manifest.id;
+        let put = copies::put(&self.host.folders, copy);
+        let ended = self.leaving.remove(id);
+        let old = match put {
+            Ok(old) => old,
+            Err(err) => {
+                self.leaving.extend(ended.map(|ended| (id.clone(), ended)));
+                if let Ok(at) = self.find(id) {
+                    self.start(at);
+                }
+                return Err(unsaved(&err));
+            }
+        };
+        let gone = tokio::spawn(async move {
+            if let Some(ended) = ended {
+                let _ = ended.await;
+            }
+            drop(old);
+        });
+        self.leaving.insert(id.clone(), gone);
+        let at = taken(self, copy.commit.clone());
+        self.start(at);
+        self.save()
+    }
+
+    /// Finds out which plugins there are newer versions of.
+    fn look_for_updates(&self, due: Option<Due>) {
+        let of = |entry: &Entry| {
+            let PluginSource::Repository(from) = &entry.kept.source else { return None };
+            let seen = entry.newer.iter().map(|(commit, _)| commit.clone());
+            let known: Vec<String> = entry.kept.commit.iter().cloned().chain(seen).collect();
+            Some((entry.kept.id.clone(), from.clone(), known))
+        };
+        let from: Vec<_> = self.plugins.iter().filter_map(of).collect();
+        let (folders, say) = (self.host.folders.clone(), self.say.clone());
+        tokio::task::spawn_blocking(move || {
+            let look = |(id, from, known): (_, PluginRepository, Vec<String>)| {
+                (id, copies::newer(&folders, &from, &known))
+            };
+            let found = from.into_iter().map(look).collect();
+            drop(say.send(Told::Looked(found, due)));
+        });
+    }
+
+    /// Whether the plugin at `at` is the one from `source`, and not another
+    /// of the same id.
+    fn is_same(&self, at: usize, source: &PluginSource) -> Result<(), Failure> {
+        let kept = &self.plugins[at].kept;
+        if kept.source == *source {
+            return Ok(());
+        }
+        let other = kept.source.for_people(|path| path.display().to_string());
+        Err(refused(format!("There is a plugin {} already, from {other}", kept.id)))
+    }
+
+    async fn add(&mut self, folder: &Path) -> Result<Answer, Failure> {
         // Whole, as this has a current folder of its own.
-        let whole = Some(engine::expand_home(&folder)).filter(|folder| folder.is_absolute());
+        let whole = Some(engine::expand_home(folder)).filter(|folder| folder.is_absolute());
         let whole = whole.and_then(|folder| folder.canonicalize().ok());
         let folder = whole.filter(|folder| folder.is_dir()).ok_or_else(|| {
             let why = format!("{} is not a folder", folder.display());
@@ -265,16 +478,13 @@ impl Service {
         let id = manifest.id;
         let source = PluginSource::Folder(folder);
         if let Ok(at) = self.find(&id) {
-            if self.plugins[at].kept.source != source {
-                let PluginSource::Folder(other) = &self.plugins[at].kept.source;
-                let why = format!("There is a plugin {id} already, in {}", other.display());
-                return Err(refused(why));
-            }
+            self.is_same(at, &source)?;
             self.read_again(at);
             return Ok(Answer::PluginAdded(PluginAdded { plugin: id }));
         }
         self.look_whether_limited().await;
-        self.take_in(Kept { id: id.clone(), source, enabled: true, allowed: None });
+        let commit = None;
+        self.take_in(Kept { id: id.clone(), source, commit, enabled: true, allowed: None });
         self.start(self.plugins.len() - 1);
         self.save()?;
         Ok(Answer::PluginAdded(PluginAdded { plugin: id }))
@@ -320,7 +530,6 @@ impl Service {
             Ok(at) if self.plugins[at].run.is_some() => at,
             _ => return due.fail(ErrorCode::PluginRefused, "It does not run"),
         };
-        let refused = |why: String| Failure::new(ErrorCode::PluginRefused, why);
         let entry = &mut self.plugins[at];
         let outcome = match request {
             UiRequest::Show { view, project, content } => {
@@ -438,6 +647,7 @@ impl Service {
         self.plugins.remove(at);
         self.save()?;
         self.settings.forget(id).map_err(|err| unsaved(&err))?;
+        let copy = copies::take_away(&self.host.folders, id).map_err(|err| unsaved(&err))?;
         let (data, log) = (self.host.folders.data_of(id), self.host.folders.log(id));
         let ended = self.leaving.remove(id);
         // One of the same name added soon starts after this.
@@ -451,6 +661,7 @@ impl Service {
                 }
             }
             let _ = std::fs::remove_file(log::older(&log));
+            drop(copy);
         });
         self.leaving.insert(id.clone(), gone);
         Ok(Answer::Done)
@@ -484,6 +695,7 @@ impl Service {
             shown: Sender::default(),
             marks: Vec::new(),
             notices: Notices::default(),
+            newer: None,
             run: None,
             watcher: None,
         };
@@ -499,8 +711,8 @@ impl Service {
 
     /// Reads what a plugin is, and hears of its changes from now on.
     fn read(&mut self, at: usize) {
+        let folder = &self.folder_of(at);
         let entry = &mut self.plugins[at];
-        let PluginSource::Folder(folder) = &entry.kept.source;
         entry.manifest = Manifest::read(folder).and_then(|manifest| {
             if manifest.id == entry.kept.id {
                 return Ok(manifest);
@@ -510,6 +722,10 @@ impl Service {
         });
         if let Ok(manifest) = &entry.manifest {
             entry.about = manifest.about.clone();
+        }
+        // Nobody works on a copy.
+        if matches!(entry.kept.source, PluginSource::Repository(_)) {
+            return;
         }
         // Anew too: its folders may be others.
         let (say, id) = (self.say.clone(), entry.kept.id.clone());
@@ -527,6 +743,15 @@ impl Service {
         }
     }
 
+    /// The folder a plugin runs from.
+    fn folder_of(&self, at: usize) -> PathBuf {
+        let kept = &self.plugins[at].kept;
+        match &kept.source {
+            PluginSource::Folder(folder) => folder.clone(),
+            PluginSource::Repository(_) => self.host.folders.copy_of(&kept.id),
+        }
+    }
+
     /// What a plugin asks for, on this computer.
     fn asks_for(&self, at: usize) -> Option<PluginAccess> {
         let asked = &self.plugins[at].manifest.as_ref().ok()?.access;
@@ -540,16 +765,19 @@ impl Service {
         self.tell_settings(at);
         self.tell_shown(at);
         let access = self.asks_for(at);
+        let folder = self.folder_of(at);
         let entry = &mut self.plugins[at];
         entry.state = match (&entry.manifest, access) {
             _ if !entry.kept.enabled => PluginState::Off,
             (Ok(manifest), Some(access)) => {
                 if entry.kept.allowed.as_ref().is_some_and(|allowed| covers(allowed, &access)) {
-                    let PluginSource::Folder(folder) = &entry.kept.source;
+                    let projects = self.projects.as_ref().filter(|_| access.read_projects);
                     let plugin = crate::runner::Plugin {
                         manifest: manifest.clone(),
-                        folder: folder.clone(),
+                        folder,
+                        is_copy: matches!(entry.kept.source, PluginSource::Repository(_)),
                         access,
+                        projects: projects.cloned().unwrap_or_default(),
                         settings: entry.settings.subscribe(),
                         shown: entry.shown.subscribe(),
                     };
@@ -606,6 +834,12 @@ impl Service {
             id: entry.kept.id.clone(),
             about: entry.about.clone(),
             source: entry.kept.source.clone(),
+            // A change without a new version is not for users.
+            update: entry
+                .newer
+                .as_ref()
+                .map(|(_, version)| version.clone())
+                .filter(|version| *version != entry.about.version),
             full_access: is_full(&access, home),
             access,
             enabled: entry.kept.enabled,
@@ -626,6 +860,10 @@ fn give(giver: Result<Giver, Failure>, call: PluginCall, due: Due) {
         Ok(giver) => giver.give(Job { call, due }),
         Err(failure) => due.settle(Err(failure)),
     }
+}
+
+fn refused(why: String) -> Failure {
+    Failure::new(ErrorCode::PluginRefused, why)
 }
 
 fn unsaved(err: &io::Error) -> Failure {

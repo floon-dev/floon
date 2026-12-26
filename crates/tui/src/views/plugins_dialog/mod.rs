@@ -61,7 +61,7 @@ enum Page {
     Log(Option<String>),
     /// Whether to remove the plugin.
     Remove,
-    /// Where the plugin to add is.
+    /// Where the plugin to add is: a folder or an address.
     Add(TextInput),
 }
 
@@ -92,6 +92,8 @@ pub struct PluginsDialog {
     settings: Vec<Setting>,
     /// What went wrong with what the user wanted.
     error: Option<String>,
+    /// What floon is at for the user, as long as that takes.
+    waits: Option<&'static str>,
     list: ListScroll,
     details: ListScroll,
     /// How many lines the details have.
@@ -116,6 +118,7 @@ impl PluginsDialog {
             page: Page::Details,
             settings: Vec::new(),
             error: None,
+            waits: None,
             list: ListScroll::default(),
             details: ListScroll::default(),
             lines: 0,
@@ -224,12 +227,19 @@ impl PluginsDialog {
 
     /// Shows the plugin the user just added.
     pub fn added(&mut self, plugin: PluginId, plugins: &Plugins) {
+        self.waits = None;
         self.choose(Some(plugin), plugins);
     }
 
     /// Shows what went wrong.
     pub fn failed(&mut self, why: String) {
+        self.waits = None;
         self.error = Some(why);
+    }
+
+    /// What the user wanted is done.
+    pub fn done(&mut self) {
+        self.waits = None;
     }
 
     /// The plugin whose log shows.
@@ -270,13 +280,16 @@ impl PluginsDialog {
     fn answers(&self, plugins: &Plugins) -> Vec<(PluginsButton, &'static str, bool)> {
         use PluginsButton as B;
         match (&self.page, self.plugin(plugins)) {
-            (Page::Add(_), _) => vec![(B::Back, "Cancel", false), (B::AddFolder, "Add", true)],
+            (Page::Add(_), _) => vec![(B::Back, "Cancel", false), (B::AddTyped, "Add", true)],
             (Page::Remove, Some(_)) => {
                 vec![(B::Back, "Keep", false), (B::Remove, "Remove", false)]
             }
             (Page::Log(_), Some(_)) => vec![(B::Back, "Back", false), (B::Close, "Close", false)],
             (Page::Details, Some(plugin)) if plugin.state == PluginState::Asks => {
                 vec![(B::Close, "Close", false), (B::Allow, "Allow", true)]
+            }
+            (Page::Details, Some(plugin)) if plugin.update.is_some() => {
+                vec![(B::Close, "Close", false), (B::Update, "Update", true)]
             }
             _ => vec![(B::Close, "Close", false)],
         }
@@ -465,7 +478,8 @@ impl PluginsDialog {
             KeyCode::Enter | KeyCode::Right => {
                 // Straight to what it waits for, or to its settings.
                 let stops = self.stops(plugins);
-                let to = [Focus::Button(PluginsButton::Allow), Focus::Field(0)];
+                let button = [PluginsButton::Allow, PluginsButton::Update].map(Focus::Button);
+                let to = [button[0], button[1], Focus::Field(0)];
                 match to.into_iter().find(|to| stops.contains(to)) {
                     Some(to) => self.focus = to,
                     None => self.go(1, plugins),
@@ -625,23 +639,29 @@ impl PluginsDialog {
     fn press(&mut self, button: PluginsButton, plugins: &Plugins) -> PluginsOutcome {
         use PluginsButton as B;
         self.error = None;
+        // One after the other.
+        if self.waits.is_some() && matches!(button, B::AddTyped | B::Update) {
+            return PluginsOutcome::None;
+        }
         match button {
             B::Close => return PluginsOutcome::Close,
             B::Back => return self.back(),
             B::CopyNew => return PluginsOutcome::Copy(new_command()),
             B::Add => {
                 self.page = Page::Add(TextInput::default());
-                self.focus = Focus::Button(B::AddFolder);
+                self.focus = Focus::Button(B::AddTyped);
                 return PluginsOutcome::None;
             }
-            B::AddFolder => {
-                let Page::Add(folder) = &self.page else { return PluginsOutcome::None };
-                let folder = folder.value().trim();
-                if folder.is_empty() {
-                    self.error = Some("Enter the plugin's folder".into());
+            B::AddTyped => {
+                let Page::Add(typed) = &self.page else { return PluginsOutcome::None };
+                if typed.value().trim().is_empty() {
+                    self.error = Some("Enter an address or a folder".into());
                     return PluginsOutcome::None;
                 }
-                let source = PluginSource::Folder(folder.into());
+                let source = PluginSource::typed(typed.value());
+                if matches!(source, PluginSource::Repository(_)) {
+                    self.waits = Some("Fetching…");
+                }
                 return PluginsOutcome::Ask(PluginRequest::Add { source });
             }
             _ => {}
@@ -653,6 +673,10 @@ impl PluginsDialog {
             B::TurnOn => PluginRequest::Enable { plugin: id, enabled: true },
             B::TurnOff => PluginRequest::Enable { plugin: id, enabled: false },
             B::Restart => PluginRequest::Restart { plugin: id },
+            B::Update => {
+                self.waits = Some("Updating…");
+                PluginRequest::Update { plugin: id }
+            }
             B::Remove => PluginRequest::Remove { plugin: id },
             B::Log => {
                 self.page = Page::Log(None);
@@ -666,7 +690,7 @@ impl PluginsDialog {
                 self.details = ListScroll::default();
                 return PluginsOutcome::None;
             }
-            B::Close | B::Back | B::CopyNew | B::Add | B::AddFolder => {
+            B::Close | B::Back | B::CopyNew | B::Add | B::AddTyped => {
                 return PluginsOutcome::None;
             }
         })
@@ -750,6 +774,7 @@ mod tests {
             id: PluginId(id.into()),
             about: PluginAbout { name: id.to_uppercase(), ..PluginAbout::default() },
             source: PluginSource::Folder(format!("/plugins/{id}").into()),
+            update: None,
             access: PluginAccess { rights: vec![Right::AgentsRead], ..PluginAccess::default() },
             full_access: false,
             enabled: state != PluginState::Off,
@@ -946,6 +971,21 @@ mod tests {
     }
 
     #[test]
+    fn a_newer_version_is_one_key_away() {
+        let mut one = plugin("a", PluginState::Running);
+        one.update = Some("1.1.0".into());
+        let all = plugins(vec![one]);
+        let mut dialog = PluginsDialog::new(&all);
+        dialog.key(KeyCode::Enter.into(), &all);
+        let updates = PluginRequest::Update { plugin: PluginId("a".into()) };
+        assert_eq!(asked(dialog.key(KeyCode::Enter.into(), &all)), [updates]);
+        let now = plugins(vec![plugin("a", PluginState::Starting)]);
+        dialog.follow(&now, &all);
+        dialog.done();
+        assert_eq!((dialog.focus, dialog.waits), (Focus::List, None));
+    }
+
+    #[test]
     fn a_folder_is_added() {
         let none = plugins(Vec::new());
         let mut dialog = PluginsDialog::new(&none);
@@ -963,6 +1003,17 @@ mod tests {
         dialog.follow(&all, &none);
         dialog.added(PluginId("a".into()), &all);
         assert!(matches!(dialog.page, Page::Details) && dialog.settings.len() == 4);
+        // One from elsewhere takes a while, and is asked for once.
+        dialog.click(add, &all);
+        dialog.paste("github.com/me/two");
+        let adds =
+            [PluginRequest::Add { source: PluginSource::typed("https://github.com/me/two") }];
+        assert_eq!(asked(dialog.key(KeyCode::Enter.into(), &all)), adds);
+        assert_eq!(asked(dialog.key(KeyCode::Enter.into(), &all)), []);
+        dialog.failed("No connection".into());
+        assert_eq!(asked(dialog.key(KeyCode::Enter.into(), &all)), adds);
+        dialog.done();
+        dialog.key(KeyCode::Esc.into(), &all);
         // Cancel is a button like the others.
         dialog.click(add, &all);
         dialog.key(KeyCode::Tab.into(), &all);

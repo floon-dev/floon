@@ -6,7 +6,7 @@
 //! are. A part holds a [`PartServer`]; the engine's end is a
 //! [`Desk`].
 
-use std::{collections::BTreeSet, sync::Arc};
+use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
 
 use client::Screens;
 use model::PaneId;
@@ -62,6 +62,8 @@ pub enum ForPlugins {
     Ui(PluginId, UiRequest, Due),
     /// These views show now, in any interface.
     Shown(BTreeSet<PluginViewIn>),
+    /// The folders of the projects there are now. Told first of all.
+    Projects(Vec<PathBuf>),
 }
 
 impl<Request, State: Default + PartialEq> PartServer<Request, State> {
@@ -231,6 +233,7 @@ impl Engine {
         }
         // Interfaces may show some already.
         if serves {
+            self.tell_projects();
             self.tell_shown(self.clients.plugin_views());
         }
     }
@@ -242,6 +245,11 @@ impl Engine {
 
     pub(crate) fn tell_shown(&self, views: BTreeSet<PluginViewIn>) {
         let _ = self.plugins.ask(ForPlugins::Shown(views));
+    }
+
+    pub(crate) fn tell_projects(&self) {
+        let roots = self.workspace.projects.iter().map(|project| project.root.clone());
+        let _ = self.plugins.ask(ForPlugins::Projects(roots.collect()));
     }
 
     pub(crate) fn on_visited_screen(&self, pane: PaneId) {

@@ -304,10 +304,12 @@ pub enum PluginsHit {
 pub enum PluginsButton {
     /// Copies the command that makes a plugin.
     CopyNew,
-    /// Asks for the folder of a plugin to add.
+    /// Asks where the plugin to add is.
     Add,
-    /// Adds the plugin in the folder typed.
-    AddFolder,
+    /// Adds the plugin that is where was typed.
+    AddTyped,
+    /// Has the plugin be of its newest version.
+    Update,
     /// Allows the plugin what it asks for.
     Allow,
     TurnOn,

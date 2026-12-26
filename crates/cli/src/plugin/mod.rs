@@ -33,10 +33,13 @@ pub enum Action {
         /// The folder to make, named after the plugin, e.g. ci-status.
         folder: PathBuf,
     },
-    /// Use the plugin in a folder: its changes take effect at once.
+    /// Add a plugin: from a git repository, or a folder it is used in.
     Add {
+        /// An address, e.g. github.com/you/ci-status, with #v1.2.0 after it
+        /// for a tag, branch or commit; or a folder, whose changes take
+        /// effect at once.
         #[arg(default_value = ".")]
-        folder: PathBuf,
+        from: String,
         /// Allow what it asks for, without a question.
         #[arg(long)]
         yes: bool,
@@ -69,6 +72,14 @@ pub enum Action {
     Restart {
         /// Its id or name.
         plugin: String,
+    },
+    /// Update a plugin that came from a git repository; without one, all.
+    Update {
+        /// Its id or name.
+        plugin: Option<String>,
+        /// Allow what it asks for, without a question.
+        #[arg(long)]
+        yes: bool,
     },
     /// Run a command of a plugin's; without one, list its commands.
     Run {
@@ -120,7 +131,7 @@ pub enum Action {
         #[arg(long, conflicts_with = "value", requires = "setting")]
         unset: bool,
     },
-    /// Remove a plugin and what it kept; its folder stays.
+    /// Remove a plugin and what it kept; a folder it was used in stays.
     Remove {
         /// Its id or name.
         plugin: String,
@@ -186,7 +197,8 @@ pub fn run(paths: &meta::Paths, action: Action) -> miette::Result<()> {
         }
         match action {
             Action::New { folder } => new(&mut floon, &folder).await,
-            Action::Add { folder, yes } => add(&mut floon, &folder, yes).await,
+            Action::Add { from, yes } => add(&mut floon, source(&from)?, yes).await,
+            Action::Update { plugin, yes } => update(&mut floon, plugin.as_deref(), yes).await,
             Action::List { json } => list(&floon, json),
             Action::Allow { plugin, yes } => {
                 let Plugin { id, about, state, .. } = find(&floon, &plugin)?.clone();
@@ -265,7 +277,7 @@ fn find<'a>(floon: &'a Running, named: &str) -> miette::Result<&'a Plugin> {
 /// Turns on a plugin just made. What it asks for is floon's own choice, and
 /// little.
 async fn new(floon: &mut Running, folder: &Path) -> miette::Result<()> {
-    add(floon, folder, true).await?;
+    add(floon, source_in(folder)?, true).await?;
     let id = floon.plugins.plugins.iter().find(|plugin| is_in(plugin, folder));
     let id = id.map(|plugin| plugin.id.to_string()).unwrap_or_default();
     let name = meta::APP_NAME;
@@ -276,17 +288,34 @@ async fn new(floon: &mut Running, folder: &Path) -> miette::Result<()> {
 }
 
 fn is_in(plugin: &Plugin, folder: &Path) -> bool {
-    let PluginSource::Folder(own) = &plugin.source;
+    let PluginSource::Folder(own) = &plugin.source else { return false };
     folder.canonicalize().is_ok_and(|folder| folder == *own)
 }
 
-async fn add(floon: &mut Running, folder: &Path, yes: bool) -> miette::Result<()> {
-    // As seen from here: floon runs in a folder of its own.
-    let folder =
-        folder.canonicalize().map_err(|_| miette!("{} is not a folder", folder.display()))?;
-    let source = PluginSource::Folder(folder);
-    let Answer::PluginAdded(added) = floon.ask(request(PluginRequest::Add { source })).await?
-    else {
+/// Where the plugin named `from` is: a folder that is there comes before an
+/// address that reads the same.
+fn source(from: &str) -> miette::Result<PluginSource> {
+    match PluginSource::typed(from) {
+        PluginSource::Repository(address) if !Path::new(from).is_dir() => {
+            Ok(PluginSource::Repository(address))
+        }
+        _ => source_in(Path::new(from)),
+    }
+}
+
+/// `folder`, as seen from here: floon runs in a folder of its own.
+fn source_in(folder: &Path) -> miette::Result<PluginSource> {
+    let whole = folder.canonicalize();
+    whole.map(PluginSource::Folder).map_err(|_| miette!("{} is not a folder", folder.display()))
+}
+
+async fn add(floon: &mut Running, source: PluginSource, yes: bool) -> miette::Result<()> {
+    if matches!(source, PluginSource::Repository(_)) {
+        ui::skip("Fetching", &source.for_people(ui::short_path));
+    }
+    // git may ask the user for a password first.
+    let added = floon.ask_patiently(request(PluginRequest::Add { source })).await?;
+    let Answer::PluginAdded(added) = added else {
         return Err(miette!("The plugin was not added"));
     };
     let plugin = find(floon, &added.plugin.0)?;
@@ -295,6 +324,39 @@ async fn add(floon: &mut Running, folder: &Path, yes: bool) -> miette::Result<()
         return allow(floon, &added.plugin, yes).await;
     }
     settled(floon, &added.plugin).await
+}
+
+/// Has `named` be of its newest version, or all that come from a
+/// repository.
+async fn update(floon: &mut Running, named: Option<&str>, yes: bool) -> miette::Result<()> {
+    // One that cannot be reached holds up no other.
+    let mut looked = Ok(());
+    let of = if let Some(named) = named {
+        vec![find(floon, named)?.id.clone()]
+    } else {
+        ui::skip("Looking", "for newer versions");
+        looked = floon.ask_patiently(request(PluginRequest::LookForUpdates)).await.map(drop);
+        let newer = floon.plugins.plugins.iter().filter(|plugin| plugin.update.is_some());
+        newer.map(|plugin| plugin.id.clone()).collect()
+    };
+    if of.is_empty() && looked.is_ok() {
+        ui::done("Your plugins are up to date.");
+    }
+    for id in of {
+        let before = find(floon, &id.0)?.about.version.clone();
+        floon.ask_patiently(request(PluginRequest::Update { plugin: id.clone() })).await?;
+        let Plugin { about, state, .. } = find(floon, &id.0)?.clone();
+        if about.version == before {
+            ui::skip(&about.name, &format!("is up to date, {before}"));
+        } else {
+            ui::step("Updated", &format!("{} {before} to {}", about.name, about.version));
+        }
+        match state {
+            PluginState::Asks => allow(floon, &id, yes).await?,
+            _ => settled(floon, &id).await?,
+        }
+    }
+    looked
 }
 
 /// Shows what the plugin asks for, and allows it if the user agrees.
@@ -507,8 +569,10 @@ fn list(floon: &Running, json: bool) -> miette::Result<()> {
     for plugin in plugins {
         let state = plugin.state.for_people();
         let full = if plugin.full_access { "  ·  full access" } else { "" };
-        let PluginSource::Folder(folder) = &plugin.source;
-        let detail = format!("{}  ·  {state}{full}  ·  {}", plugin.id, ui::short_path(folder));
+        let from = plugin.source.for_people(ui::short_path);
+        let newer = plugin.update.as_ref().map(|newer| format!("  ·  {newer} is out"));
+        let newer = newer.unwrap_or_default();
+        let detail = format!("{}  ·  {state}{full}{newer}  ·  {from}", plugin.id);
         let on = matches!(plugin.state, PluginState::Running | PluginState::Waiting);
         ui::entry(on, &plugin.about.name, &detail);
     }

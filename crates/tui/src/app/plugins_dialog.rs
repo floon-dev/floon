@@ -20,6 +20,8 @@ use crate::{
 pub(super) enum DialogAsk {
     /// The end of a plugin's log.
     Log(PluginId),
+    /// A newer version, which the dialog waits for.
+    Update,
     /// Something to do, which shows in how the plugins are.
     Done,
 }
@@ -80,6 +82,7 @@ impl App {
     fn ask_plugins(&mut self, request: PluginRequest) {
         let ask = match &request {
             PluginRequest::ReadLog { plugin } => DialogAsk::Log(plugin.clone()),
+            PluginRequest::Update { .. } => DialogAsk::Update,
             _ => DialogAsk::Done,
         };
         let id = self.engine.send(Command::Plugin(request));
@@ -99,6 +102,14 @@ impl App {
             && !self.plugins_asks.values().any(|ask| matches!(ask, DialogAsk::Log(_)))
         {
             self.ask_plugins(PluginRequest::ReadLog { plugin });
+        }
+    }
+
+    pub(super) fn on_plugins_done(&mut self, request: RequestId) {
+        if self.plugins_asks.remove(&request) == Some(DialogAsk::Update)
+            && let Some(dialog) = &mut self.plugins_dialog
+        {
+            dialog.done();
         }
     }
 

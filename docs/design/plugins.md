@@ -154,6 +154,10 @@ project holds them.
 - Some rights no plugin may ask for: the user's devices, plugins, sync,
   joined sessions, stopping and updating floon.
 - floon's own folders stay hidden, also in a folder the user allowed.
+- `read = ["projects"]` is the projects there are, not the folders there were
+  when it was allowed: the sandbox is made with them, so the plugin starts
+  again when they change. A project that holds the home folder is left out,
+  as reading that is full access.
 - Libraries come from npm, fetched in the sandbox and without running their
   scripts.
 - Bun stays replaceable: plugins speak only the protocol, and use what Node
@@ -167,6 +171,20 @@ second, 4 MB a message, 64 requests at once, 1000 printed lines a second,
 stays off after the fifth time. One that leaves what floon says unread for
 30 seconds has hung, and is started again too. When a run ends, everything
 it started ends with it.
+
+## From a repository
+
+- **floon keeps a copy** of the newest commit in its own folder, fetched with
+  the user's own git, so private repositories work as they do elsewhere. It
+  is code nobody checked: hooks do not run, links in it are written as text,
+  submodules are left out, and git may use https and ssh only.
+- **A copy is what its author released.** The plugin cannot change it, and
+  floon does not watch it, as it does a folder someone works on.
+- **Nothing updates by itself.** Once a day floon compares the commit with
+  the repository's and reads the version where that is another. It installs
+  when the user says so, as an author's account may be taken over.
+- **An update takes the place of the old copy in one move**, and the program
+  starts again. Asking for more waits, as with every plugin.
 
 ## Commands and settings
 
@@ -250,7 +268,6 @@ How blocks go to and fro:
 ### What the protocol gains
 
 - **More that floon asks of plugins**, for hooks and providers.
-- **`plugin.*`** grows by installing from an address.
 
 ### The Plugins dialog
 
@@ -318,7 +335,7 @@ with the end-to-end tests and are never listed:
 5. **The guide.** Built: the page, what looks things up in it (`floon plugin
    docs <name>`) and shows what was made (`floon plugin show`). Proof: the
    four agents each made a plugin from it alone (`tests/e2e/guide.py`).
-6. **From a git address,** with updates.
+6. **From a git address,** with updates. Built.
 7. **The list:** repository, website, Discover.
 
 Hooks, providers, web pages, themes and plugins on the phone come after, as

@@ -391,7 +391,7 @@ start = "always"               # or "when_used", with commands or views
 # What it asks for. All may be left out.
 rights = ["workspace.read", "agents.read"]
 net = ["api.github.com", "*.example.com", "localhost:8080"]
-read = ["~/notes"]
+read = ["projects", "~/notes"]
 write = ["~/notes/plugin"]
 
 # For others, once it is published. All may be left out.
@@ -440,7 +440,8 @@ user sees the list.
 |---|---|
 | `rights` | Parts of floon, below |
 | `net` | Hosts, over HTTP and HTTPS. `*.example.com` is all below it, `*` any. A port other than 80 and 443 is named: `localhost:8080`. A computer in the user's own network only by its exact name |
-| `read`, `write` | Folders and files, from `/` or `~/`. `write` reads too |
+| `read` | Folders and files, from `/` or `~/`. `"projects"` is the folders of all the user's projects |
+| `write` | The same, but for `"projects"`. It may read these too |
 | `access = "full"` | Everything the user can do, in place of `net`, `read` and `write` |
 
 | Right | Lets it |
@@ -459,7 +460,10 @@ right, and one refused says which: ``This needs the right `agents` ``.
 Files and repositories are those of the user's projects, wherever floon is
 asked for them. **What stands in a file, a plugin reads itself**, with Bun or
 Node, and needs its folder in `read` for that: `files.read` finds files and
-says what changed, and no right opens them.
+says what changed, and no right opens them. A plugin for others asks for
+`read = ["projects"]`, as it cannot know their folders. It starts again when
+the user adds or removes a project; one that holds the user's whole home
+folder is not there for it.
 
 `workspace`, `agents`, `terminals`, `files`, `databases`, `sharing`, any
 `write` and `access = "full"` show as **full access**, as they reach beyond
@@ -487,7 +491,7 @@ agent asks its user to do that, does not do it itself, and goes on once
 | "asks for your permission" | **Plugins** in floon's bottom bar, or `floon plugin allow <id>` |
 | "This needs the right …" | Add it to `rights` |
 | "Not allowed to reach …" | Add the host to `net` |
-| A file that is there is not found | Add its folder to `read` |
+| A file that is there is not found | Add its folder to `read`, or `"projects"` |
 | "… is in no project" | floon finds and compares files in projects only; read others with `read` |
 | A panel stays empty | Call `floon.view` for it as the program starts |
 | "The plugin does not say what … does" | Call `floon.command` for it as the program starts |
@@ -497,22 +501,37 @@ agent asks its user to do that, does not do it itself, and goes on once
 ## Using and sharing it
 
 **Plugins** in floon's bottom bar shows the plugins, what each may do, its
-settings and its log, and adds and removes them. In a terminal:
+settings and its log, and adds, updates and removes them. In a terminal:
 
 ```sh
-floon plugin add ./ci-status       # use a folder where it is
+floon plugin add github.com/you/ci-status  # floon keeps a copy of it
+floon plugin add ./ci-status       # uses a folder where it is
+floon plugin update                # all that have a newer version; or name one
 floon plugin list
 floon plugin run ci-status         # its commands; with one, runs it
 floon plugin show ci-status        # its views; with one, prints what it shows
 floon plugin set ci-status         # its settings
 floon plugin disable ci-status     # and enable, restart
-floon plugin remove ci-status      # forgets it and its data; the folder stays
+floon plugin remove ci-status      # forgets it and its data; your folder stays
 ```
 
-To share one, put its folder in a git repository. Others clone it and run
-`floon plugin add` on it. Installing from an address, a public list and a
-search in floon are [planned](../roadmap.md#plugins); the manifest is ready
-for them.
+**To share one, push its folder to a git repository** of its own, with
+`plugin.toml` at the top. Others add it by its address, and allow what it
+asks for. Any host does, over https or ssh, a private one too for those git
+lets in.
+
+- **Raise `version` with each release.** floon looks once a day whether the
+  main branch has another one, and offers it; the user updates. A change
+  without a new version is offered to nobody.
+- **An update that asks for more** waits until the user allows that.
+- **`#v1.2.0` after the address** stays with a tag, a branch or a commit.
+- **Libraries** are fetched when it is installed, those of `bun.lock` if
+  that is in the repository: put it there, and leave `node_modules` out.
+- **Try it as others get it:** `floon plugin remove ci-status`, then add it by
+  its address. In a copy, links lead nowhere and nothing is built.
+
+A public list and a search in floon are [planned](../roadmap.md#plugins); the
+manifest is ready for them.
 
 ## Other languages
 
