@@ -7,6 +7,7 @@ website-dev` starts both. Not deployed."""
 
 import os
 import sys
+import threading
 import time
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -16,13 +17,20 @@ import build
 
 ROOT = Path(__file__).resolve().parent
 PORT = int(os.environ.get("PORT", "8000"))
+BUILDING = threading.Lock()
 RELOAD = b"<script>new EventSource('/__reload').onmessage = () => location.reload();</script>"
 
 
 def rebuild():
     """Builds the pages when a source is newer than they are."""
-    pages = [ROOT / f"{file.stem}.html" for file in (build.SRC / "pages").glob("*.html")]
-    built = min((page.stat().st_mtime_ns if page.is_file() else 0 for page in pages), default=0)
+    with BUILDING:
+        rebuild_once()
+
+
+def rebuild_once():
+    # Written last.
+    last = ROOT / "sitemap.xml"
+    built = last.stat().st_mtime_ns if last.is_file() else 0
     if any(source.stat().st_mtime_ns > built for source in build.sources()):
         try:
             build.build()

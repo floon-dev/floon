@@ -297,8 +297,9 @@ it.
 The code stays in its author's repository. The list is a repository of
 ours, `floon-dev/plugins`, with one small file for each plugin,
 `plugins/<id>.json`: its repository, the commit that is listed, and what its
-manifest says of it and asks for. The page on floon.dev is made from the same
-files. No server to run, and nothing in a plugin changes when it is listed.
+manifest says of it and asks for. The pages on floon.dev are made from the same
+files, one for each plugin, within the hour of a change. No server to run, and
+nothing in a plugin changes when it is listed.
 
 - **floon fetches the list with git and keeps it,** and the service searches
   that copy: at once, without a network, and without telling anyone what is
@@ -354,7 +355,8 @@ with the end-to-end tests and are never listed:
    four agents each made a plugin from it alone (`tests/e2e/guide.py`).
 6. **From a git address,** with updates. Built.
 7. **The list.** Built: the search, Discover, `floon plugin publish` and the
-   check of an entry. Its page on floon.dev is still to come.
+   check of an entry. Its pages on floon.dev are made from the same files
+   (`website/plugin_pages.py`).
 
 Hooks, providers, web pages, themes and plugins on the phone come after, as
 they are needed.

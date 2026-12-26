@@ -1,0 +1,127 @@
+<script type="speculationrules">{"prerender": [{"where": {"href_matches": "/plugins/*"}, "eagerness": "moderate"}]}</script>
+<script type="module">
+// All plugins, fetched once someone is about to need them.
+let all;
+const known = () => all ??= fetch('/plugins/all.json').then((answer) => {
+  if (!answer.ok) throw new Error(answer.status);
+  return answer.json();
+}).catch((error) => { all = undefined; throw error; });
+const safe = (text) => String(text).replace(/[&<>"']/g, (sign) => `&#${sign.charCodeAt()};`);
+// As fill() in plugin_pages.py, for what a card has.
+const fill = (text, values) => text
+  .replace(/\[\[\?(\w+)\]\]([^]*?)\[\[\/\1\]\]/g, (_, name, inner) => (values[name] ? inner : ''))
+  .replace(/\[\[(\w+)\]\]/g, (_, name) => safe(values[name] ?? ''));
+
+// Install opens a sheet; where that fails, the link leads to the page.
+const sheet = document.querySelector('[data-sheet]');
+const part = (name) => sheet.querySelector(`[data-${name}]`);
+const show = (plugin) => {
+  part('tile').innerHTML = plugin.icon ? `<img class="size-[60%] object-contain" src="${safe(plugin.icon)}" alt="">` : `<span class="font-round text-[1.9em] leading-none font-[600] text-accent-deep">${safe(plugin.letter)}</span>`;
+  sheet.querySelector('h2').textContent = plugin.name;
+  part('author').textContent = `by ${plugin.author}`;
+  part('id').textContent = plugin.id;
+  part('copy').dataset.copy = `floon plugin add ${plugin.id}`;
+  part('more').href = `/plugins/${plugin.id}/`;
+  const lines = plugin.access.length ? plugin.access : [['floon', 'Nothing but run']];
+  part('access').innerHTML = lines.map(([kind, line]) => `<li><svg aria-hidden="true"><use href="#p-${safe(kind)}"/></svg><span>${safe(line)}</span></li>`).join('');
+  part('full').innerHTML = plugin.full ? '<b class="font-semibold text-[#7A3B1E]">Full access:</b> add it if you trust who made it. floon asks you before it runs.' : 'floon asks you before it runs.';
+  sheet.showModal();
+};
+document.addEventListener('click', async (event) => {
+  const link = event.target.closest('[data-install]');
+  if (!link || event.metaKey || event.ctrlKey || event.shiftKey) return;
+  event.preventDefault();
+  try {
+    const plugin = (await known()).find(({ id }) => id === link.dataset.install);
+    show(plugin);
+  } catch { location.href = link.href; }
+});
+document.addEventListener('pointerover', (event) => { if (event.target.closest?.('[data-install]')) known().catch(() => {}); }, { passive: true });
+part('close').addEventListener('click', () => sheet.close());
+sheet.addEventListener('click', (event) => { if (event.target === sheet) sheet.close(); });
+
+// The search. It finds what floon's own does: every word, anywhere, and
+// first where the name starts so.
+const form = document.querySelector('[data-search]');
+if (form) {
+  const field = form.elements.q;
+  const cards = document.querySelector('[data-cards]');
+  const pager = document.querySelector('[data-pager]');
+  const heading = document.querySelector('[data-heading]');
+  const nothing = document.querySelector('[data-nothing]');
+  const card = document.querySelector('template[data-card]').innerHTML;
+  const before = { cards: [...cards.childNodes], heading: heading.textContent };
+  const step = 12;
+  let shown = step;
+  const search = (plugins, text) => {
+    const words = text.split(/\s+/);
+    const rank = ({ id, name }) => (name.toLowerCase().startsWith(text) || id.startsWith(text) ? 0 : name.toLowerCase().includes(text) ? 1 : 2);
+    return plugins
+      .filter((plugin) => {
+        const whole = [plugin.name, plugin.id, plugin.description, plugin.author, ...plugin.categories].join(' ').toLowerCase();
+        return words.every((word) => whole.includes(word));
+      })
+      .map((plugin, at) => [rank(plugin), at, plugin])
+      .sort((a, b) => a[0] - b[0] || a[1] - b[1])
+      .map(([, , plugin]) => plugin);
+  };
+  const draw = async () => {
+    const text = field.value.trim().toLowerCase();
+    form.querySelector('[data-clear]').style.display = field.value ? 'grid' : '';
+    form.querySelector('[data-hint]').style.display = field.value ? 'none' : '';
+    const address = new URL(location.href);
+    if (text) address.searchParams.set('q', field.value.trim()); else address.searchParams.delete('q');
+    if (address.href !== location.href) history.replaceState(history.state, '', address);
+    document.body.toggleAttribute('data-searching', Boolean(text));
+    if (!text) {
+      cards.replaceChildren(...before.cards);
+      heading.textContent = before.heading;
+      nothing.style.display = '';
+      pager.style.display = '';
+      form.nextElementSibling?.remove();
+      return;
+    }
+    const plugins = await known().catch(() => null);
+    if (!plugins || field.value.trim().toLowerCase() !== text) return;
+    const found = search(plugins, text);
+    const said = field.value.trim();
+    heading.textContent = found.length ? `${found.length} ${found.length === 1 ? 'plugin' : 'plugins'} for “${said}”` : `Nothing for “${said}”`;
+    cards.innerHTML = found.slice(0, shown).map((plugin) => fill(card, plugin)).join('');
+    for (const one of cards.children) one.classList.add('in');
+    if (found.length > shown) {
+      const more = document.createElement('li');
+      more.className = 'col-span-full flex justify-center pt-6';
+      more.innerHTML = '<button class="button button-soft h-12 px-7 text-[17px]" type="button">Show more</button>';
+      more.firstChild.addEventListener('click', () => { shown += step; draw(); });
+      cards.append(more);
+    }
+    pager.style.display = 'none';
+    nothing.style.display = found.length ? '' : 'flex';
+    nothing.querySelector('[data-idea]').textContent = text.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30) || 'my-plugin';
+  };
+  form.addEventListener('submit', (event) => { event.preventDefault(); field.blur(); });
+  form.addEventListener('reset', () => { setTimeout(() => { shown = step; draw(); field.focus(); }); });
+  field.addEventListener('focus', () => known().catch(() => {}), { once: true });
+  field.addEventListener('input', () => { shown = step; draw(); });
+  field.addEventListener('keydown', (event) => { if (event.key === 'Escape' && field.value) { event.preventDefault(); form.reset(); } });
+  addEventListener('keydown', (event) => {
+    if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || sheet.open || event.target.closest?.('input, textarea')) return;
+    event.preventDefault();
+    field.focus();
+  });
+  const asked = new URLSearchParams(location.search).get('q');
+  if (asked) { field.value = asked; draw(); }
+}
+
+// A plugin's icon goes along to its page, and back to its card.
+const idOf = (address) => address?.match(/\/plugins\/([a-z0-9-]+)\/$/)?.[1];
+const iconOf = (id) => id && document.querySelector(`a[data-plugin="${id}"]`)?.closest('li, article')?.querySelector('[data-icon]');
+const named = (icon, event) => {
+  if (!icon || !event.viewTransition) return;
+  icon.style.viewTransitionName = 'plugin-icon';
+  event.viewTransition.finished.finally(() => { icon.style.viewTransitionName = ''; });
+};
+const pathOf = (entry) => entry?.url && new URL(entry.url).pathname;
+addEventListener('pageswap', (event) => named(iconOf(idOf(pathOf(event.activation?.entry))), event));
+addEventListener('pagereveal', (event) => named(iconOf(idOf(pathOf(window.navigation?.activation?.from))), event));
+</script>

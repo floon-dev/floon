@@ -1,0 +1,80 @@
+{{plugins signs}}
+  <section class="mx-auto max-w-[1200px] px-6 pt-5 max-[600px]:px-3.5 max-[600px]:pt-3" aria-labelledby="plugin-name">
+    <nav class="flex items-center gap-1.5 px-1 text-[15.5px] text-muted" aria-label="Where you are"><a class="transition-colors hover:text-ink" href="/plugins/">Plugins</a><span aria-hidden="true">›</span><a class="transition-colors hover:text-ink" href="/plugins/category/[[key]]/">[[category]]</a></nav>
+    <!-- The plugin hangs in its light, from somewhere above. -->
+    <div class="[[sky]] relative isolate mt-3.5 grid grid-cols-[minmax(0,1fr)_340px] items-center gap-x-8 overflow-hidden rounded-[44px] px-16 py-16 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.55)] max-[900px]:grid-cols-1 max-[900px]:px-10 max-[900px]:pt-[214px] max-[900px]:pb-10 max-[600px]:rounded-[32px] max-[600px]:px-5 max-[600px]:pt-[172px] max-[600px]:pb-5">
+      <img class="pointer-events-none absolute right-[-120px] bottom-[-70px] -z-10 w-[640px] max-w-none opacity-90 max-[900px]:right-[-160px] max-[900px]:bottom-auto max-[900px]:top-[70px] max-[900px]:w-[460px] max-[600px]:top-[14px] max-[600px]:w-[380px]" src="/img/cloud-1.webp" width="1200" height="520" alt="" decoding="async">
+      <div class="min-w-0">
+        <h1 class="flex flex-wrap items-center gap-x-3 font-round text-[clamp(40px,5.400vw,68px)] leading-[1.02] font-[560] tracking-[-0.042em]" id="plugin-name">[[name]][[?official]]<span class="[&>svg]:size-[34px] max-[600px]:[&>svg]:size-[26px]">{{plugins official}}</span>[[/official]]</h1>
+        <p class="mt-4 max-w-[540px] text-[22px] leading-[1.42] text-balance text-body max-[600px]:mt-3 max-[600px]:text-[19px]">[[description]].</p>
+        <p class="mt-3 text-[16px] text-ink/70">by [[author]] <span aria-hidden="true">·</span> [[version]] <span aria-hidden="true">·</span> <time datetime="[[updated_day]]">[[updated]]</time></p>
+        <div class="glass mt-8 max-w-[540px] rounded-[30px] p-3 max-[600px]:mt-6 max-[600px]:rounded-[28px] max-[600px]:p-2" id="install">
+          {{plugins command}}
+          <p class="px-3 pt-3 pb-1.5 text-[15.5px] leading-[1.45] text-body">Run it in a terminal. Or in floon: <span class="whitespace-nowrap"><b class="font-semibold text-ink">Plugins</b> › <b class="font-semibold text-ink">Discover</b></span>. New here? <a class="font-medium text-accent-ink underline decoration-accent-ink/35 underline-offset-3 hover:decoration-accent-ink" href="/#install">Get floon first</a>.</p>
+        </div>
+      </div>
+      <span class="thread large right-[170px] left-auto! [--long:128px] max-[900px]:right-auto max-[900px]:left-[110px]! max-[900px]:[--long:46px] max-[600px]:left-[76px]! max-[600px]:[--long:30px]" aria-hidden="true"><span class="tile size-[208px] rounded-[58px] text-[46px] max-[900px]:size-[128px] max-[900px]:rounded-[36px] max-[900px]:text-[28px] max-[600px]:size-[112px] max-[600px]:rounded-[32px]" data-hero-icon>{{plugins tile}}</span></span>
+    </div>
+  </section>
+
+  [[?only]]
+  <section class="mx-auto max-w-[1200px] px-6 pt-8 max-[600px]:px-3.5 max-[600px]:pt-5" aria-label="Picture">
+    <div class="reveal window relative rounded-[22px] max-[600px]:rounded-2xl"><img class="block h-auto w-full" src="[[image]]" width="[[image_width]]" height="[[image_height]]" alt="[[image_called]]" loading="lazy" decoding="async"></div>
+  </section>
+  [[/only]]
+  [[?several]]
+  <section class="reveal scrollbar-none mt-8 flex snap-x snap-mandatory scroll-px-[max(24px,calc((100vw-1152px)/2))] gap-5 overflow-x-auto px-[max(24px,calc((100vw-1152px)/2))] pb-10 max-[600px]:mt-5 max-[600px]:scroll-px-3.5 max-[600px]:gap-3 max-[600px]:px-3.5 max-[600px]:pb-6" aria-label="Pictures" tabindex="0">
+    [[*images]]<div class="window window-small relative shrink-0 snap-start rounded-[22px] max-[600px]:rounded-2xl"><img class="block h-[480px] w-auto max-w-none max-[900px]:h-[min(400px,54vw)]" src="[[src]]" width="[[width]]" height="[[height]]" alt="[[called]]" loading="lazy" decoding="async"></div>[[/images]]
+  </section>
+  [[/several]]
+
+  <div class="mx-auto grid max-w-[1200px] grid-cols-[minmax(0,1fr)_360px] items-start gap-x-16 gap-y-8 px-6 pt-10 max-[600px]:gap-y-5 pb-20 max-[960px]:grid-cols-1 max-[600px]:px-3.5 max-[600px]:pt-5 max-[600px]:pb-14">
+    <article class="readme min-w-0 px-1 max-[960px]:order-2">
+      [[!readme]]
+      [[?bare]]<p>[[name]] says no more about itself here. Its <a href="[[repository]]" rel="nofollow ugc noopener">source</a> may.</p>[[/bare]]
+    </article>
+    <!-- On narrow screens the plugin's own words come before the details. -->
+    <aside class="flex flex-col gap-5 max-[960px]:contents" aria-label="About this plugin">
+      <section class="card rounded-[28px]! p-6" aria-labelledby="may-title">
+        <h2 class="font-round text-[21px] font-[560] tracking-[-0.02em]" id="may-title">What it may do</h2>
+        <ul class="access mt-4">
+          [[*access]]<li><svg aria-hidden="true"><use href="#p-[[kind]]"/></svg><span>[[line]]</span></li>[[/access]]
+          [[?nothing]]<li><svg aria-hidden="true"><use href="#p-floon"/></svg><span>Nothing but run</span></li>[[/nothing]]
+        </ul>
+        [[?full]]<p class="mt-4 rounded-[18px] bg-[#FFF1E6] px-4 py-3 text-[14.5px] leading-[1.45] text-[#7A3B1E]"><b class="font-semibold">Full access.</b> This reaches beyond any limit. Add it if you trust who made it.</p>[[/full]]
+        <p class="mt-4 text-[14.5px] leading-[1.5] text-muted">floon asks you before it runs.</p>
+      </section>
+      [[?added]]
+      <section class="card rounded-[28px]! p-6" aria-labelledby="adds-title">
+        <h2 class="font-round text-[21px] font-[560] tracking-[-0.02em]" id="adds-title">What it adds</h2>
+        <ul class="access mt-4">
+          [[*adds]]<li><svg aria-hidden="true"><use href="#p-[[kind]]"/></svg><span><b class="font-semibold text-ink">[[title]]</b><br>[[how]]</span></li>[[/adds]]
+          [[?settings]]<li><svg aria-hidden="true"><use href="#p-setting"/></svg><span><b class="font-semibold text-ink">Settings</b><br>[[settings]]</span></li>[[/settings]]
+        </ul>
+      </section>
+      [[/added]]
+      <section class="card rounded-[28px]! p-6 max-[960px]:order-3" aria-labelledby="details-title">
+        <h2 class="font-round text-[21px] font-[560] tracking-[-0.02em]" id="details-title">Details</h2>
+        <dl class="mt-4 grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-2.5 text-[16px] [&>dd]:text-right [&>dt]:text-muted">
+          <dt>Version</dt><dd>[[version]]</dd>
+          <dt>Updated</dt><dd>[[updated]]</dd>
+          [[?license]]<dt>License</dt><dd class="truncate">[[license]]</dd>[[/license]]
+          <dt>Categories</dt><dd class="flex flex-wrap justify-end gap-x-3">[[*tags]]<a class="link" href="/plugins/category/[[tag_key]]/">[[tag]]</a>[[/tags]]</dd>
+          <dt>Source</dt><dd class="truncate"><a class="link" href="[[repository]]" rel="nofollow ugc noopener">[[host]]</a></dd>
+          [[?homepage]]<dt>Website</dt><dd class="truncate"><a class="link" href="[[homepage]]" rel="nofollow ugc noopener">Open</a></dd>[[/homepage]]
+        </dl>
+        <p class="mt-5 border-t border-line pt-4 text-[14.5px] leading-[1.5] text-muted">You get exactly the commit that was checked, <code class="text-[13.5px]">[[commit]]</code>. Something wrong with it? <a class="link" href="https://github.com/floon-dev/plugins/issues/new?title=[[id]]">Tell us</a>.</p>
+      </section>
+    </aside>
+  </div>
+
+  [[?close]]
+  <section class="mx-auto max-w-[1200px] px-6 pb-20 max-[600px]:px-3.5 max-[600px]:pb-14" aria-labelledby="close-title">
+    <h2 class="px-1 font-round text-[34px] leading-[1.1] font-[560] tracking-[-0.032em] max-[600px]:text-[28px]" id="close-title">Goes well with it</h2>
+    <ul class="mt-6 grid grid-cols-3 gap-5 max-[1000px]:grid-cols-2 max-[640px]:grid-cols-1 max-[600px]:gap-4">
+[[*cards]]{{plugins card}}[[/cards]]
+    </ul>
+  </section>
+  [[/close]]
+{{plugins sheet}}
+{{plugins script}}

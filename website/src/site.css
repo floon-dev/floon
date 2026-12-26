@@ -5,6 +5,9 @@
 @source "./layout.html";
 @source "./pages";
 @source "./parts";
+@source "./plugins";
+@source "../build.py";
+@source "../plugin_pages.py";
 
 /* Fonts are served from this site, so no visitor data goes elsewhere. */
 @font-face { font-family: 'Fredoka'; font-weight: 300 700; font-display: swap; src: url(fonts/fredoka.woff2) format('woff2'); }
@@ -132,6 +135,34 @@
       radial-gradient(50% 70% at 82% 62%, rgb(255 240 220 / 0.9), transparent 72%),
       radial-gradient(70% 70% at 0% 100%, rgb(255 150 116 / 0.5), transparent 70%),
       linear-gradient(180deg, var(--color-ground) 0%, #FDEBDD 34%, #FFD2BC 68%, #FFB99C 100%);
+  }
+  /* The page of plugins opens under a clear sky, and each category has a
+     light of its own out of the same day. */
+  .sky-day {
+    background:
+      radial-gradient(56% 50% at 74% 44%, rgb(255 255 255 / 0.75), transparent 70%),
+      radial-gradient(70% 40% at 20% 100%, rgb(255 226 206 / 0.8), transparent 72%),
+      linear-gradient(180deg, #C9DFF0 0%, #D9E8F3 34%, #EAF0F3 64%, var(--color-ground) 100%);
+  }
+  .sky-amber {
+    background:
+      radial-gradient(80% 80% at 100% 0%, rgb(255 250 240 / 0.85), transparent 70%),
+      linear-gradient(180deg, #FFDDBB 0%, #FFE6CC 56%, #FFF1E0 100%);
+  }
+  .sky-noon {
+    background:
+      radial-gradient(70% 70% at 90% 0%, rgb(255 255 255 / 0.7), transparent 70%),
+      linear-gradient(180deg, #A9CFEE 0%, #C6E0F3 60%, #E2EEF5 100%);
+  }
+  .sky-rose {
+    background:
+      radial-gradient(80% 80% at 100% 0%, rgb(255 244 236 / 0.85), transparent 70%),
+      linear-gradient(190deg, #FAD3D6 0%, #F7C0C6 55%, #F6B3AC 100%);
+  }
+  .sky-mist {
+    background:
+      radial-gradient(80% 80% at 88% 0%, rgb(255 255 255 / 0.75), transparent 70%),
+      linear-gradient(180deg, #C5E3DB 0%, #D7EBE3 56%, #F0EEDF 100%);
   }
   /* A disc of the sun, low behind the phone. */
   .sun {
@@ -287,6 +318,80 @@
     box-shadow: inset 0 1px 0 #FFF, inset 0 -2px 3px rgb(120 70 46 / 0.08), 0 0 0 1px rgb(60 30 16 / 0.07), 0 2px 3px rgb(60 30 16 / 0.07), 0 12px 20px -10px rgb(96 44 22 / 0.35);
   }
 
+  .button-soft {
+    color: var(--color-ink);
+    background: linear-gradient(180deg, #FBF6F2, #F3EBE4);
+    box-shadow: inset 0 1px 0 #FFF, 0 0 0 1px rgb(60 30 16 / 0.09), 0 1px 2px rgb(60 30 16 / 0.08);
+  }
+  .button-soft:hover { color: var(--color-on-accent); background: linear-gradient(180deg, #FF9A7E 0%, #FF7A5C 52%, #F9694A 100%); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.55), 0 1px 2px rgb(150 50 24 / 0.35), 0 8px 16px -8px rgb(240 88 56 / 0.65); }
+
+  /* What hangs on a thread `--long`, tied at the top of its place, and
+     swings around that. `left` is where the thread is. */
+  .thread { position: absolute; top: 0; left: 0; display: flex; flex-direction: column; align-items: center; width: 0; transform-origin: 50% 0; }
+  .thread::before { content: ''; flex-shrink: 0; width: 2px; height: calc(var(--long) + 3px); margin-bottom: -3px; background: linear-gradient(90deg, #B4604C, #93493A 60%); }
+  .thread > .tile { position: relative; transition: translate 0.35s var(--ease-out-soft); }
+  .arm { position: absolute; transform-origin: 50% 0; }
+  .mobile { position: relative; width: 476px; height: 640px; }
+  @media (max-width: 1279px) { .mobile { zoom: 0.88; } }
+  @media (max-width: 1000px) { .mobile { zoom: 0.78; height: 610px; margin: 0 auto; } }
+  @media (max-width: 600px) { .mobile { zoom: 0.65; } }
+  @media (max-width: 389px) { .mobile { zoom: 0.59; } }
+  @media (max-width: 345px) { .mobile { zoom: 0.53; } }
+  @media (prefers-reduced-motion: no-preference) {
+    .mobile .arm, .mobile .thread, .thread.large { animation: hang var(--time, 6s) ease-in-out infinite alternate; }
+    .thread.large { --sway: 1.6deg; }
+    .group\/card:hover .thread, .group\/card:focus-within .thread { animation: swing 2.2s var(--ease-out-soft); }
+  }
+  .mobile a:hover .tile { translate: 0 7px; }
+  @keyframes hang { from { rotate: calc(var(--sway) * -1); } to { rotate: var(--sway); } }
+  @keyframes swing { 0%, 100% { rotate: 0deg; } 14% { rotate: 7deg; } 34% { rotate: -5deg; } 54% { rotate: 3deg; } 74% { rotate: -1.4deg; } 88% { rotate: 0.5deg; } }
+
+  /* What a plugin may do and adds, a line for each. */
+  .access { display: grid; gap: 12px; font-size: 16px; line-height: 1.45; color: var(--color-body); }
+  .access li { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 12px; }
+  .access svg { width: 22px; height: 22px; color: var(--color-accent-ink); }
+  .access span { overflow-wrap: anywhere; }
+  .link { color: var(--color-accent-ink); text-decoration: underline; text-decoration-color: rgb(173 83 63 / 0.35); text-underline-offset: 3px; transition: text-decoration-color 0.2s; }
+  .link:hover { text-decoration-color: currentColor; }
+
+  .sheet { border: 0; box-shadow: 0 0 0 1px rgb(60 30 16 / 0.06), 0 50px 100px -30px rgb(60 24 12 / 0.6); }
+  .sheet::backdrop { background: rgb(38 24 20 / 0.32); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+  @media (prefers-reduced-motion: no-preference) {
+    .sheet[open] { animation: up 0.36s var(--ease-out-soft); }
+    .sheet[open]::backdrop { animation: show 0.3s; }
+  }
+  @keyframes show { from { opacity: 0; } }
+
+  /* Someone searches: only the field and what is found. */
+  [data-searching] [data-aside] { display: none !important; }
+  [data-searching] [data-intro] > div:last-of-type { grid-template-columns: minmax(0, 1fr); }
+  [data-searching] [data-intro] h1 { font-size: clamp(40px, 5vw, 64px); }
+  [data-searching] #make { display: none; }
+
+  /* A plugin's own words, from its README. */
+  .readme { font-size: 18px; line-height: 1.65; color: var(--color-body); overflow-wrap: break-word; }
+  .readme > :first-child { margin-top: 0; }
+  .readme :is(h3, h4, h5, h6) { margin: 1.7em 0 0.5em; font-family: var(--font-round); font-weight: 560; line-height: 1.2; letter-spacing: -0.024em; color: var(--color-ink); }
+  .readme h3 { font-size: 27px; }
+  .readme :is(h4, h5, h6) { font-size: 21px; }
+  .readme :is(p, ul, ol, pre, table, blockquote) { margin: 0 0 1.1em; }
+  .readme ul { list-style: none; }
+  .readme ul > li { position: relative; padding-left: 26px; }
+  .readme ul > li::before { content: ''; position: absolute; top: 0.62em; left: 4px; width: 8px; height: 8px; border-radius: 9px; background: var(--color-accent); }
+  .readme ol { list-style: decimal; padding-left: 26px; }
+  .readme ol > li::marker { font-weight: 600; color: var(--color-accent-ink); }
+  .readme li + li { margin-top: 0.4em; }
+  .readme strong { font-weight: 600; color: var(--color-ink); }
+  .readme a { color: var(--color-accent-ink); text-decoration: underline; text-decoration-color: rgb(173 83 63 / 0.35); text-underline-offset: 3px; }
+  .readme a:hover { text-decoration-color: currentColor; }
+  .readme code { padding: 2px 7px; border-radius: 7px; background: var(--color-well); font-size: 0.86em; }
+  .readme pre { overflow-x: auto; padding: 18px 22px; border-radius: 20px; background: var(--color-term); box-shadow: 0 16px 30px -18px rgb(92 34 16 / 0.5); }
+  .readme pre code { padding: 0; background: none; color: #E6E8ED; font-size: 15px; line-height: 1.6; }
+  .readme table { display: block; overflow-x: auto; border-spacing: 0; font-size: 16.5px; }
+  .readme :is(th, td) { padding: 9px 28px 9px 0; border-bottom: 1px solid var(--color-line); text-align: left; }
+  .readme th { font-weight: 600; color: var(--color-ink); }
+  .readme blockquote { padding-left: 18px; border-left: 3px solid var(--color-accent); }
+
   /* The drawn balloon lies over its still, and shows once it is drawn.
      The still stays and casts the shadow, which so is drawn only once. */
   [data-balloon] { position: relative; display: block; aspect-ratio: 108 / 124; }
@@ -338,4 +443,12 @@
     .js .reveal.in .pop { opacity: 1; scale: 1; }
     .js .reveal .pop.later { transition-delay: 0.85s; }
   }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; }
+  header { view-transition-name: header; }
+  [data-hero-icon] { view-transition-name: plugin-icon; }
+  ::view-transition-old(root), ::view-transition-new(root) { animation-duration: 0.24s; }
+  ::view-transition-group(plugin-icon) { animation-duration: 0.46s; animation-timing-function: var(--ease-out-soft); }
 }

@@ -1,0 +1,139 @@
+{{plugins signs}}
+  <!-- A clear morning. The balloon carries plugins here; once someone
+       searches, it makes room, and what is found stands right below. -->
+  <section class="sky-day relative -mt-[76px] overflow-x-clip pt-[76px]" aria-labelledby="plugins-title" data-intro>
+    <div class="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
+      [[?first]]
+      <div class="pass absolute top-[120px] left-[40%] w-[420px] opacity-90 max-[1000px]:top-[250px] max-[1000px]:left-[64%] max-[1000px]:w-[260px] max-[600px]:top-[130px] max-[600px]:left-[56%]"><img class="w-full motion-safe:animate-drift" src="/img/cloud-2.webp" fetchpriority="low" width="1000" height="380" alt="" decoding="async"></div>
+      <div class="pass absolute top-[420px] right-[-190px] w-[640px] max-[900px]:top-[640px] max-[900px]:w-[420px]"><img class="w-full motion-safe:animate-drift motion-safe:[animation-delay:-30s]" src="/img/cloud-1.webp" fetchpriority="low" width="1200" height="520" alt="" decoding="async"></div>
+      <div class="absolute bottom-[-40px] left-[-240px] w-[620px] max-[900px]:w-[420px]"><img class="w-full -scale-x-100" src="/img/cloud-1.webp" fetchpriority="low" width="1200" height="520" alt="" decoding="async"></div>
+      [[/first]]
+      [[?inner]]
+      <div class="pass absolute top-[80px] right-[-60px] w-[520px] max-[900px]:w-[300px]"><img class="w-full motion-safe:animate-drift" src="/img/cloud-1.webp" fetchpriority="low" width="1200" height="520" alt="" decoding="async"></div>
+      [[/inner]]
+      <div class="absolute inset-x-0 bottom-0 h-[180px] bg-linear-to-b from-transparent to-ground max-[900px]:h-[100px]"></div>
+    </div>
+    [[?first]]
+    <div class="relative mx-auto grid max-w-[1200px] grid-cols-[minmax(0,1fr)_476px] items-center gap-x-6 px-6 max-[1000px]:grid-cols-1">
+      <div class="flex min-w-0 flex-col gap-7 py-16 max-[1000px]:pt-14 max-[1000px]:pb-6 max-[600px]:gap-5 max-[600px]:pt-9">
+        <h1 class="font-round text-[clamp(50px,7vw,92px)] leading-[0.97] font-[560] tracking-[-0.045em] motion-safe:animate-up" id="plugins-title">Make floon <em class="whitespace-nowrap text-accent-deep not-italic min-[1001px]:block">yours.</em></h1>
+        <p class="max-w-[500px] text-[22px] leading-[1.45] text-balance text-body motion-safe:animate-up motion-safe:[animation-delay:80ms] max-[600px]:text-[19px]" data-aside>Have everything you work with right beside your agents. Find a plugin, or let your agent build one.</p>
+        [[?searched]]<div class="motion-safe:animate-up motion-safe:[animation-delay:160ms]">{{plugins search}}</div>[[/searched]]
+        <ul class="facts text-body motion-safe:animate-up motion-safe:[animation-delay:220ms] max-[600px]:gap-x-4! max-[600px]:text-[14.5px]!" data-aside>
+          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.500-4.500M12 15l4.500-4.500M5 20h14"/></svg>Added with one command</li>
+          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4.500 6v5.500c0 4.700 3 7.900 7.500 9.500 4.500-1.600 7.500-4.800 7.500-9.500V6zM8.800 12l2.200 2.200 4.200-4.400"/></svg>You allow what each may do</li>
+        </ul>
+      </div>
+      <div class="motion-safe:animate-up motion-safe:[animation-delay:160ms]" data-aside>{{plugins mobile}}</div>
+    </div>
+    [[/first]]
+    [[?inner]]
+    <div class="relative mx-auto flex max-w-[1200px] flex-col gap-5 px-6 pt-16 pb-10 max-[600px]:gap-4 max-[600px]:pt-9 max-[600px]:pb-6">
+      <a class="-ml-1 inline-flex items-center gap-1 self-start text-[16px] font-medium text-body transition-colors hover:text-ink" href="/plugins/"><svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>All plugins</a>
+      <h1 class="font-round text-[clamp(44px,5.600vw,72px)] leading-[1] font-[560] tracking-[-0.042em]" id="plugins-title">[[title]]</h1>
+      <p class="max-w-[600px] text-[21px] leading-[1.45] text-balance text-body max-[600px]:text-[18px]" data-aside>[[says]]</p>
+      [[?searched]]<div class="mt-2">{{plugins search}}</div>[[/searched]]
+    </div>
+    [[/inner]]
+  </section>
+
+  [[?featured]]
+  <section class="mx-auto max-w-[1200px] px-6 pt-10 pb-8 max-[600px]:px-3.5 max-[600px]:pt-6" aria-labelledby="featured-title" data-aside>
+    <h2 class="px-1 font-round text-[34px] leading-[1.1] font-[560] tracking-[-0.032em] max-[600px]:text-[28px]" id="featured-title">Good to start with</h2>
+    <div class="mt-6 grid grid-cols-2 gap-5 max-[800px]:grid-cols-1 max-[600px]:gap-4">
+      [[*picked]]
+      [[?large]]
+      <article class="reveal [[sky]] group/card relative isolate col-span-2 grid grid-cols-[minmax(0,5fr)_minmax(0,7fr)] items-center gap-x-10 overflow-hidden rounded-[44px] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.55)] max-[800px]:col-span-1 max-[800px]:grid-cols-1 max-[600px]:rounded-[32px]">
+        <span class="thread left-[108px] [--long:52px] max-[600px]:left-[68px] max-[600px]:[--long:34px]" aria-hidden="true"><span class="tile size-[104px] rounded-[30px] text-[23px] max-[600px]:size-[84px] max-[600px]:rounded-[24px]" data-icon>{{plugins tile}}</span></span>
+        <div class="pt-[190px] pb-12 pl-14 max-[800px]:pr-8 max-[800px]:pb-8 max-[800px]:pl-14 max-[600px]:px-6 max-[600px]:pt-[142px]">
+          <h3 class="flex items-center gap-2 font-round text-[clamp(32px,3.600vw,44px)] leading-[1.06] font-[560] tracking-[-0.036em]"><a class="after:absolute after:inset-0" href="/plugins/[[id]]/" data-plugin="[[id]]">[[name]]</a>[[?official]]{{plugins official}}[[/official]]</h3>
+          <p class="mt-3 text-[20px] leading-[1.45] text-balance text-body max-[600px]:text-[18px]">[[description]].</p>
+          <div class="mt-7 flex items-center gap-5">
+            <a class="button button-ink relative z-10 h-12 px-7 text-[17px]" href="/plugins/[[id]]/#install" data-install="[[id]]" aria-label="Install [[name]]">Install</a>
+            <span class="min-w-0 truncate text-[16px] text-ink/70">by [[author]]</span>
+          </div>
+        </div>
+        <div class="self-end pt-16 pr-0 max-[800px]:pt-0 max-[800px]:pl-14 max-[600px]:pl-6">
+          <div class="window relative w-[760px] rounded-tl-[20px] transition-transform duration-700 ease-out-soft group-hover/card:-translate-y-1.5 max-[600px]:w-[560px]"><img class="block h-auto w-full" src="[[picture]]" width="[[width]]" height="[[height]]" alt="[[name]] in floon" loading="lazy" decoding="async"></div>
+        </div>
+      </article>
+      [[/large]]
+      [[?small]]
+      <article class="reveal [[sky]] group/card relative isolate overflow-hidden rounded-[44px] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.55)] max-[600px]:rounded-[32px]">
+        <span class="thread left-[88px] [--long:36px] max-[600px]:left-[62px] max-[600px]:[--long:30px]" aria-hidden="true"><span class="tile size-[84px] rounded-[24px] text-[19px] max-[600px]:size-[76px] max-[600px]:rounded-[22px]" data-icon>{{plugins tile}}</span></span>
+        <div class="flex items-end justify-between gap-5 max-[1000px]:flex-col max-[1000px]:items-start px-[46px] pt-[146px] max-[600px]:px-6 max-[600px]:pt-[130px]">
+          <div class="min-w-0">
+            <h3 class="flex items-center gap-2 font-round text-[30px] leading-[1.1] font-[560] tracking-[-0.032em] max-[600px]:text-[27px]"><a class="after:absolute after:inset-0" href="/plugins/[[id]]/" data-plugin="[[id]]">[[name]]</a>[[?official]]{{plugins official}}[[/official]]</h3>
+            <p class="mt-2 line-clamp-3 min-h-[2.900em] text-[18px] leading-[1.45] text-body max-[600px]:min-h-0 max-[600px]:text-[17px]">[[description]]</p>
+          </div>
+          <a class="button button-ink relative z-10 mb-1 h-11 shrink-0 px-6 text-[16px]" href="/plugins/[[id]]/#install" data-install="[[id]]" aria-label="Install [[name]]">Install</a>
+        </div>
+        <div class="mt-8 h-[230px] overflow-hidden pl-[46px] max-[600px]:h-[180px] max-[600px]:pl-6">
+          <div class="window relative w-[620px] rounded-tl-[18px] transition-transform duration-700 ease-out-soft group-hover/card:-translate-y-1.5 max-[600px]:w-[480px]"><img class="block h-auto w-full" src="[[picture]]" width="[[width]]" height="[[height]]" alt="[[name]] in floon" loading="lazy" decoding="async"></div>
+        </div>
+      </article>
+      [[/small]]
+      [[/picked]]
+    </div>
+  </section>
+  [[/featured]]
+
+  [[?some]]
+  <section class="mx-auto max-w-[1200px] px-6 pt-10 pb-20 max-[600px]:px-3.5 max-[600px]:pt-7 max-[600px]:pb-14" aria-labelledby="all-title" id="all">
+    <h2 class="px-1 font-round text-[34px] leading-[1.1] font-[560] tracking-[-0.032em] max-[600px]:text-[28px]" id="all-title" aria-live="polite" data-heading>[[heading]]</h2>
+    [[?chosen]]
+    <nav class="scrollbar-none mt-5 -mb-2 flex flex-wrap gap-1.5 py-2 max-[800px]:-mx-3.5 max-[800px]:flex-nowrap max-[800px]:overflow-x-auto max-[800px]:px-3.5" aria-label="Categories" data-aside>
+      [[*chips]][[?here]]<span class="flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-ink px-4 text-[15.5px] font-medium text-white" aria-current="page">[[name]]<span class="text-[14px] text-white/60">[[count]]</span></span>[[/here]][[?away]]<a class="flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-card px-4 text-[15.5px] font-medium text-body shadow-[0_0_0_1px_rgba(60,30,16,0.08),0_1px_2px_rgba(60,30,16,0.05)] transition-[color,box-shadow] hover:text-ink hover:shadow-[0_0_0_1px_rgba(60,30,16,0.16),0_4px_10px_-4px_rgba(60,30,16,0.25)]" href="[[href]]">[[name]]<span class="text-[14px] text-muted">[[count]]</span></a>[[/away]][[/chips]]
+    </nav>
+    [[/chosen]]
+    <ul class="mt-7 grid grid-cols-3 gap-5 max-[1000px]:grid-cols-2 max-[640px]:grid-cols-1 max-[600px]:gap-4" data-cards>
+[[*cards]]{{plugins card}}[[/cards]]
+    </ul>
+    <div data-pager>{{plugins pager}}</div>
+    <div class="card mt-7 hidden flex-col items-center px-6 py-14 text-center" data-nothing>
+      <span class="thread-still" aria-hidden="true"><span class="grid size-[84px] place-items-center rounded-[24px] border-2 border-dashed border-accent-ink/40 font-round text-[34px] text-accent-ink/60">+</span></span>
+      <h3 class="mt-6 font-round text-[28px] leading-[1.15] font-[560] tracking-[-0.03em]">Nobody made this one yet.</h3>
+      <p class="mt-2 max-w-[420px] text-[18px] leading-[1.5] text-balance text-body">Let your agent build it. This makes a plugin that works, to go on from:</p>
+      <code class="mt-5 max-w-full overflow-x-auto rounded-full bg-well px-6 py-3 text-[15.5px] whitespace-nowrap"><span class="text-muted select-none">$ </span>floon plugin new <span data-idea></span></code>
+    </div>
+  </section>
+  <template data-card>[[!blank]]</template>
+  [[/some]]
+
+  [[?none]]
+  <section class="mx-auto max-w-[1200px] px-6 pt-6 pb-16 text-center max-[600px]:px-3.5" aria-labelledby="none-title">
+    <h2 class="font-round text-[34px] leading-[1.1] font-[560] tracking-[-0.032em] text-balance max-[600px]:text-[28px]" id="none-title">The first plugins are on their way.</h2>
+    <p class="mx-auto mt-3 max-w-[460px] text-[19px] leading-[1.5] text-balance text-body">Published plugins show here and under <b class="font-semibold whitespace-nowrap">Plugins › Discover</b> in floon. Yours can be the first.</p>
+  </section>
+  [[/none]]
+
+  <!-- Night, as on the start page: the lantern carries a place that is
+       still free. -->
+  <section class="mx-auto max-w-[1440px] px-6 pb-20 max-[600px]:px-3.5 max-[600px]:pb-14" id="make" aria-labelledby="make-title">
+    <div class="sky-night relative isolate overflow-hidden rounded-[52px] text-white max-[600px]:rounded-[32px]">
+      <div class="stars absolute inset-0 -z-10" aria-hidden="true"></div>
+      <img class="pointer-events-none absolute bottom-[-90px] left-1/2 -z-10 w-[max(1500px,112%)] max-w-none -translate-x-1/2 opacity-60 max-[600px]:bottom-[-30px] max-[600px]:w-[1000px]" src="/img/cloud-night.webp" width="1800" height="482" alt="" loading="lazy" decoding="async">
+      <div class="mx-auto grid max-w-[1152px] grid-cols-[minmax(0,1fr)_minmax(0,400px)] items-center gap-x-10 px-6 py-20 max-[900px]:grid-cols-1 max-[600px]:py-14">
+        <div class="reveal flex flex-col items-start gap-6 max-[600px]:gap-5">
+          <h2 class="font-round text-[clamp(40px,5.600vw,76px)] leading-[0.98] font-[560] tracking-[-0.043em]" id="make-title">Something missing? <span class="lit whitespace-nowrap">Make it.</span></h2>
+          <p class="max-w-[500px] text-[21px] leading-[1.45] text-balance text-white/70 max-[600px]:text-[18px]">Tell your agent what you miss. floon has the guide it needs, and starts the plugin again after every change.</p>
+          <ul class="@container glass-night mt-2 w-full max-w-[560px] divide-y divide-white/8 rounded-[26px]">
+            <li class="flex items-baseline justify-between gap-x-6 gap-y-0.5 px-6 py-4 max-[600px]:px-5 @max-[430px]:flex-col"><code class="text-[15.5px] whitespace-nowrap text-white max-[600px]:text-[14px]"><span class="text-white/35 select-none">$ </span>floon plugin new my-plugin</code><span class="text-[15px] whitespace-nowrap text-white/55 @max-[430px]:pl-[17px]">Makes one that works</span></li>
+            <li class="flex items-baseline justify-between gap-x-6 gap-y-0.5 px-6 py-4 max-[600px]:px-5 @max-[430px]:flex-col"><code class="text-[15.5px] whitespace-nowrap text-white max-[600px]:text-[14px]"><span class="text-white/35 select-none">$ </span>floon plugin docs</code><span class="text-[15px] whitespace-nowrap text-white/55 @max-[430px]:pl-[17px]">Tells your agent how</span></li>
+            <li class="flex items-baseline justify-between gap-x-6 gap-y-0.5 px-6 py-4 max-[600px]:px-5 @max-[430px]:flex-col"><code class="text-[15.5px] whitespace-nowrap text-white max-[600px]:text-[14px]"><span class="text-white/35 select-none">$ </span>floon plugin publish</code><span class="text-[15px] whitespace-nowrap text-white/55 @max-[430px]:pl-[17px]">Lists it here</span></li>
+          </ul>
+          <a class="inline-flex items-center gap-1 text-[17px] font-medium text-[#FFB59F] transition-colors hover:text-white" href="https://github.com/floon-dev/floon/blob/main/docs/develop/plugins.md">Read the guide<svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></a>
+        </div>
+        <div class="reveal relative flex justify-center max-[900px]:order-first max-[900px]:mb-10 max-[900px]:justify-start" aria-hidden="true">
+          <span class="absolute top-[38%] left-1/2 size-[560px] -translate-1/2 rounded-full bg-[radial-gradient(circle,rgba(255,136,96,0.36),rgba(255,110,78,0.12)_42%,transparent_68%)] max-[900px]:hidden"></span>
+          <div class="relative flex flex-col items-center">
+            <div class="relative z-10 origin-[50%_95%] motion-safe:animate-float"><span class="w-[230px] [&>img]:drop-shadow-[0_0_60px_rgba(255,128,88,0.55)] max-[900px]:w-[112px]" data-balloon="lantern"><img src="/img/lantern.webp" width="648" height="744" alt="" loading="lazy" decoding="async"></span></div>
+            {{part string| h-[120px] text-[#FF9A7E] max-[900px]:h-[76px] max-[900px]:w-6 }}
+            <span class="-mt-px grid size-[108px] place-items-center rounded-[31px] border-2 border-dashed border-[#FF9A7E]/70 bg-[#FF9A7E]/8 font-round text-[20px] font-[560] text-[#FFC3B0] max-[900px]:size-[72px] max-[900px]:rounded-[21px] max-[900px]:text-[15px]">Yours</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+{{plugins sheet}}
+{{plugins script}}

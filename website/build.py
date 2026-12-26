@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Builds the website's pages: each page in src/pages is put into
-src/layout.html and written next to this file. There is one page today,
-index.html; a second one, say docs.html, would be served by floon.dev as
-/docs. `mise run website` runs this before the CSS is built; dev.py runs it
-on every change.
+src/layout.html and written next to this file: docs.html, say, is served by
+floon.dev as /docs. `mise run website` runs this before the CSS is built;
+dev.py runs it on every change.
+
+The pages about plugins are made too, one for each plugin of the public
+list and those that list them: see plugin_pages.py. PLUGINS names the
+folder of the list; without it there are no plugins, and with `demo` those
+that demo.py invents.
 
 A page starts with a comment that holds its title and description, one
 `key: value` per line. In a page and in the layout:
@@ -17,8 +21,10 @@ A page starts with a comment that holds its title and description, one
                              here, and takes a }} for part of the last one
 """
 
+import fcntl
 import html
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -26,11 +32,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 SRC = ROOT / "src"
 SITE = "https://floon.dev/"
+PICTURE = "/img/og.jpg"
+PICTURE_ALT = "The floon logo and the words: The terminal workspace for coding agents. Beside them, floon in a terminal window."
+DEMO = os.environ.get("PLUGINS") == "demo"
+# Nobody takes what is invented for real, a search engine neither.
+SAYS_DEMO = '<p class="fixed bottom-4 left-4 z-[70] rounded-full bg-ink px-4 py-2 text-[14px] font-medium text-white shadow-lg">Sample plugins, not real ones</p>'
 
 
 def sources():
     """Every file a page is built from, for dev.py to watch."""
-    return [SRC / "layout.html", SRC / "images.json", *(file for folder in ("pages", "parts") for file in sorted((SRC / folder).glob("*.html")))]
+    return [SRC / "layout.html", SRC / "images.json", *(file for folder in ("pages", "parts", "plugins") for file in sorted((SRC / folder).glob("*.html")))]
 
 
 def picture(images, name, classes="", loading="lazy"):
@@ -41,7 +52,7 @@ def picture(images, name, classes="", loading="lazy"):
     if not (ROOT / "img" / file).is_file():
         sys.exit(f"build.py: img/{file} is missing")
     how = 'fetchpriority="high"' if loading == "eager" else 'loading="lazy" decoding="async"'
-    return f'<img class="{classes}" src="img/{file}" width="{image["width"]}" height="{image["height"]}" alt="{html.escape(image["alt"])}" {how}>'
+    return f'<img class="{classes}" src="/img/{file}" width="{image["width"]}" height="{image["height"]}" alt="{html.escape(image["alt"])}" {how}>'
 
 
 def expand(text, images, seen=()):
@@ -58,39 +69,78 @@ def expand(text, images, seen=()):
     return re.sub(r"\{\{img ([\w-]+)(?: \| ([^|}]*?))?(?: \| (\w+))? \}\}", lambda m: picture(images, m.group(1), m.group(2) or "", m.group(3) or "lazy"), text)
 
 
+def framed(content, layout, images, facts):
+    """`content`, which is finished, in the layout. `facts` has its title, description and path,
+    and may have a picture for links to it, lines for its head (`head`) and
+    the menu's entry it is under (`on`)."""
+    path = facts["path"]
+    out = expand(layout, images)
+    # Only the start page says what floon is, for search engines.
+    out = re.sub(r"\{\{home\}\}(.*?)\{\{/home\}\}\n?", r"\1\n" if path == "" else "", out, flags=re.S)
+    values = {
+        "content": content.rstrip("\n"),
+        "title": html.escape(facts["title"]),
+        "description": html.escape(facts["description"]),
+        "url": SITE + path,
+        # The start page's sections, from any page.
+        "start": "" if path == "" else "/",
+        "image": SITE.rstrip("/") + facts.get("image", PICTURE),
+        "image_alt": html.escape(facts.get("image_alt", PICTURE_ALT)),
+        "head": ('<meta name="robots" content="noindex">\n' if DEMO else "") + facts.get("head", ""),
+        "demo": SAYS_DEMO + "\n" if DEMO and facts.get("on") == "plugins" else "",
+        "on plugins": ' aria-current="page"' if facts.get("on") == "plugins" else "",
+    }
+
+    def value(match):
+        if match[1] not in values:
+            sys.exit(f"build.py: /{path}: {match[0]} was not filled in")
+        return values[match[1]]
+
+    # In one go: what a plugin says of itself is not read for more of these.
+    return re.sub(r"\{\{([^}]*)\}\}", value, out)
+
+
 def page(file, layout, images):
     text = file.read_text()
     head = re.match(r"<!--\n(.*?)\n-->\n", text, re.S)
     if not head:
         sys.exit(f"build.py: {file.name} does not start with its title and description")
     facts = dict(line.split(": ", 1) for line in head.group(1).splitlines())
-    name = file.stem
-    out = layout.replace("{{content}}", text[head.end():].rstrip("\n"))
-    out = expand(out, images)
-    # Only the start page says what floon is, for search engines.
-    out = re.sub(r"\{\{home\}\}(.*?)\{\{/home\}\}\n?", r"\1\n" if name == "index" else "", out, flags=re.S)
-    values = {
-        "title": html.escape(facts["title"]),
-        "description": html.escape(facts["description"]),
-        "url": SITE + ("" if name == "index" else name),
-    }
-    for key, value in values.items():
-        out = out.replace("{{" + key + "}}", value)
-    left = re.search(r"\{\{[^}]*\}\}", out)
+    content = expand(text[head.end():], images)
+    left = re.search(r"\{\{[^}]*\}\}", content)
     if left:
-        sys.exit(f"build.py: {file.name}: {left.group(0)} was not filled in")
-    return out
+        sys.exit(f"build.py: {file.name}: {left[0]} was not filled in")
+    return framed(content, layout, images, {**facts, "path": "" if file.stem == "index" else file.stem})
+
+
+def sitemap(pages):
+    """The addresses for search engines, each with the day it changed last."""
+    entry = lambda path, day: f"  <url><loc>{SITE}{path}</loc>{f'<lastmod>{day}</lastmod>' if day else ''}</url>\n"
+    urls = "".join(entry(path, day) for path, day in pages)
+    return f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{urls}</urlset>\n'
 
 
 def build():
+    # One at a time: dev.py builds too, once for each open page.
+    (ROOT / ".cache").mkdir(exist_ok=True)
+    with open(ROOT / ".cache/building", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return build_all()
+
+
+def build_all():
+    import plugin_pages
+
     layout = (SRC / "layout.html").read_text()
     images = json.loads((SRC / "images.json").read_text())
-    names = []
+    known = []
     for file in sorted((SRC / "pages").glob("*.html")):
         (ROOT / file.name).write_text(page(file, layout, images))
-        names.append(file.name)
-    return names
+        known.append(("" if file.stem == "index" else file.stem, None))
+    known += plugin_pages.write(lambda text: expand(text, images), lambda content, facts: framed(content, layout, images, facts))
+    (ROOT / "sitemap.xml").write_text(sitemap(known))
+    return known
 
 
 if __name__ == "__main__":
-    print("built " + ", ".join(build()))
+    print(f"built {len(build())} pages")

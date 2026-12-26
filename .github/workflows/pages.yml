@@ -1,6 +1,7 @@
 # Serves the website and the installer: https://floon.dev/ and
 # https://floon.dev/install (the domain is set in the repository's Pages
-# settings).
+# settings). The pages about plugins are made of the public list,
+# github.com/floon-dev/plugins: twice an hour this looks whether it changed.
 name: Pages
 
 on:
@@ -8,6 +9,8 @@ on:
     branches: [main]
     paths: [install.sh, website/**, mise.toml, .github/workflows/pages.yml]
   workflow_dispatch:
+  schedule:
+    - cron: "13,43 * * * *"
 
 permissions:
   contents: read
@@ -19,13 +22,43 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  look:
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.look.outputs.changed }}
+    steps:
+      - id: look
+        run: |
+          changed=true
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            now=$(git ls-remote https://github.com/floon-dev/plugins HEAD | cut -f1)
+            online=$(curl -fsSL https://floon.dev/plugins/list.txt || true)
+            if [ -z "$now" ] || [ "$now" = "$online" ]; then changed=false; fi
+          fi
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+
   deploy:
+    needs: look
+    if: needs.look.outputs.changed == 'true'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
+      # All of its history says when each plugin came and changed.
+      - uses: actions/checkout@v7
+        with:
+          repository: floon-dev/plugins
+          path: plugin-list
+          fetch-depth: 0
+          persist-credentials: false
+      # What was fetched of a plugin stays right for its commit.
+      - uses: actions/cache@v6
+        with:
+          path: website/.cache/plugins
+          key: plugins-${{ github.run_id }}
+          restore-keys: plugins-
       # Only the Tailwind CLI pinned in mise.toml; Zig is not needed here.
       - uses: jdx/mise-action@v5
         with:
@@ -34,8 +67,10 @@ jobs:
       # sources themselves are not served.
       - run: |
           mkdir site
-          python3 website/build.py
-          cp -r website/*.html website/favicon.svg website/favicon.ico website/apple-touch-icon.png \
+          python3 -m venv "$RUNNER_TEMP/python"
+          "$RUNNER_TEMP/python/bin/pip" install --quiet pillow==12.1.1 markdown-it-py==3.0.0
+          PLUGINS="$PWD/plugin-list" "$RUNNER_TEMP/python/bin/python" website/build.py
+          cp -r website/*.html website/plugins website/favicon.svg website/favicon.ico website/apple-touch-icon.png \
             website/robots.txt website/sitemap.xml website/llms.txt website/fonts website/img site/
           tailwindcss -i website/src/site.css -o site/styles.css --minify
           cp install.sh site/install

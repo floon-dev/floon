@@ -1,0 +1,22 @@
+<!-- What Install opens: how, and what the plugin may do then. Filled by the
+     script; without it, Install goes to the plugin's page. -->
+<dialog class="sheet m-auto w-[min(520px,calc(100vw-28px))] overflow-visible rounded-[36px] bg-card p-0 text-ink max-[600px]:rounded-[30px]" aria-labelledby="sheet-name" data-sheet>
+  <div class="p-8 max-[600px]:p-5">
+    <div class="flex items-center gap-4.5">
+      <span class="tile size-[72px] rounded-[21px] text-[16px]" data-tile></span>
+      <div class="min-w-0 flex-1">
+        <h2 class="font-round text-[27px] leading-[1.15] font-[560] tracking-[-0.03em]" id="sheet-name"></h2>
+        <p class="truncate text-[16px] text-muted" data-author></p>
+      </div>
+      <button class="grid size-10 shrink-0 cursor-pointer place-items-center self-start rounded-full bg-well text-ink transition-colors hover:bg-line" type="button" aria-label="Close" data-close><svg class="size-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.400" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <div class="mt-6">{{plugins command}}</div>
+    <p class="mt-3 px-1 text-[15px] leading-[1.5] text-muted">Run it in a terminal. Or in floon: <span class="whitespace-nowrap"><b class="font-semibold text-body">Plugins</b> › <b class="font-semibold text-body">Discover</b></span>.</p>
+    <div class="mt-6 rounded-[24px] bg-ground p-5 max-[600px]:p-4.5">
+      <h3 class="font-round text-[18px] font-[560] tracking-[-0.015em]">What it may do</h3>
+      <ul class="access mt-3" data-access></ul>
+      <p class="mt-3.5 text-[14.5px] leading-[1.5] text-muted" data-full></p>
+    </div>
+    <a class="mt-5 inline-flex items-center gap-1 px-1 text-[16px] font-medium text-accent-ink" href="" data-more>More about it<svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></a>
+  </div>
+</dialog>
