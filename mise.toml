@@ -20,5 +20,5 @@ python3 website/dev.py
 """
 
 [tasks.protocol-schema]
-description = "Writes the protocol's JSON schemas (crates/protocol/schema) after a change of the protocol"
-run = "FLOON_WRITE_SCHEMA=1 cargo test -p protocol --lib wire::tests::schemas_are_up_to_date"
+description = "Writes the protocol's description (crates/protocol/schema/openrpc.json) and its reference in the docs after a change of the protocol"
+run = "FLOON_WRITE_SCHEMA=1 cargo test -p protocol --test reference"

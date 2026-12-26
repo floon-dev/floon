@@ -1,53 +1,55 @@
 """A plugin, as small as it can be: a program of its own that speaks floon's
-protocol in lines of JSON, and knows nothing else of floon. It may see the
-workspace and the agents, tries more than that, and tells what came of it."""
+protocol, JSON-RPC 2.0 in lines, and knows nothing else of floon. It may see
+the workspace and the agents, tries more than that, and tells what came of
+it."""
 
+import itertools
 import json
 import sys
 
-told = set()
+ids = itertools.count()
+events = {}
 
 
-def say(message):
-    print(json.dumps(message), flush=True)
+class Refused(Exception):
+    pass
 
 
-def hear():
-    message = json.loads(sys.stdin.readline())
-    [kind] = message
-    if kind == "event":
-        told.add(message["event"]["type"])
-    else:
-        told.add(kind)
-    return kind, message[kind]
-
-
-def ask(number, command):
-    """What floon answers: none where it did as asked."""
-    say({"request": {"id": number, "command": command}})
-    say({"request": {"id": number + 1000, "command": {"type": "settle"}}})
-    refused = None
+def call(method, **params):
+    """Calls a method; the events floon tells before it answers are kept."""
+    request = next(ids)
+    print(json.dumps({"jsonrpc": "2.0", "id": request, "method": method, "params": params}), flush=True)
     while True:
-        kind, event = hear()
-        if kind != "event":
-            continue
-        if event["type"] == "error" and event.get("request") == number:
-            refused = event["code"]
-        if event["type"] == "taken" and event["request"] == number + 1000:
-            return refused
+        message = json.loads(sys.stdin.readline())
+        if "method" in message:
+            events[message["method"]] = message["params"]
+        elif message["id"] == request:
+            if "error" in message:
+                raise Refused(message["error"]["data"]["kind"])
+            return message["result"]
 
 
-say({"hello": {"protocol": 2, "client": "plugin", "version": "1"}})
-assert hear()[0] == "welcome"
-kind, model = hear()
-tab = model["workspace"]["projects"][0]["tabs"][0]
+def attempt(method, **params):
+    try:
+        return call(method, **params)
+    except Refused as refused:
+        return str(refused)
+
+
+floon = call("initialize", protocol=3, client={"name": "plugin", "version": "1"})
+wanted = ["workspace.changed", "workspace.overview", "agent.sessions", "git.busy", "device.changed"]
+may = call("events.subscribe", events=wanted)["events"]
+project = events["workspace.changed"]["workspace"]["projects"][0]
+tab = project["tabs"][0]
 pane = tab["panes"][0]["id"]
-say({"watch_screens": {"panes": [pane]}})
 
 answers = {
-    "rename": ask(1, {"type": "rename", "target": {"tab": tab["id"]}, "name": "By a plugin"}),
-    "type": ask(2, {"type": "pane", "pane": pane, "input": {"paste": "echo hi"}}),
-    "find": ask(3, {"type": "find_files", "roots": ["/"], "query": "x"}),
-    "stop": ask(4, {"type": "shutdown"}),
+    "rename": attempt("workspace.rename", target={"tab": tab["id"]}, name="By a plugin"),
+    "watch": attempt("terminal.watch", panes=[pane]),
+    "type": attempt("terminal.input", pane=pane, input={"paste": "echo hi"}),
+    "find": attempt("files.find", roots=["/"], query="x"),
+    "stop": attempt("floon.stop"),
 }
-print(json.dumps({"answers": answers, "told": sorted(told)}), file=sys.stderr)
+opened = call("tab.create", project=project["id"])
+report = {"rights": floon["rights"], "may": may, "answers": answers, "opened": opened, "told": sorted(events)}
+print(json.dumps(report), file=sys.stderr)

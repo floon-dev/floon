@@ -92,60 +92,61 @@ impl CommitInfo {
 
 /// What the user asks of git.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case", tag = "request")]
+#[serde(tag = "method", content = "params")]
 pub enum GitRequest {
     /// Fetches, then checks whether and how the branch can be updated with
-    /// what came in; answered with [`GitReply::UpdateChecked`].
+    /// what came in.
+    #[serde(rename = "git.check_update")]
     CheckUpdate { repository: PathBuf },
     /// Brings in the incoming commits, as checked.
+    #[serde(rename = "git.update")]
     Update { plan: UpdatePlan },
     /// Commits `files` (changed files of `repository`, by absolute path)
     /// as they are on disk, with `message`; other changes, staged or not,
-    /// stay as they are. With `check_push`, a commit made goes on to
-    /// [`GitRequest::CheckPush`], answered to the same request, so that the
-    /// push can be confirmed.
-    Commit {
-        repository: PathBuf,
-        files: Vec<PathBuf>,
-        message: String,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        check_push: bool,
-    },
-    /// Checks what pushing would send; answered with
-    /// [`GitReply::PushChecked`].
+    /// stay as they are.
+    #[serde(rename = "git.commit")]
+    Commit { repository: PathBuf, files: Vec<PathBuf>, message: String },
+    /// Checks what pushing would send.
+    #[serde(rename = "git.check_push")]
     CheckPush { repository: PathBuf },
     /// Pushes, as checked. Never forced.
+    #[serde(rename = "git.push")]
     Push { plan: PushPlan },
-    /// The changes of a file; answered with [`GitReply::Diff`].
+    /// The changes of a file.
+    #[serde(rename = "git.diff")]
     Diff { source: DiffSource },
     /// The files a commit changed, or the commits from `since` up to it
-    /// together; answered with [`GitReply::CommitFiles`].
+    /// together.
+    #[serde(rename = "git.commit_files")]
     CommitFiles {
         repository: PathBuf,
         commit: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         since: Option<String>,
     },
-    /// The branches; with `fetch`, after fetching every remote. Answered
-    /// with [`GitReply::Branches`], or a failed fetch.
+    /// The branches; with `fetch`, after fetching every remote.
+    #[serde(rename = "git.branches")]
     Branches { repository: PathBuf, fetch: bool },
     /// Checks what switching to `branch` does: a local branch, or with
     /// `remote` a remote's (e.g. `origin/dev`), which gets a local branch.
-    /// Answered with [`GitReply::SwitchChecked`].
+    #[serde(rename = "git.check_switch")]
     CheckSwitch { repository: PathBuf, branch: String, remote: bool },
     /// Switches, as checked.
+    #[serde(rename = "git.switch")]
     Switch { plan: SwitchPlan },
     /// Makes a branch `name` from the commit checked out, and switches to
     /// it; uncommitted changes come along.
+    #[serde(rename = "git.create_branch")]
     CreateBranch { repository: PathBuf, name: String },
-    /// Checks what deleting the local branch `branch` does; answered with
-    /// [`GitReply::DeleteChecked`].
+    /// Checks what deleting the local branch `branch` does.
+    #[serde(rename = "git.check_delete_branch")]
     CheckDelete { repository: PathBuf, branch: String },
     /// Deletes a branch, as checked.
+    #[serde(rename = "git.delete_branch")]
     Delete { plan: DeletePlan },
     /// The commits of `branch`, a local branch or with `remote` a remote's,
-    /// or without one of the commit checked out; answered with
-    /// [`GitReply::History`].
+    /// or without one of the commit checked out.
+    #[serde(rename = "git.history")]
     History {
         repository: PathBuf,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -153,14 +154,14 @@ pub enum GitRequest {
         #[serde(default)]
         remote: bool,
     },
-    /// The commits an update would bring in, as of the last fetch: those
-    /// of the upstream the branch checked out lacks. Answered with
-    /// [`GitReply::History`].
+    /// The commits an update would bring in, as of the last fetch: those of
+    /// the upstream the branch checked out lacks.
+    #[serde(rename = "git.incoming")]
     Incoming { repository: PathBuf },
     /// The commits a push would send, as of the last fetch: those of the
-    /// branch checked out its upstream lacks, also while a push has to
-    /// wait for an update. Only shows them; answered with
-    /// [`GitReply::History`].
+    /// branch checked out its upstream lacks, also while a push has to wait
+    /// for an update. Only shows them.
+    #[serde(rename = "git.outgoing")]
     Outgoing { repository: PathBuf },
 }
 
@@ -507,8 +508,7 @@ pub fn count(n: usize, noun: &str) -> String {
 }
 
 /// The engine's answer to a [`GitRequest`]: exactly one per request.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case", tag = "reply")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GitReply {
     /// How the branch can be updated: `Ok(None)` when it is up to date.
     UpdateChecked {
@@ -567,11 +567,9 @@ pub enum GitReply {
     CommitFiles {
         repository: PathBuf,
         commit: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         since: Option<String>,
         files: Result<Vec<(PathBuf, FileStatus)>, String>,
         /// The commit's whole message, for one commit alone.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         message: Option<String>,
     },
 }

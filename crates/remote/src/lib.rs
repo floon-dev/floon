@@ -6,7 +6,7 @@
 //! or a guest of shared sessions), and its browser reaches the projects'
 //! web apps through it ([`preview`]).
 //!
-//! See `docs/remote.md` for the whole design.
+//! See `docs/design/connection.md` for the whole design.
 
 mod devices;
 mod identity;
@@ -39,7 +39,7 @@ pub fn host_name() -> String {
 mod tests {
     #[test]
     fn a_prompts_files_fit_in_one_message() {
-        let total = engine::ATTACHMENT_LIMITS.total.expect("a total") as usize;
+        let total = engine::ATTACHMENT_LIMITS.total as usize;
         // In Base64 a third more, with a megabyte for the prompt and JSON.
         assert!(total.div_ceil(3) * 4 + 1024 * 1024 <= e2e::MAX_PLAIN);
     }

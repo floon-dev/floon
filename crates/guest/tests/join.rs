@@ -9,7 +9,7 @@ use guest::{Connection, End, GuestKey, Incoming, RelayLink, To};
 use model::{Axis, PaneId, ProjectId};
 use protocol::{
     AskId, AskKind, Command, Event, FloonId, Joining, PaneInput, VisitRequest, Visits,
-    wire::{ClientMessage, ServerMessage},
+    wire::{Notification, Told},
 };
 use store::Saved;
 use tokio::{net::TcpListener, sync::watch, time::timeout};
@@ -252,8 +252,8 @@ async fn a_guest_joins_with_the_link_is_let_in_and_comes_back_without_it() {
     .await;
     assert_eq!(name, "Jo's floon");
     let shared = guest_hears(&mut guest, |incoming| match incoming {
-        Incoming::Message(message) => match *message {
-            ServerMessage::Event(Event::Shared { sessions }) => Some(sessions),
+        Incoming::Told(told) => match *told {
+            Told::Notification(Notification::Event(Event::Shared { sessions })) => Some(sessions),
             _ => None,
         },
         Incoming::Ended(end) => panic!("{end:?}"),
@@ -274,10 +274,7 @@ async fn a_guest_joins_with_the_link_is_let_in_and_comes_back_without_it() {
     .await;
 
     // Leaving, the guest's session ends.
-    guest.send(ClientMessage::Request {
-        id: protocol::RequestId(1),
-        command: Command::Leave { pane },
-    });
+    guest.send(Command::Leave { pane });
     let end = guest_hears(&mut guest, |incoming| match incoming {
         Incoming::Ended(end) => Some(end),
         _ => None,
@@ -332,7 +329,7 @@ async fn the_guests_floon_joins_shows_the_screen_and_comes_back_after_a_restart(
         (s.floons.is_empty()).then(|| s.notices.last().map(|n| n.text.clone()))
     })
     .await;
-    assert!(told.is_some_and(|text| text.starts_with("Removed from")));
+    assert!(told.as_ref().is_some_and(|text| text.starts_with("Removed from")), "{told:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

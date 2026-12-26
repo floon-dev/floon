@@ -11,18 +11,23 @@ pub struct DeviceId(pub String);
 /// What the user does about their devices. What came of it shows in
 /// [`Devices`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case", tag = "request")]
+#[serde(tag = "method", content = "params")]
 pub enum DeviceRequest {
     /// Opens an invite to pair a device, in place of an earlier one.
+    #[serde(rename = "device.pair")]
     Pair,
     /// Closes the invite, and denies a device that waits.
+    #[serde(rename = "device.stop_pairing")]
     StopPairing,
     /// Allows the device that asks, or not.
+    #[serde(rename = "device.answer")]
     Answer { allow: bool },
     /// Removes a paired device: it can no longer reach floon.
+    #[serde(rename = "device.remove")]
     Remove { device: DeviceId },
     /// Disconnects a paired device and keeps it out, or lets it in again;
     /// either way it stays paired.
+    #[serde(rename = "device.pause")]
     Pause { device: DeviceId, paused: bool },
 }
 

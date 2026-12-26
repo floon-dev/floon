@@ -45,6 +45,11 @@ impl Command {
         }
         let sees = |pane: &PaneId| workspace.sees(person, *pane);
         match self {
+            // Of the screens and events asked for, a guest is told those
+            // of their sessions.
+            Self::Subscribe { .. } | Self::WatchScreens { .. } | Self::SetNotifications { .. } => {
+                true
+            }
             Self::WatchConversations { panes } => panes.iter().all(sees),
             Self::ReadEarlier { pane, .. }
             | Self::ReadImage { pane, .. }
@@ -87,18 +92,14 @@ impl Command {
 impl Event {
     /// What a guest who sees `panes` is told of it, if anything: only
     /// what is about those panes, and the answers to their own requests,
-    /// which were checked when asked. An image of a conversation is
-    /// answered only while they still watch it, which they do only while
-    /// they see its pane.
+    /// which were checked when asked.
     #[must_use]
     pub fn for_guest(&self, panes: &HashSet<PaneId>) -> Option<Self> {
         let sees = |pane: &PaneId| panes.contains(pane);
         match self {
             Self::Shared { .. }
             | Self::Unshared { .. }
-            | Self::Image { .. }
-            | Self::Taken { .. }
-            | Self::Error { request: Some(_), .. }
+            | Self::Answer { .. }
             | Self::ShutdownComplete => Some(self.clone()),
             Self::Activity { activity } => {
                 Some(Self::Activity { activity: Arc::new(activity.only(panes)) })
@@ -106,7 +107,6 @@ impl Event {
             Self::Screen { pane }
             | Self::Attention { pane, .. }
             | Self::Conversation { pane, .. }
-            | Self::Earlier { pane, .. }
                 if sees(pane) =>
             {
                 Some(self.clone())
@@ -279,7 +279,7 @@ mod tests {
             Command::ClosePane { pane: shared },
             Command::FindFiles { roots: vec!["/tmp/app".into()], query: "env".into() },
             Command::WatchFolders { folders: vec!["/tmp/app".into()] },
-            Command::WatchSessions { watch: true },
+            Command::SetSync { pane: shared, mode: crate::SyncMode::Private },
             Command::ReadAttachment { file: "1-1/a.txt".into() },
             Command::Share { pane: shared },
             Command::GiveWriting { pane: shared, person: ana },
@@ -305,10 +305,9 @@ mod tests {
         let model =
             Event::Model { workspace: std::sync::Arc::default(), view: std::sync::Arc::default() };
         assert!(model.for_guest(&panes).is_none());
-        let floon_error =
-            Event::Error { request: None, code: ErrorCode::CannotSave, message: "/home".into() };
-        assert!(floon_error.for_guest(&panes).is_none());
-        let answer = Event::Taken { request: RequestId(1) };
+        let failed = Event::Failed { code: ErrorCode::CannotSave, message: "/home".into() };
+        assert!(failed.for_guest(&panes).is_none());
+        let answer = Event::Answer { request: RequestId(1), answer: crate::Answer::Done };
         assert!(answer.for_guest(&panes).is_some());
     }
 
@@ -318,14 +317,7 @@ mod tests {
         let panes = HashSet::from([shared]);
         let attention = |pane| Event::Attention { pane, attention: crate::Attention::NeedsYou };
         let conversation = |pane| Event::Conversation { pane, update: None };
-        let earlier = |pane| Event::Earlier {
-            request: RequestId(1),
-            pane,
-            session: "s".into(),
-            entries: Vec::new(),
-            earlier: false,
-        };
-        let events: [fn(PaneId) -> Event; 3] = [attention, conversation, earlier];
+        let events: [fn(PaneId) -> Event; 2] = [attention, conversation];
         for told in events {
             assert!(told(shared).for_guest(&panes).is_some());
             assert!(told(other).for_guest(&panes).is_none());

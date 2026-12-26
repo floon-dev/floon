@@ -18,8 +18,7 @@ pub struct Conversation {
     pub earlier: bool,
     /// Prompts sent to the agent that it has not taken yet, oldest first,
     /// each a [`Content::Prompt`]: one leaves as it shows among `entries`,
-    /// which an agent at work does after its turn or its step. Added in
-    /// revision 12.
+    /// which an agent at work does after its turn or its step.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waiting: Vec<Entry>,
 }
@@ -37,8 +36,8 @@ pub struct Entry {
     pub content: Content,
 }
 
-/// A file that came with a prompt from a device, kept by floon for a
-/// while: [`Command::ReadAttachment`](crate::Command) reads it while it is.
+/// A file that came with a prompt from a device, kept by floon for a while:
+/// `agent.read_attachment` reads it while it is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PromptFile {
     /// Its name, as it came.
@@ -74,7 +73,7 @@ pub enum Content {
         #[serde(default, skip_serializing_if = "is_zero")]
         images: u32,
         /// The files that came with it from a device, which `text` no
-        /// longer names. Added in revision 1.
+        /// longer names.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         files: Vec<PromptFile>,
     },
@@ -90,13 +89,11 @@ pub enum Content {
         /// The start of what it returned.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         output: Option<String>,
-        /// What it changed in a file, where it edited or wrote one. Added
-        /// in revision 1.
+        /// What it changed in a file, where it edited or wrote one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         change: Option<Box<FileChange>>,
         /// How many images it returned: a screenshot the agent took, a
-        /// picture it opened. Each is read when shown
-        /// ([`Command::ReadImage`](crate::Command)). Added in revision 4.
+        /// picture it opened. Each is read when shown (`agent.read_image`).
         #[serde(default, skip_serializing_if = "is_zero")]
         images: u32,
     },
@@ -153,7 +150,7 @@ pub struct ConversationUpdate {
     /// Earlier entries were left out.
     pub earlier: bool,
     /// [`Conversation::waiting`], all of it, in every update: one without
-    /// it leaves none waiting. Added in revision 12.
+    /// it leaves none waiting.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waiting: Vec<Entry>,
 }

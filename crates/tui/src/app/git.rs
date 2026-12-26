@@ -8,12 +8,15 @@
 //! sends first. Commit takes the ticked files and the message typed.
 //! Deleting a branch says first what stays; a history only shows.
 
-use std::{path::Path, time::Instant};
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
 use crossterm::event::KeyEvent;
 use protocol::{
     BranchPlace, Command, DeletePlan, DiffSource, FileStatus, GitAction, GitReply, GitRequest,
-    History, PushPlan, Refusal, SwitchPlan, UpdatePlan, ViewCommand, count,
+    History, PushPlan, Refusal, RequestId, SwitchPlan, UpdatePlan, ViewCommand, count,
 };
 
 use super::App;
@@ -30,15 +33,35 @@ use crate::{
     },
 };
 
+/// A git operation asked for.
+#[derive(Debug)]
+pub(super) struct GitAsk {
+    repository: PathBuf,
+    /// A commit whose push is offered once it is made.
+    push: bool,
+}
+
 impl App {
     /// Sends a git request; one that changes something keeps its
     /// repository busy until the reply.
     pub(super) fn send_git(&mut self, request: GitRequest) {
-        if let Some(action) = request.action() {
-            let repository = request.repository().to_owned();
-            self.tools.changes.asked.insert(repository, action);
+        self.ask_git(request, false);
+    }
+
+    fn ask_git(&mut self, request: GitRequest, push: bool) {
+        let operation = request.action().map(|action| (request.repository().to_owned(), action));
+        let id = self.engine.send(Command::Git(request));
+        if let Some((repository, action)) = operation {
+            self.tools.changes.asked.insert(repository.clone(), action);
+            self.git_asks.insert(id, GitAsk { repository, push });
         }
-        self.engine.send(Command::Git(request));
+    }
+
+    /// The git operation `request`, if it is one, was not even begun.
+    pub(super) fn git_failed(&mut self, request: RequestId) {
+        if let Some(ask) = self.git_asks.remove(&request) {
+            self.tools.changes.asked.remove(&ask.repository);
+        }
     }
 
     /// A button of the git panel.
@@ -212,14 +235,12 @@ impl App {
     /// asked. What is missing is said below the message.
     pub(super) fn commit(&mut self, push: bool) {
         let changes = &mut self.tools.changes;
-        // With `push`, the engine checks the push once the commit is made,
-        // and the push dialog opens on its reply.
-        match changes.commits(push) {
+        match changes.commits() {
             Ok(commits) => {
                 changes.error = None;
                 changes.commit_missed = false;
                 for commit in commits {
-                    self.send_git(commit);
+                    self.ask_git(commit, push);
                 }
             }
             Err(error) => {
@@ -230,7 +251,8 @@ impl App {
         }
     }
 
-    pub(super) fn on_git_reply(&mut self, reply: GitReply) {
+    pub(super) fn on_git_reply(&mut self, request: RequestId, reply: GitReply) {
+        let ask = self.git_asks.remove(&request);
         if let Some((repository, _)) = reply.finishes() {
             self.tools.changes.asked.remove(repository);
         }
@@ -293,6 +315,10 @@ impl App {
                     if !waiting && !changes.commit_missed {
                         changes.message.clear();
                         changes.part = Part::List;
+                    }
+                    // The push dialog opens on the reply.
+                    if ask.is_some_and(|ask| ask.push) {
+                        self.send_git(GitRequest::CheckPush { repository });
                     }
                 }
             }

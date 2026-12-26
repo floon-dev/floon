@@ -101,12 +101,12 @@ impl App {
         self.guest.joining && self.guest.state.joining.is_some()
     }
 
-    pub(super) fn ask_visits(&self, request: VisitRequest) {
+    pub(super) fn ask_visits(&mut self, request: VisitRequest) {
         self.engine.send(Command::Visit(request));
     }
 
     /// Has the floon of the session that shows carry out `command`.
-    fn send_to(&self, floon: FloonId, command: Command) {
+    fn send_to(&mut self, floon: FloonId, command: Command) {
         self.ask_visits(VisitRequest::Send { floon, command: Box::new(command) });
     }
 
@@ -196,7 +196,7 @@ impl App {
         }
     }
 
-    fn watch_visited(&self, floon: FloonId, panes: Vec<PaneId>) {
+    fn watch_visited(&mut self, floon: FloonId, panes: Vec<PaneId>) {
         self.ask_visits(VisitRequest::WatchScreens { floon, panes });
     }
 

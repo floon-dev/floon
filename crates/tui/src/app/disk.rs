@@ -11,7 +11,7 @@ use ratatui::layout::Position;
 use super::App;
 use crate::{
     actions::{self, Action},
-    views::{dialog::OnConfirm, menu::Menu},
+    views::{dialog::OnConfirm, menu::Menu, toast::ToastKind},
 };
 
 /// What waits for an answer about the disk.
@@ -44,27 +44,34 @@ impl App {
 
     /// Goes on with what waited for the answer to `request`; returns
     /// whether the UI has to be redrawn.
-    pub(super) fn on_disk_reply(&mut self, request: RequestId, reply: DiskReply) -> bool {
+    pub(super) fn on_disk_answer(
+        &mut self,
+        request: RequestId,
+        answer: Result<DiskReply, String>,
+    ) -> bool {
         let Some(ask) = self.disk_asks.remove(&request) else { return false };
-        match (ask, reply) {
-            (DiskAsk::Open { file, editor }, DiskReply::File { text }) => {
+        match (ask, answer) {
+            (DiskAsk::Open { file, editor }, Ok(DiskReply::File { text })) => {
                 self.open_inspected(file, editor, text);
             }
-            (DiskAsk::Menu(menu), DiskReply::File { text }) => self.open_file_menu(&menu, text),
-            (DiskAsk::Folder(typed), DiskReply::Folder { root }) => {
+            (DiskAsk::Menu(menu), Ok(DiskReply::File { text })) => self.open_file_menu(&menu, text),
+            (DiskAsk::Folder(typed), Ok(DiskReply::Folder { root })) => {
                 self.confirm_folder(&typed, Ok(root));
             }
-            (DiskAsk::Folder(typed), DiskReply::Refused { why }) => {
+            (DiskAsk::Folder(typed), Err(why)) => {
                 self.confirm_folder(&typed, Err(why));
             }
-            (DiskAsk::Picture(path), DiskReply::Picture { data, .. }) => {
+            (DiskAsk::Picture(path), Ok(DiskReply::Picture { data, .. })) => {
                 self.shelf.thumbnails.make(path, data);
                 return false;
             }
-            (DiskAsk::Picture(path), DiskReply::Refused { .. }) => {
+            (DiskAsk::Picture(path), Err(_)) => {
                 return self.shelf.thumbnails.failed(&path) && self.shelf.shown();
             }
-            (ask, reply) => {
+            (DiskAsk::Open { .. } | DiskAsk::Menu(_), Err(why)) => {
+                self.toast(why, ToastKind::Error);
+            }
+            (ask, Ok(reply)) => {
                 tracing::warn!(?ask, ?reply, "unexpected answer about the disk");
                 return false;
             }

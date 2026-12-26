@@ -17,21 +17,27 @@ pub struct FloonId(pub String);
 /// What the user does in others' floons. What came of it shows in
 /// [`Visits`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case", tag = "request")]
+#[serde(tag = "method", content = "params")]
 pub enum VisitRequest {
     /// Asks to join the session of `link`, going by `name`, in place of a
     /// join under way.
+    #[serde(rename = "visit.join")]
     Join { link: String, name: String },
     /// Cancels the join under way, or forgets why it failed.
+    #[serde(rename = "visit.cancel_join")]
     CancelJoin,
     /// Pairs this computer with the floon whose pairing link is `link`: it
     /// becomes one of that floon's devices, and is given its sync key.
+    #[serde(rename = "visit.pair")]
     Pair { link: String },
     /// Stops pairing, or forgets how it ended.
+    #[serde(rename = "visit.close_pairing")]
     ClosePairing,
     /// Has `floon` carry out `command`, as far as it lets a guest.
+    #[serde(rename = "visit.send")]
     Send { floon: FloonId, command: Box<Command> },
     /// Watches the screens of `panes` of `floon`, and of no others.
+    #[serde(rename = "visit.watch_screens")]
     WatchScreens { floon: FloonId, panes: Vec<PaneId> },
 }
 

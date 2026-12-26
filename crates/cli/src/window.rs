@@ -58,11 +58,11 @@ fn on_its_own(
 /// Opens the window on the service `connected` to, which stays when it
 /// closes.
 async fn on_service(connected: Connected, mut options: tui::Options) -> miette::Result<()> {
-    if connected.floon != meta::VERSION {
+    if connected.floon.server.version != meta::VERSION {
         options.notice = Some(format!(
             "The service still runs {} {}. {}",
             meta::APP_DISPLAY_NAME,
-            connected.floon,
+            connected.floon.server.version,
             background::how_to_restart()
         ));
     }

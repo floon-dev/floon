@@ -132,7 +132,7 @@ pub(crate) trait Agent: Sync {
 
     /// `snapshot` as another person's account can continue it. Changes
     /// nothing yet: team sync will leave out what only the first account
-    /// can read (see `docs/sync.md`).
+    /// can read (see `docs/design/sync.md`).
     fn portable(&self, snapshot: Snapshot) -> Snapshot {
         snapshot
     }

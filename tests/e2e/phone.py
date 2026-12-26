@@ -250,6 +250,10 @@ def main():
             phone.tap("^Agents$")
             phone.see("^Offline$")
             step("the phone removed")
+            phone.adb("shell", "am", "force-stop", APP)
+            phone.adb("shell", "am", "start", "-n", f"{APP}/.MainActivity")
+            phone.see("Offline", 60)
+            step("opened again, it says so still")
             if failed:
                 raise Failed(f"[phone] not all agents: {', '.join(failed)}")
         finally:

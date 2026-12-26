@@ -10,7 +10,7 @@ use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
@@ -20,10 +20,10 @@ use nucleo_matcher::{
     Config, Matcher, Utf32String,
     pattern::{CaseMatching, Normalization, Pattern},
 };
-use protocol::{EntryKind, Event, FileMatch, Found};
+use protocol::{Answer, EntryKind, ErrorCode, Event, FileMatch, Found};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
-use crate::{ClientId, Route, background::unwinding, clients::Outbox};
+use crate::{ClientId, background::unwinding, clients::Outbox, due::Due};
 
 /// Matches sent at most; nobody reads further down.
 const LIMIT: usize = 200;
@@ -64,7 +64,9 @@ pub(crate) struct Search {
 
 /// A client's query.
 struct Asked {
-    route: Route,
+    /// The answer due, until some job gives it: what is found later is an
+    /// event.
+    due: Arc<Mutex<Option<Due>>>,
     roots: Vec<PathBuf>,
     query: String,
     /// Counts the client's queries; a match job whose number is not the
@@ -87,17 +89,20 @@ impl Search {
 
     /// Answers `query` in `roots` to the client that asked, reading the
     /// folders first where needed.
-    pub(crate) fn find(
-        &mut self,
-        route: Route,
-        roots: Vec<PathBuf>,
-        query: String,
-        outbox: &Outbox,
-    ) {
+    pub(crate) fn find(&mut self, due: Due, roots: Vec<PathBuf>, query: String, outbox: &Outbox) {
         let searched = outermost(&roots);
-        let generation =
-            self.latest.remove(&route.client).map(|latest| latest.generation).unwrap_or_default();
-        self.latest.insert(route.client, Asked { route, roots, query, generation });
+        let client = due.client();
+        let generation = match self.latest.remove(&client) {
+            Some(before) => {
+                if let Some(due) = take(&before.due) {
+                    due.fail(ErrorCode::Cancelled, "A newer search took its place");
+                }
+                before.generation
+            }
+            None => Arc::default(),
+        };
+        let due = Arc::new(Mutex::new(Some(due)));
+        self.latest.insert(client, Asked { due, roots, query, generation });
         // Indexes of folders no longer searched are dropped.
         let wanted: Vec<PathBuf> =
             self.latest.values().flat_map(|asked| outermost(&asked.roots)).collect();
@@ -119,7 +124,7 @@ impl Search {
                 });
             }
         }
-        self.answer(route.client, outbox);
+        self.answer(client, outbox);
     }
 
     /// Forgets a client that went away.
@@ -158,7 +163,8 @@ impl Search {
     /// Answers `client`'s latest query with the indexes there are.
     fn answer(&self, client: ClientId, outbox: &Outbox) {
         let Some(latest) = self.latest.get(&client) else { return };
-        let (route, roots, query) = (latest.route, latest.roots.clone(), latest.query.clone());
+        let (roots, query) = (latest.roots.clone(), latest.query.clone());
+        let due = Arc::clone(&latest.due);
         let searched = outermost(&roots);
         let indexes: Vec<Arc<Index>> =
             searched.iter().filter_map(|root| self.indexes.get(root).cloned()).collect();
@@ -171,11 +177,18 @@ impl Search {
             if let Some(mut found) = find(&indexes, &query, cancelled) {
                 found.indexing = indexing;
                 let found = Arc::new(found);
-                let request = route.request;
-                outbox.to(route.client, Event::FilesFound { request, roots, query, found });
+                match take(&due) {
+                    Some(due) => due.answer(Answer::Found(found)),
+                    None => outbox.to(client, Event::FilesFound { roots, query, found }),
+                }
             }
         });
     }
+}
+
+/// The answer still due, for the one who takes it to give.
+fn take(due: &Mutex<Option<Due>>) -> Option<Due> {
+    due.lock().unwrap_or_else(PoisonError::into_inner).take()
 }
 
 /// `roots` without those inside another one, which it covers.

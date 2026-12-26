@@ -27,6 +27,7 @@ use protocol::{
 use relay::wire::{Key, PushService, RelayError, ToRelay};
 use tokio::{
     sync::{mpsc, oneshot},
+    task::JoinHandle,
     time::Instant,
 };
 use tokio_tungstenite::tungstenite::Bytes;
@@ -202,7 +203,8 @@ struct Running {
     /// were not connected.
     away: bool,
     /// Dropped with the session, which then ends at once.
-    _keep: oneshot::Sender<()>,
+    keep: oneshot::Sender<()>,
+    task: JoinHandle<()>,
 }
 
 impl Service {
@@ -628,6 +630,12 @@ impl Service {
         from: Key,
         handshake: Handshake,
     ) -> Option<(Channel, (DeviceHello, String))> {
+        // What a session of before still sent after the answer would be taken
+        // for the new one's, which cannot open it: that one ends first.
+        if let Some(Running { keep, task, .. }) = self.sessions.remove(&from) {
+            drop(keep);
+            let _ = task.await;
+        }
         let hello = DeviceHello::read(handshake.payload());
         let floon = FloonHello { name: self.options.name.clone() };
         let payload = serde_json::to_vec(&floon).expect("hellos serialize");
@@ -656,12 +664,11 @@ impl Service {
             notifications: self.notifications_tx.clone(),
             workspace: self.sharer.workspace(),
         };
-        // A session of before ends as its frames stop.
+        let task = tokio::spawn(session.run(start));
         self.sessions.insert(
             device,
-            Running { id: self.next_session, frames: frames_tx, away: false, _keep: keep },
+            Running { id: self.next_session, frames: frames_tx, away: false, keep, task },
         );
-        tokio::spawn(session.run(start));
     }
 
     fn ended(&mut self, Ended { device, session, out }: Ended) {

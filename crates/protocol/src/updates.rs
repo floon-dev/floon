@@ -5,10 +5,11 @@ use serde::{Deserialize, Serialize};
 /// What the user asks about new versions. What came of it shows in
 /// [`Updates`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case", tag = "request")]
+#[serde(tag = "method", content = "params")]
 pub enum UpdateRequest {
     /// Looks for a new version, and installs it. Nothing while floon
     /// looks for one already.
+    #[serde(rename = "update.check")]
     Check,
 }
 

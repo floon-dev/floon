@@ -52,26 +52,25 @@ pub struct Question {
     /// The answers, in the agent's order.
     pub options: Vec<String>,
     /// What it is about in a word or two, e.g. `Color`, where the agent
-    /// says. Added in revision 9.
+    /// says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub header: Option<String>,
     /// What each answer means, where the agent says it: one for each of
     /// `options`, empty where it says nothing of one; none at all where it
-    /// says nothing of any. Added in revision 9.
+    /// says nothing of any.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub descriptions: Vec<String>,
-    /// Several answers may be chosen together, given with
-    /// [`Command::Answer`](crate::Command)'s `chosen`. Added in revision 9.
+    /// Several answers may be chosen together, given with `agent.answer`'s
+    /// `chosen`.
     #[serde(default, skip_serializing_if = "is_false")]
     pub several: bool,
     /// The user may write an answer of their own, given with
-    /// [`Command::Answer`](crate::Command)'s `own_answer`. Added in
-    /// revision 9.
+    /// `agent.answer`'s `own_answer`.
     #[serde(default, skip_serializing_if = "is_false")]
     pub own_answer: bool,
-    /// Where the agent asks several questions together: which this is,
-    /// and how many. They are asked one after the other, each once the
-    /// one before is answered. Added in revision 9.
+    /// Where the agent asks several questions together: which this is, and
+    /// how many. They are asked one after the other, each once the one
+    /// before is answered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<QuestionPart>,
 }
@@ -113,8 +112,7 @@ pub struct Activity {
     /// moved: their terminals start in the home folder.
     #[serde(default, skip_serializing_if = "HashSet::is_empty")]
     pub missing: HashSet<ProjectId>,
-    /// Where projects' folders lead that are links, or are in one. Added
-    /// in revision 19.
+    /// Where projects' folders lead that are links, or are in one.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub links: HashMap<ProjectId, PathBuf>,
 }

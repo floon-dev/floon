@@ -10,41 +10,30 @@ use protocol::{Command, Grant, Permit};
 use serde_json::{Value, json};
 
 mod samples;
-use samples::{Samples, parse, tag};
+use samples::{Samples, parse};
 
-/// Every command, as the schema describes them.
-trait Commands {
-    fn commands(&self) -> Vec<(String, Command)>;
-}
-
-impl Commands for Samples {
-    /// Every command, by name; one that carries another request, or input
-    /// of several forms, once for each.
-    fn commands(&self) -> Vec<(String, Command)> {
-        let mut made = Vec::new();
-        for form in self.defs["Command"]["oneOf"].as_array().expect("commands") {
-            let base = self.object(form);
-            let name = base["type"].as_str().expect("a tagged command");
-            // A request within: its fields stand beside the command's name.
-            if form.get("$ref").is_some() {
-                for form in self.forms(&json!({ "$ref": form["$ref"] })) {
-                    let within = self.object(form);
-                    let mut whole = within.clone();
-                    whole["type"] = json!(name);
-                    made.push((format!("{name} {}", tag(form)), parse(&whole)));
-                }
-            } else if name == "pane" {
-                for form in self.forms(&form["properties"]["input"]) {
-                    let mut whole = base.clone();
-                    whole["input"] = self.object(form);
-                    made.push((format!("{name} {}", tag(form)), parse(&whole)));
-                }
-            } else {
-                made.push((name.to_owned(), parse(&base)));
-            }
+/// Every request, by its method; input for a terminal once for each kind.
+fn commands(document: &Value, samples: &Samples) -> Vec<(String, Command)> {
+    let mut made = Vec::new();
+    for method in document["methods"].as_array().unwrap() {
+        let name = method["name"].as_str().unwrap();
+        if name == "initialize" {
+            continue;
         }
-        made
+        let call = samples.call(method);
+        if name == "terminal.input" {
+            for form in samples.forms(&json!({ "$ref": "#/components/schemas/PaneInput" })) {
+                let mut call = call.clone();
+                let input = samples.object(form);
+                let kind = input.as_object().unwrap().keys().next().unwrap().clone();
+                call["params"]["input"] = input;
+                made.push((format!("{name} {kind}"), parse(&call)));
+            }
+        } else {
+            made.push((name.to_owned(), parse(&call)));
+        }
     }
+    made
 }
 
 fn rights() -> String {
@@ -58,11 +47,9 @@ fn rights() -> String {
     let mut writing = workspace.clone();
     writing.give_writing(shared, ana).unwrap();
 
-    let schema = include_str!("../schema/client-message.json");
-    let mut schema: Value = serde_json::from_str(schema).unwrap();
-    let Value::Object(defs) = schema["$defs"].take() else { panic!("no definitions") };
+    let document = protocol::reference::openrpc();
     let samples = |pane| Samples {
-        defs: defs.clone(),
+        defs: document["components"]["schemas"].as_object().unwrap().clone(),
         ids: BTreeMap::from([
             ("PaneId", json!(pane)),
             ("TabId", json!(tab)),
@@ -70,11 +57,13 @@ fn rights() -> String {
             ("PersonId", json!(ana)),
         ]),
     };
-    let elsewhere = samples(other).commands();
+    let elsewhere = commands(&document, &samples(other));
     let mut told = String::from(
-        "command                                  owner's device | guest: reads, writes, elsewhere\n",
+        "method                                   owner's device | guest: reads, writes, elsewhere\n",
     );
-    for ((name, command), (_, elsewhere)) in samples(shared).commands().iter().zip(&elsewhere) {
+    for ((name, command), (_, elsewhere)) in
+        commands(&document, &samples(shared)).iter().zip(&elsewhere)
+    {
         let (owner, guest) = (Permit::device(Grant::Owner), Permit::device(Grant::Guest(ana)));
         let may = [
             owner.allows(command, &workspace),

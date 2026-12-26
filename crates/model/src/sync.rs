@@ -1,4 +1,4 @@
-//! How an agent session syncs (see `docs/sync.md`).
+//! How an agent session syncs (see `docs/design/sync.md`).
 
 use serde::{Deserialize, Serialize};
 

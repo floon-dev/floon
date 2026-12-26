@@ -142,7 +142,7 @@ pub struct Pane {
     /// Working directory to start in (kept up to date while running).
     pub cwd: PathBuf,
     /// The agent session that runs in the pane, where known: continued in
-    /// it when floon starts again. Added in revision 5.
+    /// it when floon starts again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<SessionRef>,
     /// Who else works in it, if anyone.
@@ -152,7 +152,7 @@ pub struct Pane {
 
 /// A database's table, or its console, shown in a tab in place of
 /// terminals. Databases are reached on this computer only: such tabs are
-/// never sent to devices or guests. Added in revision 15.
+/// never sent to devices or guests.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Sheet {
     /// The database, by the id floon lists it with.
@@ -267,11 +267,10 @@ pub struct Project {
     /// [`View::hides`](crate::View::hides).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hideable: bool,
-    /// Its web app, for devices to open. Added in revision 6.
+    /// Its web app, for devices to open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<Preview>,
-    /// How its agent sessions sync, unless one is set on its own. Added
-    /// in revision 11.
+    /// How its agent sessions sync, unless one is set on its own.
     #[serde(default, skip_serializing_if = "is_off")]
     pub sync: SyncMode,
 }

@@ -13,8 +13,12 @@ use std::{
 
 use model::PaneId;
 use protocol::{
-    Command, ErrorCode, Event, Grant, Right, Rights, ScreenUpdate, VisitRequest,
-    wire::{ClientMessage, Refusal, ServerMessage, greet, refused},
+    Answer, Command, ErrorCode, Event, Failure, FileData, Grant, RequestId, Right, Rights,
+    ScreenUpdate, Topics, VisitRequest,
+    wire::{
+        ClientMessage, Id, Initialize, Initialized, NotUnderstood, Notification, PROTOCOL_REVISION,
+        PROTOCOL_VERSION, Program, PushAddress, ServerMessage, UnsupportedProtocolData,
+    },
 };
 use term::Screen;
 use tokio::{
@@ -22,11 +26,15 @@ use tokio::{
     time::Instant,
 };
 
-use crate::{Client, ClientOptions, EngineHandle, ScreenSource, SessionsSent, attachments};
+use crate::{Client, ClientOptions, EngineHandle, ScreenSource, attachments};
 
 /// How often a watched screen is sent at most: often enough to follow an
 /// agent's output, rarely enough that a busy terminal costs little.
 const SCREEN_EVERY: Duration = Duration::from_millis(150);
+
+/// Takes what a device says of its notifications: where they go, and
+/// whether its user is away from the app.
+type KeepNotifications = Box<dyn Fn(Option<PushAddress>, bool) + Send + Sync>;
 
 /// One client in another process.
 pub struct WireClient {
@@ -42,8 +50,10 @@ pub struct WireClient {
     /// the only screens they are sent.
     sees: Option<HashSet<PaneId>>,
     floon: String,
-    /// Connected once the client said hello in a protocol floon speaks.
+    /// Connected once the client initialized, in the protocol floon speaks.
     client: Option<Client>,
+    /// The requests the engine has yet to answer, as the client named them.
+    asked: HashMap<RequestId, Id>,
     /// The screens of the panes its view shows are sent without asking.
     follows_view: bool,
     /// The screens the client asked for.
@@ -63,6 +73,8 @@ pub struct WireClient {
     /// Where the files that come with prompts are kept; without it, none
     /// are taken.
     attachments: Option<PathBuf>,
+    /// Where its notifications are kept; without it, it has none.
+    notifications: Option<KeepNotifications>,
     /// Where it may be the window, for floon's own interface.
     window: Option<WindowPlace>,
     /// Held while it is.
@@ -93,8 +105,8 @@ impl std::fmt::Debug for WireClient {
 }
 
 impl WireClient {
-    /// A device with `grant`; `floon` is floon's version, told in the
-    /// welcome.
+    /// A device with `grant`; `floon` is floon's version, told as it
+    /// connects.
     #[must_use]
     pub fn new(
         handle: EngineHandle,
@@ -102,7 +114,13 @@ impl WireClient {
         grant: Grant,
         floon: impl Into<String>,
     ) -> Self {
-        Self::with(handle, screens, None, (ClientOptions::device(grant), SCREEN_EVERY), floon)
+        Self::with(
+            handle,
+            screens,
+            None,
+            (ClientOptions::device(grant, Topics::NONE), SCREEN_EVERY),
+            floon,
+        )
     }
 
     /// floon's own interface, in a process of its own on this computer: it
@@ -117,7 +135,8 @@ impl WireClient {
         window: WindowPlace,
         floon: impl Into<String>,
     ) -> Self {
-        let options = (ClientOptions::INTERFACE, Duration::ZERO);
+        let options = ClientOptions { topics: Topics::NONE, ..ClientOptions::INTERFACE };
+        let options = (options, Duration::ZERO);
         let client = Self::with(handle, screens, Some(visited), options, floon);
         Self { window: Some(window), ..client }
     }
@@ -130,7 +149,7 @@ impl WireClient {
         rights: Rights,
         floon: impl Into<String>,
     ) -> Self {
-        let mut options = ClientOptions::device(Grant::Owner);
+        let mut options = ClientOptions::device(Grant::Owner, Topics::NONE);
         options.permit.rights = rights;
         Self::with(handle, screens, None, (options, SCREEN_EVERY), floon)
     }
@@ -151,6 +170,7 @@ impl WireClient {
             sees: options.permit.guest().map(|_| HashSet::new()),
             floon: floon.into(),
             client: None,
+            asked: HashMap::new(),
             follows_view: false,
             wanted: Vec::new(),
             modelled: false,
@@ -161,6 +181,7 @@ impl WireClient {
             ready: VecDeque::new(),
             ended: false,
             attachments: None,
+            notifications: None,
             window: None,
             in_window: None,
         }
@@ -173,6 +194,16 @@ impl WireClient {
         self
     }
 
+    /// Has `keep` take what the client says of its notifications.
+    #[must_use]
+    pub fn with_notifications(
+        mut self,
+        keep: impl Fn(Option<PushAddress>, bool) + Send + Sync + 'static,
+    ) -> Self {
+        self.notifications = Some(Box::new(keep));
+        self
+    }
+
     /// Whether the connection is over: floon refused the client, or
     /// stopped.
     #[must_use]
@@ -180,97 +211,139 @@ impl WireClient {
         self.ended && self.ready.is_empty()
     }
 
-    /// Takes a message of the client's. What it answers right away comes
+    /// Takes a message of the client's. What is answered right away comes
     /// from [`next`](Self::next).
-    pub fn receive(&mut self, message: ClientMessage) {
-        match message {
-            ClientMessage::Hello(hello) => {
-                if self.client.is_some() || self.ended {
-                    return;
-                }
-                // Files come only where they are kept, from the owner.
-                let takes_files = self.attachments.is_some() && self.sees.is_none();
-                let mut answer =
-                    greet(&hello, &self.floon, takes_files.then_some(attachments::LIMITS));
-                if hello.follow_view
-                    && let Some(window) = &self.window
-                    && let ServerMessage::Welcome { .. } = answer
-                {
-                    self.in_window = Arc::clone(&window.0).try_acquire_owned().ok();
-                    if self.in_window.is_none() {
-                        answer = refused(Refusal::WindowOpen);
-                    }
-                }
-                if matches!(answer, ServerMessage::Welcome { .. }) {
-                    tracing::info!(
-                        client = hello.client,
-                        version = hello.version,
-                        "client connected"
-                    );
-                    let sessions = if hello.sessions_on_request {
-                        SessionsSent::WhileWatched
-                    } else {
-                        SessionsSent::Always
-                    };
-                    let keeps_view = self.options.keeps_view && hello.follow_view;
-                    let options = ClientOptions { sessions, keeps_view, ..self.options };
-                    self.follows_view = hello.follow_view && self.sees.is_none();
-                    self.client = Some(self.handle.connect(options));
-                } else {
-                    self.ended = true;
-                }
-                self.ready.push_back(answer);
+    pub fn receive(&mut self, message: &[u8]) {
+        if self.ended {
+            return;
+        }
+        match ClientMessage::read(message) {
+            Ok(ClientMessage::Initialize { id, who }) => match self.initialize(&who) {
+                Ok(server) => self.ready.push_back(ServerMessage::Initialized { id, server }),
+                Err(failure) => self.fail(Some(id), failure),
+            },
+            Ok(ClientMessage::Request { id, command }) => self.request(id, command),
+            Err(NotUnderstood { id, answered: true, failure, .. }) => self.fail(id, failure),
+            Err(NotUnderstood { failure, .. }) => tracing::debug!(?failure, "not understood"),
+        }
+    }
+
+    /// Connects the client. One refused may not go on, but for one that
+    /// says who it is once more.
+    fn initialize(&mut self, who: &Initialize) -> Result<Initialized, Failure> {
+        if self.client.is_some() {
+            return Err(Failure::new(ErrorCode::NotInitialized, "Initialized already"));
+        }
+        let refuse = |this: &mut Self, code, why: &str| {
+            this.ended = true;
+            Failure::new(code, why)
+        };
+        if who.protocol != PROTOCOL_VERSION {
+            let speaks = if who.protocol < PROTOCOL_VERSION { "a newer" } else { "an older" };
+            let why = format!("floon speaks {speaks} protocol, version {PROTOCOL_VERSION}");
+            let detail = UnsupportedProtocolData { protocol: PROTOCOL_VERSION };
+            return Err(refuse(self, ErrorCode::UnsupportedProtocol, &why).with(&detail));
+        }
+        if who.window {
+            let Some(place) = &self.window else {
+                return Err(refuse(self, ErrorCode::NotAllowed, "Not a window of this computer"));
+            };
+            self.in_window = Arc::clone(&place.0).try_acquire_owned().ok();
+            if self.in_window.is_none() {
+                return Err(refuse(self, ErrorCode::WindowOpen, "Open in another window already"));
             }
-            ClientMessage::Request { id, command } => {
-                if self.client.is_none() {
-                    return;
+        }
+        tracing::info!(client = who.client.name, version = who.client.version, "client connected");
+        let keeps_view = self.options.keeps_view && who.window;
+        self.follows_view = who.window;
+        self.client = Some(self.handle.connect(ClientOptions { keeps_view, ..self.options }));
+        // Files come only where they are kept, from the owner.
+        let takes_files = self.folder_for_files().is_some();
+        Ok(Initialized {
+            protocol: PROTOCOL_VERSION,
+            revision: PROTOCOL_REVISION,
+            server: Program { name: "floon".to_owned(), version: self.floon.clone() },
+            rights: self.options.permit.rights(),
+            attachments: takes_files.then_some(attachments::LIMITS),
+        })
+    }
+
+    /// Has the engine do `command`, but for what the connection does.
+    fn request(&mut self, id: Option<Id>, command: Command) {
+        if self.client.is_none() {
+            let why = "`initialize` comes first";
+            return self.fail(id, Failure::new(ErrorCode::NotInitialized, why));
+        }
+        match self.connections_part(command) {
+            Ok(Part::Answered(answer)) => {
+                if let Some(id) = id {
+                    self.ready.push_back(ServerMessage::Answer { id, answer });
                 }
-                // Files are kept and read here, by the connection of one of
-                // the owner's devices; the engine refuses them from any other
-                // client.
-                let folder = self.attachments.clone().filter(|_| self.sees.is_none());
-                let command = match (command, folder) {
-                    (Command::ReadAttachment { file }, Some(folder)) => {
-                        let event = match attachments::read(&folder, &file) {
-                            Ok(data) => Event::Attachment { request: id, file, data },
-                            Err(message) => Event::Error {
-                                request: Some(id),
-                                code: ErrorCode::NotFound,
-                                message,
-                            },
-                        };
-                        self.ready.push_back(ServerMessage::Event(event));
-                        return;
-                    }
-                    (Command::Prompt { pane, text, attachments }, Some(folder))
-                        if !attachments.is_empty() =>
-                    {
-                        match attachments::attach(&folder, &attachments, &text) {
-                            Ok(text) => Command::Prompt { pane, text, attachments: Vec::new() },
-                            Err(message) => {
-                                let code = ErrorCode::CannotChangeFile;
-                                let error = Event::Error { request: Some(id), code, message };
-                                self.ready.push_back(ServerMessage::Event(error));
-                                return;
-                            }
-                        }
-                    }
-                    (command, _) => command,
-                };
+            }
+            Ok(Part::Engines(command)) => {
+                let Some(client) = &self.client else { return };
+                if let Some(id) = id {
+                    self.asked.insert(client.connection.send(command), id);
+                } else {
+                    client.connection.tell(command);
+                }
+            }
+            Err(failure) => self.fail(id, failure),
+        }
+    }
+
+    /// Does what of `command` is the connection's: its screens, its
+    /// notifications, and the files kept for it.
+    fn connections_part(&mut self, command: Command) -> Result<Part, Failure> {
+        let done = Ok(Part::Answered(Answer::Done));
+        command.check_named()?;
+        match command {
+            Command::WatchScreens { panes } => {
+                if !self.options.permit.has(Right::Terminals) {
+                    return Err(Failure::new(ErrorCode::NotAllowed, "Not allowed on this device"));
+                }
+                self.wanted = panes;
+                self.watch_screens();
+                done
+            }
+            Command::SetNotifications { push, away } if self.notifications.is_some() => {
+                if let Some(keep) = &self.notifications {
+                    keep(push, away);
+                }
+                done
+            }
+            // The engine refuses files from a client that may not bring any.
+            Command::ReadAttachment { file } if self.folder_for_files().is_some() => {
+                let folder = self.folder_for_files().unwrap_or_default();
+                let data = attachments::read(&folder, &file)
+                    .map_err(|why| Failure::new(ErrorCode::NotFound, why))?;
+                Ok(Part::Answered(Answer::File(FileData { data })))
+            }
+            Command::Prompt { pane, text, attachments }
+                if !attachments.is_empty() && self.folder_for_files().is_some() =>
+            {
+                let folder = self.folder_for_files().unwrap_or_default();
+                let text = attachments::attach(&folder, &attachments, &text)
+                    .map_err(|why| Failure::new(ErrorCode::CannotChangeFile, why))?;
+                Ok(Part::Engines(Command::Prompt { pane, text, attachments: Vec::new() }))
+            }
+            command => {
                 if let Command::Visit(VisitRequest::WatchScreens { panes, .. }) = &command {
                     self.watch_visited(panes);
                 }
-                if let Some(client) = &self.client {
-                    client.connection.send_as(id, command);
-                }
-            }
-            // The device's, not the engine's: its connection keeps it.
-            ClientMessage::Notifications { .. } => {}
-            ClientMessage::WatchScreens { panes } => {
-                self.wanted = panes;
-                self.watch_screens();
+                Ok(Part::Engines(command))
             }
         }
+    }
+
+    /// Where files that come with prompts are kept, for one of the owner's
+    /// devices.
+    fn folder_for_files(&self) -> Option<PathBuf> {
+        self.attachments.clone().filter(|_| self.sees.is_none())
+    }
+
+    fn fail(&mut self, id: Option<Id>, failure: Failure) {
+        self.ready.push_back(ServerMessage::Failed { id, failure });
     }
 
     /// The next message to the client; `None` once the connection is over.
@@ -324,21 +397,30 @@ impl WireClient {
                 if std::mem::replace(&mut self.modelled, true) && self.screens_due.is_some() {
                     self.send_screens();
                 }
-                self.ready.push_back(ServerMessage::Event(event));
+                self.tell(event);
             }
             Event::Shared { sessions } if self.sees.is_some() => {
                 // Only the screens of those an agent runs in.
                 let live = sessions.iter().filter(|session| !session.waiting_for_agent);
                 self.sees = Some(live.map(|session| session.pane).collect());
                 self.watch_screens();
-                self.ready.push_back(ServerMessage::Event(Event::Shared { sessions }));
+                self.tell(Event::Shared { sessions });
             }
             Event::ShutdownComplete => {
-                self.ready.push_back(ServerMessage::Event(event));
+                self.tell(event);
                 self.ended = true;
             }
-            event => self.ready.push_back(ServerMessage::Event(event)),
+            Event::Answer { request, answer } => {
+                if let Some(id) = self.asked.remove(&request) {
+                    self.ready.push_back(ServerMessage::Answer { id, answer });
+                }
+            }
+            event => self.tell(event),
         }
+    }
+
+    fn tell(&mut self, event: Event) {
+        self.ready.push_back(ServerMessage::Notification(Notification::Event(event)));
     }
 
     /// Watches the screens wanted that the client may see.
@@ -383,7 +465,8 @@ impl WireClient {
             }
             let Some(screen) = self.screens.screen(*pane) else { continue };
             if let Some(update) = ScreenUpdate::between(watched.sent.as_deref(), &screen) {
-                self.ready.push_back(ServerMessage::Screen { pane: *pane, update });
+                let screen = Notification::Screen { pane: *pane, update };
+                self.ready.push_back(ServerMessage::Notification(screen));
             }
             watched.sent = Some(screen);
         }
@@ -397,12 +480,20 @@ impl WireClient {
                 .as_deref()
                 .and_then(|screen| ScreenUpdate::between(watched.sent.as_deref(), screen));
             if update.is_some() || screen.is_none() {
-                self.ready.push_back(ServerMessage::VisitedScreen { pane: *pane, update });
+                let screen = Notification::VisitedScreen { pane: *pane, update };
+                self.ready.push_back(ServerMessage::Notification(screen));
             }
             watched.sent = screen;
             watched.sent.is_some()
         });
     }
+}
+
+/// What of a request is left once the connection did its part.
+enum Part {
+    /// Nothing: this is the answer.
+    Answered(Answer),
+    Engines(Command),
 }
 
 /// What [`WireClient::next`] woke up for.

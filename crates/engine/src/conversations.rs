@@ -17,7 +17,8 @@ use std::{
 
 use model::PaneId;
 use protocol::{
-    Activity, AgentKind, AgentState, Conversation, ConversationUpdate, ErrorCode, Event,
+    Activity, AgentKind, AgentState, Answer, Conversation, ConversationUpdate, Earlier, ErrorCode,
+    Event, ImageData,
 };
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -25,7 +26,7 @@ use crate::{
     ClientId, Engine,
     agents::{self, Image, Page, Transcript},
     background::{Done, Worker},
-    clients::Route,
+    due::Due,
     waiting::Waiting,
 };
 
@@ -41,7 +42,7 @@ pub(crate) struct Reading {
 
 /// A client's request for more of a conversation than it was told.
 pub(crate) struct Asked {
-    route: Route,
+    due: Due,
     pane: PaneId,
     session: String,
     wants: Wants,
@@ -68,8 +69,6 @@ pub(crate) struct Conversations {
     told: HashMap<PaneId, Option<Arc<Conversation>>>,
     /// Requests for earlier entries the reader has yet to take.
     asked: Vec<Asked>,
-    /// Those it reads now.
-    reading: Vec<Route>,
     /// The prompts sent that the agents have not taken yet.
     waiting: Waiting,
 }
@@ -77,13 +76,8 @@ pub(crate) struct Conversations {
 impl Conversations {
     pub(crate) fn new() -> (Self, UnboundedReceiver<Done<Readers, Reading>>) {
         let (reader, read) = Worker::new("read conversations", Readers::default());
-        let conversations = Self {
-            reader,
-            told: HashMap::new(),
-            asked: Vec::new(),
-            reading: Vec::new(),
-            waiting: Waiting::default(),
-        };
+        let conversations =
+            Self { reader, told: HashMap::new(), asked: Vec::new(), waiting: Waiting::default() };
         (conversations, read)
     }
 }
@@ -224,15 +218,13 @@ impl Engine {
     }
 
     /// Reads what `wants` names of `pane`'s conversation for the client
-    /// of `route`, which must watch it: its entries before one, or an
+    /// that asked, which must watch it: its entries before one, or an
     /// image a tool returned.
-    pub(crate) fn read_more(&mut self, route: Route, pane: PaneId, session: String, wants: Wants) {
-        if !self.clients.watching_conversation(pane).contains(&route.client) {
-            let message = "That conversation is not shown".to_owned();
-            self.answer_error(route, ErrorCode::NotFound, message);
-            return;
+    pub(crate) fn read_more(&mut self, due: Due, pane: PaneId, session: String, wants: Wants) {
+        if !self.clients.watching_conversation(pane).contains(&due.client()) {
+            return due.fail(ErrorCode::NotFound, "That conversation is not shown");
         }
-        self.conversations.asked.push(Asked { route, pane, session, wants });
+        self.conversations.asked.push(Asked { due, pane, session, wants });
         self.read_conversations();
     }
 
@@ -249,7 +241,6 @@ impl Engine {
             return;
         }
         let panes = to_read(&self.activity, &watched, &self.conversations.told);
-        self.conversations.reading = asked.iter().map(|asked| asked.route).collect();
         self.conversations.reader.start(move |readers| {
             let read = readers.read(panes);
             let answers = asked
@@ -266,32 +257,24 @@ impl Engine {
     /// Takes a finished read: tells the clients watching each pane what
     /// changed, and those that asked for earlier entries what they are.
     pub(crate) fn on_conversations_read(&mut self, done: Done<Readers, Reading>) {
-        let reading = std::mem::take(&mut self.conversations.reading);
-        let Some(Reading { read, answers }) = self.conversations.reader.finish(done) else {
-            // It panicked: those who asked are told, rather than wait.
-            for route in reading {
-                let message = "The conversation could not be read".to_owned();
-                self.answer_error(route, ErrorCode::NotFound, message);
-            }
-            return;
-        };
-        for (Asked { route, pane, session, .. }, answer) in answers {
-            let request = route.request;
+        // One that panicked dropped what was asked, which is answered then.
+        let finished = self.conversations.reader.finish(done);
+        let Some(Reading { read, answers }) = finished else { return };
+        for (Asked { due, pane, .. }, answer) in answers {
             // Only to a client that still watches it: a guest taken out of
             // the session no longer does.
             let answer = answer.and_then(|found| {
-                let watching = self.clients.watching_conversation(pane).contains(&route.client);
+                let watching = self.clients.watching_conversation(pane).contains(&due.client());
                 if watching { Ok(found) } else { Err("That conversation is not shown") }
             });
             match answer {
                 Ok(Found::Earlier(Page { entries, earlier })) => {
-                    let event = Event::Earlier { request, pane, session, entries, earlier };
-                    self.clients.to(route.client, event);
+                    due.answer(Answer::Earlier(Earlier { entries, earlier }));
                 }
                 Ok(Found::Image(Image { media_type, data })) => {
-                    self.clients.to(route.client, Event::Image { request, media_type, data });
+                    due.answer(Answer::Image(ImageData { media_type, data }));
                 }
-                Err(message) => self.answer_error(route, ErrorCode::NotFound, message.to_owned()),
+                Err(message) => due.fail(ErrorCode::NotFound, message),
             }
         }
         // Asked for while it read.

@@ -1,0 +1,42 @@
+# floon's documentation
+
+What floon is and how to install it is in the [README](../README.md).
+
+| Folder | What it answers | For |
+|---|---|---|
+| [`develop/`](develop) | How to build on floon and work on it | Interfaces, later plugins; people and agents changing floon |
+| [`design/`](design) | How a feature works, and why that way | Whoever changes it, or wants to check what floon does with their data |
+| [`roadmap.md`](roadmap.md) | What is not built yet | Everyone |
+
+## Develop
+
+- [Architecture](develop/architecture.md): the crates, who may do what, how
+  floon runs. Start here.
+- [Protocol](develop/protocol.md): the messages between floon and an
+  interface
+- [End-to-end tests](../tests/e2e/README.md): floon tested as it is used
+- [The app](https://github.com/floon-dev/floon-mobile/blob/main/docs/development.md):
+  in a repository of its own
+
+## Design
+
+- [Connection](design/connection.md): how phones and other computers reach
+  floon: keys, pairing, encryption, the relay
+- [Conversations](design/conversations.md): how floon reads agents, and what
+  the app shows of them
+- [Web apps](design/web-apps.md): a project's web app, opened on the phone
+- [Notifications](design/notifications.md): when the phone is told, and what
+  the push service sees
+- [Sharing](design/sharing.md): a live agent session with a colleague
+- [Sync](design/sync.md): an agent session continued on another of your
+  computers
+
+## Writing here
+
+- A page says how floon **is**, in the present. What is not built is in
+  the [roadmap](roadmap.md) and nowhere else.
+- Each fact has one place; other pages link to it.
+- A list that code decides, such as rights or messages, is generated or
+  tested, not kept by hand.
+- Reasons stay with the design they explain. The order things were built
+  in is git's to tell.

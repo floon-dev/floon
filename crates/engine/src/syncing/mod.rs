@@ -1,7 +1,7 @@
 //! Session sync, the engine's part: after each turn an agent finished,
 //! its session is saved in floon's local copy of the project's remote,
 //! and pushed in batches; versions are listed, and continued here. See
-//! `docs/sync.md`.
+//! `docs/design/sync.md`.
 //!
 //! All of it runs on one background worker, a job at a time, so syncing
 //! never holds up typing or the agent. The [`Syncer`] here decides what

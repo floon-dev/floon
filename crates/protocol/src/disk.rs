@@ -5,33 +5,42 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-/// A question about the disk; answered with exactly one [`DiskReply`].
+/// A question about the disk.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case", tag = "request")]
+#[serde(tag = "method", content = "params")]
 pub enum DiskRequest {
     /// Whether `folder`, as typed, can be a project's: `~` is the home
-    /// folder. Answered with [`DiskReply::Folder`].
+    /// folder.
+    #[serde(rename = "disk.check_folder")]
     CheckFolder { folder: PathBuf },
-    /// Whether the file at `path` is text. Answered with
-    /// [`DiskReply::File`].
+    /// Whether the file at `path` is text.
+    #[serde(rename = "disk.inspect_file")]
     InspectFile { path: PathBuf },
     /// The screenshot at `path`, one of those listed, scaled to fit in
-    /// `width` × `height` pixels. Answered with [`DiskReply::Picture`].
+    /// `width` × `height` pixels.
+    #[serde(rename = "disk.read_screenshot")]
     ReadScreenshot { path: PathBuf, width: u32, height: u32 },
 }
 
-/// The answer to a [`DiskRequest`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case", tag = "reply")]
-pub enum DiskReply {
-    /// The folder, with the home folder written out.
-    Folder { root: PathBuf },
-    /// `text`: for an editor, rather than an image or another binary file,
-    /// for the app the system chose for it. A file that cannot be read
-    /// counts as text: the editor then says why.
-    File { text: bool },
-    /// An image, in base64, and its type, e.g. `image/png`.
-    Picture { media_type: String, data: String },
-    /// It cannot be; `why`, for people.
-    Refused { why: String },
+crate::results::replies! {
+    /// floon's answer to a [`DiskRequest`].
+    pub enum DiskReply {
+        /// A folder there is.
+        Folder as CheckedFolder {
+            /// Its path, the home folder written out.
+            root: PathBuf,
+        },
+        /// What a file holds.
+        File as InspectedFile {
+            /// Whether it is text, to open in an editor.
+            text: bool,
+        },
+        /// A picture.
+        Picture as Picture {
+            /// Its type, e.g. `image/png`.
+            media_type: String,
+            /// Its content, in standard base64.
+            data: String,
+        },
+    } or {}
 }

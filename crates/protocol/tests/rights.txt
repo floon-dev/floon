@@ -1,127 +1,126 @@
-command                                  owner's device | guest: reads, writes, elsewhere
-create_project                           yes            | -     -     -
-remove_project                           yes            | -     -     -
-set_project_color                        yes            | -     -     -
-set_project_hideable                     yes            | -     -     -
-set_project_preview                      yes            | -     -     -
-allow_preview_origin                     yes            | -     -     -
-set_project_root                         yes            | -     -     -
-create_tab                               yes            | -     -     -
-open_sheet                               -              | -     -     -
-close_tab                                yes            | -     -     -
-move_project                             yes            | -     -     -
-move_tab                                 yes            | -     -     -
-split_pane                               yes            | -     -     -
-close_pane                               yes            | -     -     -
-resize_split                             yes            | -     -     -
-rename                                   yes            | -     -     -
-view select_project                      yes            | -     -     -
-view select_tab                          yes            | -     -     -
-view preview_tab                         yes            | -     -     -
-view focus_pane                          yes            | -     -     -
-view reveal_pane                         yes            | -     -     -
-view set_project_expanded                yes            | -     -     -
-view set_all_expanded                    yes            | -     -     -
-view update_panel                        yes            | -     -     -
-view select_tool                         yes            | -     -     -
-view set_folder_expanded                 yes            | -     -     -
-view reset_folders                       yes            | -     -     -
-view set_hiding                          yes            | -     -     -
-view group_changes_by_folder             yes            | -     -     -
-watch_folders                            yes            | -     -     -
-watch_conversations                      yes            | yes   yes   -
-watch_sessions                           yes            | -     -     -
-read_earlier                             yes            | yes   yes   -
-read_image                               yes            | yes   yes   -
-file create_file                         yes            | -     -     -
-file create_folder                       yes            | -     -     -
-file rename                              yes            | -     -     -
-file trash                               yes            | -     -     -
-find_files                               yes            | -     -     -
-git check_update                         yes            | -     -     -
-git update                               yes            | -     -     -
-git commit                               yes            | -     -     -
-git check_push                           yes            | -     -     -
-git push                                 yes            | -     -     -
-git diff                                 yes            | -     -     -
-git commit_files                         yes            | -     -     -
-git branches                             yes            | -     -     -
-git check_switch                         yes            | -     -     -
-git switch                               yes            | -     -     -
-git create_branch                        yes            | -     -     -
-git check_delete                         yes            | -     -     -
-git delete                               yes            | -     -     -
-git history                              yes            | -     -     -
-git incoming                             yes            | -     -     -
-git outgoing                             yes            | -     -     -
-database connections                     -              | -     -     -
-database tables                          -              | -     -     -
-database columns                         -              | -     -     -
-database rows                            -              | -     -     -
-database count                           -              | -     -     -
-database test                            -              | -     -     -
-database save                            -              | -     -     -
-database remove                          -              | -     -     -
-database settings                        -              | -     -     -
-database run                             -              | -     -     -
-database count_run                       -              | -     -     -
-database release                         -              | -     -     -
-database value                           -              | -     -     -
-database console                         -              | -     -     -
-database save_console                    -              | -     -     -
-database trust_host                      -              | -     -     -
-database set_writable                    -              | -     -     -
-database begin                           -              | -     -     -
-database commit                          -              | -     -     -
-database rollback                        -              | -     -     -
-database edit                            -              | -     -     -
-database hold                            -              | -     -     -
-database submit                          -              | -     -     -
-disk check_folder                        -              | -     -     -
-disk inspect_file                        -              | -     -     -
-disk read_screenshot                     -              | -     -     -
-settle                                   yes            | -     -     -
-dismiss_screenshot                       yes            | -     -     -
-clear_screenshots                        yes            | -     -     -
-pane key                                 yes            | -     yes   -
-pane mouse                               yes            | -     yes   -
-pane paste                               yes            | -     yes   -
-pane resize                              yes            | -     -     -
-pane scroll                              yes            | -     -     -
-prompt                                   yes            | -     yes   -
-answer                                   yes            | -     yes   -
-read_attachment                          yes            | -     -     -
-interrupt                                yes            | -     yes   -
-share                                    yes            | -     -     -
-cancel_invite                            yes            | -     -     -
-invite_link                              -              | -     -     -
-ask_to_join                              -              | -     -     -
-allow                                    yes            | -     -     -
-deny                                     yes            | -     -     -
-give_writing                             yes            | -     -     -
-take_writing                             yes            | -     -     -
-remove_guest                             yes            | -     -     -
-stop_sharing                             yes            | -     -     -
-share_web_app                            yes            | -     -     -
-ask_to_write                             -              | yes   yes   -
-give_back_writing                        -              | yes   yes   -
-leave                                    -              | yes   yes   -
-set_project_sync                         -              | -     -     -
-set_sync                                 -              | -     -     -
-sync_now                                 -              | -     -     -
-list_synced                              -              | -     -     -
-continue_synced                          -              | -     -     -
-device pair                              -              | -     -     -
-device stop_pairing                      -              | -     -     -
-device answer                            -              | -     -     -
-device remove                            -              | -     -     -
-device pause                             -              | -     -     -
-visit join                               -              | -     -     -
-visit cancel_join                        -              | -     -     -
-visit pair                               -              | -     -     -
-visit close_pairing                      -              | -     -     -
-visit send                               -              | -     -     -
-visit watch_screens                      -              | -     -     -
-update check                             -              | -     -     -
-window_use                               -              | -     -     -
-shutdown                                 -              | -     -     -
+method                                   owner's device | guest: reads, writes, elsewhere
+events.subscribe                         yes            | yes   yes   yes
+project.create                           yes            | -     -     -
+project.remove                           yes            | -     -     -
+project.move                             yes            | -     -     -
+project.set_color                        yes            | -     -     -
+project.set_hideable                     yes            | -     -     -
+project.set_preview                      yes            | -     -     -
+project.set_root                         yes            | -     -     -
+project.allow_preview_origin             yes            | -     -     -
+tab.create                               yes            | -     -     -
+tab.close                                yes            | -     -     -
+tab.move                                 yes            | -     -     -
+tab.resize_split                         yes            | -     -     -
+pane.split                               yes            | -     -     -
+pane.close                               yes            | -     -     -
+database.open_sheet                      -              | -     -     -
+database.connections                     -              | -     -     -
+database.tables                          -              | -     -     -
+database.columns                         -              | -     -     -
+database.rows                            -              | -     -     -
+database.count                           -              | -     -     -
+database.count_run                       -              | -     -     -
+database.test_connection                 -              | -     -     -
+database.save_connection                 -              | -     -     -
+database.connection_settings             -              | -     -     -
+database.run                             -              | -     -     -
+database.value                           -              | -     -     -
+database.console                         -              | -     -     -
+database.begin                           -              | -     -     -
+database.change_rows                     -              | -     -     -
+database.submit_edits                    -              | -     -     -
+database.hold_edit                       -              | -     -     -
+database.remove_connection               -              | -     -     -
+database.release                         -              | -     -     -
+database.save_console                    -              | -     -     -
+database.trust_host                      -              | -     -     -
+database.set_writable                    -              | -     -     -
+database.commit                          -              | -     -     -
+database.rollback                        -              | -     -     -
+sync.continue                            -              | -     -     -
+sync.set_project                         -              | -     -     -
+sync.set                                 -              | -     -     -
+sync.now                                 -              | -     -     -
+sync.list                                -              | -     -     -
+workspace.rename                         yes            | -     -     -
+view.select_project                      yes            | -     -     -
+view.select_tab                          yes            | -     -     -
+view.preview_tab                         yes            | -     -     -
+view.focus_pane                          yes            | -     -     -
+view.reveal_pane                         yes            | -     -     -
+view.set_project_expanded                yes            | -     -     -
+view.set_all_expanded                    yes            | -     -     -
+view.set_folder_expanded                 yes            | -     -     -
+view.reset_folders                       yes            | -     -     -
+view.group_changes_by_folder             yes            | -     -     -
+view.set_hiding                          yes            | -     -     -
+view.select_tool                         yes            | -     -     -
+view.update_panel                        yes            | -     -     -
+terminal.input key                       yes            | -     yes   -
+terminal.input mouse                     yes            | -     yes   -
+terminal.input paste                     yes            | -     yes   -
+terminal.input resize                    yes            | -     -     -
+terminal.input scroll                    yes            | -     -     -
+terminal.watch                           yes            | yes   yes   yes
+agent.prompt                             yes            | -     yes   -
+agent.answer                             yes            | -     yes   -
+agent.interrupt                          yes            | -     yes   -
+agent.watch                              yes            | yes   yes   -
+agent.read_earlier                       yes            | yes   yes   -
+agent.read_image                         yes            | yes   yes   -
+agent.read_attachment                    yes            | -     -     -
+notifications.set                        yes            | yes   yes   yes
+files.watch                              yes            | -     -     -
+files.create_file                        yes            | -     -     -
+files.create_folder                      yes            | -     -     -
+files.rename                             yes            | -     -     -
+files.trash                              yes            | -     -     -
+files.find                               yes            | -     -     -
+screenshot.dismiss                       yes            | -     -     -
+screenshot.clear                         yes            | -     -     -
+sharing.cancel_invite                    yes            | -     -     -
+sharing.allow                            yes            | -     -     -
+sharing.deny                             yes            | -     -     -
+sharing.give_writing                     yes            | -     -     -
+sharing.take_writing                     yes            | -     -     -
+sharing.remove_guest                     yes            | -     -     -
+sharing.stop                             yes            | -     -     -
+sharing.share_web_app                    yes            | -     -     -
+sharing.ask_to_write                     -              | yes   yes   -
+sharing.give_back_writing                -              | yes   yes   -
+sharing.leave                            -              | yes   yes   -
+sharing.invite                           yes            | -     -     -
+device.pair                              -              | -     -     -
+device.stop_pairing                      -              | -     -     -
+device.answer                            -              | -     -     -
+device.remove                            -              | -     -     -
+device.pause                             -              | -     -     -
+visit.join                               -              | -     -     -
+visit.cancel_join                        -              | -     -     -
+visit.pair                               -              | -     -     -
+visit.close_pairing                      -              | -     -     -
+visit.send                               -              | -     -     -
+visit.watch_screens                      -              | -     -     -
+update.check                             -              | -     -     -
+window.use                               -              | -     -     -
+floon.stop                               -              | -     -     -
+disk.check_folder                        -              | -     -     -
+disk.inspect_file                        -              | -     -     -
+disk.read_screenshot                     -              | -     -     -
+git.check_update                         yes            | -     -     -
+git.check_push                           yes            | -     -     -
+git.check_switch                         yes            | -     -     -
+git.check_delete_branch                  yes            | -     -     -
+git.update                               yes            | -     -     -
+git.commit                               yes            | -     -     -
+git.push                                 yes            | -     -     -
+git.switch                               yes            | -     -     -
+git.create_branch                        yes            | -     -     -
+git.delete_branch                        yes            | -     -     -
+git.branches                             yes            | -     -     -
+git.history                              yes            | -     -     -
+git.incoming                             yes            | -     -     -
+git.outgoing                             yes            | -     -     -
+git.diff                                 yes            | -     -     -
+git.commit_files                         yes            | -     -     -

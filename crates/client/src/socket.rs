@@ -1,11 +1,17 @@
 //! Reaching a floon in another process on this computer, over its socket:
 //! the messages of [`protocol::wire`], one line of JSON each.
 
-use std::{io, path::Path, sync::Arc};
+use std::{
+    io,
+    path::Path,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+};
 
 use protocol::{
-    Command, Event, RequestId,
-    wire::{ClientMessage, Hello, PROTOCOL_VERSION, Refusal, ServerMessage},
+    Answer, Command, ErrorCode, Event, Failure, RequestId, Topics,
+    wire::{
+        Calls, INITIALIZING, Initialize, Initialized, Notification, PROTOCOL_VERSION, Program, Told,
+    },
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
@@ -13,7 +19,7 @@ use tokio::{
         UnixStream,
         unix::{OwnedReadHalf, OwnedWriteHalf},
     },
-    sync::mpsc::{self, UnboundedReceiver, UnboundedSender},
+    sync::mpsc::{self, UnboundedReceiver, UnboundedSender, WeakUnboundedSender},
 };
 
 use crate::{Client, Connection, Interface, Screens, Transport};
@@ -25,8 +31,8 @@ pub enum ConnectError {
     Io(#[from] io::Error),
     #[error("the socket belongs to another user")]
     NotOwn,
-    #[error("floon refused the connection: {0:?}")]
-    Refused(Refusal),
+    #[error("floon refused the connection: {}", .0.message)]
+    Refused(Failure),
     #[error("what answered is not floon")]
     NotFloon,
 }
@@ -45,13 +51,12 @@ pub struct Who<'a> {
 #[derive(Debug)]
 pub struct Connected {
     pub interface: Interface,
-    /// floon's version.
-    pub floon: String,
-    /// Its [`PROTOCOL_REVISION`](protocol::wire::PROTOCOL_REVISION).
-    pub revision: u32,
+    /// Which floon, and what it lets the interface do.
+    pub floon: Initialized,
 }
 
-/// Connects to the floon that listens at `path`.
+/// Connects to the floon that listens at `path`. A window is told all it
+/// shows; another subscribes to what it needs.
 pub async fn connect(path: &Path, who: Who<'_>) -> Result<Connected, ConnectError> {
     let stream = UnixStream::connect(path).await?;
     // Another user's program in its place would be told all that is typed.
@@ -59,29 +64,36 @@ pub async fn connect(path: &Path, who: Who<'_>) -> Result<Connected, ConnectErro
         return Err(ConnectError::NotOwn);
     }
     let (read, mut write) = stream.into_split();
-    let hello = ClientMessage::Hello(Hello {
+    let mut calls = Calls::default();
+    let who = Initialize {
         protocol: PROTOCOL_VERSION,
-        client: who.name.to_owned(),
-        version: who.version.to_owned(),
-        sessions_on_request: !who.window,
-        follow_view: who.window,
-    });
-    write.write_all(&line(&hello)?).await?;
+        client: Program { name: who.name.to_owned(), version: who.version.to_owned() },
+        window: who.window,
+    };
+    let window = who.window;
+    write.write_all(&line(calls.initialize(who).map_err(io::Error::from)?)).await?;
     let mut lines = BufReader::new(read).lines();
     let answer = lines.next_line().await?.ok_or(ConnectError::NotFloon)?;
-    let (floon, revision) = match serde_json::from_str(&answer) {
-        Ok(ServerMessage::Welcome { floon, revision, .. }) => (floon, revision),
-        Ok(ServerMessage::Refused { reason, .. }) => return Err(ConnectError::Refused(reason)),
+    let floon = match calls.read(&answer) {
+        Ok(Some(Told::Initialized(floon))) => floon,
+        Ok(Some(Told::Answer { request: INITIALIZING, answer: Answer::Failed(failure) })) => {
+            return Err(ConnectError::Refused(failure));
+        }
         _ => return Err(ConnectError::NotFloon),
     };
     let (requests, sent) = mpsc::unbounded_channel();
     let (told, events) = mpsc::unbounded_channel();
     let (screens, visited) = (Arc::new(Screens::default()), Arc::new(Screens::default()));
-    tokio::spawn(send(write, sent));
-    tokio::spawn(receive(lines, told, Arc::clone(&screens), Arc::clone(&visited)));
-    let client = Client { connection: Connection::new(ToSocket(requests)), events };
+    let calls = Arc::new(Mutex::new(calls));
+    tokio::spawn(send(write, sent, Arc::clone(&calls), told.downgrade()));
+    tokio::spawn(receive(lines, calls, told, Arc::clone(&screens), Arc::clone(&visited)));
+    let connection = Connection::new(ToSocket(requests));
+    if window {
+        connection.tell(Command::Subscribe { events: Topics::INTERFACE.iter().collect() });
+    }
+    let client = Client { connection, events };
     let interface = Interface { client, screens, visited, floon_stays: true };
-    Ok(Connected { interface, floon, revision })
+    Ok(Connected { interface, floon })
 }
 
 /// Whether the process at the other end runs as the user `path` belongs
@@ -94,31 +106,48 @@ pub fn is_own(stream: &UnixStream, path: &Path) -> io::Result<bool> {
 
 /// Dropped, what was sent still goes out; then floon sees the end.
 #[derive(Debug)]
-struct ToSocket(UnboundedSender<ClientMessage>);
+struct ToSocket(UnboundedSender<(Option<RequestId>, Command)>);
 
 impl Transport for ToSocket {
-    fn send(&self, id: RequestId, command: Command) {
-        let _ = self.0.send(ClientMessage::Request { id, command });
+    fn send(&self, request: Option<RequestId>, command: Command) {
+        let _ = self.0.send((request, command));
     }
 }
 
-fn line(message: &ClientMessage) -> io::Result<Vec<u8>> {
-    let mut line = serde_json::to_vec(message)?;
-    line.push(b'\n');
-    Ok(line)
+fn line(mut message: Vec<u8>) -> Vec<u8> {
+    message.push(b'\n');
+    message
 }
 
-async fn send(mut write: OwnedWriteHalf, mut messages: UnboundedReceiver<ClientMessage>) {
-    while let Some(message) = messages.recv().await {
-        let sent = match line(&message) {
-            Ok(line) => write.write_all(&line).await,
+/// The requests of a connection, which both its halves keep.
+type SharedCalls = Arc<Mutex<Calls>>;
+
+fn lock(calls: &Mutex<Calls>) -> MutexGuard<'_, Calls> {
+    calls.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+async fn send(
+    mut write: OwnedWriteHalf,
+    mut requests: UnboundedReceiver<(Option<RequestId>, Command)>,
+    calls: SharedCalls,
+    events: WeakUnboundedSender<Event>,
+) {
+    while let Some((request, command)) = requests.recv().await {
+        let message = lock(&calls).write(request, &command);
+        match message {
+            Ok(message) => {
+                if write.write_all(&line(message)).await.is_err() {
+                    return;
+                }
+            }
+            // E.g. a path that is not UTF-8.
             Err(err) => {
                 tracing::warn!(%err, "request not sent");
-                continue;
+                if let (Some(request), Some(events)) = (request, events.upgrade()) {
+                    let answer = Answer::failed(ErrorCode::InvalidParams, err.to_string());
+                    let _ = events.send(Event::Answer { request, answer });
+                }
             }
-        };
-        if sent.is_err() {
-            return;
         }
     }
 }
@@ -127,23 +156,26 @@ async fn send(mut write: OwnedWriteHalf, mut messages: UnboundedReceiver<ClientM
 /// too.
 async fn receive(
     mut lines: Lines<BufReader<OwnedReadHalf>>,
+    calls: SharedCalls,
     events: UnboundedSender<Event>,
     screens: Arc<Screens>,
     visited: Arc<Screens>,
 ) {
     while let Ok(Some(line)) = lines.next_line().await {
-        let event = match serde_json::from_str(&line) {
-            Ok(ServerMessage::Event(event)) => {
+        let told = lock(&calls).read(&line);
+        let event = match told {
+            Ok(Some(Told::Answer { request, answer })) => Event::Answer { request, answer },
+            Ok(Some(Told::Notification(Notification::Event(event)))) => {
                 if let Event::Model { workspace, .. } = &event {
                     screens.retain(|pane| workspace.find_pane(pane).is_some());
                 }
                 event
             }
-            Ok(ServerMessage::Screen { pane, update }) => {
+            Ok(Some(Told::Notification(Notification::Screen { pane, update }))) => {
                 screens.update(pane, &update);
                 Event::Screen { pane }
             }
-            Ok(ServerMessage::VisitedScreen { pane, update }) => {
+            Ok(Some(Told::Notification(Notification::VisitedScreen { pane, update }))) => {
                 match update {
                     Some(update) => visited.update(pane, &update),
                     None => _ = visited.forget(pane),
