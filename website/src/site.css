@@ -170,10 +170,13 @@
      With the menu it grows down behind the links, as one piece. Its open
      corners are the button's (26px) and the room around it (10px).
      Glass and links follow one value, so they cannot run apart. */
-  .strip { transition: --open 0.44s var(--ease-out-soft); }
+  /* Its corners run around the round buttons in them, a gap further out:
+     above the menu button, below the menu's last one. */
+  .strip { --gap: 10px; --top: calc(20px + var(--gap)); --bottom: calc(26px + var(--gap)); transition: --open 0.44s var(--ease-out-soft); }
+  @media (max-width: 600px) { .strip { --gap: 7px; } }
   [data-open] .strip { --open: 1; }
   .strip::before {
-    content: ''; position: absolute; inset: 0 0 calc(var(--menu, 0px) * var(--open) * -1); z-index: -10; border-radius: calc(30px + 6px * var(--open)); opacity: 0;
+    content: ''; position: absolute; inset: 0 0 calc(var(--menu, 0px) * var(--open) * -1); z-index: -10; border-radius: var(--top) var(--top) calc(var(--top) + 6px * var(--open)) calc(var(--top) + 6px * var(--open)); opacity: 0;
     background: rgb(255 252 249 / 0.92);
     -webkit-backdrop-filter: blur(24px) saturate(1.8);
     backdrop-filter: blur(24px) saturate(1.8);
@@ -182,7 +185,7 @@
   }
   [data-scrolled] .strip::before, [data-open] .strip::before { opacity: 1; }
   [data-open] .strip::before { background-color: rgb(255 252 249 / 0.95); }
-  .menu { visibility: hidden; clip-path: inset(0 0 calc(100% * (1 - var(--open))) 0 round 0 0 36px 36px); transition: visibility 0s 0.44s; }
+  .menu { visibility: hidden; clip-path: inset(0 0 calc(100% * (1 - var(--open))) 0 round 0 0 var(--bottom) var(--bottom)); transition: visibility 0s 0.44s; }
   [data-open] .menu { visibility: visible; transition-delay: 0s; }
   .menu a { opacity: calc(var(--open) * 2.6 - 0.9 - var(--i) * 0.2); translate: 0 calc((1 - var(--open)) * (-10px - var(--i) * 6px)); }
   .menu-veil {

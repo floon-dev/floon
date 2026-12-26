@@ -51,7 +51,7 @@
 <header class="group sticky top-0 z-50 px-3 pt-2 max-[600px]:px-2">
 <!-- Behind the open menu the page steps back. -->
 <div class="menu-veil fixed inset-0 min-[761px]:hidden" data-veil aria-hidden="true"></div>
-<div class="strip relative isolate mx-auto flex h-[60px] max-w-[1200px] items-center justify-between gap-4 pr-2.5 pl-4 max-[600px]:h-[54px]">
+<div class="strip relative isolate mx-auto flex h-[60px] max-w-[1200px] items-center justify-between gap-4 pr-2.5 pl-4 max-[600px]:h-[54px] max-[600px]:pr-[7px]">
   <a class="flex items-center gap-3 text-ink max-[600px]:gap-2" href="./" aria-label="floon, to the start page">
     <img class="h-auto w-[31px] max-[400px]:w-7" src="img/balloon.webp" width="648" height="744" alt="">
     <span class="font-name text-[28px] leading-none font-semibold tracking-[-0.5px] max-[600px]:text-[26px]">floon</span>
@@ -73,12 +73,12 @@
     </a>
   </nav>
   <!-- Narrow screens: the bar's own glass opens downwards with the same
-       links. The balloon hangs beside the section that is on screen. -->
+       links. The section that is on screen is in color. -->
   <button class="grid size-10 cursor-pointer place-items-center rounded-full bg-white/70 text-ink shadow-[0_0_0_1px_rgba(60,30,16,0.07)] min-[761px]:hidden" type="button" aria-label="Menu" aria-expanded="false" aria-controls="menu" data-menu-button>
     <span class="menu-lines" aria-hidden="true"><span></span><span></span></span>
   </button>
   <nav class="menu absolute inset-x-0 top-full min-[761px]:hidden" id="menu" aria-label="Main">
-    <div class="flex flex-col p-2.5 pt-1">
+    <div class="flex flex-col p-(--gap) pt-1">
       <a class="flex h-15 items-center rounded-[26px] px-5 font-round text-[27px] font-[560] tracking-[-0.03em] text-ink transition-colors hover:bg-ink/4 active:bg-ink/7 aria-[current=location]:bg-accent/12 aria-[current=location]:text-accent-deep" style="--i: 0" href="#agents">Agents</a>
       <a class="flex h-15 items-center rounded-[26px] px-5 font-round text-[27px] font-[560] tracking-[-0.03em] text-ink transition-colors hover:bg-ink/4 active:bg-ink/7 aria-[current=location]:bg-accent/12 aria-[current=location]:text-accent-deep" style="--i: 1" href="#anywhere">Anywhere</a>
       <a class="flex h-15 items-center rounded-[26px] px-5 font-round text-[27px] font-[560] tracking-[-0.03em] text-ink transition-colors hover:bg-ink/4 active:bg-ink/7 aria-[current=location]:bg-accent/12 aria-[current=location]:text-accent-deep" style="--i: 2" href="#workspace">Workspace</a>
