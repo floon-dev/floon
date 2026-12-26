@@ -81,9 +81,15 @@ PICTURE_COLUMNS, PICTURE_ROWS = 24, 7
 
 # Parts of a capture moved before anything is cut from it: capture:
 # [(capture to take from, first column, first row, last column, last row,
-# column and row it goes to)]. None at present: the hero is one frame as
-# it was taken.
-SPLICES = {}
+# column and row it goes to)]. The hero was taken with 0.1.28, and nothing
+# on it looks different in 0.2.0: its version is set from its own digits.
+SPLICES = {
+    "hero-now": [
+        ("hero-now", 16, 45, 16, 45, 14, 45),  # the 2
+        ("hero-now", 12, 45, 12, 45, 16, 45),  # the 0
+        ("hero-now", 18, 45, 33, 45, 17, 45),  # "Up to date", a column on
+    ],
+}
 
 # Cells typed again before anything is cut: capture: [(column, row, color,
 # [the cell each glyph comes from, as (capture, column, row), or None for
@@ -112,6 +118,10 @@ PHONE = {
     "phone-conversation": 540,
     "phone-webapp": 540,
 }
+
+
+# Pictures in website/img that website/art draws: not made here, and kept.
+ART = {"balloon", "lantern", "icon", "cloud-1", "cloud-2", "cloud-bank", "cloud-night"}
 
 
 def cell_box(column, row):
@@ -196,7 +206,7 @@ def main():
     os.makedirs(RAW, exist_ok=True)
     # A picture that is no longer in the lists must not stay behind.
     for file in os.listdir(OUT):
-        if file.endswith(".webp") and not any(file[:-5] in table for table in (CUTS, SMALL, PHONE)):
+        if file.endswith(".webp") and not any(file[:-5] in table for table in (CUTS, SMALL, PHONE, ART)):
             os.remove(os.path.join(OUT, file))
     made = {}
     for name in CUTS:
