@@ -27,9 +27,9 @@ Antigravity and OpenCode.
 - **Your everyday terminal, too.** Projects, tabs and split terminals in one
   window, with your files, git and your project's database beside them.
   Everything can be clicked, and what you do all day has a keyboard shortcut.
-- **Add what you miss.** [Plugins](docs/develop/plugins.md) bring commands,
-  panels and pages of their own, and may do only what you allow. Your agent
-  can write one for you.
+- **Make floon yours.** [Plugins](docs/develop/plugins.md) put everything you
+  work with right beside your agents, and do only what you allow. Your agent
+  can build one for you.
 
 ## Install
 
