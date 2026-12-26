@@ -27,13 +27,16 @@ done
 plugin=$dir/troublemaker
 cp -r tests/plugins/troublemaker "$plugin"
 echo "not for plugins" > "$dir/secret"
-jq -n --arg dir "$dir" '{does: "try", project: $dir, secret: "\($dir)/secret", state: "\($dir)/state/floon", port: 22}' \
-    > "$plugin/does.json"
 failed() {
     echo "FAILED  $1" >&2
     "$floon" plugin log troublemaker >&2 || cat "$dir/serve.log" >&2
     exit 1
 }
+# Where the system has floon keep it.
+state=$(dirname "$(find "$dir" -name state.sock)")
+[ -S "$state/state.sock" ] || failed "floon has no socket to try"
+jq -n --arg dir "$dir" --arg state "$state" \
+    '{does: "try", project: $dir, secret: "\($dir)/secret", state: $state, port: 22}' > "$plugin/does.json"
 "$floon" plugin add "$plugin" --yes || failed "it does not run"
 "$floon" plugin list --json | jq -e '.[0].full_access == false' > /dev/null \
     || failed "this system does not limit plugins"
