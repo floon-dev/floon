@@ -39,6 +39,10 @@ jobs:
       - run: scripts/check-layers.sh
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      # What limits plugins on Linux; Ubuntu lets no program use it at first.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get install -y bubblewrap && sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+      - run: cargo build -p cli && scripts/test-plugins.sh target/debug/floon
       # systemd is tested by tests/e2e; launchd only here.
       - if: runner.os == 'macOS'
-        run: cargo build -p cli && scripts/test-service.sh target/debug/floon
+        run: scripts/test-service.sh target/debug/floon

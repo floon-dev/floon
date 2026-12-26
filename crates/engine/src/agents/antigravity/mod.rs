@@ -46,6 +46,10 @@ impl Agent for Antigravity {
         "agy"
     }
 
+    fn start_with(&self, prompt: &str) -> String {
+        format!("agy --prompt-interactive={prompt}")
+    }
+
     fn resume(&self, id: &str) -> String {
         format!("agy --conversation {id}")
     }

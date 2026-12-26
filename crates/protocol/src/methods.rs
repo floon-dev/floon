@@ -6,7 +6,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator};
 
 use crate::{
     Answer, Branches, Earlier, ErrorCode, FileData, FileDiff, Found, History, ImageData, Invited,
-    Opened, Subscribed,
+    Opened, PluginAdded, PluginAnswered, PluginLog, PluginRan, PluginsFound, Subscribed,
     database::{
         DatabaseColumns, DatabaseConnections, DatabaseConsole, DatabaseCount, DatabaseEdited,
         DatabaseEdits, DatabaseRan, DatabaseRows, DatabaseSaved, DatabaseSettings, DatabaseTables,
@@ -69,6 +69,7 @@ methods! {
     "tab.create" [NotFound, CannotStart],
     "pane.split" [NotFound, CannotStart],
     "database.open_sheet" [NotFound],
+    "plugin.open_tab" [NotFound],
     "sync.continue" [NotFound, CannotStart],
 
     Done => |_| Answer::Done;
@@ -96,6 +97,7 @@ methods! {
     "view.group_changes_by_folder",
     "view.set_hiding",
     "view.select_tool",
+    "view.select_plugin_panel",
     "view.update_panel",
     "terminal.input" [NotFound],
     "terminal.watch",
@@ -138,6 +140,18 @@ methods! {
     "visit.send",
     "visit.watch_screens",
     "update.check",
+    "plugin.allow" [NotFound, PluginRefused],
+    "plugin.enable" [NotFound],
+    "plugin.restart" [NotFound],
+    "plugin.update" [NotFound, PluginRefused],
+    "plugin.look_for_updates" [PluginRefused],
+    "plugin.remove" [NotFound],
+    "plugin.set" [NotFound, PluginRefused],
+    "plugin.watch_views",
+    "plugin.answer" [NotFound, PluginRefused],
+    "ui.show" [NotFound, PluginRefused],
+    "ui.set_marks" [PluginRefused],
+    "ui.notify",
     "window.use",
     "floon.stop",
 
@@ -155,6 +169,22 @@ methods! {
 
     Invited => Answer::Invited;
     "sharing.invite" [NotFound, NoAgent],
+
+    PluginAdded => Answer::PluginAdded;
+    "plugin.add" [NotAFolder, PluginRefused],
+
+    PluginsFound => Answer::PluginsFound;
+    "plugin.search" [PluginRefused],
+
+    PluginLog => Answer::PluginLog;
+    "plugin.read_log" [NotFound],
+
+    PluginRan => Answer::PluginRan;
+    "plugin.run" [NotFound, PluginRefused, PluginFailed],
+    "plugin.act" [NotFound, PluginRefused, PluginFailed],
+
+    PluginAnswered => Answer::PluginAnswered;
+    "ui.ask" [PluginRefused],
 
     CheckedFolder => of_disk;
     "disk.check_folder" [NotAFolder],

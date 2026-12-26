@@ -3,8 +3,11 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use client::ScreenSource;
+use model::Target;
 use protocol::{Snapshot, Status};
-use ratatui::style::Style;
+use ratatui::{buffer::Buffer, style::Style};
+
+use super::{Row, plugin_view::tone_style};
 
 use crate::{
     hit::Hit,
@@ -37,6 +40,9 @@ pub struct ViewContext<'a> {
     pub visiting: Option<model::PaneId>,
     /// What syncs, and the versions synced elsewhere.
     pub sync: &'a protocol::SyncState,
+    pub plugins: &'a protocol::Plugins,
+    /// The keys of their commands.
+    pub plugin_keys: &'a crate::plugin_keys::PluginKeys,
 }
 
 /// Seconds since the Unix epoch.
@@ -57,11 +63,24 @@ impl ViewContext<'_> {
         format!("{} {branch}", self.theme.icons.branch)
     }
 
-    /// The icon of a table's or a console's tab; none for terminals.
+    /// The icon of a table's, a console's or a plugin's tab; none for
+    /// terminals.
     #[must_use]
     pub fn sheet_icon(&self, tab: &model::Tab) -> Option<&'static str> {
         let icons = self.theme.icons;
-        tab.sheet().map(|sheet| if sheet.table.is_some() { icons.table } else { icons.console })
+        let page = tab.page().map(|_| icons.plugin);
+        let of = |sheet: &model::Sheet| {
+            if sheet.table.is_some() { icons.table } else { icons.console }
+        };
+        tab.sheet().map(of).or(page)
+    }
+
+    /// Draws what plugins say about `at`, as the details of a row that
+    /// have room.
+    pub fn marks(&self, at: Option<Target>, row: &mut Row, buf: &mut Buffer) {
+        for mark in self.plugins.marks(at) {
+            row.detail(buf, &mark.text, tone_style(mark.tone, self));
+        }
     }
 
     /// Symbol and style showing a status at a glance; nothing for an idle

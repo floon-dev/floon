@@ -6,7 +6,7 @@
 use std::{
     collections::{HashMap, HashSet},
     ffi::OsString,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::Arc,
 };
 
@@ -45,6 +45,28 @@ pub fn expand_home(path: &Path) -> PathBuf {
         _ => path.to_owned(),
     };
     path.components().collect()
+}
+
+/// Whether `path` is in one of `folders` and not in one of `but`, where
+/// links lead. One that is not there counts by the folder it would be in.
+pub(crate) fn is_in<'a>(
+    path: &Path,
+    folders: impl IntoIterator<Item = &'a Path>,
+    but: &[PathBuf],
+) -> bool {
+    let Some(path) = real(path) else { return false };
+    let holds = |folder: &Path| real(folder).is_some_and(|folder| path.starts_with(folder));
+    folders.into_iter().any(holds) && !but.iter().any(|folder| holds(folder))
+}
+
+fn real(path: &Path) -> Option<PathBuf> {
+    if !path.is_absolute() || path.components().any(|part| part == Component::ParentDir) {
+        return None;
+    }
+    path.ancestors().find_map(|there| {
+        let real = there.canonicalize().ok()?;
+        Some(real.join(path.strip_prefix(there).ok()?))
+    })
 }
 
 /// A finished listing: the folder, which listing of it, and the result.

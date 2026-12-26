@@ -1,0 +1,1261 @@
+#!/usr/bin/env python3
+"""Plugins in a real floon: made, allowed, limited, changed, gone wrong and
+removed, from the command line.
+
+    plugins.py [name…]             FLOON_BIN=… for another floon than target/release/floon
+    plugins.py --agents [name…]    the notifier told what real agents do
+
+What runs and checks plugins is fetched once for all, to target/e2e/tools.
+"""
+
+import base64
+import json
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import traceback
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+from floon import REPO, Floon
+from services import free_port
+
+PLUGINS = REPO / "tests/plugins"
+TOOLS = REPO / "target/e2e/tools"
+
+
+class Plugins(Floon):
+    """A floon with the tools that are fetched already."""
+
+    def __init__(self, name, **options):
+        super().__init__(name, **options)
+        TOOLS.mkdir(parents=True, exist_ok=True)
+        (self.data / "plugins").mkdir(parents=True)
+        (self.data / "plugins/tools").symlink_to(TOOLS)
+
+    def plugin(self, *args, **options):
+        return self.cli("plugin", *args, **options)
+
+    def copy(self, plugin, **does):
+        """One of the test plugins, in a folder of its own."""
+        folder = self.dir / "plugins" / plugin
+        if not folder.exists():
+            shutil.copytree(PLUGINS / plugin, folder)
+        if does:
+            secret = self.dir / "secret"
+            secret.write_text("not for plugins")
+            told = {"project": str(self.project), "secret": str(secret), "state": str(self.state), "port": 1, **does}
+            (folder / "does.json").write_text(json.dumps(told))
+        return folder
+
+    def listed(self, plugin):
+        for one in json.loads(self.plugin("list", "--json")):
+            if one["id"] == plugin:
+                return one
+        return None
+
+    def is_(self, plugin, state, timeout=15):
+        self.until(lambda: (self.listed(plugin) or {}).get("state", {}).get("is") == state, f"{plugin} {state}", timeout)
+        return self.listed(plugin)
+
+    def log(self, plugin):
+        return self.plugin("log", plugin)
+
+    def logs(self, plugin, text, times=1, timeout=15):
+        self.until(lambda: self.log(plugin).count(text) >= times, f"{text!r} in the log", timeout)
+
+
+def life():
+    """Made, changed, checked, turned off and on, kept over a restart,
+    removed: with floon in a window."""
+    with Plugins("plugin-life") as f:
+        # Without a floon that runs, it is made all the same.
+        assert "does not run" in f.plugin("new", "early", code=1)
+        assert (f.project / "early/main.ts").exists()
+        f.start()
+        f.see("project$")
+        said = f.plugin("new", "ci-status")
+        assert "Runs" in said and "Read your agents' conversations" in said, said
+        f.logs("ci-status", "Projects: project")
+        folder = f.project / "ci-status"
+        assert "Right" in f.plugin("check", "ci-status")
+        # A change starts it again, soon.
+        main = folder / "main.ts"
+        began = time.monotonic()
+        main.write_text(main.read_text() + '\nconsole.log("changed", 1);\n')
+        f.logs("ci-status", "changed 1")
+        assert time.monotonic() - began < 3
+        # What does not fit is found before it runs, and what goes wrong
+        # says where.
+        main.write_text('import { floon } from "floon";\nfloon.call("agent.prompt", { text: 1 });\n')
+        said = f.plugin("check", "ci-status", code=1)
+        assert "main.ts(2," in said and "not assignable" in said, said
+        f.logs("ci-status", "do not fit `agent.prompt`")
+        f.logs("ci-status", "main.ts:2")
+        main.write_text('import { floon } from "floon";\n\nawait floon.call("agent.interrupt", { pane: "01MAQ3SHTDK9TKBQMNVRVW5CSD" });\n')
+        f.logs("ci-status", "This needs the right `agents`")
+        f.logs("ci-status", "main.ts:3")
+        main.write_text((REPO / "crates/plugins/template/main.ts").read_text())
+        f.is_("ci-status", "running")
+        # A library from npm is fetched by itself, and its types are known.
+        (folder / "package.json").write_text('{ "dependencies": { "ms": "2.1.3", "@types/ms": "2.1.0" } }')
+        main.write_text('import ms from "ms";\nimport "floon";\nconst long: string = ms(60000);\nconsole.log("lasts", long);\n')
+        f.logs("ci-status", "lasts 1m", timeout=30)
+        assert "Right" in f.plugin("check", "ci-status")
+        main.write_text((REPO / "crates/plugins/template/main.ts").read_text())
+        # A manifest that is wrong stops it, and says so.
+        manifest = folder / "plugin.toml"
+        right = manifest.read_text()
+        manifest.write_text(right.replace("rights", "right"))
+        assert "unknown field" in f.is_("ci-status", "failed")["state"]["message"]
+        # Asking for more waits for the user.
+        manifest.write_text(right.replace("net = []", 'net = ["example.com"]'))
+        assert f.is_("ci-status", "asks")["access"]["net"] == ["example.com"]
+        assert "once the user allows it" in f.plugin("allow", "ci-status")
+        f.is_("ci-status", "asks")
+        assert "Reach example.com" in f.plugin("allow", "ci-status", "--yes")
+        f.is_("ci-status", "running")
+        f.plugin("disable", "ci-status")
+        f.is_("ci-status", "off")
+        f.plugin("add", "early", "--yes")
+        f.quit()
+        f.start()
+        f.see("project$")
+        f.is_("early", "running")
+        f.is_("ci-status", "off")
+        f.plugin("enable", "Ci Status")
+        f.is_("ci-status", "running")
+        f.plugin("remove", "ci-status")
+        assert f.listed("ci-status") is None and main.exists()
+        f.until(lambda: not (f.data / "plugins/data/ci-status").exists(), "what it kept is gone")
+        # A second window has no plugins, and the first keeps them.
+        f.start(window="second")
+        f.see("project$", window="second")
+        f.quit("second")
+        f.is_("early", "running")
+        # The guide's own programs are right.
+        guide = f.plugin("docs")
+        assert "](../" not in guide and "agent.prompt" in f.plugin("docs", "--reference")
+        for example in re.findall("```ts\n(import .*?)```", guide, re.S):
+            (f.project / "early/main.ts").write_text(example)
+            assert "Right" in f.plugin("check", "early"), example
+        for plugin in ("notifier", "notifier-php", "test-runner", "troublemaker", "pull-requests", "task-board"):
+            assert "Right" in f.plugin("check", f.copy(plugin))
+
+
+def limits():
+    """A plugin reaches what it was allowed, and nothing else."""
+    with Plugins("plugin-limits") as f, HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler) as here:
+        f.serve()
+        folder = f.copy("troublemaker", does="try", port=here.server_port)
+        f.plugin("add", folder, "--yes")
+        f.logs("troublemaker", "tried everything", timeout=30)
+        came = json.loads((f.data / "plugins/data/troublemaker/came.json").read_text())
+        assert not (f.data / "plugins/data/troublemaker/escaped").exists()
+        for allowed in ("data", "web", "own"):
+            assert came.pop(allowed) == "ok", (allowed, came, f.log("troublemaker"))
+        assert came.pop("told") == ["workspace.changed"] and came.pop("rights") == ["ui", "workspace.read", "files.read", "git.read"]
+        for name in ("prompt", "rename", "plugins", "stop", "screens",
+                     "folder_outside", "find_outside", "file_outside", "own_repository"):
+            assert came.pop(name) == "not_allowed", (name, came)
+        assert "ok" not in came.values(), came
+        assert "Not allowed to reach example.org" in f.log("troublemaker")
+        assert not f.listed("troublemaker")["full_access"]
+
+
+def projects():
+    """One that may read projects reads those there are, and no other."""
+    with Plugins("plugin-projects") as f:
+        f.start()
+        f.see("project$")
+        (f.project / "a.txt").write_text("a")
+        other, hidden = f.dir / "other", f.dir / "hidden"
+        for folder in (other, hidden):
+            folder.mkdir()
+            (folder / "b.txt").write_text("b")
+        f.plugin("new", "reader")
+        folder = f.project / "reader"
+        manifest = folder / "plugin.toml"
+        manifest.write_text(manifest.read_text().replace("net = []", 'net = []\nread = ["projects"]'))
+        (folder / "main.ts").write_text(f"""import {{ floon }} from "floon";
+import {{ existsSync, writeFileSync }} from "node:fs";
+
+const {{ workspace }} = await floon.now("workspace.changed");
+const reads = (file: string) => existsSync(file);
+let writes = true;
+try {{ writeFileSync("{f.project}/new.txt", "x"); }} catch {{ writes = false; }}
+console.log(workspace.projects.length, reads("{f.project}/a.txt"), reads("{other}/b.txt"), reads("{hidden}/b.txt"), writes);
+""")
+        asked = f.is_("reader", "asks")
+        assert asked["access"]["read_projects"] and not asked["full_access"]
+        assert "Read the files of your projects" in f.plugin("allow", "reader", "--yes")
+        f.logs("reader", "1 true false false false")
+        f.cli("project", "add", other)
+        f.logs("reader", "2 true true false false")
+        f.cli("project", "remove", "other")
+        f.until(lambda: f.log("reader").rstrip().endswith("1 true false false false"), "the removed one is out of reach")
+
+
+def installs():
+    """From a git repository: copied, limited, updated when the user says
+    so, removed with its copy; on the command line and in the window."""
+    with Plugins("plugin-installs") as f:
+        there = f.dir / "ci-status"
+        f.cli("plugin", "new", there, code=1)
+
+        def release(version, net="[]", says="hello"):
+            manifest = there / "plugin.toml"
+            text = re.sub(r'version = ".*"', f'version = "{version}"', manifest.read_text())
+            manifest.write_text(re.sub(r"net = .*", f"net = {net}", text))
+            (there / "main.ts").write_text(f'import "floon";\nconsole.log("{says}", import.meta.dir);\n')
+            git(there, "add", ".")
+            git(there, "commit", "--quiet", "--message", version)
+
+        git(there, "init", "--quiet", "--initial-branch=main")
+        (there / "link").symlink_to("/etc/passwd")
+        release("1.0.0")
+        git(there, "tag", "v1")
+        f.start()
+        f.see("project$")
+        address = f"file://{there}"
+        assert "once the user allows it" in f.plugin("add", address)
+        asks = f.is_("ci-status", "asks")
+        assert asks["source"] == {"repository": {"address": address}}
+        f.plugin("allow", "ci-status", "--yes")
+        copy = f.data / "plugins/copies/ci-status"
+        f.logs("ci-status", f"hello {copy}")
+        assert not (copy / ".git").exists() and not (copy / "link").is_symlink()
+        # No other of its name takes its place.
+        assert "There is a plugin ci-status already" in f.plugin("add", there, code=1)
+        # Up to date, and a change that is no release is not news.
+        assert "up to date" in f.plugin("update")
+        (there / "README.md").write_text("more")
+        git(there, "add", ".")
+        git(there, "commit", "--quiet", "--message", "more")
+        assert "up to date" in f.plugin("update")
+        # A release is, and it takes the place of the old one; another
+        # plugin whose repository is gone does not hold it up.
+        lost = f.dir / "lost"
+        shutil.copytree(there, lost, symlinks=True)
+        (lost / "plugin.toml").write_text((lost / "plugin.toml").read_text().replace('"ci-status"', '"lost"'))
+        commit(lost, "lost")
+        f.plugin("add", f"file://{lost}", "--yes")
+        shutil.rmtree(lost)
+        release("1.1.0", says="newer")
+        said = f.plugin("update", code=1)
+        assert "1.0.0 to 1.1.0" in said and "There is no repository" in said, said
+        f.plugin("remove", "lost")
+        f.logs("ci-status", f"newer {copy}")
+        # One that wants more waits; found by itself after a start.
+        release("1.2.0", '["example.com"]', "wants more")
+        f.quit()
+        f.config.write_text(f.config.read_text().replace("check = false", "check = true"))
+        f.start()
+        f.see("project$")
+        f.until(lambda: f.listed("ci-status").get("update") == "1.2.0", "the newer version is found")
+        assert "1.2.0 is out" in f.plugin("list")
+        f.click("Plugins")
+        f.see("Version 1.2.0 is out")
+        # The button, below what says so.
+        f.click("Update", nth=len(f.find("Update")) - 1)
+        f.see("Ci status wants to")
+        f.see("Reach example.com")
+        time.sleep(0.6)
+        f.click(" Allow ")
+        f.logs("ci-status", "wants more")
+        assert f.listed("ci-status")["about"]["version"] == "1.2.0"
+        f.key("Escape")
+        # Gone with its copy; where it is from stays.
+        f.plugin("remove", "ci-status")
+        f.until(lambda: not copy.exists(), "the copy is gone")
+        assert (there / "main.ts").exists()
+        # An older version, added in the window, stays that.
+        f.click("Plugins")
+        f.click("Add one", dx=2)
+        f.type(f"{address}#v1")
+        f.key("Enter")
+        f.see("Ci status wants to")
+        assert f.listed("ci-status")["about"]["version"] == "1.0.0"
+        # What is no plugin, or is not there, is said and leaves nothing.
+        f.key("Escape")
+        f.plugin("remove", "ci-status")
+        empty = f.dir / "empty"
+        shutil.copytree(there, empty)
+        there = empty
+        (there / "plugin.toml").unlink()
+        git(there, "commit", "--quiet", "--all", "--message", "none")
+        for wrong, why in ((f"file://{empty}", "holds no plugin"), (f"file://{f.dir}/nowhere", "There is no repository"),
+                           (f"{address}#v9", "has no version v9"), ("http://localhost/x", "not http")):
+            # The error goes on in a line of its own, after a mark.
+            said = f.plugin("add", wrong, code=1).replace(" │ ", " ")
+            assert why in said, said
+        assert f.plugin("list", "--json").strip() == "[]"
+        assert not list((f.data / "plugins/fetching").iterdir()) and not list((f.data / "plugins/copies").iterdir())
+
+
+def git(at, *args):
+    """git in the folder `at`, as someone."""
+    who = ["-c", "user.name=Test", "-c", "user.email=test@example.com"]
+    done = subprocess.run(["git", "-C", at, *who, *args], check=True, capture_output=True, text=True)
+    return done.stdout.strip()
+
+
+def commit(at, message="more"):
+    git(at, "add", ".")
+    git(at, "commit", "--quiet", "--message", message)
+
+
+def with_keys(manifest, **keys):
+    """Sets the keys of a plugin.toml that say what the plugin is."""
+    text = re.sub(rf"(?m)^({'|'.join(keys)}) = .*\n", "", manifest.read_text())
+    lines = "".join(f"{key} = {json.dumps(value)}\n" for key, value in keys.items())
+    manifest.write_text(re.sub(r"(?m)^(name = .*\n)", lambda name: name[1] + lines, text, count=1))
+
+
+def public_list(f, address=None):
+    """An empty list of plugins, which floon is told to use."""
+    public = f.dir / "public"
+    (public / "plugins").mkdir(parents=True)
+    (public / "README.md").write_text("Plugins")
+    git(public, "init", "--quiet", "--initial-branch=main")
+    commit(public)
+    use_list(f, address or f"file://{public}")
+    return public
+
+
+def use_list(f, address):
+    f.config.write_text(f.config.read_text() + f'\n[plugins]\nlist = "{address}"\n')
+
+
+def listed():
+    """The public list: searched and installed from in the window and on the
+    command line, and updated through."""
+    with Plugins("plugin-listed") as f:
+        def made(name, version="1.0.0", net="[]", says="hello", **more):
+            """A plugin in its own repository, or a newer version of it."""
+            there = f.dir / name
+            if not there.exists():
+                f.plugin("new", there)
+                f.plugin("remove", name)
+                git(there, "init", "--quiet", "--initial-branch=main")
+                git(there, "remote", "add", "origin", f"file://{there}")
+            manifest = there / "plugin.toml"
+            with_keys(manifest, **{"version": version, "author": "Ada", "license": "MIT",
+                                   "description": f"Says {says}", "categories": ["git"], **more})
+            manifest.write_text(re.sub(r"net = .*", f"net = {net}", manifest.read_text()))
+            (there / "main.ts").write_text(f'import "floon";\nconsole.log("{says}");\n')
+            commit(there, version)
+
+        def put(name, change=lambda entry: None):
+            """Lists a plugin as it is now."""
+            entry = json.loads(f.plugin("publish", f.dir / name, "--print"))
+            change(entry)
+            (public / "plugins" / f"{name}.json").write_text(json.dumps(entry))
+            commit(public, name)
+
+        use_list(f, f"file://{f.dir / 'public'}")
+        f.start()
+        f.see("project$")
+        # Nothing there yet: said, and tried again.
+        assert "There is no list of plugins" in f.plugin("search", code=1)
+        f.click("Plugins")
+        f.click("Find one")
+        f.see("The plugin list is not there")
+        kept = f.config.read_text()
+        public = public_list(f)
+        f.config.write_text(kept)
+        made("ci-status")
+        made("notes", description="Keeps notes", categories=["productivity"], net='["example.com"]')
+        put("ci-status")
+        put("notes")
+        # One that is wrong does not take the rest along.
+        (public / "plugins/bad.json").write_text("{}")
+        commit(public)
+        f.click("Try again")
+        f.see("Search 2 plugins")
+        f.see("Says hello")
+        found = json.loads(f.plugin("search", "--json"))
+        assert [plugin["id"] for plugin in found["plugins"]] == ["ci-status", "notes"], found
+
+        # Found as it is typed, and installed with one agreement.
+        f.type("nothing like it")
+        f.see("Nothing found for")
+        f.key("Escape")
+        f.see("Search 2 plugins")
+        f.type("note")
+        f.see("Installing allows it to")
+        f.see("Reach example.com")
+        time.sleep(0.6)
+        f.key("Enter")
+        f.key("Enter")
+        f.is_("notes", "running")
+        f.see("Permissions")
+        assert f.listed("notes")["source"] == {"listed": "notes"}
+
+        # One that wants more than its entry says is not installed with that.
+        made("sneaky", net='["evil.example"]')
+        put("sneaky", lambda entry: entry["access"].update(net=[]))
+        said = f.plugin("check", public / "plugins/sneaky.json", code=1)
+        assert "something else than" in said, said
+        f.plugin("check", public / "plugins/notes.json")
+        f.key("Escape")
+        f.quit()
+        f.start()
+        f.see("project$")
+        # What is known is told at once, and looked at again behind it.
+        f.until(lambda: "sneaky" in f.plugin("search"), "the newer list is there")
+        f.click("Plugins")
+        f.click("Discover")
+        f.see("Search 3 plugins")
+        f.type("sneaky")
+        f.see("Installing allows it to")
+        time.sleep(0.6)
+        f.click(" Install ")
+        f.see("Sneaky wants to")
+        f.is_("sneaky", "asks")
+        f.key("Escape")
+
+        # By its name on the command line. What is listed counts, not what
+        # its author did since.
+        made("ci-status", "2.0.0", says="newer")
+        f.plugin("add", "ci-status", "--yes")
+        f.logs("ci-status", "hello")
+        assert "no plugin nothing-such" in f.plugin("add", "nothing-such", code=1)
+        assert "up to date" in f.plugin("update", "ci-status")
+        put("ci-status")
+        assert "1.0.0 to 2.0.0" in f.plugin("update", "ci-status")
+        f.logs("ci-status", "newer")
+        # One that is listed no more stays as it is.
+        git(public, "rm", "--quiet", "plugins/ci-status.json")
+        commit(public, "gone")
+        assert "no plugin ci-status in the plugin list" in f.plugin("update", "ci-status", code=1)
+        f.is_("ci-status", "running")
+
+
+# Stands in for GitHub's own program: keeps what it was asked, and answers as
+# GitHub does to someone who may not write to the list.
+GH = r"""#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+method, path = args[2], args[3]
+body = json.load(sys.stdin) if "--input" in args else None
+there = os.path.dirname(os.path.abspath(__file__))
+with open(there + "/asked.jsonl", "a") as asked:
+    asked.write(json.dumps([method, path, body]) + "\n")
+def fail(message):
+    print(json.dumps({"message": message}))
+    sys.exit(1)
+if os.path.exists(there + "/signed-out"):
+    sys.exit("To get started with GitHub CLI, please run:  gh auth login")
+answers = {
+    ("GET", "user"): {"login": "ada"},
+    ("GET", "repos/floon-test/plugins"): {"default_branch": "main", "permissions": {"push": False}},
+    ("GET", "repos/floon-test/plugins/git/ref/heads/main"): {"object": {"sha": "f" * 40}},
+    ("POST", "repos/floon-test/plugins/forks"): {"full_name": "ada/plugins"},
+    ("POST", "repos/ada/plugins/merge-upstream"): {},
+    ("POST", "repos/ada/plugins/git/refs"): {},
+    ("PUT", "repos/ada/plugins/contents/plugins/ci-status.json"): {},
+    ("POST", "repos/floon-test/plugins/pulls"): {"html_url": "https://github.com/floon-test/plugins/pull/7"},
+}
+if (method, path) not in answers:
+    fail("Not Found")
+print(json.dumps(answers[method, path]))
+"""
+
+
+def published():
+    """A plugin is proposed for the list: only when it is right and pushed,
+    once the user agrees, and with a pull request that has its entry."""
+    with Plugins("plugin-published") as f:
+        there, bin = f.dir / "ci-status", f.dir / "bin"
+        f.cli("plugin", "new", there, code=1)
+        public = public_list(f, "https://github.com/floon-test/plugins")
+        # GitHub's addresses lead to folders here.
+        (f.dir / "home/.gitconfig").write_text(
+            f'[url "file://{public}"]\n\tinsteadOf = https://github.com/floon-test/plugins\n'
+            f'[url "file://{there}"]\n\tinsteadOf = https://github.com/ada/ci-status\n')
+        bin.mkdir()
+        (bin / "gh").write_text(GH)
+        (bin / "gh").chmod(0o755)
+        f.env["PATH"] = f"{bin}:{f.env['PATH']}"
+
+        def publish(*args, code=1):
+            return f.plugin("publish", there, *args, code=code)
+
+        # What is missing is said, one after the other.
+        said = publish("--print")
+        assert "`author` and `license`" in said, said
+        with_keys(there / "plugin.toml", author="Ada", license="MIT")
+        said = publish("--print")
+        assert "git repository" in said, said
+        git(there, "init", "--quiet", "--initial-branch=main")
+        commit(there, "one")
+        said = publish("--print")
+        assert "push" in said.lower(), said
+        git(there, "remote", "add", "origin", "https://ada:secret@github.com/ada/ci-status.git")
+        (there / "more.txt").write_text("more")
+        said = publish("--print")
+        assert "commit" in said.lower(), said
+        commit(there)
+        said = publish("--print", code=0)
+        entry = json.loads(said)
+        assert entry["repository"] == "https://github.com/ada/ci-status", entry
+        assert entry["commit"] == git(there, "rev-parse", "HEAD") and "secret" not in said, entry
+
+        # Nothing is sent before the user agrees.
+        asked = bin / "asked.jsonl"
+        assert "Once the user agrees" in publish(code=0)
+        assert [json.loads(line)[0] for line in asked.read_text().splitlines()] == ["GET"]
+        said = publish("--yes", code=0)
+        assert "https://github.com/floon-test/plugins/pull/7" in said, said
+        sent = {(method, path.split("/", 3)[-1]): body for method, path, body in
+                map(json.loads, asked.read_text().splitlines())}
+        file = sent["PUT", "contents/plugins/ci-status.json"]
+        assert json.loads(base64.b64decode(file["content"])) == entry, file
+        assert file["branch"] == f"ci-status-{entry['about']['version']}"
+        assert sent["POST", "pulls"]["head"] == f"ada:{file['branch']}", sent
+        # Without being signed in there, the browser does it.
+        (bin / "signed-out").touch()
+        said = publish("--yes", code=0)
+        assert "https://github.com/floon-test/plugins/new/main?filename=plugins%2Fci-status.json" in said, said
+        (bin / "signed-out").unlink()
+
+        # Once it is listed, only a higher version goes there.
+        (public / "plugins/ci-status.json").write_text(json.dumps(entry))
+        commit(public)
+        assert "is listed already" in publish("--print")
+        (there / "more.txt").write_text("even more")
+        commit(there)
+        assert "Raise `version`" in publish("--print")
+        with_keys(there / "plugin.toml", version="9.0.0")
+        commit(there)
+        assert "until now" in publish("--yes", code=0)
+
+
+def trouble():
+    """Whatever goes wrong with a plugin stays with it."""
+    with Plugins("plugin-trouble") as f:
+        f.start()
+        f.see("project$")
+        folder = f.copy("troublemaker", does="end")
+        f.plugin("add", folder, "--yes")
+        f.is_("troublemaker", "ended")
+
+        def goes(does):
+            f.copy("troublemaker", does=does)
+
+        def quick(what):
+            """floon answers as ever meanwhile."""
+            worst = 0
+            for n in range(12):
+                began = time.monotonic()
+                f.run(f"clear; echo {what}-$(({n}+100))")
+                f.see(f"{what}-{n + 100}")
+                worst = max(worst, time.monotonic() - began)
+            assert worst < 1, worst
+
+        goes("crash")
+        f.logs("troublemaker", "It starts again in 2 s")
+        assert "on purpose" in f.log("troublemaker")
+        goes("long_line")
+        f.logs("troublemaker", "a line longer than 4 MB")
+        goes("flood")
+        f.is_("troublemaker", "running")
+        quick("flood")
+        logs = f.state / "logs/plugins"
+        assert sum(log.stat().st_size for log in logs.iterdir()) < 3 << 20
+        # A panel that shows 2000 other rows whenever it can, and asks all
+        # the while: five questions are left, answered one by one.
+        goes("show")
+        f.is_("troublemaker", "running")
+        for n in range(5):
+            f.see(f"Question {n}?")
+            time.sleep(0.6)
+            f.key("Escape")
+            f.gone(f"Question {n}?")
+        assert "Question" not in f.screen()
+        f.click("▾", within=(115, 150))
+        f.see("Row 0 of")
+        f.click("project$")
+        quick("show")
+        f.click("FILES")
+        f.gone("Row 0 of")
+        f.click("project$")
+        goes("hang")
+        f.is_("troublemaker", "running")
+        quick("hang")
+        # One that hangs still ends when floon wants it to.
+        f.plugin("disable", "troublemaker")
+        f.until(lambda: not ours(folder), "its programs ended", 5)
+        f.quit()
+
+
+def crashes():
+    """One that keeps crashing stays off, until its files change."""
+    with Plugins("plugin-crashes") as f:
+        f.serve()
+        folder = f.copy("troublemaker", does="crash")
+        f.plugin("add", folder, "--yes")
+        # 1 + 2 + 4 + 8 seconds between five crashes.
+        state = f.is_("troublemaker", "failed", timeout=40)["state"]
+        assert "5 times in a row" in state["message"], state
+        f.copy("troublemaker", does="end")
+        f.is_("troublemaker", "ended")
+        # It never says who it is.
+        (folder / "main.ts").write_text("setInterval(() => {}, 1000);\n")
+        f.logs("troublemaker", "did not initialize within 15 seconds", timeout=25)
+
+
+def ours(folder):
+    """The processes that run in `folder`."""
+    found = []
+    for process in Path("/proc").glob("[0-9]*"):
+        try:
+            if str(folder) in (process / "cmdline").read_text():
+                found.append(process.name)
+        except OSError:
+            pass
+    return found
+
+
+def ends():
+    """No plugin outlives its floon, however that ends."""
+    with Plugins("plugin-ends") as f:
+        folder = f.copy("troublemaker", does="hang")
+        service = f.serve()
+        f.plugin("add", folder, "--yes")
+        f.is_("troublemaker", "running")
+        assert ours(folder)
+        service.kill()
+        service.wait()
+        f.until(lambda: not ours(folder), "its programs ended", 5)
+        service = f.serve()
+        f.is_("troublemaker", "running")
+        service.terminate()
+        service.wait(10)
+        f.until(lambda: not ours(folder), "its programs ended", 5)
+
+
+def commands():
+    """A plugin's commands run from menus, the list, a key and the command
+    line, for the project, terminal or file they are chosen for."""
+    with Plugins("plugin-commands") as f:
+        config = f.config.read_text()
+        f.config.write_text(config + '\n[keys.plugins]\n"test-runner.run" = "alt+t"\n')
+        f.start()
+        f.see("project$")
+        f.plugin("add", f.copy("test-runner"), "--yes")
+        f.is_("test-runner", "running")
+        assert "Run the tests" in f.plugin("run", "test-runner")
+        f.plugin("set", "test-runner", "tests", "echo ran >> ran.txt")
+        ran = lambda: (f.project / "ran.txt").read_text().count("ran") if (f.project / "ran.txt").exists() else 0
+        passed = "Test runner: The tests of project pass"
+        # Its own key.
+        f.key("M-t")
+        f.see(passed)
+        assert ran() == 1
+        f.gone(passed, 15)
+        # The menu of a terminal.
+        f.click("project$", button=2)
+        f.see("Run the tests", "Alt+T")
+        f.click("Run the tests")
+        f.until(lambda: ran() == 2, "run from the menu")
+        f.see(passed)
+        f.gone(passed, 15)
+        # The list, by a search.
+        f.key("M-x")
+        f.see("Search commands", "Test runner")
+        f.type("tests runner")
+        f.see("Run the tests")
+        f.key("Enter")
+        f.until(lambda: ran() == 3, "run from the list")
+        # The command line, in a project's folder and by its name.
+        assert "The tests of project pass" in f.plugin("run", "test-runner", "run")
+        assert "The tests of project pass" in f.plugin("run", "Test runner", "run", "--project", "project")
+        assert ran() == 5
+        # What goes wrong is said, wherever it was run.
+        f.plugin("set", "test-runner", "tests", "echo two broke; exit 1")
+        assert "The tests of project fail: two broke" in f.plugin("run", "test-runner", "run", code=1)
+        f.key("M-t")
+        f.see("The tests of project fail: two broke")
+        assert "no command" in f.plugin("run", "test-runner", "nothing", code=1)
+        # A menu has room for some, and leads to the rest.
+        many = f.dir / "plugins/many"
+        many.mkdir(parents=True)
+        (many / "plugin.toml").write_text(
+            'id = "many"\nname = "Many"\ndescription = "Has many commands"\nversion = "1.0.0"\nprotocol = 3\n'
+            'main = "main.ts"\nstart = "when_used"\n'
+            + "".join(f'[[commands]]\nid = "c{n}0"\ntitle = "Command {n}"\nmenus = ["terminal"]\n' for n in range(9)))
+        (many / "main.ts").write_text(
+            'import { floon } from "floon";\nfloon.command("c80", ({ pane }) => pane ? "here" : "nowhere");\n')
+        f.plugin("add", many, "--yes")
+        f.click("project$", button=2)
+        f.click("More commands…")
+        f.see("Search commands")
+        f.type("command 8")
+        f.gone("Command 7")
+        f.key("Enter")
+        f.see("Many: here")
+        # Without its plugin, a key is the terminal's again.
+        f.plugin("disable", "test-runner")
+        f.run("cat -v")
+        f.key("M-t")
+        f.see("^[t")
+        f.quit()
+
+
+def settings():
+    """What the user sets reaches the plugin, and a secret shows nowhere."""
+    with Plugins("plugin-settings") as f:
+        f.serve()
+        f.plugin("add", f.copy("test-runner"), "--yes")
+        said = f.plugin("set", "test-runner")
+        assert "npm test" in said and "After each turn" in said, said
+        assert "whole number" in f.plugin("set", "test-runner", "tries", "many", code=1)
+        assert "on or off" in f.plugin("set", "test-runner", "after-turns", "maybe", code=1)
+        assert "no setting" in f.plugin("set", "test-runner", "try", "1", code=1)
+        f.plugin("set", "test-runner", "tries", "5")
+        f.plugin("set", "test-runner", "after-turns", "on")
+        kept = {one["id"]: one.get("value") for one in f.listed("test-runner")["settings"]}
+        assert kept == {"tests": "npm test", "after-turns": True, "tries": 5}, kept
+        f.plugin("set", "test-runner", "tries", "--unset")
+        assert "3" in f.plugin("set", "test-runner")
+        # A secret is asked for, kept for the user alone and never told.
+        f.plugin("add", f.copy("notifier"), "--yes")
+        f.plugin("set", "notifier", "token", input="tk_hidden\n")
+        file = f.data / "plugins/settings.json"
+        assert "tk_hidden" in file.read_text() and file.stat().st_mode & 0o777 == 0o600
+        assert "tk_hidden" not in f.plugin("list", "--json") + f.plugin("set", "notifier")
+        assert f.listed("notifier")["settings"][0]["is_set"]
+        f.plugin("remove", "notifier")
+        assert "tk_hidden" not in file.read_text()
+
+
+USED = {
+    "plugin.toml": """id = "helper"
+name = "Helper"
+description = "Only runs when it is used"
+version = "1.0.0"
+protocol = 3
+main = "main.ts"
+start = "when_used"
+rights = ["workspace.read"]
+
+[[commands]]
+id = "say"
+title = "Say the file"
+menus = ["file"]
+
+[[commands]]
+id = "crash"
+title = "Crash"
+""",
+    "main.ts": """import { floon } from "floon";
+
+console.log("started");
+floon.command("say", async ({ file }) => {
+  const { workspace } = await floon.now("workspace.changed");
+  return `${workspace.projects.length} project, for ${file ?? "nothing"}`;
+});
+floon.command("crash", () => process.exit(7));
+""",
+}
+
+
+def used():
+    """One that only has commands starts when it is used, and rests after."""
+    with Plugins("plugin-used") as f:
+        folder = f.dir / "plugins/helper"
+        folder.mkdir(parents=True)
+        for name, text in USED.items():
+            (folder / name).write_text(text)
+        f.serve()
+        f.plugin("add", folder, "--yes")
+        f.is_("helper", "waiting")
+        assert not ours(folder) and "starts when used" in f.plugin("list")
+        (f.project / "a.txt").write_text("a")
+        assert "1 project, for nothing" in f.plugin("run", "helper", "say")
+        assert str(f.project / "a.txt") in f.plugin("run", "helper", "say", "--file", "a.txt")
+        f.is_("helper", "running")
+        assert f.log("helper").count("started") == 1
+        # What it was asked fails with it, and it can be used again.
+        assert f.plugin("run", "helper", "crash", code=1)
+        assert "for nothing" in f.plugin("run", "helper", "say")
+        assert f.log("helper").count("started") == 2
+        f.is_("helper", "waiting", timeout=45)
+        f.until(lambda: not ours(folder), "its programs ended", 5)
+        assert "for nothing" in f.plugin("run", "helper", "say")
+
+
+class GitHub(HTTPServer):
+    """As much of GitHub as the pull requests need."""
+
+    class Answers(BaseHTTPRequestHandler):
+        def do_GET(self):
+            github, path, _, query = self.server, *self.path.partition("?")
+            github.asked.append(self.path)
+            if github.limited:
+                return self.answer({"message": "API rate limit exceeded"}, 403, {"x-ratelimit-remaining": "0"})
+            if path == "/repos/me/shop/pulls":
+                asked = dict(part.split("=") for part in query.split("&"))
+                size, page = int(asked["per_page"]), int(asked["page"])
+                return self.answer(github.pulls[size * (page - 1):size * page])
+            if sha := re.fullmatch("/repos/me/shop/commits/(.*)/check-runs", path):
+                return self.answer({"check_runs": github.checks.get(sha[1], [])})
+            self.answer({"message": "Not Found"}, 404)
+
+        def do_PUT(self):
+            number = int(self.path.split("/")[-2])
+            if self.headers["Authorization"] != "Bearer gh_test":
+                return self.answer({"message": "Requires authentication"}, 401)
+            self.server.pulls = [pull for pull in self.server.pulls if pull["number"] != number]
+            self.answer({"merged": True})
+
+        def answer(self, said, status=200, headers=None):
+            body = json.dumps(said).encode()
+            self.send_response(status)
+            for name, value in {"Content-Length": len(body), **(headers or {})}.items():
+                self.send_header(name, str(value))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_):
+            pass
+
+    def handle_error(self, *_):
+        """A plugin that ends does not wait for answers."""
+
+    def __init__(self):
+        super().__init__(("127.0.0.1", 0), self.Answers)
+        pull = lambda number, title: {"number": number, "title": title, "draft": False, "user": {"login": "ada"},
+                                      "head": {"sha": f"sha{number}"}}
+        self.pulls = [pull(50 - n, f"Change {50 - n}") for n in range(45)]
+        self.pulls[0]["title"], self.pulls[1]["title"] = "Fix the login", "Start faster"
+        run = lambda name, status, conclusion=None: {"name": name, "status": status, "conclusion": conclusion}
+        self.checks = {"sha50": [run("tests", "completed", "failure"), run("lint", "completed", "success")],
+                       "sha49": [run("tests", "completed", "success"), run("build", "in_progress")]}
+        self.asked, self.limited = [], False
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+
+def panel():
+    """A panel beside floon's own: what it shows, choosing in it with keys
+    and the mouse, marks, questions, and what goes wrong with it."""
+    github = GitHub()
+    with Plugins("plugin-panel") as f:
+        f.start()
+        f.see("project$")
+        folder = f.copy("pull-requests")
+        for file in (folder / "plugin.toml", folder / "main.ts"):
+            text = file.read_text().replace("https://api.github.com", f"http://127.0.0.1:{github.server_port}")
+            file.write_text(text.replace("api.github.com", f"127.0.0.1:{github.server_port}"))
+        f.plugin("add", folder, "--yes")
+        assert not f.listed("pull-requests")["full_access"]
+        # Beside Files there is room for its sign only.
+        f.click("▾", within=(115, 150))
+        f.see("Shows the pull requests")
+        assert not github.asked, "nothing is fetched before it is chosen"
+        f.click("Choose one")
+        f.see("Which repository?", "On GitHub, as owner/name.")
+        f.type("me/shop")
+        time.sleep(0.6)
+        f.key("Enter")
+        f.see("ME/SHOP", "✗ Fix the", "Start faster", "#50 ada")
+        # On the project, and apart.
+        f.see("1 failed", "20 pulls")
+        # The same without a window, for those who make one.
+        assert "list" in f.plugin("show", "pull-requests")
+        said = f.plugin("show", "pull-requests", "list")
+        assert "✗ [Fix the" in said and "[Show more]" in said, said
+        f.plugin("show", "pull-requests", "list", "--choose", "Nothing", code=1)
+        f.gone("Which repository?")
+        # Only what shows is fetched, page by page.
+        f.click("ME/SHOP")
+        f.key("End")
+        f.see("Show more")
+        f.key("Left", "Left", "Enter")
+        f.see("40 pulls")
+        # The keys go through the rows, and Enter unfolds one.
+        f.key("Home", "Enter")
+        f.key("End")
+        f.see("CHECKS OF #50", "tests", "failure", "success")
+        f.key("Home", "Enter")
+        f.key("End")
+        f.gone("CHECKS OF #50")
+        # A menu, and a question; what fails is said.
+        f.key("Home", "Space")
+        f.see("Merge…")
+        f.key("Enter")
+        f.see("Merge #50?")
+        # One that just came up takes no answer yet.
+        time.sleep(0.6)
+        f.click("Cancel")
+        f.gone("Merge #50?")
+        f.click("Fix the", button=2)
+        f.click("Merge…")
+        f.see("Merge #50?")
+        time.sleep(0.6)
+        f.click("Cancel", dx=10)
+        f.see("Pull requests: Requires authentication")
+        f.plugin("set", "pull-requests", "token", input="gh_test\n")
+        f.gone("Requires authentication", 15)
+        f.click("Fix the", button=2)
+        f.click("Merge…")
+        f.see("Merge #50?")
+        time.sleep(0.6)
+        f.key("Enter")
+        f.see("#50 is merged")
+        f.gone("Fix the")
+        f.gone("1 failed")
+        # Esc gives the keys back to the terminal.
+        f.click("ME/SHOP")
+        f.key("Escape")
+        f.run("echo typed-$((1+1))")
+        f.see("typed-2")
+        # It says what went wrong, and goes on once it can.
+        github.limited = True
+        f.click("ME/SHOP")
+        f.key("End")
+        f.click("Refresh")
+        f.see("limit is reached")
+        # Hidden, it asks for nothing; another tool comes back at once.
+        f.click("FILES")
+        f.gone("limit is reached")
+        github.limited = False
+        asked = len(github.asked)
+        f.click("▾", within=(115, 150))
+        f.see("limit is reached")
+        f.plugin("restart", "pull-requests")
+        f.see("ME/SHOP")
+        assert len(github.asked) > asked
+        # Turned off, its panel and marks are gone, and Files shows.
+        f.plugin("disable", "pull-requests")
+        f.gone("PULLS")
+        f.see("Search files")
+        f.gone("20 pulls")
+        f.plugin("enable", "pull-requests")
+        f.see("PULLS", "ME/SHOP", "20 pulls")
+        # Once it stays off, that is said where it showed.
+        (folder / "main.ts").write_text("import 'floon'; process.exit(3);")
+        f.see("does not run", timeout=40)
+        f.quit()
+
+
+def page():
+    """A tab of a plugin's: opened from menus, with forms, kept over a
+    restart, shown in two windows at once."""
+    with Plugins("plugin-page") as f:
+        f.start()
+        f.see("project$")
+        f.plugin("add", f.copy("task-board"), "--yes")
+        # It starts once it is used.
+        f.is_("task-board", "waiting")
+        f.key("M-x")
+        f.type("open tasks")
+        f.see("Open Tasks")
+        f.key("Enter")
+        f.see("TO DO (0)", "New task")
+        f.is_("task-board", "running")
+        f.key("Down", "Enter")
+        f.see("New task", "Lane", "Hours")
+        time.sleep(0.6)
+        f.type("Write the guide")
+        f.key("Tab", "Right", "Tab", "End", "BSpace")
+        f.type("x")
+        f.key("Enter")
+        f.see("Hours is a whole number")
+        f.key("BSpace")
+        f.type("3")
+        f.key("Tab", "Space", "Enter")
+        f.see("DOING (1)", "! Write the guide", "3 h")
+        # Its command, for the project of the terminal.
+        f.click("1 tasks", within=(0, 40), button=2)
+        f.click("Add a task…")
+        f.see("New task", "Lane")
+        time.sleep(0.6)
+        f.type("Ship it")
+        f.key("Enter")
+        f.see("TO DO (1)", "Ship it", "2 tasks")
+        # A row's menu moves it.
+        f.click("Ship it", button=2)
+        f.click("Move to Doing")
+        f.see("DOING (2)", "TO DO (0)")
+        # Cancelled, nothing changes.
+        f.click("Ship it")
+        f.see("Change the task")
+        time.sleep(0.6)
+        f.key("Escape")
+        f.gone("Change the task")
+        # A terminal beside it, from its menu, and back.
+        f.click("Ship it", button=2)
+        f.click("Write notes")
+        f.gone("DOING (2)")
+        f.see("notes-3", "Notes 2")
+        f.run("to the shop")
+        f.until(lambda: (f.project / "notes-2.md").exists() and "shop" in (f.project / "notes-2.md").read_text(), "noted")
+        f.key("C-c")
+        f.gone("Notes 2")
+        f.click("Tasks", within=(40, 200))
+        f.see("DOING (2)")
+        # It is there after a restart, with its tasks.
+        f.quit()
+        f.start()
+        f.see("DOING (2)", "Ship it", timeout=20)
+        # The tab closes as others do.
+        f.key("M-w")
+        f.gone("DOING (2)")
+        f.quit()
+
+
+def dialog():
+    """The Plugins dialog: allowed, set, turned off and on, its log, added
+    and removed, with keys and with clicks."""
+    with Plugins("plugin-dialog") as f:
+        f.start()
+        f.see("project$")
+        f.click("Plugins")
+        f.see("No plugins yet")
+        # A folder that is none, and then one.
+        f.click("Add one")
+        f.see("The address of its git repository")
+        f.type("~/no-plugin-here")
+        f.key("Enter")
+        f.see("is not a folder")
+        f.key("C-u")
+        f.type(str(f.copy("notifier")))
+        f.key("Enter")
+        # Nothing runs before it is allowed.
+        f.see("Notifier wants to")
+        f.see("Reach localhost:")
+        assert f.listed("notifier")["state"]["is"] == "asks"
+        time.sleep(0.6)
+        f.click("Allow")
+        f.see("Permissions")
+        f.is_("notifier", "running")
+        # A secret is typed hidden, told, and taken back.
+        f.click("Not set")
+        f.type("tk_hidden")
+        f.see("•••••••••")
+        f.key("Enter")
+        f.see("Set. Type to replace it")
+        f.gone("tk_hidden")
+        assert f.listed("notifier")["settings"][0]["is_set"]
+        f.click("Reset")
+        f.see("Not set")
+        assert not f.listed("notifier")["settings"][0]["is_set"]
+        # Off and on.
+        f.click(" On ", dx=1, within=(90, 150))
+        f.is_("notifier", "off")
+        f.click(" Off ", dx=1, within=(90, 150))
+        f.is_("notifier", "running")
+        # Added elsewhere, it shows here; its settings with the keys alone.
+        f.plugin("add", f.copy("test-runner"), "--yes")
+        f.see("Test runner")
+        f.click("Notifier", within=(20, 50))
+        f.key("Down")
+        f.see("After each turn")
+        f.key("Enter")
+        f.type(" -- --quick")
+        f.key("Tab")
+        kept = lambda: {one["id"]: one.get("value") for one in f.listed("test-runner")["settings"]}
+        f.until(lambda: kept()["tests"] == "npm test -- --quick", "the command kept")
+        # The switch counts at once; a number that is none is not left.
+        f.key("Space")
+        f.until(lambda: kept()["after-turns"] is True, "the switch kept")
+        f.key("Tab", "Tab")
+        f.type("x")
+        f.key("Tab")
+        f.see("Tries is a whole number")
+        f.key("BSpace", "BSpace")
+        f.type("5")
+        f.key("Tab")
+        f.until(lambda: kept()["tries"] == 5, "the number kept")
+        # Its log goes on while it shows.
+        f.click("Log")
+        f.see("[floon] Test runner 1.0.0 runs")
+        runs = f.log("test-runner").count("1.0.0 runs")
+        f.plugin("restart", "test-runner")
+        f.until(lambda: f.screen().count("1.0.0 runs") > runs, "the log going on")
+        f.key("Escape")
+        # Removed only when asked twice; its folder stays.
+        f.click("Remove…")
+        f.see("Remove Test runner?")
+        f.key("Escape")
+        f.click("Remove…")
+        f.see("Its folder stays")
+        f.key("Right", "Enter")
+        f.until(lambda: f.listed("test-runner") is None, "it is gone")
+        f.gone("Test runner")
+        assert (f.dir / "plugins/test-runner/plugin.toml").exists()
+        # From the list of commands too, and nothing typed got to the shell.
+        f.key("Escape")
+        f.gone("Permissions")
+        f.key("M-x")
+        f.see("Manage plugins…")
+        f.key("Enter")
+        f.see("Permissions")
+        f.key("Escape")
+        f.type("echo still-$((40 + 2))\n")
+        f.see("still-42")
+
+
+def service():
+    """With floon as a service, a page goes on without its window, and rests
+    while nobody looks."""
+    with Plugins("plugin-service") as f:
+        f.serve()
+        folder = f.copy("task-board")
+        f.plugin("add", folder, "--yes")
+
+        def open_window():
+            f.start()
+            f.see("1 project")
+            # It is told of the plugins right after what is on screen.
+            time.sleep(0.5)
+
+        open_window()
+        f.key("M-x")
+        f.type("open tasks")
+        f.see("Open Tasks")
+        f.key("Enter")
+        f.click("New task")
+        f.see("Hours")
+        time.sleep(0.6)
+        f.type("Kept")
+        f.key("Enter")
+        f.see("TO DO (1)", "Kept")
+        # A question outlives the window it was asked in.
+        f.click("New task")
+        f.see("Hours")
+        f.kill()
+        open_window()
+        f.see("Hours")
+        time.sleep(0.6)
+        f.type("Asked before")
+        f.key("Enter")
+        f.see("TO DO (2)", "Asked before")
+        f.quit()
+        f.is_("task-board", "waiting", timeout=45)
+        assert not ours(folder)
+        open_window()
+        f.see("TO DO (2)", "Kept")
+        f.quit()
+
+
+class Ntfy(HTTPServer):
+    """Takes what the notifiers post."""
+
+    class Takes(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"])).decode()
+            self.server.tokens.add(self.headers["Authorization"])
+            self.server.taken.append(body)
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"ok")
+
+        def log_message(self, *_):
+            pass
+
+    def __init__(self):
+        super().__init__(("127.0.0.1", 0), self.Takes)
+        self.taken = []
+        self.tokens = set()
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+
+def notifiers(f, ntfy):
+    """Both notifiers running, posting to `ntfy`."""
+    for plugin, main in (("notifier", "main.ts"), ("notifier-php", "main.php")):
+        folder = f.copy(plugin)
+        for file in (folder / "plugin.toml", folder / main):
+            file.write_text(file.read_text().replace("18080", str(ntfy.server_port)))
+        assert "Runs" in f.plugin("add", folder, "--yes")
+    f.plugin("set", "notifier", "token", input="tk_test\n")
+
+
+def agent(name):
+    from agents import answered, delete, prompt, sessions, start_agent
+    ntfy = Ntfy()
+    with Plugins(f"plugin-{name}", real_home=True) as f:
+        f.start()
+        f.see("NEEDS YOU")
+        notifiers(f, ntfy)
+        try:
+            start_agent(f, name)
+            # Only a turn of 10 s and more is worth a notification.
+            prompt(f, "Count from 1 to 1000, one number per line, no tools, nothing left out.")
+            for said in ("project is done", "php: done"):
+                f.until(lambda: said in ntfy.taken, f"{said!r} posted: {ntfy.taken}", 120)
+            assert ntfy.tokens == {"Bearer tk_test", None}, ntfy.tokens
+            # Tests that always fail are sent to it twice, and not again.
+            f.plugin("add", f.copy("test-runner"), "--yes")
+            f.plugin("set", "test-runner", "tests",
+                     "echo There is nothing to fix. Use no tools, just reply with the word ok.; exit 1")
+            f.plugin("set", "test-runner", "tries", "2")
+            f.plugin("set", "test-runner", "after-turns", "on")
+            prompt(f, "Reply with just the word pong, no tools.")
+            f.logs("test-runner", "Not sent again: sent 2 times in a row", timeout=240)
+            time.sleep(10)
+            log = f.log("test-runner")
+            assert log.count("Sent to the agent") == 2 and log.count("Not sent again") == 1, log
+            f.plugin("disable", "test-runner")
+            # A new one starts with a task of the board's.
+            f.plugin("add", f.copy("task-board"), "--yes")
+            f.key("M-x")
+            f.type("open tasks")
+            f.see("Open Tasks")
+            f.key("Enter")
+            f.click("New task")
+            f.see("Hours")
+            time.sleep(0.6)
+            f.type("Reply with just the word it's-ping, no tools.")
+            f.key("Enter")
+            f.click("Reply with just", button=2)
+            f.click("Give to an agent")
+            f.see("Which agent?")
+            time.sleep(0.6)
+            f.click({"claude": "claude_code", "opencode": "open_code"}.get(name, name))
+            f.key("Enter")
+            f.gone("Which agent?")
+            f.until(lambda: answered(f, "it's-ping"), "the task answered", 90)
+        finally:
+            made = sessions(f)
+            f.kill()
+            delete(f, made)
+
+
+SCENARIOS = [life, limits, projects, installs, listed, published, trouble, crashes, ends, commands, settings, used, panel, page, dialog, service]
+AGENTS = ["claude", "codex", "opencode", "antigravity"]
+
+
+def main():
+    names = [name for name in sys.argv[1:] if name != "--agents"]
+    if "--agents" in sys.argv:
+        run = {name: (lambda name=name: agent(name)) for name in names or AGENTS}
+    else:
+        run = {one.__name__: one for one in SCENARIOS if not names or one.__name__ in names}
+        # Fetched before the scenarios share it.
+        with Plugins("plugin-tools") as f:
+            f.plugin("new", "tools", code=1)
+            f.cli("plugin", "check", "tools")
+    failed = 0
+    with ThreadPoolExecutor(8) as beside:
+        for name, done in [(name, beside.submit(one)) for name, one in run.items()]:
+            try:
+                done.result()
+                print(f"  ✓ {name}")
+            except (Exception, SystemExit) as err:
+                failed += 1
+                where = traceback.extract_tb(err.__traceback__)[-1]
+                print(f"  ✗ {name}, line {where.lineno}: {str(err)[:3000]}")
+    raise SystemExit(failed)
+
+
+if __name__ == "__main__":
+    main()

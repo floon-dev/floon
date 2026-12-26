@@ -1,7 +1,7 @@
 //! The projects card: projects with their tabs, and below them the agents
 //! waiting for the user.
 
-use model::{PaneId, PanelKind, Project, Side, Tab, TabId};
+use model::{PaneId, PanelKind, Project, Side, Tab, TabId, Target};
 use protocol::Status;
 use ratatui::{
     buffer::Buffer,
@@ -10,8 +10,8 @@ use ratatui::{
 };
 
 use super::{
-    Button, NEEDS_YOU, Row, ViewContext, buttons_before, fill_rounded, fill_row, panel_card, pill,
-    pill_width, put, round_ends, text_width,
+    Button, NEEDS_YOU, Row, ViewContext, buttons_before, fill_rounded, fill_row, letter_tile,
+    panel_card, pill, pill_width, put, round_ends, text_width,
 };
 use crate::{
     geometry::{PanelArea, panel_content},
@@ -244,12 +244,19 @@ fn tab_row(
     // An agent asking the user gets a pill at the end of the row, in its
     // last cell, where a highlight ends; otherwise the tab's own branch.
     let mut text = Row::new(row, row.x + NAME, row.right().saturating_sub(1)).gap(1);
-    if status == Status::NeedsInput {
-        if let Some(x) = text.reserve(pill_width(NEEDS_YOU) - 1) {
-            let tint = ctx.theme.tint(ctx.theme.attention);
-            pill(buf, x, row.y, NEEDS_YOU, tint, row.right());
-        }
-    } else if let Some(branch) = ctx.state.tab_branch(project, tab) {
+    if status == Status::NeedsInput
+        && let Some(x) = text.reserve(pill_width(NEEDS_YOU) - 1)
+    {
+        let tint = ctx.theme.tint(ctx.theme.attention);
+        pill(buf, x, row.y, NEEDS_YOU, tint, row.right());
+    }
+    ctx.marks(Some(Target::Tab(tab.id)), &mut text, buf);
+    for pane in tab.panes() {
+        ctx.marks(Some(Target::Pane(pane.id)), &mut text, buf);
+    }
+    if status != Status::NeedsInput
+        && let Some(branch) = ctx.state.tab_branch(project, tab)
+    {
         text.detail_shortened(buf, &ctx.branch_label(branch), ctx.theme.muted, BRANCH_WIDTH);
     }
     let style = if active { Style::new() } else { ctx.theme.secondary };
@@ -300,13 +307,14 @@ fn project_row(
     put(buf, row.x + BADGE_LETTER - 1, row.y, &badge, badge_style, row.right());
     hits.add(row, hit);
 
-    // The branch at the end; before it the sessions button, always on the
+    // What plugins say of it at the end; then the branch; before it the sessions button, always on the
     // active project and on hover on the others. The branch shortens to
     // leave the button its room.
     // A short name leaves the branch more room.
     let name_width = text_width(&project.name).min(Row::MIN_LABEL);
     let mut text =
         Row::new(row, row.x + NAME, row.right().saturating_sub(1)).gap(1).min_label(name_width);
+    ctx.marks(Some(Target::Project(project.id)), &mut text, buf);
     // Newer elsewhere: shown on every project, lit.
     let newer = ctx.sync.versions(project.id).iter().any(|version| version.newer);
     let button = ((hovered || active || newer) && ctx.state.offers_agents(project.id))
@@ -334,15 +342,9 @@ fn project_row(
     text.label(buf, &project.name, Style::new().add_modifier(Modifier::BOLD));
 }
 
-/// A project's badge, three cells wide: a rounded tile of the icon font
-/// with its first letter, else the letter on a tint of its color.
+/// A project's badge: the tile of its first letter, in its color.
 pub(super) fn badge(project: &Project, ctx: &ViewContext<'_>) -> (String, Style) {
-    let color = ctx.theme.project_color(project.color);
-    let letter = project.name.chars().next().map_or('?', |c| c.to_ascii_uppercase());
-    match ctx.theme.icons.tile(letter) {
-        Some(tile) => (format!(" {tile} "), Style::new().fg(color)),
-        None => (format!(" {letter} "), ctx.theme.tint(color)),
-    }
+    letter_tile(&project.name, ctx.theme.project_color(project.color), ctx)
 }
 
 /// The sessions button's text: the icon, and how many saved sessions are

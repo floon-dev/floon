@@ -8,7 +8,7 @@ use crate::{ClientId, clients::Outbox};
 
 /// An answer to give.
 #[derive(Debug)]
-pub(crate) struct Due {
+pub struct Due {
     client: ClientId,
     /// None where the client wants no answer.
     request: Option<RequestId>,
@@ -30,12 +30,12 @@ impl Due {
     }
 
     /// Says why it could not be done.
-    pub(crate) fn fail(self, code: ErrorCode, message: impl Into<String>) {
+    pub fn fail(self, code: ErrorCode, message: impl Into<String>) {
         self.answer(Failure::new(code, message));
     }
 
     /// Answers with what came of it.
-    pub(crate) fn settle(self, outcome: Result<Answer, Failure>) {
+    pub fn settle(self, outcome: Result<Answer, Failure>) {
         self.answer(outcome.unwrap_or_else(Answer::Failed));
     }
 

@@ -37,7 +37,7 @@ use std::{
 };
 
 use model::PaneId;
-use protocol::{AgentKind, AgentSession, AgentState};
+use protocol::{AgentKind, AgentSession, AgentState, shell};
 use term::{KeyCode, KeyInput, Modifiers, ProgramStatus};
 
 pub(crate) use self::{
@@ -63,6 +63,10 @@ pub(crate) trait Agent: Sync {
 
     /// The program that starts a new session.
     fn program(&self) -> &'static str;
+
+    /// The command that starts it with `prompt`, a word for the shell
+    /// already. Not one that answers and ends.
+    fn start_with(&self, prompt: &str) -> String;
 
     /// The command that continues the session `id`, which is plain enough
     /// to type into a shell.
@@ -197,9 +201,17 @@ impl Signs {
     }
 }
 
-/// The command that starts a new session of `agent`.
-pub(crate) fn start(agent: AgentKind) -> String {
-    of(agent).program().to_owned()
+/// The command that starts a new session of `agent`, with `prompt` if there
+/// is something in it.
+pub(crate) fn start(agent: AgentKind, prompt: Option<&str>) -> String {
+    let agent = of(agent);
+    // It is typed into a shell, to which control characters are keys.
+    let plain = |c: char| if c.is_control() && c != '\n' { ' ' } else { c };
+    let prompt: String = prompt.unwrap_or_default().chars().map(plain).collect();
+    match prompt.trim() {
+        "" => agent.program().to_owned(),
+        prompt => agent.start_with(&shell::quote(prompt)),
+    }
 }
 
 /// The command that continues the session `id` of `agent`; `None` if the
@@ -379,6 +391,17 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_starts_with_a_prompt() {
+        let start = |agent, prompt| start(agent, Some(prompt));
+        assert_eq!(start(AgentKind::ClaudeCode, "Fix it's test"), r"claude -- 'Fix it'\''s test'");
+        assert_eq!(start(AgentKind::Codex, "-v is $5"), "codex -- '-v is $5'");
+        assert_eq!(start(AgentKind::OpenCode, "Fix it"), "opencode --prompt='Fix it'");
+        assert_eq!(start(AgentKind::Antigravity, "Fix it"), "agy --prompt-interactive='Fix it'");
+        assert_eq!(start(AgentKind::Codex, " \n"), "codex", "nothing to say");
+        assert_eq!(start(AgentKind::Codex, "a\x18\x05b\nc"), "codex -- 'a  b\nc'", "no keys");
+    }
+
+    #[test]
     fn a_form_no_longer_asked_hides_no_permission() {
         let form = Form {
             id: "toolu_1".to_owned(),
@@ -417,8 +440,8 @@ mod tests {
             Some("claude --resume ab-12")
         );
         assert_eq!(resume(AgentKind::ClaudeCode, "x; rm -rf ~"), None);
-        assert_eq!(start(AgentKind::ClaudeCode), "claude");
-        assert_eq!(start(AgentKind::Codex), "codex");
+        assert_eq!(start(AgentKind::ClaudeCode, None), "claude");
+        assert_eq!(start(AgentKind::Codex, None), "codex");
     }
 
     #[test]

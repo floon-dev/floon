@@ -12,7 +12,7 @@ use serde::{
 
 use crate::{
     Answer, Branches, Command, DatabaseReply, DeletePlan, ErrorCode, Failure, FileDiff, FileStatus,
-    GitReply, GitRequest, History, PushPlan, Refusal, SwitchPlan, UpdatePlan, edits::RowId,
+    GitReply, GitRequest, History, PushPlan, Refusal, Right, SwitchPlan, UpdatePlan, edits::RowId,
 };
 
 /// Defines a reply, and for each of its forms that is a result a type to
@@ -128,6 +128,14 @@ pub struct ChangedFile {
     pub status: FileStatus,
 }
 
+/// More of [`ErrorCode::NotAllowed`].
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct NotAllowedData {
+    /// The right the client lacks, if it is that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub right: Option<Right>,
+}
+
 /// More of [`ErrorCode::GitRefused`].
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct GitRefusedData {
@@ -226,6 +234,11 @@ impl Serialize for Answer {
             Self::Image(image) => image.serialize(serializer),
             Self::File(file) => file.serialize(serializer),
             Self::Invited(invited) => invited.serialize(serializer),
+            Self::PluginAdded(added) => added.serialize(serializer),
+            Self::PluginsFound(found) => found.serialize(serializer),
+            Self::PluginLog(log) => log.serialize(serializer),
+            Self::PluginRan(ran) => ran.serialize(serializer),
+            Self::PluginAnswered(answered) => answered.serialize(serializer),
             Self::Disk(reply) => reply.result(serializer).unwrap_or_else(|| Err(not_a_result())),
             Self::Database(DatabaseReply::Done | DatabaseReply::Removed) => {
                 serializer.serialize_map(Some(0))?.end()

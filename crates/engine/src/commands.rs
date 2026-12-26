@@ -87,6 +87,10 @@ pub(crate) fn apply(
         | Command::Database(_)
         | Command::Disk(_)
         | Command::Update(_)
+        | Command::Plugin(_)
+        | Command::OpenPage { .. }
+        | Command::WatchPlugins { .. }
+        | Command::Ui(_)
         | Command::DismissScreenshot { .. }
         | Command::ClearScreenshots
         | Command::Share { .. }
@@ -139,6 +143,10 @@ fn apply_view(
         }
         ViewCommand::SelectTool { tool } => {
             view.select_tool(tool);
+            Ok(())
+        }
+        ViewCommand::SelectPluginPanel { panel } => {
+            view.select_plugin_panel(panel);
             Ok(())
         }
         ViewCommand::SetFolderExpanded { folder, expanded } => {

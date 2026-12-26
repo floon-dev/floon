@@ -30,7 +30,11 @@ use ratatui::{
     style::{Modifier, Style},
 };
 
-use super::{ViewContext, buttons_ending, centered, floating_card, put, round_ends, wrap};
+use super::{
+    ViewContext, buttons_ending, centered, floating_card,
+    form::{band, label_style, section, text_box},
+    put, wrap,
+};
 use crate::{
     hit::{ConnectionField, ConnectionHit, Hit, HitMap},
     widgets::TextInput,
@@ -596,12 +600,12 @@ pub fn render(
         let field = match row {
             Row::Server => {
                 let seen = if dialog.ssh { "seen from the SSH host" } else { "" };
-                heading(line, None, "Server", seen, buf, ctx);
+                section(line, None, "Server", seen, buf, ctx);
                 continue;
             }
             Row::Ssh => {
-                let check = Some((dialog.ssh, dialog.focus == ConnectionField::Via));
-                heading(line, check, "SSH tunnel", "", buf, ctx);
+                let checked = Some((dialog.ssh, dialog.focus == ConnectionField::Via));
+                section(line, checked, "SSH tunnel", "", buf, ctx);
                 hits.add(line, Hit::Connection(ConnectionHit::Via(!dialog.ssh)));
                 continue;
             }
@@ -609,33 +613,40 @@ pub fn render(
         };
         hits.add(line, Hit::Connection(ConnectionHit::Field(field)));
         let label = dialog.label(field);
-        put(buf, line.x, line.y, label, label_style(dialog, field, ctx), field_x);
+        put(buf, line.x, line.y, label, label_style(dialog.focus == field, ctx), field_x);
         let rest = Rect::new(field_x, line.y, right - field_x, 1);
         match (field, ConnectionDialog::beside(field)) {
             (ConnectionField::Type, _) => {
                 let names: Vec<&str> = DatabaseKind::ALL.iter().map(|kind| kind.name()).collect();
                 let at = DatabaseKind::ALL.iter().position(|kind| *kind == dialog.kind);
                 let hit = |index| Hit::Connection(ConnectionHit::Type(index));
-                band(dialog, field, (&names, at.unwrap_or(0), hit), rest, buf, ctx, hits);
+                band(dialog.focus == field, (&names, at, hit), rest, buf, ctx, hits);
             }
             (ConnectionField::SshAuth, _) => {
                 let names: Vec<&str> = SshAuth::ALL.iter().map(|auth| auth.name()).collect();
                 let at = SshAuth::ALL.iter().position(|auth| *auth == dialog.auth);
                 let hit = |index| Hit::Connection(ConnectionHit::Auth(index));
-                band(dialog, field, (&names, at.unwrap_or(0), hit), rest, buf, ctx, hits);
+                band(dialog.focus == field, (&names, at, hit), rest, buf, ctx, hits);
             }
             (field, Some(port)) => {
                 let port_x = right - PORT;
                 let label_x = port_x - 5;
                 let host = Rect::new(field_x, line.y, label_x.saturating_sub(field_x + 1), 1);
-                cursor = text_box(dialog, field, host, buf, ctx).or(cursor);
+                cursor = input_box(dialog, field, host, buf, ctx).or(cursor);
                 let hit = Hit::Connection(ConnectionHit::Field(port));
                 hits.add(Rect::new(label_x, line.y, right - label_x, 1), hit);
-                put(buf, label_x, line.y, port.label(), label_style(dialog, port, ctx), port_x);
+                put(
+                    buf,
+                    label_x,
+                    line.y,
+                    port.label(),
+                    label_style(dialog.focus == port, ctx),
+                    port_x,
+                );
                 let port_box = Rect::new(port_x, line.y, PORT, 1);
-                cursor = text_box(dialog, port, port_box, buf, ctx).or(cursor);
+                cursor = input_box(dialog, port, port_box, buf, ctx).or(cursor);
             }
-            (field, None) => cursor = text_box(dialog, field, rest, buf, ctx).or(cursor),
+            (field, None) => cursor = input_box(dialog, field, rest, buf, ctx).or(cursor),
         }
     }
     status(dialog, Rect::new(inner.x, y, inner.width, STATUS), buf, ctx);
@@ -643,128 +654,32 @@ pub fn render(
     cursor
 }
 
-/// A heading over the rows that follow, ruled to the right: with a check
-/// box, `(on, focused)`, where it turns them on and off.
-fn heading(
-    line: Rect,
-    check: Option<(bool, bool)>,
-    text: &str,
-    detail: &str,
-    buf: &mut Buffer,
-    ctx: &ViewContext<'_>,
-) {
-    let right = line.right();
-    let mut x = line.x;
-    let mut style = ctx.theme.heading;
-    if let Some((on, focused)) = check {
-        let (mark, mark_style) = if on {
-            (" ✓ ", ctx.theme.selected)
-        } else {
-            ("   ", if focused { ctx.theme.field_focus } else { ctx.theme.field })
-        };
-        let drawn = put(buf, x, line.y, mark, mark_style, right);
-        round_ends(buf, drawn, ctx.theme.surface_color());
-        x = drawn.right() + 1;
-        if focused {
-            style = Style::new().fg(ctx.theme.accent).add_modifier(Modifier::BOLD);
-        }
-    }
-    x = put(buf, x, line.y, text, style, right).right() + 1;
-    if !detail.is_empty() {
-        x = put(buf, x, line.y, detail, ctx.theme.muted, right).right() + 1;
-    }
-    let rule = "─".repeat(usize::from(right.saturating_sub(x)));
-    put(buf, x, line.y, &rule, ctx.theme.border, right);
-}
-
-/// A field's label: in the accent while it has the keys.
-fn label_style(dialog: &ConnectionDialog, field: ConnectionField, ctx: &ViewContext<'_>) -> Style {
-    if dialog.focus == field {
-        Style::new().fg(ctx.theme.accent).add_modifier(Modifier::BOLD)
-    } else {
-        ctx.theme.secondary
-    }
-}
-
-/// Choices, as one band with the chosen one filled: their names, the
-/// chosen one's place, and the hit of each.
-fn band(
-    dialog: &ConnectionDialog,
-    field: ConnectionField,
-    (names, chosen, hit_of): (&[&str], usize, impl Fn(usize) -> Hit),
-    row: Rect,
-    buf: &mut Buffer,
-    ctx: &ViewContext<'_>,
-    hits: &mut HitMap,
-) {
-    let focused = dialog.focus == field;
-    let band = if focused { ctx.theme.field_focus } else { ctx.theme.field };
-    let mut x = row.x + 1;
-    for (index, name) in names.iter().enumerate() {
-        let hit = hit_of(index);
-        let style = if index == chosen {
-            ctx.theme.selected
-        } else if ctx.hovered(hit) {
-            band.fg(ctx.theme.accent)
-        } else {
-            band
-        };
-        let drawn = put(buf, x, row.y, &format!(" {name} "), style, row.right());
-        hits.add(drawn, hit);
-        x = drawn.right();
-    }
-    // A column at either end, rounded off: of the type beside it, so a
-    // chosen one at an end is rounded too.
-    let edge = Rect::new(row.x, row.y, x + 1 - row.x, 1);
-    for (at, beside) in [(edge.x, edge.x + 1), (edge.right() - 1, edge.right() - 2)] {
-        let style = buf.cell((beside, row.y)).map_or(band, ratatui::buffer::Cell::style);
-        if let Some(cell) = buf.cell_mut((at, row.y)) {
-            cell.set_style(style);
-        }
-    }
-    round_ends(buf, edge, ctx.theme.surface_color());
-}
-
-/// A text field as a filled box, the password as dots; returns where the
-/// cursor is if it has the keys.
-fn text_box(
+/// The text field of `field`, a password as dots; returns where the cursor
+/// is if it has the keys.
+fn input_box(
     dialog: &ConnectionDialog,
     field: ConnectionField,
     rect: Rect,
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
 ) -> Option<Position> {
-    let focused = dialog.focus == field;
-    let style = if focused { ctx.theme.field_focus } else { ctx.theme.field };
-    buf.set_style(rect, style);
-    let text = Rect::new(rect.x + 1, rect.y, rect.width.saturating_sub(2), 1);
-    let input = dialog.input(field)?;
-    let at = if matches!(field, ConnectionField::Password | ConnectionField::SshSecret) {
-        input.masked().render(text, buf, style)
-    } else {
-        input.render(text, buf, style)
-    };
-    if input.value().is_empty() {
-        let hint = match field {
-            ConnectionField::Name => Some(dialog.default_name()),
-            ConnectionField::Port => dialog.kind.default_port().map(|port| port.to_string()),
-            ConnectionField::File => Some("database/database.sqlite".into()),
-            ConnectionField::Password if dialog.id.is_some() => Some("Unchanged".into()),
-            ConnectionField::SshPort => Some("22".into()),
-            ConnectionField::SshUser => local_user(),
-            ConnectionField::KeyFile => Some("Your key in ~/.ssh".into()),
-            ConnectionField::SshSecret if dialog.saved_auth == Some(dialog.auth) => {
-                Some("Unchanged".into())
-            }
-            ConnectionField::SshSecret => (dialog.auth == SshAuth::Key).then(|| "Optional".into()),
-            _ => None,
-        };
-        if let Some(hint) = hint {
-            put(buf, text.x, text.y, &hint, style.patch(ctx.theme.muted), text.right());
+    let hint = match field {
+        ConnectionField::Name => Some(dialog.default_name()),
+        ConnectionField::Port => dialog.kind.default_port().map(|port| port.to_string()),
+        ConnectionField::File => Some("database/database.sqlite".into()),
+        ConnectionField::Password if dialog.id.is_some() => Some("Unchanged".into()),
+        ConnectionField::SshPort => Some("22".into()),
+        ConnectionField::SshUser => local_user(),
+        ConnectionField::KeyFile => Some("Your key in ~/.ssh".into()),
+        ConnectionField::SshSecret if dialog.saved_auth == Some(dialog.auth) => {
+            Some("Unchanged".into())
         }
-    }
-    round_ends(buf, rect, ctx.theme.surface_color());
-    focused.then_some(at)
+        ConnectionField::SshSecret => (dialog.auth == SshAuth::Key).then(|| "Optional".into()),
+        _ => None,
+    };
+    let secret = matches!(field, ConnectionField::Password | ConnectionField::SshSecret);
+    let state = (dialog.focus == field, secret);
+    text_box(dialog.input(field)?, state, hint.as_deref(), rect, buf, ctx)
 }
 
 /// The line under the fields: where a file is looked for, how the test

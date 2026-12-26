@@ -1,6 +1,6 @@
 # Protocol reference
 
-Every method and event of version 3, revision 0. [protocol.md](protocol.md) says how they are used. Generated from the code: do not edit.
+Every method and event of version 3, revision 2. [protocol.md](protocol.md) says how they are used. Generated from the code: do not edit.
 
 The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrpc.json), which also describes all of this for programs ([OpenRPC](https://open-rpc.org)).
 
@@ -48,6 +48,21 @@ The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrp
 | [`database.set_writable`](#databaseset_writable) | Allows changing a database, or makes it read only again. |
 | [`database.commit`](#databasecommit) | Commits a transaction begun, ending it. |
 | [`database.rollback`](#databaserollback) | Rolls a transaction back, ending it. |
+| [`plugin.open_tab`](#pluginopen_tab) | Opens a tab that shows a plugin's page, or shows the one that does already. |
+| [`plugin.allow`](#pluginallow) | Allows a plugin what it asks for: `access`, as it was shown to the user. |
+| [`plugin.enable`](#pluginenable) | Turns a plugin on or off. |
+| [`plugin.restart`](#pluginrestart) | Starts a plugin again, also one that failed. |
+| [`plugin.update`](#pluginupdate) | Fetches the newest version of a plugin that floon keeps a copy of, and has it run instead. |
+| [`plugin.look_for_updates`](#pluginlook_for_updates) | Looks whether there are newer versions of the plugins now, as floon does by itself once a day. |
+| [`plugin.remove`](#pluginremove) | Removes a plugin and what it kept. |
+| [`plugin.set`](#pluginset) | Sets one of a plugin's settings; without a value, back to its default. |
+| [`plugin.watch_views`](#pluginwatch_views) | Sets the plugins' views the client shows, in place of those before: it is told what they show (`plugin.view`), now and after every change. |
+| [`plugin.answer`](#pluginanswer) | Answers what a plugin asks the user; without `values`, they cancelled. |
+| [`plugin.add`](#pluginadd) | Adds a plugin. |
+| [`plugin.search`](#pluginsearch) | Searches the public list of plugins. |
+| [`plugin.read_log`](#pluginread_log) | Reads the end of what a plugin printed, and what floon had to say of it. |
+| [`plugin.run`](#pluginrun) | Runs a command of a plugin's; one that starts when it is used starts for it. |
+| [`plugin.act`](#pluginact) | Does something the user chose in one of a plugin's views. |
 | [`sync.continue`](#synccontinue) | Continues `version` of the project's sessions here: brings it up to date and opens it in a new tab. |
 | [`sync.set_project`](#syncset_project) | Sets how the agent sessions of a project sync, unless one is set on its own (`sync.set`). |
 | [`sync.set`](#syncset) | Sets how the agent session in `pane` syncs after each turn; off, what was synced stays. |
@@ -66,6 +81,7 @@ The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrp
 | [`view.group_changes_by_folder`](#viewgroup_changes_by_folder) | Lists the git panel's changed files in their folders, or plainly. |
 | [`view.set_hiding`](#viewset_hiding) | Hides the projects marked hideable, or shows them again. |
 | [`view.select_tool`](#viewselect_tool) | Chooses what the tools panel shows. |
+| [`view.select_plugin_panel`](#viewselect_plugin_panel) | Shows a plugin's panel in the tools panel. |
 | [`view.update_panel`](#viewupdate_panel) | Shows, hides or resizes a panel. |
 | [`terminal.input`](#terminalinput) | Input for the terminal of a pane. |
 | [`terminal.watch`](#terminalwatch) | The panes whose screens the client shows: floon tells each now and whenever it changes, in `terminal.screen`, and stops for those not named any more. |
@@ -109,6 +125,10 @@ The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrp
 | [`visit.send`](#visitsend) | Has `floon` carry out `command`, as far as it lets a guest. |
 | [`visit.watch_screens`](#visitwatch_screens) | Watches the screens of `panes` of `floon`, and of no others. |
 | [`update.check`](#updatecheck) | Looks for a new version, and installs it. |
+| [`ui.show`](#uishow) | Sets what one of the plugin's views shows, in place of what it showed. |
+| [`ui.set_marks`](#uiset_marks) | Sets all marks of the plugin's, in place of those it had. |
+| [`ui.notify`](#uinotify) | Tells the user something, in one line that goes away by itself. |
+| [`ui.ask`](#uiask) | Asks the user something. |
 | [`window.use`](#windowuse) | How the user is at the sender's window. |
 | [`floon.stop`](#floonstop) | Save the workspace and stop all terminals. |
 | [`disk.check_folder`](#diskcheck_folder) | Whether `folder`, as typed, can be a project's: `~` is the home folder. |
@@ -138,6 +158,8 @@ The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrp
 | [`terminal.screen`](#terminalscreen) | The screen of a pane watched (`terminal.watch`): all of it first, then what changed. |
 | [`visit.screen`](#visitscreen) | The screen of a session of another floon the user joined, while an interface watches it; none once it is no longer watched. |
 | [`project.preview_refused`](#projectpreview_refused) | A page of the project's web app, opened on this device, reached for a server on floon's computer that the project does not allow: a Vite dev server or a WebSocket server not named in its settings. |
+| [`plugin.settings`](#pluginsettings) | For a plugin: what its settings are, by id; those with neither a value nor a default are left out. |
+| [`ui.shown`](#uishown) | For a plugin: which of its views show now, in any interface; it says with `ui.show` what they show. |
 | [`workspace.changed`](#workspacechanged) | The workspace or the receiver's view of it changed; carries both, complete, so that they never disagree. |
 | [`workspace.activity`](#workspaceactivity) | Programs in panes started or stopped. |
 | [`workspace.overview`](#workspaceoverview) | What the receiver shows, worked out: each pane's and tab's status and label, the agents waiting, the projects shown. |
@@ -160,7 +182,17 @@ The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrp
 | [`device.changed`](#devicechanged) | The user's own devices; to clients that may manage them, first and after every change. |
 | [`visit.changed`](#visitchanged) | Others' floons the user joined; to clients that may join them, first and after every change. |
 | [`update.changed`](#updatechanged) | How looking for a new version of floon goes; to floon's own interface, first and after every change. |
+| [`plugin.changed`](#pluginchanged) | The user's plugins, and how they are; to clients that may manage them, first and after every change. |
+| [`plugin.view`](#pluginview) | What a plugin's view shows; to clients that watch it, first and after every change. |
+| [`plugin.notice`](#pluginnotice) | A plugin tells the user something, in one line that goes away by itself. |
 | [`floon.stopped`](#floonstopped) | All terminals are stopped and the workspace and view are saved. |
+
+## What floon asks of plugins
+
+| Request | |
+|---|---|
+| [`command.run`](#commandrun) | Run a command of the plugin's, which the user chose. |
+| [`ui.act`](#uiact) | Do what the user chose in one of the plugin's views. |
 
 ## Errors
 
@@ -186,6 +218,8 @@ The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrp
 | `not_found` | -32004 | The project, tab, pane or whatever else is named is not there (any more). |
 | `not_initialized` | -32000 | The first request must be `initialize`, and only the first. |
 | `parse_error` | -32700 | The message is not JSON. |
+| `plugin_failed` | -32051 | The plugin did not do it; the message is what it said. |
+| `plugin_refused` | -32050 | The plugin cannot be used as it is, or asks for something else by now. |
 | `question_gone` | -32021 | The agent no longer asks the question answered. |
 | `transaction_over` | -32043 | The transaction ended before. |
 | `unknown_host` | -32041 | The SSH server is not known yet: `data` has its key, to trust it. |
@@ -391,7 +425,7 @@ The databases of the project: the one its `.env` names, if any, and those saved 
 |---|---|---|
 | `project` | ProjectId | |
 
-Result: DatabaseConnections · Right: `databases` · Errors: `database_failed`
+Result: DatabaseConnections · Right: `databases.read` · Errors: `database_failed`
 
 ### `database.tables`
 
@@ -402,7 +436,7 @@ The tables of a database.
 | `connection` | string | |
 | `project` | ProjectId | |
 
-Result: DatabaseTables · Right: `databases` · Errors: `database_failed`, `unknown_host`
+Result: DatabaseTables · Right: `databases.read` · Errors: `database_failed`, `unknown_host`
 
 ### `database.columns`
 
@@ -414,7 +448,7 @@ The columns of a table.
 | `project` | ProjectId | |
 | `table` | string | |
 
-Result: DatabaseColumns · Right: `databases` · Errors: `database_failed`, `unknown_host`
+Result: DatabaseColumns · Right: `databases.read` · Errors: `database_failed`, `unknown_host`
 
 ### `database.rows`
 
@@ -427,7 +461,7 @@ Rows of a table.
 | `query` | RowsQuery | |
 | `table` | string | |
 
-Result: DatabaseRows · Right: `databases` · Errors: `database_failed`, `unknown_host`
+Result: DatabaseRows · Right: `databases.read` · Errors: `database_failed`, `unknown_host`
 
 ### `database.count`
 
@@ -440,7 +474,7 @@ How many rows of a table meet `filter`, as after `WHERE`; all when empty. Counti
 | `table` | string | |
 | `filter` (optional) | string | |
 
-Result: DatabaseCount · Right: `databases` · Errors: `database_failed`, `unknown_host`
+Result: DatabaseCount · Right: `databases.read` · Errors: `database_failed`, `unknown_host`
 
 ### `database.count_run`
 
@@ -658,6 +692,167 @@ Rolls a transaction back, ending it.
 
 Result: `{}` · Right: `databases` · Errors: `database_failed`, `transaction_over`
 
+### `plugin.open_tab`
+
+Opens a tab that shows a plugin's page, or shows the one that does already.
+
+| Parameter | Type | |
+|---|---|---|
+| `plugin` | PluginId | |
+| `project` | ProjectId | |
+| `view` | string | Its id within the plugin. |
+
+Result: Opened · Right: `plugins` · Errors: `not_found`
+
+### `plugin.allow`
+
+Allows a plugin what it asks for: `access`, as it was shown to the user. Refused if it asks for something else by now.
+
+| Parameter | Type | |
+|---|---|---|
+| `access` | PluginAccess | |
+| `plugin` | PluginId | |
+
+Result: `{}` · Right: `plugins` · Errors: `not_found`, `plugin_refused`
+
+### `plugin.enable`
+
+Turns a plugin on or off.
+
+| Parameter | Type | |
+|---|---|---|
+| `enabled` | boolean | |
+| `plugin` | PluginId | |
+
+Result: `{}` · Right: `plugins` · Errors: `not_found`
+
+### `plugin.restart`
+
+Starts a plugin again, also one that failed.
+
+| Parameter | Type | |
+|---|---|---|
+| `plugin` | PluginId | |
+
+Result: `{}` · Right: `plugins` · Errors: `not_found`
+
+### `plugin.update`
+
+Fetches the newest version of a plugin that floon keeps a copy of, and has it run instead. Where it asks for more than it was allowed, it waits for the user.
+
+| Parameter | Type | |
+|---|---|---|
+| `plugin` | PluginId | |
+
+Result: `{}` · Right: `plugins` · Errors: `not_found`, `plugin_refused`
+
+### `plugin.look_for_updates`
+
+Looks whether there are newer versions of the plugins now, as floon does by itself once a day. Answered once it knows.
+
+Result: `{}` · Right: `plugins` · Errors: `plugin_refused`
+
+### `plugin.remove`
+
+Removes a plugin and what it kept. The folder of one used in place stays as it is.
+
+| Parameter | Type | |
+|---|---|---|
+| `plugin` | PluginId | |
+
+Result: `{}` · Right: `plugins` · Errors: `not_found`
+
+### `plugin.set`
+
+Sets one of a plugin's settings; without a value, back to its default.
+
+| Parameter | Type | |
+|---|---|---|
+| `plugin` | PluginId | |
+| `setting` | string | Its id. |
+| `value` (optional) | PluginValue or null | |
+
+Result: `{}` · Right: `plugins` · Errors: `not_found`, `plugin_refused`
+
+### `plugin.watch_views`
+
+Sets the plugins' views the client shows, in place of those before: it is told what they show (`plugin.view`), now and after every change.
+
+| Parameter | Type | |
+|---|---|---|
+| `views` | PluginViewIn[] | |
+
+Result: `{}` · Right: `plugins`
+
+### `plugin.answer`
+
+Answers what a plugin asks the user; without `values`, they cancelled. The first answer counts.
+
+| Parameter | Type | |
+|---|---|---|
+| `question` | integer | |
+| `values` (optional) | object or null | What they filled in, by field. |
+
+Result: `{}` · Right: `plugins` · Errors: `not_found`, `plugin_refused`
+
+### `plugin.add`
+
+Adds a plugin. It runs once it is allowed what it asks for.
+
+| Parameter | Type | |
+|---|---|---|
+| `source` | PluginSource | |
+| `allow` (optional) | PluginAccess or null | What the user was shown that it asks for, and agreed to: it is allowed right away, unless it asks for more. |
+
+Result: PluginAdded · Right: `plugins` · Errors: `not_a_folder`, `plugin_refused`
+
+### `plugin.search`
+
+Searches the public list of plugins. Without text, finds all. Where the list changed since, `Plugins.list` does, and a search finds what is new.
+
+| Parameter | Type | |
+|---|---|---|
+| `text` | string | |
+
+Result: PluginsFound · Right: `plugins` · Errors: `plugin_refused`
+
+### `plugin.read_log`
+
+Reads the end of what a plugin printed, and what floon had to say of it.
+
+| Parameter | Type | |
+|---|---|---|
+| `plugin` | PluginId | |
+
+Result: PluginLog · Right: `plugins` · Errors: `not_found`
+
+### `plugin.run`
+
+Runs a command of a plugin's; one that starts when it is used starts for it. Answered once the plugin is done with it.
+
+| Parameter | Type | |
+|---|---|---|
+| `command` | string | Its id. |
+| `plugin` | PluginId | |
+| `file` (optional) | string or null | The file or folder. |
+| `pane` (optional) | PaneId or null | The terminal. |
+| `project` (optional) | ProjectId or null | The project it was chosen in. |
+
+Result: PluginRan · Right: `plugins` · Errors: `not_found`, `plugin_refused`, `plugin_failed`
+
+### `plugin.act`
+
+Does something the user chose in one of a plugin's views. Answered once the plugin is done with it.
+
+| Parameter | Type | |
+|---|---|---|
+| `action` | string | As the plugin named it. |
+| `plugin` | PluginId | |
+| `project` | ProjectId | |
+| `view` | string | Its id within the plugin. |
+
+Result: PluginRan · Right: `plugins` · Errors: `not_found`, `plugin_refused`, `plugin_failed`
+
 ### `sync.continue`
 
 Continues `version` of the project's sessions here: brings it up to date and opens it in a new tab.
@@ -836,6 +1031,17 @@ Chooses what the tools panel shows.
 
 Result: `{}` · Right: `workspace`
 
+### `view.select_plugin_panel`
+
+Shows a plugin's panel in the tools panel.
+
+| Parameter | Type | |
+|---|---|---|
+| `plugin` | PluginId | |
+| `view` | string | Its id within the plugin. |
+
+Result: `{}` · Right: `workspace`
+
 ### `view.update_panel`
 
 Shows, hides or resizes a panel.
@@ -867,7 +1073,7 @@ The panes whose screens the client shows: floon tells each now and whenever it c
 |---|---|---|
 | `panes` | PaneId[] | |
 
-Result: `{}` · Right: `terminals`
+Result: `{}` · Right: `terminals.read`
 
 ### `agent.prompt`
 
@@ -912,7 +1118,7 @@ The panes whose agents' conversations the sender shows: the engine sends each no
 |---|---|---|
 | `panes` | PaneId[] | |
 
-Result: `{}` · Right: `agents`
+Result: `{}` · Right: `agents.read`
 
 ### `agent.read_earlier`
 
@@ -924,7 +1130,7 @@ Reads the entries of the conversation in `pane` that came before the entry `befo
 | `pane` | PaneId | |
 | `session` | string | |
 
-Result: Earlier · Right: `agents` · Errors: `not_found`
+Result: Earlier · Right: `agents.read` · Errors: `not_found`
 
 ### `agent.read_image`
 
@@ -937,7 +1143,7 @@ Reads image `index` of what the tool call `tool` returned, as the agent saw it (
 | `session` | string | |
 | `tool` | string | |
 
-Result: ImageData · Right: `agents` · Errors: `not_found`
+Result: ImageData · Right: `agents.read` · Errors: `not_found`
 
 ### `agent.read_attachment`
 
@@ -947,7 +1153,7 @@ Reads a file that came with a prompt, a `PromptFile.id`. Only from paired device
 |---|---|---|
 | `file` | string | |
 
-Result: FileData · Right: `agents` · Errors: `not_found`
+Result: FileData · Right: `agents.read` · Errors: `not_found`
 
 ### `notifications.set`
 
@@ -968,7 +1174,7 @@ The folders whose entries the sender shows: the engine lists them now and again 
 |---|---|---|
 | `folders` | string[] | |
 
-Result: `{}` · Right: `files`
+Result: `{}` · Right: `files.read`
 
 ### `files.create_file`
 
@@ -1020,7 +1226,7 @@ Finds files and folders in `roots` (and below) whose path matches `query`. Only 
 | `query` | string | |
 | `roots` | string[] | |
 
-Result: Found · Right: `files` · Errors: `cancelled`
+Result: Found · Right: `files.read` · Errors: `cancelled`
 
 ### `screenshot.dismiss`
 
@@ -1265,6 +1471,52 @@ Looks for a new version, and installs it. Nothing while floon looks for one alre
 
 Result: `{}` · Right: `host`
 
+### `ui.show`
+
+Sets what one of the plugin's views shows, in place of what it showed. Which show now, `ui.shown` tells; for others it counts for nothing.
+
+| Parameter | Type | |
+|---|---|---|
+| `content` | PluginContent | |
+| `project` | ProjectId | |
+| `view` | string | Its id. |
+
+Result: `{}` · Right: `ui` · Errors: `not_found`, `plugin_refused`
+
+### `ui.set_marks`
+
+Sets all marks of the plugin's, in place of those it had.
+
+| Parameter | Type | |
+|---|---|---|
+| `marks` | PluginMark[] | |
+
+Result: `{}` · Right: `ui` · Errors: `plugin_refused`
+
+### `ui.notify`
+
+Tells the user something, in one line that goes away by itself.
+
+| Parameter | Type | |
+|---|---|---|
+| `message` | string | |
+| `tone` (optional) | PluginTone | |
+
+Result: `{}` · Right: `ui`
+
+### `ui.ask`
+
+Asks the user something. Answered once they did, however long that takes.
+
+| Parameter | Type | |
+|---|---|---|
+| `title` | string | The question, e.g. `Merge #12?` |
+| `confirm` (optional) | string or null | What yes is called, e.g. `Merge`. |
+| `fields` (optional) | PluginField[] | What the user fills in; none for a plain yes or no. |
+| `text` (optional) | string or null | More about it. |
+
+Result: PluginAnswered · Right: `ui` · Errors: `plugin_refused`
+
 ### `window.use`
 
 How the user is at the sender's window.
@@ -1440,7 +1692,7 @@ The commits of `branch`, a local branch or with `remote` a remote's, or without 
 | `branch` (optional) | string or null | |
 | `remote` (optional) | boolean | |
 
-Result: History · Right: `git` · Errors: `git_failed`
+Result: History · Right: `git.read` · Errors: `git_failed`
 
 ### `git.incoming`
 
@@ -1450,7 +1702,7 @@ The commits an update would bring in, as of the last fetch: those of the upstrea
 |---|---|---|
 | `repository` | string | |
 
-Result: History · Right: `git` · Errors: `git_failed`
+Result: History · Right: `git.read` · Errors: `git_failed`
 
 ### `git.outgoing`
 
@@ -1460,7 +1712,7 @@ The commits a push would send, as of the last fetch: those of the branch checked
 |---|---|---|
 | `repository` | string | |
 
-Result: History · Right: `git` · Errors: `git_failed`
+Result: History · Right: `git.read` · Errors: `git_failed`
 
 ### `git.diff`
 
@@ -1470,7 +1722,7 @@ The changes of a file.
 |---|---|---|
 | `source` | DiffSource | |
 
-Result: FileDiff · Right: `git` · Errors: `git_failed`
+Result: FileDiff · Right: `git.read` · Errors: `git_failed`
 
 ### `git.commit_files`
 
@@ -1482,7 +1734,7 @@ The files a commit changed, or the commits from `since` up to it together.
 | `repository` | string | |
 | `since` (optional) | string or null | |
 
-Result: CommitFiles · Right: `git` · Errors: `git_failed`
+Result: CommitFiles · Right: `git.read` · Errors: `git_failed`
 
 ## Each event
 
@@ -1513,6 +1765,22 @@ A page of the project's web app, opened on this device, reached for a server on 
 | `origin` | string | |
 | `project` | ProjectId | |
 
+### `plugin.settings`
+
+For a plugin: what its settings are, by id; those with neither a value nor a default are left out. Told once it is connected, and whenever the user changes one.
+
+| Parameter | Type | |
+|---|---|---|
+| `settings` | object | |
+
+### `ui.shown`
+
+For a plugin: which of its views show now, in any interface; it says with `ui.show` what they show. Told whenever that changes, and once it is connected if any does.
+
+| Parameter | Type | |
+|---|---|---|
+| `views` | ShownView[] | |
+
 ### `workspace.changed`
 
 The workspace or the receiver's view of it changed; carries both, complete, so that they never disagree.
@@ -1522,7 +1790,7 @@ The workspace or the receiver's view of it changed; carries both, complete, so t
 | `view` | View | |
 | `workspace` | Workspace | |
 
-Subscribed to with `events.subscribe` · Right: `workspace`
+Subscribed to with `events.subscribe` · Right: `workspace.read`
 
 ### `workspace.activity`
 
@@ -1532,7 +1800,7 @@ Programs in panes started or stopped.
 |---|---|---|
 | `activity` | Activity | |
 
-Subscribed to with `events.subscribe` · Right: `workspace`
+Subscribed to with `events.subscribe` · Right: `workspace.read`
 
 ### `workspace.overview`
 
@@ -1542,7 +1810,7 @@ What the receiver shows, worked out: each pane's and tab's status and label, the
 |---|---|---|
 | `overview` | Overview | |
 
-Subscribed to with `events.subscribe` · Right: `workspace`
+Subscribed to with `events.subscribe` · Right: `workspace.read`
 
 ### `agent.attention`
 
@@ -1553,7 +1821,7 @@ An agent in a project the receiver shows started to wait for the user, or finish
 | `attention` | Attention | |
 | `pane` | PaneId | |
 
-Subscribed to with `events.subscribe` · Right: `agents`
+Subscribed to with `events.subscribe` · Right: `agents.read`
 
 ### `files.folder`
 
@@ -1602,7 +1870,7 @@ The repositories where a git operation runs, and which; sent to all whenever it 
 |---|---|---|
 | `busy` | object | |
 
-Subscribed to with `events.subscribe` · Right: `git`
+Subscribed to with `events.subscribe` · Right: `git.read`
 
 ### `screenshot.changed`
 
@@ -1631,7 +1899,7 @@ Saved agent sessions changed.
 |---|---|---|
 | `sessions` | AgentSessions | |
 
-Subscribed to with `events.subscribe` · Right: `agents`
+Subscribed to with `events.subscribe` · Right: `agents.read`
 
 ### `floon.failed`
 
@@ -1738,6 +2006,66 @@ How looking for a new version of floon goes; to floon's own interface, first and
 
 Subscribed to with `events.subscribe` · Right: `host`
 
+### `plugin.changed`
+
+The user's plugins, and how they are; to clients that may manage them, first and after every change.
+
+| Parameter | Type | |
+|---|---|---|
+| `plugins` | Plugins | |
+
+Subscribed to with `events.subscribe` · Right: `plugins`
+
+### `plugin.view`
+
+What a plugin's view shows; to clients that watch it, first and after every change.
+
+| Parameter | Type | |
+|---|---|---|
+| `content` | PluginContent | |
+| `plugin` | PluginId | |
+| `project` | ProjectId | |
+| `view` | string | Its id within the plugin. |
+
+### `plugin.notice`
+
+A plugin tells the user something, in one line that goes away by itself.
+
+| Parameter | Type | |
+|---|---|---|
+| `message` | string | |
+| `plugin` | PluginId | |
+| `tone` | PluginTone | |
+
+Subscribed to with `events.subscribe` · Right: `plugins`
+
 ### `floon.stopped`
 
 All terminals are stopped and the workspace and view are saved.
+
+## Each request to plugins
+
+### `command.run`
+
+Run a command of the plugin's, which the user chose.
+
+| Parameter | Type | |
+|---|---|---|
+| `command` | string | Its id. |
+| `file` (optional) | string or null | The file or folder. |
+| `pane` (optional) | PaneId or null | The terminal. |
+| `project` (optional) | ProjectId or null | The project it was chosen in. |
+
+Result: PluginRan
+
+### `ui.act`
+
+Do what the user chose in one of the plugin's views.
+
+| Parameter | Type | |
+|---|---|---|
+| `action` | string | As the plugin named it. |
+| `project` | ProjectId | |
+| `view` | string | Its id. |
+
+Result: PluginRan

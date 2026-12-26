@@ -168,9 +168,10 @@ pub fn waiting_sheet(
 }
 
 /// Draws the frame of a sheet shown in a tab in place of the terminals,
-/// as a table or a console, lit as a focused terminal's is; returns what
+/// as a table, a console or what a plugin shows, lit as a focused
+/// terminal's is; returns what
 /// is inside, if there is room for a sheet.
-fn tab_sheet(
+pub fn tab_sheet(
     tab_card: Rect,
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,

@@ -105,7 +105,7 @@ fn highlighted(menu: &Menu, index: usize, ctx: &ViewContext<'_>) -> bool {
 
 /// Columns an entry needs: its label, and its shortcut after a gap.
 fn entry_width(entry: &MenuEntry) -> u16 {
-    let shortcut = entry.shortcut.map_or(0, |key| text_width(key) + SHORTCUT_GAP);
+    let shortcut = entry.shortcut.as_deref().map_or(0, |key| text_width(key) + SHORTCUT_GAP);
     text_width(&entry.label) + shortcut
 }
 
@@ -140,7 +140,7 @@ fn render_entries(
         };
         buf.set_style(row, style);
         put(buf, row.x + 1, row.y, &entry.label, style, row.right());
-        if let Some(key) = entry.shortcut {
+        if let Some(key) = &entry.shortcut {
             let x = row.right().saturating_sub(text_width(key) + 1);
             let quiet = if highlighted(menu, index, ctx) { style } else { ctx.theme.muted };
             put(buf, x, row.y, key, quiet, row.right());

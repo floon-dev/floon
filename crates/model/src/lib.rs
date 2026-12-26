@@ -15,6 +15,7 @@
 mod agent;
 mod ids;
 mod layout;
+mod plugin;
 mod preview;
 mod sharing;
 mod sync;
@@ -24,10 +25,11 @@ mod workspace;
 pub use agent::{AgentKind, SessionRef};
 pub use ids::{PaneId, PersonId, ProjectId, TabId};
 pub use layout::{Axis, Branch, Layout, Split, SplitPath};
+pub use plugin::{PluginId, PluginPage, PluginView};
 pub use preview::{Address, AddressError, Origin, Preview};
 pub use sharing::{NAME_CHARS, Person, Share};
 pub use sync::SyncMode;
 pub use view::{Panel, PanelKind, Side, Tool, View};
 pub use workspace::{
-    Body, Error, Pane, Project, ProjectColor, Result, Sheet, Tab, Target, Workspace,
+    Body, Error, Pane, Project, ProjectColor, Result, Sheet, Tab, TabKind, Target, Workspace,
 };

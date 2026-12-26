@@ -48,9 +48,16 @@ fn on_its_own(
         cwd: std::env::current_dir().into_diagnostic()?,
     };
     runtime.block_on(async {
+        let service = service::start(paths, &claim, service);
+        // For what is asked from the command line, of the first window alone.
+        let _listener = claim.is_first().then(|| {
+            service::listen_beside_window(&service, claim.socket_beside_window())
+                .inspect_err(|err| tracing::warn!(%err, "out of reach of the command line"))
+        });
         // The parts beside the engine run until the interface ends.
-        let service::Service { interface, remote: _remote, guest: _guest, .. } =
-            service::start(paths, &claim, service);
+        let service::Service {
+            interface, remote: _remote, guest: _guest, plugins: _plugins, ..
+        } = service;
         tui::run(interface, options).await.map(drop).into_diagnostic()
     })
 }

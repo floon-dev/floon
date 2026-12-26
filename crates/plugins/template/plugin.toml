@@ -1,0 +1,10 @@
+id = "{id}"
+name = "{name}"
+description = "Says what your agents do"
+version = "0.1.0"
+protocol = {protocol}
+main = "main.ts"
+
+# What it may do in floon, and which hosts it may reach.
+rights = ["workspace.read", "agents.read"]
+net = []

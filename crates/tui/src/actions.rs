@@ -1,10 +1,13 @@
 //! Things the user can do. Buttons, menu items, dialogs and keys all produce
 //! an [`Action`]; the app performs it in one place.
 
-use std::path::{Path, PathBuf};
+use std::{
+    borrow::Cow,
+    path::{Path, PathBuf},
+};
 
-use model::{Axis, PaneId, ProjectId, TabId, Target};
-use protocol::{Command, EntryKind, SyncMode, ViewCommand};
+use model::{Axis, PaneId, PluginView, ProjectId, TabId, Target};
+use protocol::{Command, EntryKind, PluginId, PluginTarget, PluginViewIn, SyncMode, ViewCommand};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
@@ -79,6 +82,26 @@ pub enum Action {
         tab: TabId,
         action: SheetAction,
     },
+    /// Run a command of a plugin's.
+    RunPlugin {
+        plugin: PluginId,
+        command: String,
+        at: PluginTarget,
+    },
+    /// Show a view of a plugin's: its panel, or its tab in the project.
+    OpenPluginView {
+        view: PluginView,
+        project: Option<ProjectId>,
+    },
+    /// Do something offered in a view of a plugin's.
+    ActInPlugin {
+        at: PluginViewIn,
+        action: String,
+    },
+    /// List the plugins' commands, to run one for this.
+    ListPluginCommands(PluginTarget),
+    /// Opens the Plugins dialog.
+    ManagePlugins,
     /// Quit after confirmation if programs are running.
     RequestQuit,
     Quit,
@@ -102,6 +125,11 @@ impl Action {
             | Self::AskToSync(pane)
             | Self::ClosePane(pane)
             | Self::PasteScreenshot { pane: Some(pane), .. } => Some(Target::Pane(*pane)),
+            Self::RunPlugin { at, .. } | Self::ListPluginCommands(at) => {
+                at.pane.map(Target::Pane).or(at.project.map(Target::Project))
+            }
+            Self::OpenPluginView { project, .. } => project.map(Target::Project),
+            Self::ActInPlugin { at, .. } => Some(Target::Project(at.project)),
             Self::CloseTab(tab) | Self::Sheet { tab, .. } => Some(Target::Tab(*tab)),
             Self::NewProject
             | Self::Pair(_)
@@ -117,6 +145,7 @@ impl Action {
             | Self::TrashEntry(_)
             | Self::ShowInFiles(_)
             | Self::ShowChanges(_)
+            | Self::ManagePlugins
             | Self::RequestQuit
             | Self::Quit => None,
         }
@@ -273,7 +302,7 @@ pub struct MenuEntry {
     pub action: Action,
     pub danger: bool,
     /// The key that does the same, shown on the right.
-    pub shortcut: Option<&'static str>,
+    pub shortcut: Option<Cow<'static, str>>,
     /// Starts a new group: a line is drawn above it.
     pub divided: bool,
 }
@@ -291,7 +320,7 @@ impl MenuEntry {
 
     #[must_use]
     pub fn shortcut(self, key: &'static str) -> Self {
-        Self { shortcut: Some(key), ..self }
+        Self { shortcut: Some(key.into()), ..self }
     }
 
     #[must_use]

@@ -1,0 +1,39 @@
+id = "test-runner"
+name = "Test runner"
+description = "Runs a project's tests, also after an agent's turn, and sends it what failed"
+version = "1.0.0"
+protocol = 3
+main = "main.ts"
+
+# Tests are programs of the project's: they need all it needs.
+access = "full"
+rights = ["workspace.read", "agents.read", "agents"]
+
+author = "floon"
+license = "MIT"
+categories = ["agents", "other"]
+
+[[commands]]
+id = "run"
+title = "Run the tests"
+menus = ["project", "terminal"]
+
+[[settings]]
+id = "tests"
+title = "Tests"
+description = "The command that runs a project's tests, in its folder"
+kind = "text"
+default = "npm test"
+
+[[settings]]
+id = "after-turns"
+title = "After each turn"
+description = "Runs the tests once an agent is done, and sends it what failed"
+kind = "switch"
+
+[[settings]]
+id = "tries"
+title = "Tries"
+description = "How often in a row an agent is sent what failed"
+kind = "number"
+default = 3

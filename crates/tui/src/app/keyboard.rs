@@ -10,12 +10,10 @@ use protocol::ViewCommand;
 use super::{App, TabKey};
 use crate::{
     actions::Action,
+    hit::PluginSpot,
     input,
     views::{
-        empty::Starters,
-        file_search::SearchKey,
-        picker::{Choice, Picker},
-        tab_switcher::TabSwitcher,
+        empty::Starters, file_search::SearchKey, picker::Choice, tab_switcher::TabSwitcher,
         toast::ToastKind,
     },
 };
@@ -25,21 +23,21 @@ impl App {
         if key.kind == KeyEventKind::Release {
             return false;
         }
-        // A dialog that just popped up on its own waits a moment for Enter:
-        // the user may have been typing into a terminal.
-        if key.code == KeyCode::Enter
-            && (self.dialog.is_some()
-                || self.commits.is_some()
-                || self.phone.is_some()
-                || self.share.is_some())
-            && self.popped_up.is_some_and(|at| at.elapsed() < super::POP_UP_GRACE)
-        {
+        if self.came_too_early(key) {
             return false;
         }
         if self.dialog.is_some() {
             return self.on_dialog_key(key);
         }
+        if self.question.is_some() {
+            self.on_question_key(key);
+            return false;
+        }
         if self.on_database_overlay_key(key) {
+            return false;
+        }
+        if self.plugins_dialog.is_some() {
+            self.on_plugins_dialog_key(key);
             return false;
         }
         if self.phone.is_some() {
@@ -77,30 +75,8 @@ impl App {
         if self.switcher.is_some() && self.on_switcher_key(key) {
             return false;
         }
-        let hover = self.pointer_hover();
-        if let Some(menu) = &mut self.menu {
-            let step = match key.code {
-                KeyCode::Up | KeyCode::Left | KeyCode::BackTab => Some(-1),
-                KeyCode::Down | KeyCode::Right | KeyCode::Tab => Some(1),
-                _ => None,
-            };
-            if let Some(delta) = step {
-                menu.navigate(hover, delta);
-                self.keys_lead = true;
-                return false;
-            }
-            match key.code {
-                KeyCode::Enter => {
-                    let action = menu.lit(hover).and_then(|index| menu.action(index));
-                    self.menu = None;
-                    if let Some(action) = action {
-                        return self.perform(action);
-                    }
-                }
-                KeyCode::Esc => self.menu = None,
-                _ => {}
-            }
-            return false;
+        if self.menu.is_some() {
+            return self.on_menu_key(key);
         }
         if let Some(quit) = self.on_shortcut(key) {
             return quit;
@@ -110,6 +86,10 @@ impl App {
         }
         // A table or console that waits for its database takes no keys.
         if self.shown_sheet_tab().is_some() {
+            return false;
+        }
+        if self.shown_page_tab().is_some() && self.guest.visiting.is_none() {
+            self.on_plugin_view_key(PluginSpot::Page, key);
             return false;
         }
         if self.layout.panes.is_empty() && self.guest.visiting.is_none() {
@@ -124,6 +104,51 @@ impl App {
             }
         }
         false
+    }
+
+    /// Keys while a menu is open; returns whether to quit.
+    fn on_menu_key(&mut self, key: KeyEvent) -> bool {
+        let hover = self.pointer_hover();
+        let Some(menu) = &mut self.menu else { return false };
+        let step = match key.code {
+            KeyCode::Up | KeyCode::Left | KeyCode::BackTab => Some(-1),
+            KeyCode::Down | KeyCode::Right | KeyCode::Tab => Some(1),
+            _ => None,
+        };
+        if let Some(delta) = step {
+            menu.navigate(hover, delta);
+            self.keys_lead = true;
+            return false;
+        }
+        match key.code {
+            KeyCode::Enter => {
+                let action = menu.lit(hover).and_then(|index| menu.action(index));
+                self.menu = None;
+                action.is_some_and(|action| self.perform(action))
+            }
+            KeyCode::Esc => {
+                self.menu = None;
+                false
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether `key` answers a dialog that just popped up on its own: the user
+    /// may have been typing into a terminal, so that one waits a moment.
+    fn came_too_early(&self, key: KeyEvent) -> bool {
+        let answers = match key.code {
+            KeyCode::Enter => {
+                self.dialog.is_some()
+                    || self.question.is_some()
+                    || self.commits.is_some()
+                    || self.phone.is_some()
+                    || self.share.is_some()
+            }
+            KeyCode::Esc => self.question.is_some(),
+            _ => false,
+        };
+        answers && self.popped_up.is_some_and(|at| at.elapsed() < super::POP_UP_GRACE)
     }
 
     /// The shortcuts that work anywhere: `None` if `key` is none of them,
@@ -146,12 +171,14 @@ impl App {
                 },
                 // Like the terminal's ×: asks first if something still runs
                 // in it; the last one closes its tab.
-                // A table's or a console's closes its tab.
-                TabKey::CloseTerminal => match (focused, self.shown_sheet_tab()) {
-                    (Some(pane), _) => Action::ClosePane(pane),
-                    (None, Some(tab)) => Action::CloseTab(tab),
-                    (None, None) => return Some(false),
-                },
+                // A table's, a console's or a plugin's closes its tab.
+                TabKey::CloseTerminal => {
+                    match (focused, self.shown_sheet_tab().or(self.shown_page_tab())) {
+                        (Some(pane), _) => Action::ClosePane(pane),
+                        (None, Some(tab)) => Action::CloseTab(tab),
+                        (None, None) => return Some(false),
+                    }
+                }
                 TabKey::Split(axis) => match focused {
                     Some(pane) => Action::Command(Command::SplitPane { pane, axis, launch: None }),
                     None => return Some(false),
@@ -182,7 +209,8 @@ impl App {
         if let Some(sides) = self.panel_keys.sides(&key) {
             return Some(self.toggle_sides(sides));
         }
-        None
+        // Last: floon's own shortcuts come first.
+        self.on_plugin_key(&key).then_some(false)
     }
 
     /// Hides the projects marked to hide, or shows them again; says why
@@ -292,6 +320,7 @@ impl App {
         (self.tools.files.focused && self.on_files_key(key))
             || (self.tools.changes.focused && self.on_changes_key(key))
             || (self.tools.database.focused && self.on_database_key(key))
+            || (self.tools.plugins.focused && self.on_plugin_panel_key(key))
     }
 
     pub(super) fn on_files_key(&mut self, mut key: KeyEvent) -> bool {
@@ -427,7 +456,7 @@ impl App {
     pub(super) fn picker_size(&self) -> (usize, usize) {
         let Some(picker) = &self.picker else { return (0, 0) };
         let total = picker.entries(&self.view_context()).len();
-        (total, Picker::rows(self.screen))
+        (total, picker.rows(self.screen))
     }
 
     /// Carries out the picker's entry at `index`, and closes it; the
@@ -438,6 +467,11 @@ impl App {
         if let Some((project, version)) = picker.synced_at(index, &self.view_context()) {
             self.picker = None;
             self.open_continue(project, &version);
+            return;
+        }
+        if let Some(action) = picker.plugin_action(index, &self.view_context()) {
+            self.picker = None;
+            self.perform(action);
             return;
         }
         if let Some(dialog) = picker.new_branch_dialog(index, &self.view_context()) {

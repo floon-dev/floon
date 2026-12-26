@@ -10,7 +10,10 @@
 //! floon calls nothing of the client. Batches are not taken: requests need
 //! not wait for each other anyway.
 
-use std::{borrow::Cow, collections::HashMap};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, HashMap},
+};
 
 use model::{Origin, PaneId, ProjectId};
 use serde::{Deserialize, Serialize, Serializer, de::Error as _};
@@ -18,8 +21,8 @@ use serde_json::{Map, Value, value::RawValue};
 
 use crate::{
     Answer, Command, DatabaseRequest, DeviceRequest, DiskRequest, ErrorCode, Event, Failure,
-    FileOp, GitRequest, RequestId, Right, ScreenUpdate, UpdateRequest, ViewCommand, VisitRequest,
-    results::Asked,
+    FileOp, GitRequest, PluginCall, PluginRequest, PluginValue, RequestId, Right, ScreenUpdate,
+    ShownView, UiRequest, UpdateRequest, ViewCommand, VisitRequest, results::Asked,
 };
 
 /// The version of the protocol, raised with every change a client built
@@ -30,7 +33,7 @@ pub const PROTOCOL_VERSION: u32 = 3;
 /// Raised with every addition to the protocol that keeps its version: a
 /// method, an event, an optional field, a value of an enum. Reset to 0
 /// when the version is raised. A client learns it from [`Initialized`].
-pub const PROTOCOL_REVISION: u32 = 0;
+pub const PROTOCOL_REVISION: u32 = 2;
 
 /// The method a client calls first.
 pub const INITIALIZE: &str = "initialize";
@@ -144,6 +147,16 @@ pub enum Notification {
         #[schemars(with = "String")]
         origin: Origin,
     },
+    /// For a plugin: what its settings are, by id; those with neither a
+    /// value nor a default are left out. Told once it is connected, and
+    /// whenever the user changes one.
+    #[serde(rename = "plugin.settings")]
+    PluginSettings { settings: BTreeMap<String, PluginValue> },
+    /// For a plugin: which of its views show now, in any interface; it
+    /// says with `ui.show` what they show. Told whenever that changes, and
+    /// once it is connected if any does.
+    #[serde(rename = "ui.shown")]
+    UiShown { views: Vec<ShownView> },
     #[serde(untagged)]
     Event(Event),
 }
@@ -153,9 +166,11 @@ impl Notification {
     /// it is read once and an error says what is wrong with it.
     fn read(method: &str, message: &str) -> serde_json::Result<Self> {
         match method {
-            "terminal.screen" | "visit.screen" | "project.preview_refused" => {
-                serde_json::from_str(message)
-            }
+            "terminal.screen"
+            | "visit.screen"
+            | "project.preview_refused"
+            | "plugin.settings"
+            | "ui.shown" => serde_json::from_str(message),
             _ => serde_json::from_str(message).map(Self::Event),
         }
     }
@@ -212,8 +227,19 @@ pub struct UnsupportedProtocolData {
 /// A message from a client to floon.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ClientMessage {
-    Initialize { id: Id, who: Initialize },
-    Request { id: Option<Id>, command: Command },
+    Initialize {
+        id: Id,
+        who: Initialize,
+    },
+    Request {
+        id: Option<Id>,
+        command: Command,
+    },
+    /// What came of what floon asked ([`ServerMessage::Call`]).
+    Answer {
+        id: Id,
+        outcome: Result<Value, String>,
+    },
 }
 
 /// A message not understood, to be answered so.
@@ -237,6 +263,13 @@ impl ClientMessage {
             method: Option<String>,
             #[serde(default)]
             params: Value,
+            #[serde(default, deserialize_with = "given")]
+            result: Option<Value>,
+            error: Option<Said>,
+        }
+        #[derive(Deserialize)]
+        struct Said {
+            message: String,
         }
         // An `id` of null is given, and none no one should send.
         fn given<'de, D: serde::Deserializer<'de>>(id: D) -> Result<Option<Value>, D::Error> {
@@ -260,7 +293,15 @@ impl ClientMessage {
             let why = "An id is a string or a whole number".to_owned();
             return Err(not(None, true, ErrorCode::InvalidRequest, why));
         };
-        let method = envelope.method.filter(|_| envelope.jsonrpc == Some(JSONRPC.into()));
+        let is_ours = envelope.jsonrpc == Some(JSONRPC.into());
+        let outcome = match (envelope.result, envelope.error) {
+            (_, Some(error)) => Some(Err(error.message)),
+            (result, None) => result.map(Ok),
+        };
+        if let (true, None, Some(id), Some(outcome)) = (is_ours, &envelope.method, &id, outcome) {
+            return Ok(Self::Answer { id: id.clone(), outcome });
+        }
+        let method = envelope.method.filter(|_| is_ours);
         let Some(method) = method else {
             let why = "Not a JSON-RPC 2.0 request".to_owned();
             return Err(not(id, true, ErrorCode::InvalidRequest, why));
@@ -281,7 +322,14 @@ impl ClientMessage {
         }
         match Command::read(&method, envelope.params) {
             Ok(command) => Ok(Self::Request { id, command }),
-            Err(err) => Err(not(id, answered, ErrorCode::InvalidParams, err.to_string())),
+            Err(err) => {
+                let mut why = err.to_string();
+                // Said where the method is one of several forms: of no help.
+                if why.contains("untagged enum") {
+                    why = format!("The parameters do not fit `{method}`");
+                }
+                Err(not(id, answered, ErrorCode::InvalidParams, why))
+            }
         }
     }
 }
@@ -322,6 +370,10 @@ impl Command {
             "device" => Self::Device(DeviceRequest::deserialize(call)?),
             "visit" => Self::Visit(VisitRequest::deserialize(call)?),
             "update" => Self::Update(UpdateRequest::deserialize(call)?),
+            "plugin" if !matches!(name, "open_tab" | "watch_views") => {
+                Self::Plugin(PluginRequest::deserialize(call)?)
+            }
+            "ui" => Self::Ui(UiRequest::deserialize(call)?),
             _ => return Self::deserialize(call),
         })
     }
@@ -358,6 +410,16 @@ impl Serialize for ClientMessage {
             Self::Request { id, command } => {
                 Message::new(id.clone(), command).serialize(serializer)
             }
+            Self::Answer { id, outcome } => {
+                let outcome = match outcome {
+                    Ok(result) => serde_json::json!({ "result": result }),
+                    Err(message) => {
+                        let code = ErrorCode::PluginFailed.number();
+                        serde_json::json!({ "error": { "code": code, "message": message } })
+                    }
+                };
+                Message::new(Some(id.clone()), outcome).serialize(serializer)
+            }
         }
     }
 }
@@ -381,6 +443,12 @@ pub enum ServerMessage {
         failure: Failure,
     },
     Notification(Notification),
+    /// Something floon asks of a plugin. Its ids are floon's own: the
+    /// plugin's requests may have the same.
+    Call {
+        id: Id,
+        call: PluginCall,
+    },
 }
 
 impl ServerMessage {
@@ -433,6 +501,7 @@ impl Serialize for ServerMessage {
             },
             Self::Failed { id, failure } => failed(id.as_ref(), failure.clone(), serializer),
             Self::Notification(told) => Message::new(None, told).serialize(serializer),
+            Self::Call { id, call } => Message::new(Some(id.clone()), call).serialize(serializer),
         }
     }
 }

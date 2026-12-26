@@ -1,12 +1,49 @@
-//! Reaching the floon that runs as a service on this computer.
+//! Reaching the floon that runs on this computer.
 
-use std::{io::ErrorKind, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, io::ErrorKind, path::Path, sync::Arc, time::Duration};
 
 use client::{Client, ConnectError, Connected, Who};
 use miette::{IntoDiagnostic, miette};
-use protocol::{Activity, Answer, Command, ErrorCode, Event, Topic, wire::PROTOCOL_REVISION};
+use protocol::{
+    Activity, Answer, Command, ErrorCode, Event, PluginQuestion, PluginRequest, PluginValue, Topic,
+    wire::PROTOCOL_REVISION,
+};
 
-use crate::background;
+use crate::{background, ui};
+
+/// Answers to what a plugin asks, one for each question.
+pub type Answers = std::vec::IntoIter<GivenAnswer>;
+
+/// An answer to a plugin's question, given on the command line.
+#[derive(Debug, Clone, PartialEq)]
+pub enum GivenAnswer {
+    /// Yes, with these in the fields; the others stay as they are.
+    Yes(BTreeMap<String, PluginValue>),
+    No,
+}
+
+impl GivenAnswer {
+    /// `yes`, `no`, or what the fields are filled with, as JSON.
+    pub fn read(text: &str) -> Result<Self, String> {
+        match text {
+            "yes" => Ok(Self::Yes(BTreeMap::new())),
+            "no" => Ok(Self::No),
+            _ => serde_json::from_str(text)
+                .map(Self::Yes)
+                .map_err(|_| "say yes, no, or fields such as {\"title\": \"Milk\"}".to_owned()),
+        }
+    }
+
+    /// What is answered to `asked`; none cancels it.
+    fn to(self, asked: &PluginQuestion) -> Option<BTreeMap<String, PluginValue>> {
+        let Self::Yes(given) = self else { return None };
+        let there = asked.fields.iter();
+        let there = there.filter_map(|field| Some((field.id.clone(), field.value.clone()?)));
+        let mut values: BTreeMap<_, _> = there.collect();
+        values.extend(given);
+        Some(values)
+    }
+}
 
 /// How long to wait for an answer.
 const ANSWER: Duration = Duration::from_secs(10);
@@ -46,9 +83,12 @@ pub async fn window(paths: &meta::Paths) -> miette::Result<Found> {
 }
 
 async fn connect(paths: &meta::Paths, window: bool) -> Result<Connected, ConnectError> {
+    connect_at(&service::socket(paths), window).await
+}
+
+async fn connect_at(path: &Path, window: bool) -> Result<Connected, ConnectError> {
     let who = Who { name: meta::APP_NAME, version: meta::VERSION, window };
-    let path = service::socket(paths);
-    tokio::time::timeout(ANSWER, client::connect(&path, who))
+    tokio::time::timeout(ANSWER, client::connect(path, who))
         .await
         .unwrap_or_else(|_| Err(std::io::Error::from(ErrorKind::TimedOut).into()))
 }
@@ -117,7 +157,7 @@ pub fn open_already(paths: &meta::Paths) -> miette::Report {
     }
 }
 
-/// The service, asked something from the command line.
+/// The floon that runs, asked something from the command line.
 pub struct Running {
     /// floon's version.
     pub version: String,
@@ -126,25 +166,36 @@ pub struct Running {
     pub workspace: Arc<model::Workspace>,
     pub activity: Arc<Activity>,
     pub devices: Arc<protocol::Devices>,
+    pub plugins: Arc<protocol::Plugins>,
+    /// What the view of a plugin's that is watched shows, once it does.
+    pub shown: Option<Arc<protocol::PluginContent>>,
 }
 
 impl Running {
-    /// Connects to it, and learns how things are.
+    /// Connects to it, whether it runs as a service or in a window, and
+    /// learns how things are.
     pub async fn connect(paths: &meta::Paths) -> miette::Result<Self> {
-        match checked(connect(paths, false).await)? {
-            Some(connected) if connected.floon.revision == PROTOCOL_REVISION => {
-                return Self::on(connected).await;
+        for path in [service::socket(paths), service::socket_beside_window(paths)] {
+            match checked(connect_at(&path, false).await)? {
+                Some(connected) if connected.floon.revision == PROTOCOL_REVISION => {
+                    let mut running = Self::on(connected).await?;
+                    // What another version may not know, asked of this one.
+                    let events =
+                        vec![Topic::Workspace, Topic::Activity, Topic::Devices, Topic::Plugins];
+                    running.ask(Command::Subscribe { events }).await?;
+                    return Ok(running);
+                }
+                Some(_) => return Err(other_version()),
+                None => {}
             }
-            Some(_) => return Err(other_version()),
-            None => {}
         }
         let name = meta::APP_DISPLAY_NAME;
         Err(match without_service(paths) {
             State::Window => miette!(
-                help = "Do this in its window.",
-                "{name} is open in a window, not as a service"
+                help = format!("Quit it, and open it again as version {}.", meta::VERSION),
+                "{name} is open in a window, but does not answer"
             ),
-            _ => miette!(help = background::how_to_start(), "No {name} service runs"),
+            _ => miette!(help = background::how_to_start(), "{name} does not run"),
         })
     }
 
@@ -155,6 +206,8 @@ impl Running {
             workspace: Arc::default(),
             activity: Arc::default(),
             devices: Arc::default(),
+            plugins: Arc::default(),
+            shown: None,
         };
         // How things are comes before the answer.
         let events = vec![Topic::Workspace, Topic::Activity, Topic::Devices];
@@ -173,37 +226,81 @@ impl Running {
         self.workspace.projects.iter().map(|project| self.busy(project)).sum()
     }
 
-    /// Has it carry out `command`, and waits until it did.
-    pub async fn ask(&mut self, command: Command) -> miette::Result<()> {
+    /// Has it carry out `command`, and waits until it did, however long
+    /// that takes.
+    pub async fn ask_patiently(&mut self, command: Command) -> miette::Result<Answer> {
         let asked = self.client.connection.send(command);
-        let answered = async {
-            loop {
-                match self.next().await? {
-                    Event::Answer { request, answer } if request == asked => {
-                        return match answer {
-                            Answer::Failed(failure) => Err(miette!("{}", failure.message)),
-                            _ => Ok(()),
-                        };
-                    }
-                    _ => {}
+        loop {
+            match self.next().await? {
+                Event::Answer { request, answer } if request == asked => {
+                    return match answer {
+                        Answer::Failed(failure) => Err(miette!("{}", failure.message)),
+                        done => Ok(done),
+                    };
                 }
+                _ => {}
             }
-        };
-        tokio::time::timeout(ANSWER, answered)
+        }
+    }
+
+    /// Has a plugin carry out `command`, which takes as long as the plugin
+    /// does. What it asks the user meanwhile gets the next of `answers`;
+    /// without one, it is answered in a window.
+    pub async fn ask_plugin(
+        &mut self,
+        command: Command,
+        answers: &mut Answers,
+    ) -> miette::Result<Answer> {
+        let asked = self.client.connection.send(command);
+        let newest = |floon: &Self| floon.plugins.questions.iter().map(|asks| asks.question).max();
+        let mut said = newest(self);
+        loop {
+            if let Event::Answer { request, answer } = self.next().await?
+                && request == asked
+            {
+                return match answer {
+                    Answer::Failed(failure) => Err(miette!("{}", failure.message)),
+                    done => Ok(done),
+                };
+            }
+            let asks = self.plugins.questions.iter().filter(|asks| said < Some(asks.question));
+            for asks in asks {
+                let title = &asks.asked.title;
+                let Some(answer) = answers.next() else {
+                    let how = "answer it in the window, or here with --answer";
+                    ui::skip("Asks", &format!("{title}  ·  {how}"));
+                    continue;
+                };
+                let values = answer.to(&asks.asked);
+                ui::skip(
+                    "Asks",
+                    &format!("{title}  ·  {}", if values.is_some() { "yes" } else { "no" }),
+                );
+                let answer = PluginRequest::Answer { question: asks.question, values };
+                self.client.connection.send(Command::Plugin(answer));
+            }
+            said = said.max(newest(self));
+        }
+    }
+
+    /// Has it carry out `command`, which it does right away.
+    pub async fn ask(&mut self, command: Command) -> miette::Result<Answer> {
+        tokio::time::timeout(ANSWER, self.ask_patiently(command))
             .await
             .into_diagnostic()
-            .map_err(|_| miette!("The {} service does not answer", meta::APP_DISPLAY_NAME))?
+            .map_err(|_| miette!("{} does not answer", meta::APP_DISPLAY_NAME))?
     }
 
     /// The next event; what it tells of how things are is taken.
     pub async fn next(&mut self) -> miette::Result<Event> {
         let event = self.client.events.recv().await;
-        let event =
-            event.ok_or_else(|| miette!("The {} service stopped", meta::APP_DISPLAY_NAME))?;
+        let event = event.ok_or_else(|| miette!("{} stopped", meta::APP_DISPLAY_NAME))?;
         match &event {
             Event::Model { workspace, .. } => self.workspace = Arc::clone(workspace),
             Event::Activity { activity } => self.activity = Arc::clone(activity),
             Event::Devices { devices } => self.devices = Arc::clone(devices),
+            Event::Plugins { plugins } => self.plugins = Arc::clone(plugins),
+            Event::PluginView { content, .. } => self.shown = Some(Arc::clone(content)),
             _ => {}
         }
         Ok(event)
@@ -241,6 +338,25 @@ pub fn the_one<'a, T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn answers_fill_fields_and_leave_the_others() {
+        let field = |id: &str, value: Option<&str>| protocol::PluginField {
+            id: id.into(),
+            title: id.into(),
+            kind: protocol::PluginSettingKind::Text,
+            options: Vec::new(),
+            value: value.map(|value| PluginValue::Text(value.into())),
+        };
+        let fields = vec![field("title", None), field("lane", Some("To do"))];
+        let asked = PluginQuestion { fields, ..PluginQuestion::default() };
+        let text = |text: &str| PluginValue::Text(text.into());
+        let filled = GivenAnswer::read(r#"{"title": "Milk"}"#).unwrap().to(&asked).unwrap();
+        assert_eq!(filled, [("lane".into(), text("To do")), ("title".into(), text("Milk"))].into());
+        assert_eq!(GivenAnswer::read("yes").unwrap().to(&asked).unwrap().len(), 1);
+        assert_eq!(GivenAnswer::read("no").unwrap().to(&asked), None);
+        assert!(GivenAnswer::read("Milk").is_err());
+    }
 
     #[test]
     fn an_entry_is_found_by_name_or_id_if_only_one_has_it() {

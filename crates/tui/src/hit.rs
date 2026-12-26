@@ -34,6 +34,8 @@ pub enum ShellButton {
     Screenshots,
     /// Opens the phone dialog: pairing, the phones paired.
     Phone,
+    /// Opens the Plugins dialog.
+    Plugins,
     /// Joins a session someone shares, with its link.
     Join,
     Quit,
@@ -162,6 +164,8 @@ pub enum Hit {
     Phone(PhoneHit),
     /// An element of the Share dialog.
     Share(ShareHit),
+    /// A part of the Plugins dialog.
+    PluginsDialog(PluginsHit),
     /// A session shared with the user, in the sidebar: shows it.
     Visit(PaneId),
     /// A button of the session shared with the user that shows.
@@ -245,6 +249,103 @@ pub enum Hit {
     Sheet(SheetHit),
     /// In the dialog that adds or changes a database.
     Connection(ConnectionHit),
+    /// In what a plugin shows.
+    Plugin(PluginSpot, PluginHit),
+    /// The plugin's panel, behind the tools; `true` where there are several
+    /// to choose from.
+    PluginPanel(bool),
+    /// In a plugin's question.
+    Question(QuestionHit),
+}
+
+/// Where a plugin's view shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PluginSpot {
+    /// In the tools panel.
+    Panel,
+    /// In a tab of its own.
+    Page,
+}
+
+/// A part of what a plugin shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PluginHit {
+    /// Below its rows, and between them.
+    Area,
+    /// A row or a button, among all there are to choose.
+    Stop(usize),
+    /// The button of a row's menu.
+    More(usize),
+    /// A page's scrollbar; the panel's is [`Hit::ToolScrollbar`].
+    Scrollbar,
+}
+
+/// A part of the Plugins dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PluginsHit {
+    /// A plugin in the list.
+    Row(usize),
+    /// One of its settings.
+    Field(usize),
+    /// An option of a setting.
+    Choice(usize, usize),
+    /// Takes a setting back to its default.
+    Reset(usize),
+    Button(PluginsButton),
+    /// What is searched in the public list.
+    Search,
+    /// A category of the plugin that shows: finds others of it.
+    Category(usize),
+    Scrollbar,
+    /// The list's.
+    ListScrollbar,
+    /// Anywhere else in the dialog.
+    Pane,
+}
+
+/// The buttons of the Plugins dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PluginsButton {
+    /// Shows the plugins the user has.
+    Installed,
+    /// Shows the public list, to search it.
+    Discover,
+    /// Adds the plugin found, allowed what it says it does.
+    Install,
+    /// Shows the plugin found among those the user has.
+    ShowInstalled,
+    /// Searches again, after that failed.
+    TryAgain,
+    /// Copies the command that makes a plugin.
+    CopyNew,
+    /// Asks where the plugin to add is.
+    Add,
+    /// Adds the plugin that is where was typed.
+    AddTyped,
+    /// Has the plugin be of its newest version.
+    Update,
+    /// Allows the plugin what it asks for.
+    Allow,
+    TurnOn,
+    TurnOff,
+    Restart,
+    Log,
+    /// Asks whether to remove it.
+    AskRemove,
+    Remove,
+    /// Back to the plugin.
+    Back,
+    Close,
+}
+
+/// A part of a plugin's question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum QuestionHit {
+    Field(usize),
+    /// An option of a field.
+    Choice(usize, usize),
+    Cancel,
+    Confirm,
 }
 
 /// A part of the Database tool.
@@ -566,6 +667,8 @@ impl Hit {
             | Self::DiffScrollbar(_)
             | Self::CommitsScrollbar(_)
             | Self::PickerScrollbar
+            | Self::Plugin(_, PluginHit::Scrollbar)
+            | Self::PluginsDialog(PluginsHit::Scrollbar | PluginsHit::ListScrollbar)
             | Self::Sheet(SheetHit::Scrollbar | SheetHit::ValueScrollbar | SheetHit::Sideways) => "Drag to scroll",
             Self::CloseTab(_) => "Close tab",
             Self::NewTab => "New tab",
@@ -574,6 +677,8 @@ impl Hit {
             Self::ExpandProjects(false) => "Collapse all projects",
             Self::ShowHidden => "Show hidden projects",
             Self::Database(DatabaseHit::Add) => "Add a database",
+            Self::PluginPanel(true) => "Panels of plugins",
+            Self::Plugin(_, PluginHit::More(_)) => "More · Space",
             Self::Database(DatabaseHit::Refresh) | Self::Sheet(SheetHit::Reload) => "Read again",
             Self::Sheet(SheetHit::Header(_)) => "Sort by this column",
             Self::Sheet(SheetHit::Run) => "Run the statement at the cursor (Alt+Enter)",
@@ -632,6 +737,9 @@ impl Hit {
             Self::Shell(ShellButton::Shortcuts) => "Keyboard shortcuts",
             Self::Shell(ShellButton::Screenshots) => "Show or hide screenshots",
             Self::Shell(ShellButton::Phone) => "Your phones and computers",
+            Self::Shell(ShellButton::Plugins) => "Your plugins and their settings",
+            Self::PluginsDialog(PluginsHit::Reset(_)) => "Back to its default",
+            Self::PluginsDialog(PluginsHit::Category(_)) => "Find others of this kind",
 
             Self::Shell(ShellButton::Join) => "Join a session shared with you",
             Self::Visiting(VisitButton::WebApp) => "Open their web app in your browser",
@@ -699,6 +807,10 @@ impl Hit {
             )
             // Labelled where they are.
             | Self::Connection(_)
+            | Self::PluginPanel(false)
+            | Self::Plugin(_, PluginHit::Area | PluginHit::Stop(_))
+            | Self::Question(_)
+            | Self::PluginsDialog(_)
             | Self::SettingsField(_)
             | Self::SettingsColor(_)
             // Said by what it shows: see the app's tooltips.

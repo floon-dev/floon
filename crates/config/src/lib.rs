@@ -8,7 +8,10 @@
 
 mod watch;
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -24,6 +27,22 @@ pub struct Config {
     pub screenshots: ScreenshotConfig,
     pub updates: UpdateConfig,
     pub remote: RemoteConfig,
+    pub plugins: PluginsConfig,
+}
+
+/// Plugins.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct PluginsConfig {
+    /// The address of the git repository with the list of plugins that
+    /// Discover searches: the public one, or one of your own.
+    pub list: String,
+}
+
+impl Default for PluginsConfig {
+    fn default() -> Self {
+        Self { list: "https://github.com/floon-dev/plugins".into() }
+    }
 }
 
 /// The screenshots listed to paste into terminals.
@@ -130,6 +149,13 @@ pub struct KeyConfig {
     /// Opens the phone dialog, to pair a phone or see the phones paired,
     /// e.g. `"alt+p"`. Empty disables the shortcut.
     pub phone: String,
+    /// Opens the list of your plugins' commands, e.g. `"alt+x"`; without
+    /// such commands, the key goes to the terminal. Empty disables the
+    /// shortcut.
+    pub plugin_commands: String,
+    /// Shortcuts of your plugins' commands, each as `<plugin>.<command>`,
+    /// e.g. `"test-runner.run" = "alt+t"`.
+    pub plugins: BTreeMap<String, String>,
 }
 
 impl Default for KeyConfig {
@@ -151,6 +177,8 @@ impl Default for KeyConfig {
             hide_projects: "ctrl+shift+down".into(),
             screenshots: "alt+s".into(),
             phone: "alt+p".into(),
+            plugin_commands: "alt+x".into(),
+            plugins: BTreeMap::new(),
         }
     }
 }
@@ -160,7 +188,7 @@ impl Default for KeyConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct UpdateConfig {
     /// Look for new versions in the background, on every start and every
-    /// hour.
+    /// hour; for those of plugins once a day.
     pub check: bool,
     /// Install new versions in the background; they run from the next
     /// start.
@@ -239,6 +267,13 @@ mod tests {
         assert_eq!(config.ui.icons, IconSet::Icons);
         assert!(!config.ui.notifications);
         assert!(parse("[ui]\nicons = \"emoji\"\n").is_err());
+    }
+
+    #[test]
+    fn commands_of_plugins_can_have_keys() {
+        let config = parse("[keys.plugins]\n\"test-runner.run\" = \"alt+t\"\n").unwrap();
+        assert_eq!(config.keys.plugins["test-runner.run"], "alt+t");
+        assert_eq!(config.keys.quit, "ctrl+q");
     }
 
     #[test]

@@ -234,6 +234,12 @@ impl GitRequest {
         }
     }
 
+    /// Whether it changes nothing, not even what git knows of a remote.
+    #[must_use]
+    pub fn only_reads(&self) -> bool {
+        self.action().is_none()
+    }
+
     /// What the request changes, if anything: the repository is busy
     /// with it until the reply comes.
     #[must_use]

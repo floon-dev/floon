@@ -1,6 +1,6 @@
 # The protocol
 
-How a program talks to floon: an interface, a plugin, a script. It
+How a program talks to floon: an interface, a [plugin](plugins.md), a script. It
 connects as a **client**, calls floon's methods and is told events, in
 [JSON-RPC 2.0](https://www.jsonrpc.org/specification). floon's own window
 and the [mobile app](https://github.com/floon-dev/floon-mobile) are clients
@@ -69,8 +69,10 @@ One JSON message per line, UTF-8, both ways:
   such as a push, does not hold up the next.
 - **Without an `id`**, a message is done and not answered, not even refused:
   for keys typed and the like.
-- **Parameters go by name.** Batches are not taken, and floon calls nothing
-  of the client.
+- **Parameters go by name.** Batches are not taken.
+- **floon asks plugins too:** a request from floon has an `id` of its own,
+  and is answered as any other. They are `command.run` and
+  `ui.act`; other clients are asked nothing.
 
 ## Errors
 
@@ -128,17 +130,22 @@ subscription. Each call names all it watches from then on:
 ## Rights
 
 Every method needs one right, and every event but a few too
-(`crates/protocol/src/rights.rs`):
+(`crates/protocol/src/rights.rs`). `workspace`, `terminals`, `agents`,
+`files`, `git` and `databases` each include a `.read`, such as `agents.read`,
+which is enough to hear and read. One refused for a right it lacks finds it
+in `data.right`.
 
 | Client | Rights |
 |---|---|
 | On floon's computer, as the user | All |
 | The user's device | All but databases, sync, others' sessions, devices, and the computer itself |
+| A [plugin](plugins.md) | Those the user allowed |
 | A guest | What is shared with them ([sharing](../design/sharing.md)) |
 
 A guest is told without subscribing which sessions are shared with them
-(`sharing.shared`), and when one no longer is (`sharing.unshared`). Of events and screens they get what is about those. What they
-may not do is refused with `not_allowed`.
+(`sharing.shared`), and when one no longer is (`sharing.unshared`). Of
+events and screens they get what is about those. What they may not do is
+refused with `not_allowed`.
 
 ## A device's connection
 

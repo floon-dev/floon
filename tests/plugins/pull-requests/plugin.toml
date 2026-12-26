@@ -1,0 +1,24 @@
+id = "pull-requests"
+name = "Pull requests"
+description = "Shows a repository's pull requests and their checks, and merges them"
+version = "1.0.0"
+protocol = 3
+main = "main.ts"
+
+rights = ["workspace.read"]
+net = ["api.github.com"]
+
+author = "floon"
+license = "MIT"
+categories = ["git", "services"]
+
+[[views]]
+id = "list"
+title = "Pulls"
+place = "panel"
+
+[[settings]]
+id = "token"
+title = "Access token"
+description = "For private repositories, and to merge"
+kind = "secret"

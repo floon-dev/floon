@@ -1,12 +1,9 @@
 //! `floon device`: the phones and computers paired with the running floon.
 
-use std::{
-    io::Write,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use clap::Subcommand;
-use miette::{IntoDiagnostic, miette};
+use miette::miette;
 use protocol::{Command, DeviceId, DeviceRequest, PairedDevice, PairingAsk, RelayState};
 
 use crate::{
@@ -159,17 +156,7 @@ async fn allowed(asking: &PairingAsk) -> miette::Result<bool> {
     if asking.syncs {
         println!("  {}It will also get your sync key.{}", ui::dim(), ui::reset());
     }
-    print!("  Allow it if it shows the same code [y/N] ");
-    std::io::stdout().flush().into_diagnostic()?;
-    // On a thread of its own, left behind if the user stops here.
-    let (said, answer) = tokio::sync::oneshot::channel();
-    std::thread::spawn(move || {
-        let mut line = String::new();
-        let read = std::io::stdin().read_line(&mut line);
-        let _ = said.send(read.map(|_| line));
-    });
-    let line = answer.await.into_diagnostic()?.into_diagnostic()?;
-    Ok(matches!(line.trim().to_lowercase().as_str(), "y" | "yes"))
+    ui::ask("Allow it if it shows the same code").await
 }
 
 fn list(floon: &Running, json: bool) -> miette::Result<()> {

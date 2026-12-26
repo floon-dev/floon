@@ -13,7 +13,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, PaneId, Project, ProjectId, Result, Tab, TabId, Workspace};
+use crate::{Error, PaneId, PluginView, Project, ProjectId, Result, Tab, TabId, Workspace};
 
 /// Screen edge a panel is docked to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
@@ -61,9 +61,12 @@ pub enum Tool {
     Git,
     /// The project's databases.
     Database,
+    /// A plugin's panel: [`View::plugin_panel`].
+    Plugin,
 }
 
 impl Tool {
+    /// floon's own.
     pub const ALL: [Self; 3] = [Self::Files, Self::Git, Self::Database];
 }
 
@@ -115,6 +118,9 @@ pub struct View {
     /// What the tools panel shows.
     #[serde(default)]
     tool: Tool,
+    /// The plugin's panel it shows, or showed last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    plugin_panel: Option<PluginView>,
     /// Folders of the file browser unfolded or folded by the user; others
     /// are as by default.
     #[serde(default)]
@@ -138,6 +144,7 @@ impl Default for View {
             collapsed: BTreeSet::new(),
             panels: default_panels(),
             tool: Tool::default(),
+            plugin_panel: None,
             folders: BTreeMap::new(),
             hiding: false,
             changes_by_folder: false,
@@ -248,7 +255,7 @@ impl View {
     }
 
     /// The pane with the focus in `tab`, else its first one; none in a
-    /// sheet's tab.
+    /// tab without terminals.
     #[must_use]
     pub fn focused_in(&self, tab: &Tab) -> Option<PaneId> {
         self.focused
@@ -286,6 +293,13 @@ impl View {
         self.tool
     }
 
+    /// The plugin's panel the tools panel shows with [`Tool::Plugin`], or
+    /// showed last.
+    #[must_use]
+    pub fn plugin_panel(&self) -> Option<&PluginView> {
+        self.plugin_panel.as_ref()
+    }
+
     /// Whether the file browser shows what `folder` contains; `default`
     /// tells whether it does until the user unfolds or folds it.
     #[must_use]
@@ -297,6 +311,12 @@ impl View {
 
     pub fn select_tool(&mut self, tool: Tool) {
         self.tool = tool;
+    }
+
+    /// Shows a plugin's `panel` in the tools panel.
+    pub fn select_plugin_panel(&mut self, panel: PluginView) {
+        self.tool = Tool::Plugin;
+        self.plugin_panel = Some(panel);
     }
 
     pub fn set_folder_expanded(&mut self, folder: PathBuf, expanded: bool) {

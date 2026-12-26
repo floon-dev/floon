@@ -1,0 +1,466 @@
+// What plugins import as "floon": it speaks floon's protocol over standard
+// input and output, so that a plugin only calls and listens.
+
+import { Console } from "node:console";
+
+import {
+  PROTOCOL_VERSION,
+  TOPICS,
+  type Calls,
+  type Events,
+  type Methods,
+  type Pane,
+  type PluginBlock,
+  type PluginContent,
+  type PluginMark,
+  type PluginQuestion,
+  type PluginTone,
+  type PluginValue,
+  type Project,
+  type ProjectId,
+  type Right,
+  type Target,
+} from "./protocol";
+
+export type * from "./protocol";
+
+/** Standard output is for floon: what is printed goes to the plugin's log. */
+globalThis.console = new Console(process.stderr, process.stderr) as typeof globalThis.console;
+
+type Params<M extends keyof Methods> = Methods[M]["params"];
+/** Methods without parameters are called with the name alone. */
+type Given<P> = {} extends P ? [params?: P] : [params: P];
+type Handler<E extends keyof Events> = (event: Events[E]) => unknown;
+/** What a command was chosen for. */
+export type CommandTarget = Omit<Calls["command.run"]["params"], "command">;
+/** What came of it: said to the user in one line, and where to take them, such as a tab opened for them. */
+export type Outcome = string | { message?: string; show?: Target } | void;
+/** What a command does. */
+type CommandHandler = (at: CommandTarget) => Outcome | Promise<Outcome>;
+/** These, as those that end with `.changed`, tell how things are, not what happened. */
+const STATES = ["workspace.activity", "workspace.overview", "agent.sessions"] as const;
+type State = Extract<keyof Events, `${string}.changed`> | (typeof STATES)[number];
+type Settings = Record<string, PluginValue | undefined>;
+
+/** What is done when the user chooses it. */
+export type Action = () => Outcome | Promise<Outcome>;
+/** A row of a list. */
+export interface Row {
+  title: string;
+  /** More about it, less visible. */
+  detail?: string;
+  /** How it stands, shown as a sign before its title. */
+  status?: PluginTone;
+  /** What choosing the row does. */
+  action?: Action;
+  /** What else can be done with it, by what it is called: its menu. */
+  actions?: Record<string, Action>;
+}
+/** A row of a table, with a cell for each column. */
+export interface Cells {
+  cells: (string | number)[];
+  action?: Action;
+  actions?: Record<string, Action>;
+}
+/** A part of what a view shows. */
+export type Block =
+  | Exclude<PluginBlock, { type: "list" | "table" | "buttons" }>
+  | { type: "list"; rows: Row[]; empty?: string }
+  | { type: "table"; columns: (string | { title: string; number?: boolean })[]; rows: Cells[] }
+  | { type: "buttons"; buttons: Record<string, Action> };
+/** What a view shows: blocks, or text. What is not there is left out, for `condition && block`. */
+export type Shown = string | Block | false | null | undefined | Shown[];
+/** Says what a view shows for a project. */
+type Render = (at: { project: ProjectId }) => Shown | Promise<Shown>;
+
+/** Why floon did not do what it was asked. */
+export class FloonError extends Error {
+  override name = "FloonError";
+
+  constructor(
+    message: string,
+    /** What went wrong, e.g. "not_allowed" or "not_found". */
+    readonly kind: string,
+    readonly code: number,
+    /** More about it, for some kinds. */
+    readonly data: Record<string, unknown>,
+  ) {
+    super(message);
+  }
+}
+
+interface Waiting {
+  resolve(result: never): void;
+  reject(error: Error): void;
+  /** Where the plugin called, for an error to say. */
+  called: Error;
+}
+
+const waiting = new Map<number, Waiting>();
+const handlers = new Map<string, Handler<never>[]>();
+/** The last of each event that tells how things are, for who asks later. */
+const last = new Map<string, unknown>();
+const commands = new Map<string, CommandHandler>();
+/** Commands that came before the plugin said what they do. */
+const early = new Map<string, () => void>();
+let asked = 0;
+let subscribing = false;
+/** Settled once floon told what was subscribed to last. */
+let subscribed: Promise<void> = Promise.resolve();
+
+function say(message: object): void {
+  process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+}
+
+function send(method: string, params: unknown): Promise<never> {
+  const id = ++asked;
+  say({ id, method, params });
+  const called = new Error();
+  return new Promise((resolve, reject) => waiting.set(id, { resolve, reject, called }));
+}
+
+interface Hello {
+  server: { version: string };
+  rights: Right[];
+}
+
+const hello: Promise<Hello> = send("initialize", {
+  protocol: PROTOCOL_VERSION,
+  client: { name: process.env.FLOON_PLUGIN ?? "plugin", version: process.env.FLOON_PLUGIN_VERSION ?? "0" },
+});
+
+export const floon = {
+  /** The folder this plugin may keep files in. */
+  data: process.env.FLOON_PLUGIN_DATA ?? ".",
+
+  /** Has floon do something, or asks it: every method is in the reference. */
+  call<M extends keyof Methods>(method: M, ...[params]: Given<Params<M>>): Promise<Methods[M]["result"]> {
+    return send(method, params ?? {});
+  },
+
+  /**
+   * Calls `handler` for each such event from now on. For those that tell how
+   * things are, such as `workspace.changed`, it is called with that first.
+   */
+  on<E extends keyof Events>(event: E, handler: Handler<E>): void {
+    const others = handlers.get(event);
+    handlers.set(event, [...(others ?? []), handler as Handler<never>]);
+    if (last.has(event)) queueMicrotask(() => void handle(event, handler as Handler<never>, last.get(event)));
+    if (others || !isTopic(event) || subscribing) return;
+    subscribing = true;
+    // Once for all that are added together.
+    subscribed = Promise.resolve().then(async () => {
+      subscribing = false;
+      const events = [...handlers.keys()].filter(isTopic);
+      try {
+        const told = await floon.call("events.subscribe", { events });
+        for (const name of events) {
+          if (!told.events.includes(name)) console.error(`Not told of ${name}: "rights" in plugin.toml does not allow it`);
+        }
+      } catch (error) {
+        console.error(`Not told of ${events.join(", ")}:`, error);
+      }
+    });
+  },
+
+  /**
+   * How things are now, such as the projects by `workspace.changed`. Also
+   * right after the start, when no event came yet.
+   */
+  async now<E extends State>(event: E): Promise<Events[E]> {
+    if (!handlers.has(event)) floon.on(event, () => {});
+    if (!last.has(event)) await subscribed;
+    if (!last.has(event)) throw new Error(`Not told of ${event}: "rights" in plugin.toml does not allow it`);
+    return last.get(event) as Events[E];
+  },
+
+  /**
+   * Says what the command `id` of plugin.toml does. What `handler` returns is
+   * said to the user, and an error it throws too.
+   */
+  command(id: string, handler: CommandHandler): void {
+    commands.set(id, handler);
+    early.get(id)?.();
+  },
+
+  /**
+   * The plugin's settings, by id, as they are now. One without a value or a
+   * default is undefined. `plugin.settings` tells when the user changes one.
+   */
+  async settings<S extends Settings = Settings>(): Promise<S> {
+    await told;
+    return (last.get("plugin.settings") as Events["plugin.settings"]).settings as S;
+  },
+
+  /**
+   * Says what the view `id` of plugin.toml shows. `render` is called when the
+   * user opens it, after each of its actions, and by `floon.refresh`: never
+   * for a view that nobody sees. An error it throws shows in its place.
+   */
+  view(id: string, render: Render): void {
+    renders.set(id, render);
+    floon.refresh(id);
+  },
+
+  /** Shows a view anew, or all, where they are open. */
+  refresh(id?: string): void {
+    for (const view of open.values()) if (id === undefined || view.view === id) void draw(view);
+  },
+
+  /**
+   * Asks the user, and waits until they answer. Gives what they filled in, by
+   * field, and undefined if they cancelled. Without fields: a yes or no.
+   */
+  async ask<A extends Settings = Settings>(question: PluginQuestion): Promise<A | undefined> {
+    const { confirmed, values } = await floon.call("ui.ask", question);
+    return confirmed ? ((values ?? {}) as A) : undefined;
+  },
+
+  /** Tells the user something, in one line that goes away by itself. */
+  async notify(message: string, tone: PluginTone = "plain"): Promise<void> {
+    await floon.call("ui.notify", { message, tone });
+  },
+
+  /** Sets all of the plugin's marks, in place of those it had. */
+  async marks(marks: PluginMark[]): Promise<void> {
+    await floon.call("ui.set_marks", { marks });
+  },
+
+  /** What this plugin may do in floon. */
+  async rights(): Promise<Right[]> {
+    return (await hello).rights;
+  },
+
+  /** floon's version. */
+  async version(): Promise<string> {
+    return (await hello).server.version;
+  },
+};
+
+/** A view that shows now. */
+interface Open {
+  view: string;
+  project: ProjectId;
+  /** What it shows, as last told, with actions named by their place. */
+  told?: string;
+  /** Counts what it showed: an action is named by it too, so that a click on what showed before does what it said. */
+  shows: number;
+  actions: Map<string, Action>;
+  /** Those of what it showed before. */
+  before: Map<string, Action>;
+  drawing: boolean;
+  again: boolean;
+}
+
+const renders = new Map<string, Render>();
+const open = new Map<string, Open>();
+const place = (view: string, project: ProjectId): string => `${view} ${project}`;
+
+/** Takes the views that show now. */
+function shown({ views }: { views: { view: string; project: ProjectId }[] }): void {
+  const now = new Set(views.map(({ view, project }) => place(view, project)));
+  for (const key of open.keys()) if (!now.has(key)) open.delete(key);
+  for (const { view, project } of views) {
+    const key = place(view, project);
+    if (open.has(key)) continue;
+    const opened = { view, project, shows: 0, actions: new Map(), before: new Map(), drawing: false, again: false };
+    open.set(key, opened);
+    void draw(opened);
+  }
+}
+
+/** Shows a view, one time after the other. */
+async function draw(at: Open): Promise<void> {
+  if (!renders.has(at.view)) return;
+  at.again = true;
+  if (at.drawing) return;
+  at.drawing = true;
+  while (at.again && open.get(place(at.view, at.project)) === at) {
+    at.again = false;
+    try {
+      await tell(at, await contentOf(at));
+    } catch (error) {
+      console.error(`${at.view}:`, error);
+    }
+  }
+  at.drawing = false;
+}
+
+/** What a view is to show, and what its actions do. */
+async function contentOf(at: Open): Promise<{ content: PluginContent; actions: Action[] }> {
+  const actions: Action[] = [];
+  try {
+    const blocks = await renders.get(at.view)!({ project: at.project });
+    return { content: { blocks: flat(blocks).map((block) => plain(block, actions)) }, actions };
+  } catch (error) {
+    console.error(`${at.view}:`, error);
+    return { content: { failed: messageOf(error) }, actions: [] };
+  }
+}
+
+/** Another one each time the plugin starts, so that what showed before does nothing else now. */
+const started = Date.now().toString(36);
+/** Names what a view shows now, for its actions. */
+const nameOf = (at: Open): string => `${started}.${at.shows}`;
+
+async function tell(at: Open, { content, actions }: { content: PluginContent; actions: Action[] }): Promise<void> {
+  const told = JSON.stringify(content);
+  const same = told === at.told;
+  if (!same) at.shows++;
+  const named = new Map(actions.map((action, index) => [`${nameOf(at)}.${index}`, action]));
+  if (!same) at.before = at.actions;
+  at.actions = named;
+  if (same) return;
+  at.told = told;
+  const prefixed = JSON.parse(told, (key, value) => (key === "action" ? `${nameOf(at)}.${value}` : value)) as PluginContent;
+  await floon.call("ui.show", { view: at.view, project: at.project, content: prefixed });
+}
+
+function flat(shown: Shown): Block[] {
+  if (Array.isArray(shown)) return shown.flatMap(flat);
+  if (typeof shown === "string") return shown === "" ? [] : [{ type: "text", text: shown }];
+  return shown ? [shown] : [];
+}
+
+/** `block` as floon takes it, its actions named by their place in `actions`. */
+function plain(block: Block, actions: Action[]): PluginBlock {
+  const name = (action: Action): string => String(actions.push(action) - 1);
+  const menu = (of: Record<string, Action> = {}) =>
+    Object.entries(of).map(([title, action]) => ({ title, action: name(action) }));
+  const does = (of: { action?: Action; actions?: Record<string, Action> }) => ({
+    ...(of.action && { action: name(of.action) }),
+    ...(of.actions && { actions: menu(of.actions) }),
+  });
+  switch (block.type) {
+    case "list": {
+      const { rows, ...rest } = block;
+      return { ...rest, rows: rows.map((row) => ({ ...row, ...does(row) })) as never };
+    }
+    case "table": {
+      const columns = block.columns.map((column) => (typeof column === "string" ? { title: column } : column));
+      return { type: "table", columns, rows: block.rows.map((row) => ({ cells: row.cells.map(String), ...does(row) })) };
+    }
+    case "buttons":
+      return { type: "buttons", buttons: menu(block.buttons) };
+    default:
+      return block;
+  }
+}
+
+/** Does what the user chose in a view, and shows it anew. */
+async function act({ view, project, action }: Calls["ui.act"]["params"]): Promise<Outcome> {
+  const at = open.get(place(view, project));
+  const does = at?.actions.get(action) ?? at?.before.get(action);
+  if (!does) throw new Error("That has changed: choose again");
+  try {
+    return await does();
+  } finally {
+    floon.refresh(view);
+  }
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** Settled once floon told the settings, which it does right away. */
+let heard = (): void => {};
+const told = new Promise<void>((resolve) => (heard = resolve));
+
+function isTopic(event: string): event is (typeof TOPICS)[number] {
+  return (TOPICS as readonly string[]).includes(event);
+}
+
+function tellsState(event: string): boolean {
+  return event.endsWith(".changed") || event === "plugin.settings" || (STATES as readonly string[]).includes(event);
+}
+
+/** The terminals of a project, in the order of its tabs. */
+export function panesOf(project: Project): Pane[] {
+  return project.tabs.flatMap((tab) => ("panes" in tab ? tab.panes : []));
+}
+
+/** An error in a handler is printed, and the plugin goes on. */
+async function handle(event: string, handler: Handler<never>, params: unknown): Promise<void> {
+  try {
+    await handler(params as never);
+  } catch (error) {
+    console.error(`${event}:`, error);
+  }
+}
+
+/** Does what floon asks, and answers it. */
+async function answer(id: number, method: string, params: unknown): Promise<void> {
+  try {
+    let outcome: Outcome;
+    if (method === "command.run") {
+      const { command, ...at } = params as Calls["command.run"]["params"];
+      outcome = await (await handlerOf(command))(at);
+    } else if (method === "ui.act") {
+      outcome = await act(params as Calls["ui.act"]["params"]);
+    } else {
+      throw new Error(`The plugin does not know ${method}`);
+    }
+    say({ id, result: typeof outcome === "string" ? { message: outcome } : (outcome ?? {}) });
+  } catch (error) {
+    console.error(`${method}:`, error);
+    say({ id, error: { code: -32051, message: messageOf(error) } });
+  }
+}
+
+/** A plugin may still be starting, and say soon what its command does. */
+async function handlerOf(command: string): Promise<CommandHandler> {
+  if (!commands.has(command)) {
+    await new Promise<void>((resolve) => {
+      early.set(command, resolve);
+      setTimeout(resolve, 10_000);
+    });
+    early.delete(command);
+  }
+  const handler = commands.get(command);
+  if (!handler) throw new Error(`The plugin does not say what "${command}" does: floon.command("${command}", …)`);
+  return handler;
+}
+
+interface Message {
+  id?: number;
+  method?: string;
+  params?: unknown;
+  result?: unknown;
+  error?: { code: number; message: string; data?: { kind?: string } & Record<string, unknown> };
+}
+
+function receive({ id, method, params, result, error }: Message): void {
+  if (method !== undefined && id !== undefined) return void answer(id, method, params);
+  if (method !== undefined) {
+    if (tellsState(method)) last.set(method, params);
+    if (method === "plugin.settings") heard();
+    if (method === "ui.shown") shown(params as Events["ui.shown"]);
+    for (const handler of handlers.get(method) ?? []) void handle(method, handler, params);
+    return;
+  }
+  const answered = waiting.get(id ?? 0);
+  waiting.delete(id ?? 0);
+  if (!error) return answered?.resolve(result as never);
+  const { kind = "", ...data } = error.data ?? {};
+  const failure = new FloonError(error.message, kind, error.code, data);
+  // Not here, but in the plugin's own code.
+  const lines = answered?.called.stack?.split("\n").filter((line) => !line.includes(import.meta.path)) ?? [];
+  failure.stack = [`FloonError: ${error.message}`, ...lines.slice(1)].join("\n");
+  answered?.reject(failure);
+}
+
+async function listen(): Promise<never> {
+  const text = new TextDecoder();
+  let line = "";
+  for await (const chunk of process.stdin) {
+    line += text.decode(chunk as Uint8Array, { stream: true });
+    const lines = line.split("\n");
+    line = lines.pop() ?? "";
+    for (const message of lines) if (message) receive(JSON.parse(message) as Message);
+  }
+  // floon is done with this plugin.
+  process.exit(0);
+}
+
+void listen();

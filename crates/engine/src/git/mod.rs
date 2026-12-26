@@ -6,6 +6,7 @@
 pub(crate) mod branches;
 #[cfg(test)]
 mod branches_tests;
+mod copy;
 pub(crate) mod diff;
 #[cfg_attr(not(test), expect(dead_code, reason = "session sync's engine uses it"))]
 pub(crate) mod local_copy;
@@ -24,6 +25,7 @@ use std::{
 
 use protocol::{FileStatus, GitStatus, Operation, Unpublished, Upstream};
 
+pub use copy::{copy_repository, newest_commit, pushed};
 pub(crate) use run::{Git, Network};
 
 /// Branch checked out in the repository containing `dir`, or the short

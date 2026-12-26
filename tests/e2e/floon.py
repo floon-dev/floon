@@ -115,12 +115,12 @@ class Floon:
                 return self.service
         raise Failed(f"[{self.name}] floon serve ended: {self.service.wait()}")
 
-    def cli(self, *args, code=0):
-        """What `floon args…` prints; it has to end with `code`. Errors, which
-        are wrapped to the terminal, come as one line."""
+    def cli(self, *args, code=0, input=None):
+        """What `floon args…` prints; it has to end with `code`, unless that is
+        None. Errors, which are wrapped to the terminal, come as one line."""
         done = subprocess.run([BINARY, *map(str, args)], env=self.env, cwd=self.project, text=True,
-                              stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
-        if done.returncode != code:
+                              input=input or "", capture_output=True, timeout=60)
+        if code is not None and done.returncode != code:
             raise Failed(f"[{self.name}] floon {args} ended with {done.returncode}: {done.stdout}{done.stderr}")
         said = done.stdout + done.stderr
         return " ".join(said.split()) if code else said

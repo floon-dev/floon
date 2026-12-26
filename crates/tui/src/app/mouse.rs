@@ -8,20 +8,26 @@ use std::{
 
 use crossterm::event::{KeyModifiers, MouseButton as CtButton, MouseEvent, MouseEventKind};
 use model::{Axis, PaneId, PanelKind, ProjectId, Side, TabId, Target, Tool};
-use protocol::{ChangeRowKind, Command, EntryKind, FileStatus, PaneInput, RowKind, ViewCommand};
+use protocol::{
+    ChangeRowKind, Command, EntryKind, FileStatus, PaneInput, PluginMenu, PluginTarget, RowKind,
+    ViewCommand,
+};
 use ratatui::layout::{Position, Rect};
 use screen::{MouseAction, MouseButton, MouseInput, Scroll};
 
 use super::{App, Drag, disk::FileMenu};
 use crate::{
-    actions::{self, Action},
-    hit::{DialogButton, GitCount, Hit, Movable, PaneButton, SheetHit, ShellButton},
+    actions::{self, Action, MenuEntry},
+    hit::{
+        DialogButton, GitCount, Hit, Movable, PaneButton, PluginHit, PluginSpot, PluginsHit,
+        SheetHit, ShellButton,
+    },
     input::{modifiers, mouse_button},
     pointer::Pointer,
     selection::Selection,
     sheets::SheetDrag,
     views::{
-        changes::Part, commits_dialog::CommitsDialog, empty::Starters, menu::Menu, picker::Picker,
+        changes::Part, commits_dialog::CommitsDialog, empty::Starters, menu::Menu,
         placement::Offset,
     },
     widgets::{ListScroll, scrollbar},
@@ -119,6 +125,12 @@ impl App {
                 return;
             }
         }
+        if let Some(dialog) = &mut self.plugins_dialog {
+            if self.dialog.is_none() && self.question.is_none() {
+                dialog.wheel(mouse.column, delta);
+            }
+            return;
+        }
         if self.picker.is_some() {
             let (total, rows) = self.picker_size();
             if let Some(picker) = &mut self.picker {
@@ -138,6 +150,10 @@ impl App {
             self.project_list.scroll(delta);
         } else if self.layout.panel(PanelKind::Tools).is_some_and(|p| p.card.contains(at)) {
             self.tool_list().0.by(delta * 3);
+        } else if let Some(Hit::Plugin(spot, _)) = hit {
+            if let Some(viewer) = self.tools.plugins.viewer(spot) {
+                viewer.list().0.by(delta * 3);
+            }
         } else if let Some(Hit::PaneBody(pane)) = hit
             && let Some((x, y)) = self.pane_cell(pane, mouse)
         {
@@ -209,8 +225,16 @@ impl App {
                 _ => false,
             };
         }
+        if self.question.is_some() {
+            self.on_question_press(hit);
+            return false;
+        }
         if self.connection_dialog.is_some() {
             self.on_connection_press(hit);
+            return false;
+        }
+        if self.plugins_dialog.is_some() {
+            self.on_plugins_dialog_press(hit, mouse.row);
             return false;
         }
         // A press beside the sheet shown closes the value it shows whole.
@@ -470,6 +494,15 @@ impl App {
                 self.tools.focus(Some(tool));
                 Action::Command(ViewCommand::SelectTool { tool }.into())
             }
+            Hit::PluginPanel(several) => {
+                self.press_plugin_panels(several);
+                return false;
+            }
+            Hit::Plugin(spot, part) => {
+                let at = Position::new(mouse.column, mouse.row);
+                self.on_plugin_view_press(spot, part, at);
+                return false;
+            }
             Hit::ResetFolders => Action::Command(ViewCommand::ResetFolders.into()),
             Hit::Branch(index) => {
                 self.open_branches(index);
@@ -523,9 +556,11 @@ impl App {
             | Hit::DiffScrollbar(_)
             | Hit::Phone(_)
             | Hit::Share(_)
+            | Hit::PluginsDialog(_)
             | Hit::JoinClose
             | Hit::PairClose
-            | Hit::Connection(_) => {
+            | Hit::Connection(_)
+            | Hit::Question(_) => {
                 return false;
             }
         };
@@ -568,6 +603,8 @@ impl App {
                 | Hit::ToolScrollbar
                 | Hit::ResetFolders
                 | Hit::Database(_)
+                | Hit::Plugin(PluginSpot::Panel, _)
+                | Hit::PluginPanel(_)
                 | Hit::Tool(_)
         );
         if !in_tools {
@@ -636,7 +673,8 @@ impl App {
                 return false;
             }
             ShellButton::Shortcuts => {
-                let lines = crate::views::shortcuts::lines(&self.options.config.keys);
+                let lines =
+                    crate::views::shortcuts::lines(&self.options.config.keys, &self.plugins);
                 self.dialog =
                     Some(crate::views::dialog::Dialog::table("Keyboard shortcuts", lines));
                 return false;
@@ -651,6 +689,10 @@ impl App {
             }
             ShellButton::Phone => {
                 self.open_phone();
+                return false;
+            }
+            ShellButton::Plugins => {
+                self.open_plugins();
                 return false;
             }
             ShellButton::Join => {
@@ -714,6 +756,17 @@ impl App {
             Some(Drag::ToolScrollbar { grab }) => {
                 let (list, total) = self.tool_list();
                 list.drag(mouse.row, grab, total);
+            }
+            Some(Drag::PageScrollbar { grab }) => {
+                if let Some(viewer) = self.tools.plugins.viewer(PluginSpot::Page) {
+                    let (list, total) = viewer.list();
+                    list.drag(mouse.row, grab, total);
+                }
+            }
+            Some(Drag::PluginsScrollbar { grab }) => {
+                if let Some(dialog) = &mut self.plugins_dialog {
+                    dialog.drag(mouse.row, grab, &self.plugins);
+                }
             }
             Some(Drag::Move { which, from, start }) => {
                 let by = (
@@ -908,7 +961,8 @@ impl App {
     /// The list the tools panel shows, how it is scrolled and how many
     /// rows it has.
     pub(super) fn tool_list(&mut self) -> (&mut ListScroll, usize) {
-        self.tools.list(self.view.tool())
+        let tool = self.shown_tool();
+        self.tools.list(tool)
     }
 
     /// Scrolls so the thumb's top lies `grab` rows above `row`.
@@ -952,7 +1006,7 @@ impl App {
             }
             Movable::Picker => {
                 if let Some(picker) = &mut self.picker {
-                    picker.offset = start.moved(by, Picker::base_area(screen), screen);
+                    picker.offset = start.moved(by, picker.base_area(screen), screen);
                 }
             }
         }
@@ -994,6 +1048,8 @@ impl App {
                     | Drag::Project { moved: false, .. }
                     | Drag::Scrollbar { .. }
                     | Drag::ToolScrollbar { .. }
+                    | Drag::PageScrollbar { .. }
+                    | Drag::PluginsScrollbar { .. }
                     | Drag::DiffScrollbar { .. }
                     | Drag::Sheet(SheetDrag::Scrollbar(_) | SheetDrag::Sideways(_))
                     | Drag::CommitsScrollbar { .. }
@@ -1010,6 +1066,10 @@ impl App {
                     | Hit::Scrollbar(_)
                     | Hit::ToolScrollbar
                     | Hit::DiffScrollbar(_)
+                    | Hit::Plugin(_, PluginHit::Area | PluginHit::Scrollbar)
+                    | Hit::PluginsDialog(
+                        PluginsHit::Pane | PluginsHit::Scrollbar | PluginsHit::ListScrollbar,
+                    )
                     | Hit::CommitsScrollbar(_),
                 ),
             ) => Pointer::Default,
@@ -1049,23 +1109,19 @@ impl App {
 
     pub(super) fn open_context_menu(&mut self, hit: Hit, at: Position) {
         let entries = match hit {
-            Hit::Project(project) => actions::project_menu(project),
+            Hit::Project(project) => self.project_menu(project),
             Hit::Tab(tab) | Hit::SidebarTab(tab) | Hit::CloseTab(tab) => {
-                let only = self.only_pane(tab).map(|pane| (pane, self.offers(pane)));
-                actions::tab_menu(tab, only)
+                self.tab_menu(tab, self.only_pane(tab))
             }
             // The buttons of a tab's only terminal are on the tab.
             Hit::PaneButton(pane, _) if let Some(tab) = self.alone(pane) => {
-                actions::tab_menu(tab, Some((pane, self.offers(pane))))
+                self.tab_menu(tab, Some(pane))
             }
             Hit::PaneBody(pane)
             | Hit::PaneHeader(pane)
             | Hit::PaneButton(pane, _)
             | Hit::Scrollbar(pane)
-            | Hit::Inbox(pane) => {
-                let has_selection = self.selection.is_some_and(|s| s.pane == pane && !s.is_empty());
-                actions::pane_menu(pane, has_selection, self.alone(pane), self.offers(pane))
-            }
+            | Hit::Inbox(pane) => self.pane_menu(pane),
             Hit::Screenshot(index) => match self.shelf.get(index) {
                 Some(shot) => actions::screenshot_menu(&shot.path),
                 None => return,
@@ -1089,8 +1145,7 @@ impl App {
                     text: false,
                     changed: self.tools.files.has_diff(&row.path),
                 };
-                let project = self.snapshot().active_project().map(|p| p.id);
-                actions::file_menu(entry, root, project)
+                self.file_menu(entry, root)
             }
             Hit::FileMatch(index) => {
                 self.tools.focus(Some(Tool::Files));
@@ -1107,8 +1162,7 @@ impl App {
                     text: false,
                     changed: self.tools.files.has_diff(&found.path),
                 };
-                let project = self.snapshot().active_project().map(|p| p.id);
-                actions::file_menu(entry, Some(&found.root), project)
+                self.file_menu(entry, Some(&found.root))
             }
             Hit::ChangeRow(index) | Hit::ChangeCheck(index) => {
                 self.tools.focus(Some(Tool::Git));
@@ -1116,7 +1170,10 @@ impl App {
                 let Some(row) = self.tools.changes.list.rows.get(index) else { return };
                 let ChangeRowKind::File { path, status, .. } = &row.kind else { return };
                 let cwd = self.tools.files.root_containing(path).or(Some(&row.repository));
-                actions::change_menu(path, *status == FileStatus::Deleted, cwd)
+                let of_plugins = self.file_plugin_entries(path);
+                let mut entries = actions::change_menu(path, *status == FileStatus::Deleted, cwd);
+                entries.extend(of_plugins);
+                entries
             }
             Hit::Sheet(crate::hit::SheetHit::Cell(row, column)) => {
                 let Some(shown) = self.shown_sheet() else { return };
@@ -1133,6 +1190,14 @@ impl App {
                 let Some(entries) = self.database_menu(index) else { return };
                 entries
             }
+            Hit::Plugin(spot, PluginHit::Stop(stop) | PluginHit::More(stop)) => {
+                self.tools.focus((spot == PluginSpot::Panel).then_some(Tool::Plugin));
+                let entries = self.plugin_row_menu(spot, stop);
+                if entries.is_empty() {
+                    return;
+                }
+                entries
+            }
             // Below the entries: new ones go into the first folder.
             Hit::FileTree => {
                 self.tools.focus(Some(Tool::Files));
@@ -1142,6 +1207,28 @@ impl App {
             _ => return,
         };
         self.menu = Some(Menu::new(at, entries));
+    }
+
+    fn project_menu(&self, project: ProjectId) -> Vec<MenuEntry> {
+        let at = PluginTarget { project: Some(project), ..PluginTarget::default() };
+        let mut entries = actions::project_menu(project);
+        entries.extend(self.plugin_page_entries(project));
+        entries.extend(self.plugin_entries(PluginMenu::Project, &at));
+        entries
+    }
+
+    /// `only` is the terminal of a tab with one.
+    fn tab_menu(&self, tab: TabId, only: Option<PaneId>) -> Vec<MenuEntry> {
+        let mut entries = actions::tab_menu(tab, only.map(|pane| (pane, self.offers(pane))));
+        entries.extend(only.into_iter().flat_map(|pane| self.pane_plugin_entries(pane)));
+        entries
+    }
+
+    fn pane_menu(&self, pane: PaneId) -> Vec<MenuEntry> {
+        let selected = self.selection.is_some_and(|s| s.pane == pane && !s.is_empty());
+        let mut entries = actions::pane_menu(pane, selected, self.alone(pane), self.offers(pane));
+        entries.extend(self.pane_plugin_entries(pane));
+        entries
     }
 }
 

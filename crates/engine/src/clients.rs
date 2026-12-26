@@ -3,7 +3,7 @@
 //! the workspace and is told the events it subscribed to.
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
         Arc, RwLock,
@@ -13,22 +13,28 @@ use std::{
 };
 
 use client::{Client, Connection, Screens, Transport};
-use model::{PaneId, PersonId, View, Workspace};
+use model::{PaneId, PersonId, PluginId, TabKind, View, Workspace};
 use protocol::{
-    Answer, Attention, Command, DeviceRequest, Devices, Event, Folder, GitStatus, Grant, Overview,
-    Permit, RequestId, Right, SharedSession, Snapshot, Subscribed, Topic, Topics, UpdateRequest,
-    Updates, VisitRequest, Visits,
+    Answer, Attention, Command, DeviceRequest, Devices, Event, Failure, Folder, GitStatus, Grant,
+    Overview, Permit, PluginContent, PluginTone, PluginViewIn, Plugins, RequestId, Right,
+    SharedSession, Snapshot, Subscribed, Topic, Topics, UpdateRequest, Updates, VisitRequest,
+    Visits,
 };
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::{Engine, attention, parts::FromPart, presence::Presence};
+use crate::{
+    Engine, attention,
+    due::Due,
+    parts::{ForPlugins, FromPart},
+    presence::Presence,
+};
 
 /// Names a connected client, for as long as it is connected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ClientId(pub(crate) u64);
 
 /// What a client is to the engine: what it may do, and what it is sent.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct ClientOptions {
     pub permit: Permit,
     /// The events it is told, until it chooses others
@@ -36,18 +42,33 @@ pub struct ClientOptions {
     pub topics: Topics,
     /// Whether its view is the one saved.
     pub keeps_view: bool,
+    /// For a plugin, which.
+    pub plugin: Option<OfPlugin>,
+}
+
+/// What a plugin's client is. It is not trusted with the whole disk.
+#[derive(Debug, Clone)]
+pub struct OfPlugin {
+    pub id: PluginId,
+    /// It reaches files and repositories of the projects alone, and nothing
+    /// in these folders, which are floon's own.
+    pub projects_but: Arc<[PathBuf]>,
 }
 
 impl ClientOptions {
     /// floon's own interface.
-    pub const INTERFACE: Self =
-        Self { permit: Permit::INTERFACE, topics: Topics::INTERFACE, keeps_view: true };
+    pub const INTERFACE: Self = Self {
+        permit: Permit::INTERFACE,
+        topics: Topics::INTERFACE,
+        keeps_view: true,
+        plugin: None,
+    };
 
     /// A part of floon working for the owner's devices, such as their
     /// notifications and invites, told of `topics`.
     #[must_use]
     pub const fn service(topics: Topics) -> Self {
-        Self { permit: Permit::SERVICE, topics, keeps_view: false }
+        Self { permit: Permit::SERVICE, topics, keeps_view: false, plugin: None }
     }
 
     /// A device of the owner's, or of a guest's, told of `topics`; a guest
@@ -58,40 +79,54 @@ impl ClientOptions {
             Grant::Owner => topics,
             Grant::Guest(_) => topics.and(Topics::GUEST),
         };
-        Self { permit: Permit::device(grant), topics, keeps_view: false }
+        Self { permit: Permit::device(grant), topics, keeps_view: false, plugin: None }
     }
 }
 
-/// The workspace as clients see it: whole where they may reach databases,
-/// else without the tabs of sheets. Worked out once.
+/// The workspace as clients see it: each with the kinds of tabs it may.
+/// Worked out once for all that see the same.
 pub(crate) struct Seen<'a> {
     whole: &'a Arc<Workspace>,
-    without_sheets: Option<Arc<Workspace>>,
+    /// By whether they see sheets, and pages.
+    parts: Vec<([bool; 2], Arc<Workspace>)>,
 }
 
 impl<'a> Seen<'a> {
     pub(crate) fn new(whole: &'a Arc<Workspace>) -> Self {
-        Self { whole, without_sheets: None }
+        Self { whole, parts: Vec::new() }
     }
 
-    /// The workspace for clients that do not reach databases.
-    pub(crate) fn without_sheets(&mut self) -> Arc<Workspace> {
-        if !self.whole.has_sheets() {
-            return Arc::clone(self.whole);
+    /// The workspace with its terminals alone.
+    pub(crate) fn terminals(&mut self) -> Arc<Workspace> {
+        self.by([false; 2])
+    }
+
+    fn by(&mut self, sees @ [sheets, pages]: [bool; 2]) -> Arc<Workspace> {
+        let kinds = |kind| match kind {
+            TabKind::Terminals => true,
+            TabKind::Sheet => sheets,
+            TabKind::Page => pages,
+        };
+        if let Some((_, part)) = self.parts.iter().find(|(known, _)| *known == sees) {
+            return Arc::clone(part);
         }
-        let whole = self.whole;
-        Arc::clone(self.without_sheets.get_or_insert_with(|| Arc::new(whole.without_sheets())))
+        let part = if self.whole.is_seen_whole(kinds) {
+            Arc::clone(self.whole)
+        } else {
+            Arc::new(self.whole.as_seen(kinds))
+        };
+        self.parts.push((sees, Arc::clone(&part)));
+        part
     }
 
     /// The model a client with `permit` is sent, with its `view`.
     pub(crate) fn model(&mut self, permit: Permit, view: &Arc<View>) -> Event {
-        if permit.has(Right::Databases) || !self.whole.has_sheets() {
-            return Event::Model { workspace: Arc::clone(self.whole), view: Arc::clone(view) };
+        let workspace = self.by([permit.sees(TabKind::Sheet), permit.sees(TabKind::Page)]);
+        let mut view = Arc::clone(view);
+        if !Arc::ptr_eq(&workspace, self.whole) {
+            Arc::make_mut(&mut view).prune(&workspace);
         }
-        let workspace = self.without_sheets();
-        let mut view = (**view).clone();
-        view.prune(&workspace);
-        Event::Model { workspace, view: Arc::new(view) }
+        Event::Model { workspace, view }
     }
 }
 
@@ -111,6 +146,14 @@ pub(crate) enum Incoming {
     Visits(FromPart<VisitRequest, Visits>),
     /// What the part that updates floon says.
     Updates(FromPart<UpdateRequest, Updates>),
+    /// From the part that runs plugins.
+    Plugins(FromPart<ForPlugins, Plugins>),
+    /// What a plugin's view shows.
+    PluginContent(PluginViewIn, Arc<PluginContent>),
+    /// A plugin tells the user something.
+    PluginNotice(PluginId, String, PluginTone),
+    /// A part's answer to a request.
+    Settled(Due, Result<Answer, Failure>),
     /// Watches for screenshots in this folder, or where the system saves
     /// them.
     WatchScreenshots(Option<PathBuf>),
@@ -265,8 +308,8 @@ impl Recipient {
 }
 
 impl Outbox {
-    fn add(&self, client: ClientId, events: UnboundedSender<Event>, options: ClientOptions) {
-        let ClientOptions { permit, topics, .. } = options;
+    fn add(&self, client: ClientId, events: UnboundedSender<Event>, options: &ClientOptions) {
+        let ClientOptions { permit, topics, .. } = *options;
         let guest = permit.guest().map(|_| HashSet::new());
         let recipient = Recipient { permit, topics, events, guest };
         self.0.write().unwrap_or_else(std::sync::PoisonError::into_inner).insert(client, recipient);
@@ -320,6 +363,8 @@ pub(crate) struct Viewer {
     folders: Vec<PathBuf>,
     /// The panes whose agents' conversations it shows.
     pub(crate) conversations: Vec<PaneId>,
+    /// The plugins' views it shows.
+    plugin_views: Vec<PluginViewIn>,
     /// For a guest, the sessions shared with them as last told.
     pub(crate) shared: Option<Arc<Vec<SharedSession>>>,
 }
@@ -328,6 +373,16 @@ impl Viewer {
     /// Whose it is, and what it may do.
     pub(crate) fn permit(&self) -> Permit {
         self.options.permit
+    }
+
+    /// The folders that are not for it, if it reaches the projects alone.
+    pub(crate) fn projects_but(&self) -> Option<&[PathBuf]> {
+        self.options.plugin.as_ref().map(|plugin| &*plugin.projects_but)
+    }
+
+    /// The plugin, for a plugin's client.
+    pub(crate) fn plugin(&self) -> Option<&PluginId> {
+        self.options.plugin.as_ref().map(|plugin| &plugin.id)
     }
 
     /// The guest, for a guest's client.
@@ -347,13 +402,14 @@ pub(crate) struct Clients {
 impl Clients {
     fn add(&mut self, connect: Connect, view: Arc<View>) {
         let Connect { client, options, events } = connect;
-        self.outbox.add(client, events, options);
+        self.outbox.add(client, events, &options);
         let viewer = Viewer {
             options,
             view,
             overview: None,
             folders: Vec::new(),
             conversations: Vec::new(),
+            plugin_views: Vec::new(),
             shared: None,
         };
         self.viewers.insert(client, viewer);
@@ -428,6 +484,31 @@ impl Clients {
         watching.map(|(&id, _)| id).collect()
     }
 
+    /// Takes the plugins' views `client` shows; returns those new to it,
+    /// `None` for a client not connected.
+    pub(crate) fn watch_plugins(
+        &mut self,
+        client: ClientId,
+        views: Vec<PluginViewIn>,
+    ) -> Option<Vec<PluginViewIn>> {
+        let viewer = self.viewers.get_mut(&client)?;
+        let new = views.iter().filter(|view| !viewer.plugin_views.contains(view)).cloned();
+        let new = new.collect();
+        viewer.plugin_views = views;
+        Some(new)
+    }
+
+    /// The plugins' views any client shows.
+    pub(crate) fn plugin_views(&self) -> BTreeSet<PluginViewIn> {
+        self.viewers.values().flat_map(|viewer| viewer.plugin_views.iter().cloned()).collect()
+    }
+
+    /// The clients that show the plugin's view `at`.
+    pub(crate) fn watching_plugin(&self, at: &PluginViewIn) -> Vec<ClientId> {
+        let watching = self.viewers.iter().filter(|(_, viewer)| viewer.plugin_views.contains(at));
+        watching.map(|(&id, _)| id).collect()
+    }
+
     /// Sends each client that wants one its overview, worked out from
     /// `snapshot` with the client's own view, where it changed.
     fn publish_overviews(&mut self, snapshot: Snapshot<'_>) {
@@ -449,7 +530,7 @@ impl Engine {
     /// Connects a client: it starts from the view saved, and learns what
     /// there is.
     pub(crate) fn connect(&mut self, connect: Connect) {
-        let (client, options) = (connect.client, connect.options);
+        let (client, options) = (connect.client, connect.options.clone());
         tracing::info!(?client, permit = ?options.permit, "client connected");
         let mut view = (*self.saved_view).clone();
         view.prune(&self.workspace);
@@ -508,7 +589,7 @@ impl Engine {
                     }
                 }
                 Topic::Sync => self.tell_sync(client),
-                Topic::Devices | Topic::Visits | Topic::Updates => {
+                Topic::Devices | Topic::Visits | Topic::Updates | Topic::Plugins => {
                     tell(self.state_of_part(topic));
                 }
                 Topic::TableEdits => self.tell_table_edits(client),
@@ -521,6 +602,7 @@ impl Engine {
                 // These tell what happens, not how things are.
                 Topic::Overview
                 | Topic::Attention
+                | Topic::PluginNotice
                 | Topic::Joined
                 | Topic::Unshared
                 | Topic::Failed => {}
@@ -539,6 +621,7 @@ impl Engine {
             self.watch_folders();
             self.read_conversations();
             self.show_terminals();
+            self.show_plugin_views();
         }
     }
 
@@ -613,8 +696,8 @@ impl Engine {
 
     /// Sends each client its overview, where it changed.
     pub(crate) fn publish_overviews(&mut self) {
-        // Told to clients that do not see the sheets.
-        let workspace = Seen::new(&self.workspace).without_sheets();
+        // It is about terminals alone.
+        let workspace = Seen::new(&self.workspace).terminals();
         let snapshot = Snapshot {
             workspace: &workspace,
             view: &self.saved_view,

@@ -7,9 +7,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use engine::{WindowPlace, WireClient};
+use engine::{OutgoingLine, WindowPlace, WireClient};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncBufReadExt, BufReader},
     net::{UnixListener, UnixStream},
     task::JoinSet,
 };
@@ -41,6 +41,21 @@ impl Drop for Listener {
 /// the workspace claimed ([`Claim::socket`](crate::Claim::socket)), so one
 /// left there is of a floon that ended. Called within a runtime.
 pub fn listen(service: &Service, path: PathBuf) -> io::Result<Listener> {
+    listen_for(service, path, Some(WindowPlace::default()))
+}
+
+/// [`listen`] for a service whose window is in its own process: what
+/// connects may ask and change things, but not be the window. `path` is
+/// [`Claim::socket_beside_window`](crate::Claim::socket_beside_window).
+pub fn listen_beside_window(service: &Service, path: PathBuf) -> io::Result<Listener> {
+    listen_for(service, path, None)
+}
+
+fn listen_for(
+    service: &Service,
+    path: PathBuf,
+    window: Option<WindowPlace>,
+) -> io::Result<Listener> {
     match std::fs::remove_file(&path) {
         Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
         _ => {}
@@ -51,7 +66,6 @@ pub fn listen(service: &Service, path: PathBuf) -> io::Result<Listener> {
     std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
     let (engine, interface) = (service.engine.clone(), &service.interface);
     let (screens, visited) = (interface.screens.clone(), interface.visited.clone());
-    let window = WindowPlace::default();
     let new_client = move || {
         let (screens, visited) = (screens.clone(), visited.clone());
         WireClient::interface(engine.clone(), screens, visited, window.clone(), meta::VERSION)
@@ -100,32 +114,22 @@ fn may_connect(stream: &UnixStream, path: &Path) -> bool {
 async fn serve(stream: UnixStream, mut client: WireClient) {
     let (read, mut write) = stream.into_split();
     let mut lines = BufReader::new(read).lines();
-    // Written bit by bit beside the reading: an interface slow to read is
-    // still heard, and meanwhile the engine's newer screens replace those
-    // not sent.
-    let mut line: Vec<u8> = Vec::new();
-    let mut written = 0;
+    let mut line = OutgoingLine::default();
     loop {
         tokio::select! {
             read = lines.next_line() => match read {
                 Ok(Some(message)) => client.receive(message.as_bytes()),
                 Ok(None) | Err(_) => return,
             },
-            sent = write.write(&line[written..]), if written < line.len() => match sent {
-                Ok(0) | Err(_) => return,
-                Ok(bytes) => written += bytes,
-            },
-            message = client.next(), if written == line.len() => {
-                let Some(message) = message else { return };
-                line.clear();
-                written = 0;
-                if let Err(err) = message.write(&mut line) {
-                    tracing::warn!(%err, "message not sent");
-                }
-                if !line.is_empty() {
-                    line.push(b'\n');
+            sent = line.write_some(&mut write), if !line.is_sent() => {
+                if sent.is_err() {
+                    return;
                 }
             }
+            message = client.next(), if line.is_sent() => match message {
+                Some(message) => line.put(&message),
+                None => return,
+            },
         }
     }
 }
@@ -137,6 +141,8 @@ mod tests {
     use client::{Client, ConnectError, Interface, Who, connect};
     use model::{Axis, PaneId, View, Workspace};
     use protocol::{Answer, Command, ErrorCode, Event, PaneInput, Topic, ViewCommand};
+
+    use tokio::io::AsyncWriteExt;
 
     use super::*;
 
@@ -152,7 +158,7 @@ mod tests {
         let engine::Started { handle, client, screens, visited } =
             engine::start(store::Saved::default(), None, folder.path());
         let interface = Interface { client, screens, visited, floon_stays: false };
-        (Service { engine: handle, interface, remote: None, guest: None }, folder)
+        (Service { engine: handle, interface, remote: None, guest: None, plugins: None }, folder)
     }
 
     async fn next<T>(client: &mut Client, mut pick: impl FnMut(Event) -> Option<T>) -> T {

@@ -1,0 +1,14 @@
+id = "troublemaker"
+name = "Troublemaker"
+description = "Tries what it was not allowed, and goes wrong"
+version = "1.0.0"
+protocol = 3
+main = "main.ts"
+
+rights = ["workspace.read", "files.read", "git.read"]
+net = ["example.com"]
+
+[[views]]
+id = "all"
+title = "Trouble"
+place = "panel"

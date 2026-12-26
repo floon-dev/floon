@@ -25,6 +25,8 @@ mod git;
 mod grant;
 mod methods;
 mod overview;
+mod plugin_ui;
+mod plugins;
 pub mod reference;
 mod results;
 mod rights;
@@ -79,8 +81,20 @@ pub use git::{
 };
 pub use grant::Grant;
 pub use methods::{Method, method};
-pub use model::SyncMode;
+pub use model::{PluginId, PluginPage, PluginView, SyncMode};
 pub use overview::{Overview, Summary};
+pub use plugin_ui::{
+    PluginAction, PluginAnswered, PluginAsks, PluginBlock, PluginCells, PluginColumn,
+    PluginContent, PluginField, PluginMark, PluginQuestion, PluginRow, PluginTone, PluginViewIn,
+    ShownView, UiRequest,
+};
+pub use plugins::{
+    ListedPlugin, Plugin, PluginAbout, PluginAccess, PluginAdded, PluginCall, PluginCategory,
+    PluginCommand, PluginFound, PluginLog, PluginMenu, PluginPlace, PluginRan, PluginRepository,
+    PluginRequest, PluginSetting, PluginSettingKind, PluginSource, PluginState, PluginTarget,
+    PluginValue, PluginViewInfo, Plugins, PluginsFound,
+};
+pub use results::NotAllowedData;
 pub use rights::{Permit, Right, Rights};
 pub use screen_update::{Line, Run, ScreenUpdate};
 pub use screenshot::{MAX_SCREENSHOTS, Screenshot};

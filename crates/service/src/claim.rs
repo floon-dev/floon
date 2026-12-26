@@ -70,6 +70,13 @@ impl Claim {
         socket_of(&self.store)
     }
 
+    /// Where it listens while it has a window in its own process
+    /// ([`listen_beside_window`](crate::listen_beside_window)).
+    #[must_use]
+    pub fn socket_beside_window(&self) -> PathBuf {
+        beside_window_of(&self.store)
+    }
+
     /// What was saved in it.
     pub(crate) fn restore(&self) -> Restored {
         restore(self.store.clone())
@@ -83,6 +90,13 @@ pub fn socket(paths: &meta::Paths) -> PathBuf {
     socket_of(&store_of(paths.state_dir(), 1))
 }
 
+/// Where the floon in the first window listens. Not where a service does:
+/// a window opens on a service, but not on another window.
+#[must_use]
+pub fn socket_beside_window(paths: &meta::Paths) -> PathBuf {
+    beside_window_of(&store_of(paths.state_dir(), 1))
+}
+
 fn store_of(folder: &Path, window: usize) -> StateStore {
     let name = if window == 1 { "state.json".to_owned() } else { format!("state-{window}.json") };
     StateStore::new(folder.join(name))
@@ -90,6 +104,10 @@ fn store_of(folder: &Path, window: usize) -> StateStore {
 
 fn socket_of(store: &StateStore) -> PathBuf {
     store.path().with_extension("sock")
+}
+
+fn beside_window_of(store: &StateStore) -> PathBuf {
+    store.path().with_extension("window.sock")
 }
 
 /// What a start continues from.

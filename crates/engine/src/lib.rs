@@ -21,6 +21,7 @@ mod attachments;
 pub use attachments::LIMITS as ATTACHMENT_LIMITS;
 mod attention;
 mod background;
+mod calls;
 mod child;
 mod clients;
 mod commands;
@@ -37,6 +38,7 @@ mod history;
 mod launch;
 mod monitor;
 mod parts;
+mod plugin_views;
 mod presence;
 mod processes;
 mod screenshots;
@@ -57,29 +59,29 @@ use std::{
     time::{Duration, Instant},
 };
 
-use model::{PaneId, ProjectId, SessionRef, Tab, View, Workspace};
+use model::{PaneId, PluginView, ProjectId, SessionRef, Tab, View, Workspace};
 use protocol::{
     Activity, AgentActivity, AgentSessions, Answer, Command, DeviceRequest, Devices, ErrorCode,
-    Event, Failure, Opened, PaneInput, RequestId, Right, SyncState, UpdateRequest, Updates,
+    Event, Failure, Opened, PaneInput, Plugins, RequestId, SyncState, UpdateRequest, Updates,
     VisitRequest, Visits,
 };
 use store::{Saved, StateError, StateStore};
 use term::{GhosttyEmulator, GridSize, SpawnSpec, TerminalEvent, TerminalSession};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
-pub use crate::clients::{ClientId, ClientOptions, EngineHandle};
+pub use crate::clients::{ClientId, ClientOptions, EngineHandle, OfPlugin};
 use crate::{
     attention::Tracker,
     background::{Done, Worker},
     clients::{Clients, Incoming},
     commands::Made,
     conversations::{Conversations, Readers, Reading, Wants},
-    due::Due,
     folders::{FolderChannels, Folders},
     git_requests::{Finished, GitWork},
     history::History,
     monitor::{Monitor, Observation, Targets},
     parts::Desk,
+    plugin_views::PluginViews,
     presence::Presence,
     processes::Processes,
     screenshots::Screenshots,
@@ -91,10 +93,14 @@ use crate::{
 };
 pub use client::{Client, Connection, ScreenSource};
 
+pub use due::Due;
 pub use folders::expand_home;
-pub use parts::{DeviceServer, PartServer, ScreensInto, UpdateServer, VisitServer};
+pub use git::{copy_repository, newest_commit, pushed};
+pub use parts::{
+    DeviceServer, ForPlugins, PartServer, PluginServer, ScreensInto, UpdateServer, VisitServer,
+};
 pub use syncing::SyncOptions;
-pub use wire::{WindowPlace, WireClient};
+pub use wire::{OutgoingLine, WindowPlace, WireClient};
 
 /// How often agent states are updated.
 const TICK: Duration = Duration::from_millis(250);
@@ -222,6 +228,8 @@ pub fn start_with(
         devices: Desk::default(),
         visits: Desk::default(),
         updates: Desk::default(),
+        plugins: Desk::default(),
+        plugin_views: PluginViews::default(),
         presence: presence.clone(),
     };
     let handle = EngineHandle::new(incoming_tx, presence);
@@ -303,6 +311,9 @@ struct Engine {
     /// Others' sessions joined, also another part's.
     visits: Desk<VisitRequest, Visits>,
     updates: Desk<UpdateRequest, Updates>,
+    /// The user's plugins, also another part's.
+    plugins: Desk<ForPlugins, Plugins>,
+    plugin_views: PluginViews,
     /// Whether the user is at the window of an interface.
     presence: Presence,
     /// Agent sessions synced to the projects' remotes.
@@ -352,6 +363,14 @@ impl Engine {
                     Some(Incoming::Devices(told)) => self.on_devices(told),
                     Some(Incoming::Visits(told)) => self.on_visits(told),
                     Some(Incoming::Updates(told)) => self.on_updates(told),
+                    Some(Incoming::Plugins(told)) => self.on_plugins(told),
+                    Some(Incoming::PluginContent(at, content)) => {
+                        self.on_plugin_content(&at, &content);
+                    }
+                    Some(Incoming::PluginNotice(plugin, message, tone)) => {
+                        self.emit(&Event::PluginNotice { plugin, message, tone });
+                    }
+                    Some(Incoming::Settled(due, outcome)) => due.settle(outcome),
                     Some(Incoming::WatchScreenshots(folder)) => self.screenshots.watch(folder),
                     Some(Incoming::Problem(message)) => self.on_problem(message),
                     Some(Incoming::VisitedScreen(pane)) => self.on_visited_screen(pane),
@@ -502,6 +521,35 @@ impl Engine {
         false
     }
 
+    /// Whether all `command` names on the disk is in a project, and not in
+    /// one of `floons`. In a repository of its own making, a plugin could
+    /// have git run what it likes, outside its sandbox.
+    fn check_in_projects(&self, command: &Command, floons: &[PathBuf]) -> Result<(), Failure> {
+        let projects = || self.workspace.projects.iter().map(|project| project.root.as_path());
+        let refuse = |path: &Path| {
+            let why = format!("{} is in no project", path.display());
+            Err(Failure::new(ErrorCode::NotAllowed, why))
+        };
+        if let Some(path) =
+            command.paths().iter().find(|path| !folders::is_in(path, projects(), floons))
+        {
+            return refuse(path);
+        }
+        // A repository may also begin above a project.
+        match command {
+            Command::Git(request) => {
+                let repository = request.repository();
+                let around = projects().any(|project| folders::is_in(project, [repository], &[]));
+                if around || folders::is_in(repository, projects(), floons) {
+                    Ok(())
+                } else {
+                    refuse(repository)
+                }
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// Whether `client` may do `command`. What it names in its own terms
     /// is made the engine's: where it moves a tab among those it sees.
     fn check(&self, client: ClientId, command: &mut Command) -> Result<(), Failure> {
@@ -511,19 +559,19 @@ impl Engine {
         };
         let permit = viewer.permit();
         if let Some(refusal) = permit.refusal(command, &self.workspace) {
-            return refuse(ErrorCode::NotAllowed, refusal);
+            return match command.right().filter(|right| !permit.has(*right)) {
+                Some(right) if permit.guest().is_none() => Err(permit.lacks(right)),
+                _ => refuse(ErrorCode::NotAllowed, refusal),
+            };
         }
-        if !permit.has(Right::Databases) {
-            // Without databases, a client neither sees the tabs of sheets
-            // nor reaches them, and counts tabs without them.
-            if let Some(model::Target::Tab(tab)) = command.target()
-                && self.workspace.find_tab(tab).is_some_and(|(_, tab)| tab.sheet().is_some())
-            {
-                return refuse(ErrorCode::NotAllowed, "That tab is not here");
-            }
-            if let Command::MoveTab { tab, index } = command {
-                *index = self.workspace.index_among_all(*tab, *index);
-            }
+        // A client reaches no tab it does not see, and counts without them.
+        if let Some(model::Target::Tab(tab)) = command.target()
+            && self.workspace.find_tab(tab).is_some_and(|(_, tab)| !permit.sees(tab.kind()))
+        {
+            return refuse(ErrorCode::NotAllowed, "That tab is not here");
+        }
+        if let Command::MoveTab { tab, index } = command {
+            *index = self.workspace.index_among_all(*tab, *index, |kind| permit.sees(kind));
         }
         // A guest reaches an agent only, never the owner's shell.
         if permit.guest().is_some()
@@ -535,6 +583,9 @@ impl Engine {
             return refuse(ErrorCode::NoAgent, "No agent runs there");
         }
         command.check_named()?;
+        if let Some(floons) = viewer.projects_but() {
+            self.check_in_projects(command, floons)?;
+        }
         // A project's folder is checked here, where it is, for every
         // interface; `~` is the home folder.
         if let Some(root) = command.project_root_mut() {
@@ -562,6 +613,8 @@ impl Engine {
             Command::Git(request) => self.git(due, request),
             Command::Database(request) => self.database(due, request),
             Command::Disk(request) => self.disk_request(due, request),
+            Command::Plugin(request) => self.plugin_request(due, request),
+            Command::Ui(request) => self.ui_request(due, request),
             command if command.is_sync() => self.sync_command(due, command),
             command => {
                 let outcome = self.carry_out(due.client(), command);
@@ -597,6 +650,8 @@ impl Engine {
             }
             Command::WatchFolders { folders } => self.show_folders(client, folders),
             Command::WatchConversations { panes } => self.watch_conversations(client, panes),
+            Command::WatchPlugins { views } => self.watch_plugins(client, views),
+            Command::OpenPage { project, view } => return self.open_page(client, project, view),
             Command::DismissScreenshot { path } => {
                 let list = self.screenshots.dismiss(&path);
                 self.publish_screenshots(list);
@@ -613,6 +668,26 @@ impl Engine {
             command => return self.change_model(client, command),
         }
         Ok(Answer::Done)
+    }
+
+    /// Shows a plugin's page in a tab: the one that does already, or a new
+    /// one.
+    fn open_page(
+        &mut self,
+        client: ClientId,
+        project: ProjectId,
+        view: PluginView,
+    ) -> Result<Answer, Failure> {
+        let page = self.plugin_page(view)?;
+        let (mut workspace, mut looks) = self.model(client);
+        let tab = match workspace.page_tab(project, &page.view) {
+            Some(tab) => Ok(tab),
+            None => workspace.add_page(project, page),
+        };
+        let tab = tab.map_err(|err| Failure::from(&err))?;
+        looks.reveal_tab(&workspace, tab).map_err(|err| Failure::from(&err))?;
+        self.replace(client, workspace, looks);
+        self.opened(Made::Tab(tab))
     }
 
     /// Changes the workspace, or the client's view of it.
@@ -757,6 +832,12 @@ impl Engine {
         if workspace_changed {
             self.workspace = Arc::new(workspace);
             self.reconcile();
+            let roots = |workspace: &Workspace| -> Vec<PathBuf> {
+                workspace.projects.iter().map(|project| project.root.clone()).collect()
+            };
+            if roots(&before) != roots(&self.workspace) {
+                self.tell_projects();
+            }
         }
         self.remember_view();
         self.show_terminals();

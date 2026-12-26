@@ -1,22 +1,27 @@
 //! What parts of floon beside the engine do for its interfaces: serving
 //! the user's devices (the `remote` crate), joining others' sessions (the
-//! `guest` crate), and updating floon (`service`). The engine keeps nothing
-//! of it: it passes on what
-//! an interface asks, and tells every interface that has the right how
-//! things are. A part holds a [`PartServer`]; the engine's end is a
+//! `guest` crate), running plugins (the `plugins` crate), and updating floon
+//! (`service`). The engine keeps nothing of it: it passes on what an
+//! interface asks, and tells every interface that has the right how things
+//! are. A part holds a [`PartServer`]; the engine's end is a
 //! [`Desk`].
 
-use std::sync::Arc;
+use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
 
 use client::Screens;
 use model::PaneId;
 use protocol::{
-    Answer, DeviceRequest, Devices, ErrorCode, Event, Failure, Right, ScreenUpdate, Topic,
+    Answer, DeviceRequest, Devices, ErrorCode, Event, Failure, PluginContent, PluginId,
+    PluginRequest, PluginTone, PluginViewIn, Plugins, Right, ScreenUpdate, Topic, UiRequest,
     UpdateRequest, Updates, VisitRequest, Visits,
 };
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
-use crate::{Engine, EngineHandle, clients::Incoming};
+use crate::{
+    Engine, EngineHandle,
+    clients::{Incoming, Viewer},
+    due::Due,
+};
 
 /// What reaches the engine from a part that takes `Request`s and tells its
 /// `State`.
@@ -44,6 +49,22 @@ pub type DeviceServer = PartServer<DeviceRequest, Devices>;
 pub type VisitServer = PartServer<VisitRequest, Visits>;
 /// The end of the part that updates floon.
 pub type UpdateServer = PartServer<UpdateRequest, Updates>;
+/// The end of the part that runs plugins. It answers itself, as only it can
+/// tell whether a folder holds a plugin.
+pub type PluginServer = PartServer<ForPlugins, Plugins>;
+
+/// What the part that runs plugins is asked or told.
+#[derive(Debug)]
+pub enum ForPlugins {
+    /// The user wants something of it.
+    Asked(PluginRequest, Due),
+    /// A plugin wants to show something.
+    Ui(PluginId, UiRequest, Due),
+    /// These views show now, in any interface.
+    Shown(BTreeSet<PluginViewIn>),
+    /// The folders of the projects there are now. Told first of all.
+    Projects(Vec<PathBuf>),
+}
 
 impl<Request, State: Default + PartialEq> PartServer<Request, State> {
     fn start(
@@ -66,6 +87,23 @@ impl<Request, State: Default + PartialEq> PartServer<Request, State> {
             self.told = Arc::new(state);
             let _ = self.engine.send((self.from)(FromPart::Now(Arc::clone(&self.told))));
         }
+    }
+
+    /// Gives the answer that is `due`, after what was published before.
+    pub fn answer(&self, due: Due, outcome: Result<Answer, Failure>) {
+        let _ = self.engine.send(Incoming::Settled(due, outcome));
+    }
+}
+
+impl PluginServer {
+    /// Tells what a plugin's view shows, to those that show it.
+    pub fn show(&self, at: PluginViewIn, content: PluginContent) {
+        let _ = self.engine.send(Incoming::PluginContent(at, Arc::new(content)));
+    }
+
+    /// Tells the user something a plugin says.
+    pub fn notify(&self, plugin: PluginId, message: String, tone: PluginTone) {
+        let _ = self.engine.send(Incoming::PluginNotice(plugin, message, tone));
     }
 }
 
@@ -100,7 +138,15 @@ impl<Request, State> Desk<Request, State> {
 
     /// Passes `request` on; whether a part serves it.
     fn ask(&self, request: Request) -> bool {
-        self.server.as_ref().is_some_and(|server| server.send(request).is_ok())
+        self.pass(request).is_ok()
+    }
+
+    /// Passes `request` on; it comes back where no part serves it.
+    fn pass(&self, request: Request) -> Result<(), Request> {
+        match &self.server {
+            Some(server) => server.send(request).map_err(|unsent| unsent.0),
+            None => Err(request),
+        }
     }
 }
 
@@ -153,6 +199,12 @@ impl EngineHandle {
     pub fn serve_updates(&self) -> UpdateServer {
         PartServer::start(self.incoming(), Incoming::Updates)
     }
+
+    /// Takes over running plugins.
+    #[must_use]
+    pub fn serve_plugins(&self) -> PluginServer {
+        PartServer::start(self.incoming(), Incoming::Plugins)
+    }
 }
 
 impl Engine {
@@ -174,6 +226,32 @@ impl Engine {
         }
     }
 
+    pub(crate) fn on_plugins(&mut self, from: FromPart<ForPlugins, Plugins>) {
+        let serves = matches!(from, FromPart::Serving(_));
+        if let Some(plugins) = self.plugins.hear(from) {
+            self.emit(&Event::Plugins { plugins });
+        }
+        // Interfaces may show some already.
+        if serves {
+            self.tell_projects();
+            self.tell_shown(self.clients.plugin_views());
+        }
+    }
+
+    /// The plugins there are, and how they are.
+    pub(crate) fn plugins_now(&self) -> &Plugins {
+        &self.plugins.state
+    }
+
+    pub(crate) fn tell_shown(&self, views: BTreeSet<PluginViewIn>) {
+        let _ = self.plugins.ask(ForPlugins::Shown(views));
+    }
+
+    pub(crate) fn tell_projects(&self) {
+        let roots = self.workspace.projects.iter().map(|project| project.root.clone());
+        let _ = self.plugins.ask(ForPlugins::Projects(roots.collect()));
+    }
+
     pub(crate) fn on_visited_screen(&self, pane: PaneId) {
         for client in self.clients.having(Right::Visits) {
             self.clients.to(client, Event::Screen { pane });
@@ -185,6 +263,7 @@ impl Engine {
         match topic {
             Topic::Devices => Event::Devices { devices: Arc::clone(&self.devices.state) },
             Topic::Visits => Event::Visits { visits: Arc::clone(&self.visits.state) },
+            Topic::Plugins => Event::Plugins { plugins: Arc::clone(&self.plugins.state) },
             _ => Event::Updates { updates: Arc::clone(&self.updates.state) },
         }
     }
@@ -199,6 +278,26 @@ impl Engine {
 
     pub(crate) fn update_request(&self, request: UpdateRequest) -> Result<Answer, Failure> {
         served(self.updates.ask(request), "This floon does not update itself")
+    }
+
+    pub(crate) fn plugin_request(&self, due: Due, request: PluginRequest) {
+        self.for_plugins(ForPlugins::Asked(request, due));
+    }
+
+    /// What the plugin `client` is wants to show.
+    pub(crate) fn ui_request(&self, due: Due, request: UiRequest) {
+        match self.clients.get(due.client()).and_then(Viewer::plugin) {
+            Some(plugin) => self.for_plugins(ForPlugins::Ui(plugin.clone(), request, due)),
+            None => due.fail(ErrorCode::NotAllowed, "Only a plugin can do that"),
+        }
+    }
+
+    fn for_plugins(&self, request: ForPlugins) {
+        if let Err(ForPlugins::Asked(_, due) | ForPlugins::Ui(_, _, due)) =
+            self.plugins.pass(request)
+        {
+            due.fail(ErrorCode::NotAllowed, "This floon runs no plugins");
+        }
     }
 }
 

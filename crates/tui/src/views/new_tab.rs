@@ -40,7 +40,7 @@ impl<'a> NewTab<'a> {
     pub fn command(self, project: ProjectId) -> Command {
         let launch = match self {
             Self::Terminal => None,
-            Self::Agent(agent) => Some(Launch::Agent { agent }),
+            Self::Agent(agent) => Some(Launch::Agent { agent, prompt: None }),
             Self::Resume(session) => {
                 Some(Launch::Resume { agent: session.agent, id: session.id.clone() })
             }

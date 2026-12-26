@@ -14,6 +14,7 @@ name = "floon"
 path = "src/main.rs"
 
 [dependencies]
+base64.workspace = true
 client.workspace = true
 config.workspace = true
 clap.workspace = true
@@ -21,7 +22,9 @@ directories.workspace = true
 meta.workspace = true
 miette.workspace = true
 model.workspace = true
+plugins.workspace = true
 protocol.workspace = true
+rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 service.workspace = true
@@ -32,6 +35,7 @@ tracing-appender.workspace = true
 tracing-subscriber.workspace = true
 tui.workspace = true
 update.workspace = true
+url.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

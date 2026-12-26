@@ -107,6 +107,13 @@ fn page(document: &Value) -> String {
         let anchor = name.replace('.', "");
         writeln!(page, "| [`{name}`](#{anchor}) | {} |", text(&event["summary"])).unwrap();
     }
+    page.push_str("\n## What floon asks of plugins\n\n| Request | |\n|---|---|\n");
+    let of_plugins = document["x-plugin-calls"].as_array().unwrap();
+    for call in of_plugins {
+        let name = text(&call["name"]);
+        let anchor = name.replace('.', "");
+        writeln!(page, "| [`{name}`](#{anchor}) | {} |", text(&call["summary"])).unwrap();
+    }
     page.push_str("\n## Errors\n\n| `data.kind` | `code` | |\n|---|---|---|\n");
     for (kind, error) in document["components"]["errors"].as_object().unwrap() {
         writeln!(page, "| `{kind}` | {} | {} |", error["code"], text(&error["message"])).unwrap();
@@ -146,6 +153,13 @@ fn page(document: &Value) -> String {
             let right = right.map(|right| format!(" · Right: `{right}`")).unwrap_or_default();
             writeln!(page, "Subscribed to with `events.subscribe`{right}\n").unwrap();
         }
+    }
+    page.push_str("## Each request to plugins\n\n");
+    for call in of_plugins {
+        writeln!(page, "### `{}`\n", text(&call["name"])).unwrap();
+        about(&mut page, call);
+        params(&mut page, call);
+        writeln!(page, "Result: {}\n", type_of(&call["result"]["schema"])).unwrap();
     }
     page.trim_end().to_owned() + "\n"
 }
@@ -190,6 +204,7 @@ fn every_method_and_event_is_described() {
     let coded = samples.forms(&command);
     assert_eq!(methods.len(), Method::ALL.len() + 1);
     assert_eq!(coded.len(), Method::ALL.len());
+    described("x-plugin-calls");
     let events = described("x-events");
     assert!(Topic::ALL.iter().all(|topic| events.iter().any(|event| event == topic.name())));
 }

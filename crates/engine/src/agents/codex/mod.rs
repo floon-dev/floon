@@ -45,6 +45,10 @@ impl Agent for Codex {
         "codex"
     }
 
+    fn start_with(&self, prompt: &str) -> String {
+        format!("codex -- {prompt}")
+    }
+
     fn resume(&self, id: &str) -> String {
         format!("codex resume {id}")
     }

@@ -4,7 +4,7 @@ members = ["crates/*"]
 default-members = ["crates/cli"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.90"
 license = "MIT"
@@ -21,6 +21,7 @@ engine = { path = "crates/engine" }
 guest = { path = "crates/guest" }
 meta = { path = "crates/meta" }
 model = { path = "crates/model" }
+plugins = { path = "crates/plugins" }
 preview = { path = "crates/preview" }
 protocol = { path = "crates/protocol" }
 relay = { path = "crates/relay" }
@@ -72,7 +73,7 @@ ratatui-image = { version = "12", default-features = false, features = ["crosste
 # SQLite built in: some agents keep their sessions in a database.
 russh = { version = "0.66", default-features = false, features = ["ring", "flate2", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
 rusqlite = { version = "0.43", features = ["bundled"] }
-rustix = { version = "1.1", default-features = false, features = ["fs", "process", "std"] }
+rustix = { version = "1.1", default-features = false, features = ["fs", "process", "std", "termios"] }
 schemars = "1.2"
 self-replace = "1.5"
 semver = { version = "1.0", features = ["serde"] }

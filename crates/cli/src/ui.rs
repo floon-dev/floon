@@ -136,6 +136,50 @@ pub fn note(text: &str) {
     println!("{}{text}{}", dim(), reset());
 }
 
+/// Asks the user a question to answer with yes or no; no unless they say
+/// yes. Called within a runtime.
+pub async fn ask(question: &str) -> miette::Result<bool> {
+    print!("  {question} [y/N] ");
+    std::io::stdout().flush().into_diagnostic()?;
+    // On a thread of its own, left behind if the user stops here.
+    let (said, answer) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let read = std::io::stdin().read_line(&mut line);
+        let _ = said.send(read.map(|_| line));
+    });
+    let line = answer.await.into_diagnostic()?.into_diagnostic()?;
+    Ok(matches!(line.trim().to_lowercase().as_str(), "y" | "yes"))
+}
+
+/// Asks the user for one line of text. While a `secret` is typed at a
+/// terminal, nothing shows.
+pub fn read_line(question: &str, secret: bool) -> miette::Result<String> {
+    use rustix::termios::{LocalModes, OptionalActions, tcgetattr, tcsetattr};
+    let input = std::io::stdin();
+    let shown = if input.is_terminal() {
+        print!("  {question}: ");
+        std::io::stdout().flush().into_diagnostic()?;
+        tcgetattr(&input).ok()
+    } else {
+        None
+    };
+    let shown = shown.filter(|_| secret);
+    if let Some(shown) = &shown {
+        let mut hidden = shown.clone();
+        hidden.local_modes.remove(LocalModes::ECHO);
+        tcsetattr(&input, OptionalActions::Now, &hidden).into_diagnostic()?;
+    }
+    let mut line = String::new();
+    let read = input.read_line(&mut line);
+    if let Some(shown) = &shown {
+        println!();
+        tcsetattr(&input, OptionalActions::Now, shown).into_diagnostic()?;
+    }
+    read.into_diagnostic()?;
+    Ok(line.trim_end_matches(['\r', '\n']).to_owned())
+}
+
 /// A path as people read it: the home folder as `~`.
 pub fn short_path(path: &std::path::Path) -> String {
     let text = path.display().to_string();

@@ -30,7 +30,13 @@ fn serve(paths: &meta::Paths, config_path: PathBuf) -> miette::Result<()> {
             .into_diagnostic()
             .wrap_err_with(|| format!("could not listen at {}", claim.socket().display()))?;
         // No window in this process: its interface goes.
-        let service::Service { engine, interface, remote: _remote, guest: _guest } = service;
+        let service::Service {
+            engine,
+            interface,
+            remote: _remote,
+            guest: _guest,
+            plugins: _plugins,
+        } = service;
         drop(interface);
         let name = meta::APP_NAME;
         ui::title("serve");

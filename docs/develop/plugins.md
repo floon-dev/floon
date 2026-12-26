@@ -1,0 +1,584 @@
+# Making a plugin
+
+A plugin adds something to floon: a panel, a page, a command, or something
+done whenever an agent needs you. It is a folder with a `plugin.toml` and a
+program in TypeScript, which floon runs. Nothing has to be built, installed
+or published.
+
+This page is enough to make one, for people and for coding agents. It is
+the guide for the version of floon that prints it (`floon plugin docs`).
+
+## Start
+
+While floon runs, in a window or as a service:
+
+```sh
+floon plugin new ci-status
+```
+
+This makes the folder `ci-status` and turns the plugin on: it works already.
+One you wrote without `new`, `floon plugin add <folder>` turns on. Change
+`main.ts`, and floon starts it again by itself. Then, after each change:
+
+```sh
+floon plugin check ci-status        # the manifest and the types; takes the folder
+floon plugin log ci-status          # whether it started, and what it printed
+floon plugin run ci-status run      # does what a command does
+floon plugin show ci-status checks  # prints what a panel or page shows
+```
+
+`check` finds most mistakes before the plugin runs. Without it a wrong type
+goes unnoticed, as nothing checks types when the plugin starts. The others
+show whether it does what it should.
+
+## The program
+
+```ts
+import { floon, panesOf } from "floon";
+
+floon.on("agent.attention", async ({ pane, attention }) => {
+  if (attention !== "needs_you") return;
+  const { workspace } = await floon.now("workspace.changed");
+  const project = workspace.projects.find((one) => panesOf(one).some(({ id }) => id === pane));
+  await fetch("https://ntfy.sh/my-topic", { method: "POST", body: `${project?.name} needs you` });
+});
+```
+
+`floon` is all there is to import; floon brings it along.
+
+| | |
+|---|---|
+| `floon.on(event, handler)` | Calls `handler` from now on. For events that say how things are, such as `workspace.changed`, at once with how they are now |
+| `await floon.now(event)` | How things are right now, for `workspace.changed`, `workspace.overview`, `workspace.activity`, `agent.sessions` and the other events ending in `.changed` |
+| `floon.call(method, params)` | Has floon do something, or asks it. Gives the result, or throws a `FloonError` |
+| `floon.command(id, handler)` | What a [command](#commands) does |
+| `await floon.settings()` | What the user [set](#settings-and-secrets) |
+| `floon.view(id, render)`, `floon.refresh(id)` | What a [panel or page](#panels-and-pages) shows; shows it anew |
+| `await floon.marks(marks)` | Sets the plugin's [marks](#marks), such as "2 failed" on a project |
+| `await floon.notify(message, tone)` | Tells the user something, in one line that goes away by itself |
+| `await floon.ask(question)` | [Asks the user](#questions), and waits for the answer |
+| `floon.data` | The plugin's own folder, to keep files in |
+| `floon.rights()` | What it may do in floon |
+| `floon.version()` | floon's version |
+
+**Every event and method is in the [reference](protocol-reference.md)**, with
+the right it needs. In a terminal, look up any by its name; it prints what
+it carries, down to the last field:
+
+```sh
+floon plugin docs workspace.changed agent.prompt   # events, methods, types
+floon plugin docs floon.view Row                   # what `floon` has
+floon plugin docs --reference                      # the list of them all
+```
+
+The types come with `floon` too, by the same names:
+`import { floon, type Project } from "floon"`. The one you meet most:
+
+```ts
+workspace.projects[0]          // { id, name, root, tabs }, root is its folder
+panesOf(project)[0]            // { id, cwd, name, session }, one terminal
+```
+
+Good to start from:
+
+| To know | Use | Right |
+|---|---|---|
+| An agent waits for the user, or finished a turn of 10 seconds or more | event `agent.attention` | `agents.read` |
+| Which agents work or wait, right now | event `workspace.overview` | `workspace.read` |
+| What an agent asks | event `workspace.activity` | `workspace.read` |
+| What was said | `agent.watch`, then event `agent.conversation` | `agents.read` |
+| Projects, tabs and panes | event `workspace.changed` | `workspace.read` |
+| What git says about a folder | `files.watch`, then event `git.status` | `files.read`, `git.read` |
+
+| To do | Use | Right |
+|---|---|---|
+| Prompt an agent | `agent.prompt` | `agents` |
+| Start an agent with something to do | `tab.create` with `launch: { type: "agent", agent: "codex", prompt }`; which are installed says `agent.sessions` | `workspace` |
+| Open a tab or project | `tab.create`, `project.create` | `workspace` |
+| Run a terminal program in a tab | `tab.create` with `launch: { type: "run", command: "exec lazygit" }` | `workspace` |
+
+### Commands
+
+A command is something the user starts. Name it in the manifest, and say in
+the program what it does:
+
+```toml
+[[commands]]
+id = "run"
+title = "Run the tests"
+menus = ["project", "terminal"]
+```
+
+```ts
+floon.command("run", async ({ project, pane, file }) => {
+  const { workspace } = await floon.now("workspace.changed");
+  const chosen = workspace.projects.find(({ id }) => id === project);
+  if (!chosen) throw new Error("Choose a project first");
+  return `All tests of ${chosen.name} pass`;
+});
+```
+
+- The user finds it in the `menus` named, of a `project`, a `terminal` or a
+  `file` (folders too), and in the list of commands (Alt+X), except one for
+  files alone. A script runs it with `floon plugin run ci-status run`.
+- **`project`, `pane` and `file` say what it was chosen for**: two ids, to
+  look up in the workspace as above, and a path. Each may be missing: from
+  the list or a key, it is where the user is, without a file.
+- The text it returns shows to the user, in one line, and so does the
+  message of an error it throws. Return nothing where there is nothing to
+  say. It may take as long as it needs; floon does not wait.
+- To take the user somewhere, such as to a tab you made for them, return
+  `{ show: { tab } }`, or `{ pane }` or `{ project }` in it; `message` may
+  stand beside `show`. Nothing else moves what the user looks at.
+- **A key is the user's choice.** Say in the `README.md` which would fit; it
+  goes to `config.toml` (`floon config path`):
+
+```toml
+[keys.plugins]
+"ci-status.run" = "alt+t"
+```
+
+A plugin with nothing but commands, panels and pages need not run all the
+time. With `start = "when_used"` in the manifest it starts when a command is
+chosen or a view shows, and ends once it had nothing to do for 30 seconds.
+It hears no events in between; its marks stay until floon ends. While a
+view shows, or a command, an action or a question is not done, it runs on.
+
+### Panels and pages
+
+A plugin says **what there is to see, and floon draws it**, in the window
+today and in other interfaces later. Name each view in the manifest:
+
+```toml
+[[views]]
+id = "checks"
+title = "Checks"               # up to 24 characters
+place = "panel"                # beside Files, Git and DB; or "tab", a whole page
+```
+
+and say in the program what it shows:
+
+```ts
+import { floon } from "floon";
+
+interface Check { name: string; ok: boolean; url: string }
+let checks: Check[] = [];
+
+async function load(): Promise<void> {
+  const answer = await fetch("https://api.example.com/checks");
+  if (!answer.ok) throw new Error(`The server says ${answer.status}`);
+  checks = (await answer.json()) as Check[];
+}
+
+floon.view("checks", async () => {
+  if (checks.length === 0) await load();
+  return [
+    { type: "heading", text: "Last run" },
+    {
+      type: "list",
+      empty: "No checks yet",
+      rows: checks.map((check) => ({
+        title: check.name,
+        detail: check.ok ? "passed" : "failed",
+        status: check.ok ? "good" : "bad",
+        action: () => `${check.name} is at ${check.url}`,
+        actions: { "Forget it": () => void (checks = checks.filter((other) => other !== check)) },
+      })),
+    },
+    { type: "buttons", buttons: { Refresh: load } },
+  ];
+});
+
+setInterval(() => load().then(() => floon.refresh("checks"), console.error), 60_000);
+```
+
+- **`render` is called when the user opens the view, after each of its
+  actions, and by `floon.refresh`** — never for a view nobody sees. Keep
+  what you know in variables, change them, and it is drawn anew. Fetching
+  again is yours to do, as `Refresh` and the timer do above.
+- It is given `{ project }`, the project the user is in. A view is for one
+  project; the same view in another is rendered apart.
+- An action is a function. It may be `async`, and returns what a
+  [command](#commands) does: nothing, a line for the user, or `{ show }`.
+  An error it throws is said to the user.
+- An error `render` throws shows in place of the view, so throw one that
+  says what to do.
+- The user finds panels in the tools panel, and pages in a project's menu,
+  behind the `+` of the tabs and in the list (Alt+X).
+
+**See what you made** without the window, and choose something in it by its
+title, one in a row's menu after the row's:
+
+```sh
+floon plugin show ci-status checks
+floon plugin show ci-status checks --choose "Refresh" --choose "lint > Forget it"
+```
+
+It opens the view as a window would, and prints what it shows then. `--json`
+prints the blocks themselves, `--project` names another project than the one
+you are in. What the plugin [asks](#questions) waits for an answer in the window,
+unless you give one: `--answer yes`, `--answer no`, or the fields by their
+ids, `--answer '{"title": "Milk"}'`. `floon plugin run` takes it too.
+
+What a view can show, one below the other. A plain string is a paragraph,
+and `false` or `undefined` is left out, for `failed && "…"`:
+
+| `type` | Shows | |
+|---|---|---|
+| `heading` | What follows | `text` |
+| `text` | A paragraph | `text`, `tone` |
+| `list` | Rows to go through | `rows` of `title`, `detail`, `status`, `action`, `actions`; `empty`, said without rows |
+| `table` | Rows in columns | `columns`, each a title or `{ title, number: true }`; `rows` of `cells`, `action`, `actions` |
+| `progress` | How far something is | `title`, `done` from 0 to 1; without `done`, nobody knows |
+| `buttons` | Things to do that belong to no row | `buttons`, by title |
+
+A row's `action` is what Enter or a click does, `actions` its menu, by
+title. `status` and `tone` say what is meant, never a colour: `plain`,
+`quiet`, `good`, `warning`, `bad` or `busy`.
+
+A view has room for 200 blocks and 2000 rows. Show the first ones, and a
+button for more: nobody reads 2000 rows, and each time all are sent.
+
+For something blocks cannot show, run a terminal program in a tab:
+`tab.create` with `launch`. That needs the right `workspace`, which counts
+as full access.
+
+### Marks
+
+A word or two about a project, tab or terminal, shown wherever that is
+listed. One without `at` stands in the status bar:
+
+```ts
+await floon.marks([
+  { at: { project }, text: "2 failed", tone: "bad" },
+  { text: "CI down", tone: "warning" },
+]);
+```
+
+Each call sets all marks in place of those before; `[]` removes them.
+
+### Questions
+
+```ts
+const filled = await floon.ask<{ title?: string; lane: string }>({
+  title: "New task",
+  fields: [
+    { id: "title", title: "Title" },
+    { id: "lane", title: "Lane", kind: "choice", options: ["To do", "Done"], value: "To do" },
+  ],
+  confirm: "Add",
+});
+if (!filled) return;           // cancelled
+```
+
+Without `fields` it is a yes or no, for before something that cannot be
+undone: `if (!(await floon.ask({ title: "Merge #12?", confirm: "Merge" }))) return;`
+
+- The kinds of fields are those of [settings](#settings-and-secrets); what
+  you need again, such as a token, belongs there. A field left empty is
+  missing from the answer.
+- **Ask only right after the user did something**, in a command or an
+  action: a question comes up over whatever they are doing.
+- To tell them something, use `floon.notify`: at most 5 in 10 seconds, and
+  only what is worth being interrupted for.
+
+### Settings and secrets
+
+What differs from user to user is a setting, never a line to change in the
+program:
+
+```toml
+[[settings]]
+id = "token"
+title = "GitHub token"
+description = "To read private repositories"
+kind = "secret"
+
+[[settings]]
+id = "every"
+title = "Minutes between checks"
+kind = "number"
+default = 5
+```
+
+```ts
+const { token, every } = await floon.settings<{ token?: string; every: number }>();
+```
+
+| `kind` | A value is |
+|---|---|
+| `text` | Text |
+| `secret` | Text that floon shows nowhere, kept in a file only the user can read |
+| `number` | A whole number |
+| `switch` | `true` or `false`; without a `default`, `false` |
+| `choice` | One of `options = ["…", "…"]` |
+
+One without a `default` is missing until the user set it: say so, or do
+without. Ask for the settings where you need them, and they are as the user
+last set them; `floon.on("plugin.settings", …)` tells of a change.
+
+The user sets them in floon, under **Plugins**, where each shows with its
+`title` and `description`; or in a terminal:
+
+```sh
+floon plugin set ci-status             # lists them
+floon plugin set ci-status every 10
+floon plugin set ci-status token       # asks for it, so that it shows nowhere
+```
+
+**Never ask the user to give a secret to a coding agent**, or to write it
+in a file of the plugin.
+
+### Errors
+
+```ts
+import { floon, FloonError, type PaneId } from "floon";
+
+export async function interrupt(pane: PaneId): Promise<void> {
+  try {
+    await floon.call("agent.interrupt", { pane });
+  } catch (error) {
+    if (error instanceof FloonError && error.kind === "no_agent") return;
+    throw error;
+  }
+}
+```
+
+`kind` is the name of the error, listed with each method in the reference.
+An error in a handler is printed to the log, and the plugin goes on. One
+nobody catches ends it: floon starts it again after 1, 2, 4 and 8 seconds,
+and turns it off after the fifth time in a row.
+
+### How it runs
+
+- It runs as long as floon does, unless it starts `when_used`. Keep listening; a program that ends by
+  itself is not started again until a file changes.
+- It runs once, not once per window, and also where floon has no window.
+- When floon is done with it, its input ends, and it has 2 seconds to end.
+- `console.log` goes to the log. Standard output itself is for floon.
+- What it holds in memory is gone after a restart. Keep files in
+  `floon.data`; it stays until the plugin is removed:
+  `await Bun.write(floon.data + "/seen.json", JSON.stringify(seen))`.
+- It is held to 500 messages to floon a second.
+- **Do not go round in circles:** a plugin that prompts an agent once it is
+  done is told again when that prompt is done. Count, and stop.
+
+### Libraries
+
+Bun runs the program, so all of Bun, most of Node and `fetch` are there. For
+a library from npm, name it in `package.json`; floon fetches it, without
+running its scripts:
+
+```json
+{ "dependencies": { "ms": "2.1.3" } }
+```
+
+Most plugins need none. Commit `bun.lock`, not `node_modules`.
+
+## The manifest
+
+`plugin.toml`, all of it:
+
+```toml
+id = "ci-status"               # lowercase letters, digits, dashes; never changes
+name = "CI status"
+description = "Tells you when a check fails"
+version = "1.0.0"
+protocol = 3
+main = "main.ts"
+start = "always"               # or "when_used", with commands or views
+
+# What it asks for. All may be left out.
+rights = ["workspace.read", "agents.read"]
+net = ["api.github.com", "*.example.com", "localhost:8080"]
+read = ["projects", "~/notes"]
+write = ["~/notes/plugin"]
+
+# For others, once it is published, which needs `author` and `license`.
+author = "Your name"
+license = "MIT"
+homepage = "https://example.com"
+repository = "https://github.com/you/ci-status"
+categories = ["git", "notifications"]
+icon = "icon.svg"
+images = ["images/one.png", "images/two.png"]
+
+# What the user can do with it, and set. Up to 30 each.
+[[commands]]
+id = "run"
+title = "Check now"
+menus = ["project"]            # or "terminal", "file"; may be left out
+
+[[views]]
+id = "checks"
+title = "Checks"
+place = "panel"                # or "tab"
+
+[[settings]]
+id = "branch"
+title = "Branch"
+description = "The one to check"
+kind = "choice"                # or "text", "secret", "number", "switch"
+options = ["main", "current"]
+default = "main"
+```
+
+- **`icon`:** an SVG or PNG, square, up to 512 KB.
+- **`images`:** up to 8, as PNG, JPEG, WebP or GIF, up to 5 MB each; the
+  first stands for the plugin.
+- **`categories`:** up to 3 of `agents`, `appearance`, `databases`, `files`,
+  `git`, `notifications`, `productivity`, `services`, `testing`, `other`.
+- A `README.md` beside it says more.
+
+## What it may do
+
+A plugin may do nothing but run and keep files of its own until the user
+allows what its manifest asks for. **Ask for the least that works**: the
+user sees the list.
+
+| Key | What it opens |
+|---|---|
+| `rights` | Parts of floon, below |
+| `net` | Hosts, over HTTP and HTTPS. `*.example.com` is all below it, `*` any. A port other than 80 and 443 is named: `localhost:8080`. A computer in the user's own network only by its exact name |
+| `read` | Folders and files, from `/` or `~/`. `"projects"` is the folders of all the user's projects |
+| `write` | The same, but for `"projects"`. It may read these too |
+| `access = "full"` | Everything the user can do, in place of `net`, `read` and `write` |
+
+| Right | Lets it |
+|---|---|
+| `workspace.read`, `workspace` | See projects, tabs and what runs; change them |
+| `agents.read`, `agents` | Read conversations; prompt, answer, interrupt |
+| `terminals.read`, `terminals` | Read screens; type |
+| `files.read`, `files` | Find files in projects; create, rename, delete |
+| `git.read`, `git` | Read status, diffs, history; commit, push, switch |
+| `databases.read`, `databases` | Read projects' databases; change them |
+| `disk`, `screenshots`, `sharing` | See the [reference](protocol-reference.md) |
+
+`agents` includes `agents.read`, and so on. Each method needs exactly one
+right, and one refused says which: ``This needs the right `agents` ``.
+
+Files and repositories are those of the user's projects, wherever floon is
+asked for them. **What stands in a file, a plugin reads itself**, with Bun or
+Node, and needs its folder in `read` for that: `files.read` finds files and
+says what changed, and no right opens them. A plugin for others asks for
+`read = ["projects"]`, as it cannot know their folders. It starts again when
+the user adds or removes a project; one that holds the user's whole home
+folder is not there for it.
+
+`workspace`, `agents`, `terminals`, `files`, `databases`, `sharing`, any
+`write` and `access = "full"` show as **full access**, as they reach beyond
+any limit: what is typed into a terminal or run in a new tab runs as the
+user, and a file changed may be run later. That is no reason against them,
+but the user has to trust such a plugin. One that only listens and reaches a
+host needs none of them.
+
+The rest is the sandbox's: another host, folder or program is not there for
+the plugin, nor for a program it starts. Most need no more than a right or
+two and a host.
+
+**A plugin you add, and one that asks for more than before**, waits until the
+user allows it, even one that asks for nothing: in the window or with
+`floon plugin allow ci-status`. One made with `new` is allowed. A coding
+agent asks its user to do that, does not do it itself, and goes on once
+`floon plugin list` says that the plugin runs.
+
+## When it does not work
+
+`floon plugin list` says how each plugin is, `floon plugin log` why.
+
+| What you see | What to do |
+|---|---|
+| "asks for your permission" | **Plugins** in floon's bottom bar, or `floon plugin allow <id>` |
+| "This needs the right …" | Add it to `rights` |
+| "Not allowed to reach …" | Add the host to `net` |
+| A file that is there is not found | Add its folder to `read`, or `"projects"` |
+| "… is in no project" | floon finds and compares files in projects only; read others with `read` |
+| A panel stays empty | Call `floon.view` for it as the program starts |
+| "The plugin does not say what … does" | Call `floon.command` for it as the program starts |
+| "did not initialize" | `main.ts` has to import `floon` |
+| Nothing at all happens | Is it the right event? Print it, and see the log |
+
+## Using and sharing it
+
+**Plugins** in floon's bottom bar shows the plugins, what each may do, its
+settings and its log, and adds, updates and removes them. **Discover** there
+searches the plugins others published, and installs one with a click. In a
+terminal:
+
+```sh
+floon plugin search github         # in the plugin list; without a word, all
+floon plugin add ci-status         # from there, by its id
+floon plugin add github.com/you/ci-status  # from a repository; floon keeps a copy
+floon plugin add ./ci-status       # uses a folder where it is
+floon plugin update                # all that have a newer version; or name one
+floon plugin list
+floon plugin run ci-status         # its commands; with one, runs it
+floon plugin show ci-status        # its views; with one, prints what it shows
+floon plugin set ci-status         # its settings
+floon plugin disable ci-status     # and enable, restart
+floon plugin remove ci-status      # forgets it and its data; your folder stays
+```
+
+**To share one, push its folder to a git repository** of its own, with
+`plugin.toml` at the top. Others add it by its address, and allow what it
+asks for. Any host does, over https or ssh, a private one too for those git
+lets in.
+
+- **Raise `version` with each release.** floon looks once a day whether the
+  main branch has another one, and offers it; the user updates. A change
+  without a new version is offered to nobody.
+- **An update that asks for more** waits until the user allows that.
+- **`#v1.2.0` after the address** stays with a tag, a branch or a commit.
+- **Libraries** are fetched when it is installed, those of `bun.lock` if
+  that is in the repository: put it there, and leave `node_modules` out.
+- **Try it as others get it:** `floon plugin remove ci-status`, then add it by
+  its address. In a copy, links lead nowhere and nothing is built.
+
+## Publishing it
+
+Listed plugins are found under **Discover** and with `floon plugin search`.
+The code stays in your repository; the list,
+[floon-dev/plugins](https://github.com/floon-dev/plugins), has one small file
+for each plugin, which floon writes.
+
+1. **Say what it is** in `plugin.toml`: `author` and `license` are needed. A
+   good `description` is one sentence on what it does for the user. Add
+   `categories`, and `icon`, `images` and a `README.md` for its page.
+2. **Push it** to a public repository, over https, with `plugin.toml` at the
+   top.
+3. **Publish it** from its folder:
+
+```sh
+floon plugin check                 # is it right?
+floon plugin publish --print       # what would be listed; sends nothing
+floon plugin publish               # asks, and opens the pull request
+```
+
+It checks the plugin, fetches it as others would, and opens the pull request
+through GitHub's program `gh`, as you. Without `gh` it gives you a link that
+does the same in the browser. A coding agent runs it too, and stops before
+anything is sent: **the user has to agree**, then `floon plugin publish --yes`.
+
+- **For a new version,** raise `version`, push, and publish again. Users get
+  exactly the commit that is listed, never what you pushed since.
+- **What it asks for is listed too,** and shown before it is installed. If the
+  plugin asks for more than that, it is not started before the user allows it.
+
+## Other languages
+
+A plugin can be any program that reads and writes lines of text. Name how
+to run it in place of `main`:
+
+```toml
+run = ["php", "main.php"]
+```
+
+It speaks the [protocol](protocol.md) itself: one JSON message a line, read
+from standard input, written to standard output, beginning with
+`initialize`. What it prints for people goes to standard error. The user
+needs the language installed for all users, such as in `/usr/bin`. A program
+of its own folder is `run = ["./plugin"]`.
+
+It gets out through a proxy only, named in `HTTP_PROXY` and `HTTPS_PROXY`,
+which not every language uses by itself. `FLOON_PLUGIN_DATA` is its folder.
+`tests/plugins/notifier-php` in floon's repository is an example.

@@ -6,7 +6,10 @@ use std::sync::Arc;
 use model::{PaneId, ProjectId, TabId};
 use serde::{Deserialize, Serialize};
 
-use crate::{AskId, DatabaseReply, DiskReply, Entry, Found, GitReply, InviteId, Topic};
+use crate::{
+    AskId, DatabaseReply, DiskReply, Entry, Found, GitReply, InviteId, PluginAdded, PluginAnswered,
+    PluginLog, PluginRan, PluginsFound, Topic,
+};
 
 /// The answer to a request.
 #[derive(Debug, Clone, PartialEq)]
@@ -25,6 +28,15 @@ pub enum Answer {
     Image(ImageData),
     File(FileData),
     Invited(Invited),
+    PluginAdded(PluginAdded),
+    /// What a search of the public list of plugins found.
+    PluginsFound(PluginsFound),
+    /// The end of a plugin's log.
+    PluginLog(PluginLog),
+    /// What came of a plugin's command.
+    PluginRan(PluginRan),
+    /// What the user answered a plugin.
+    PluginAnswered(PluginAnswered),
     /// Someone asks to join: what waits for the owner now. Within floon.
     Asked(AskId),
     Failed(Failure),
@@ -207,6 +219,10 @@ codes! {
     TransactionOver = -32043,
     /// A change to a row failed, and none was made: `data` says which.
     ChangeFailed = -32044,
+    /// The plugin cannot be used as it is, or asks for something else by now.
+    PluginRefused = -32050,
+    /// The plugin did not do it; the message is what it said.
+    PluginFailed = -32051,
 }
 
 impl From<&model::Error> for ErrorCode {

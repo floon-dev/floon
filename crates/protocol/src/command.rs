@@ -3,15 +3,16 @@
 use std::path::PathBuf;
 
 use model::{
-    Axis, Branch, Origin, PaneId, PanelKind, PersonId, Preview, ProjectColor, ProjectId, Sheet,
-    TabId, Target, Tool,
+    Axis, Branch, Origin, PaneId, PanelKind, PersonId, PluginView, Preview, ProjectColor,
+    ProjectId, Sheet, TabId, Target, Tool,
 };
 use screen::{GridSize, KeyInput, MouseInput, Scroll};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     AskId, DatabaseRequest, DeviceRequest, DiskRequest, ErrorCode, Failure, FileOp, GitRequest,
-    InviteId, Launch, SyncMode, Topic, UpdateRequest, VisitRequest, WindowUse, wire::PushAddress,
+    InviteId, Launch, PluginRequest, PluginViewIn, SyncMode, Topic, UiRequest, UpdateRequest,
+    VisitRequest, WindowUse, wire::PushAddress,
 };
 
 /// Names a request of one client: the answers to it repeat it. Clients
@@ -95,6 +96,19 @@ pub enum Command {
     /// one that does already.
     #[serde(rename = "database.open_sheet")]
     OpenSheet { project: ProjectId, sheet: Sheet },
+    /// Opens a tab that shows a plugin's page, or shows the one that does
+    /// already.
+    #[serde(rename = "plugin.open_tab")]
+    OpenPage {
+        project: ProjectId,
+        #[serde(flatten)]
+        view: PluginView,
+    },
+    /// Sets the plugins' views the client shows, in place of those before:
+    /// it is told what they show (`plugin.view`), now and after every
+    /// change.
+    #[serde(rename = "plugin.watch_views")]
+    WatchPlugins { views: Vec<PluginViewIn> },
     /// Closes a tab with all that runs in it.
     #[serde(rename = "tab.close")]
     CloseTab { tab: TabId },
@@ -321,6 +335,13 @@ pub enum Command {
     /// `update.changed`.
     #[serde(untagged)]
     Update(UpdateRequest),
+    /// Adds a plugin, allows it what it asks for, or changes one; what came
+    /// of it shows in `plugin.changed`.
+    #[serde(untagged)]
+    Plugin(PluginRequest),
+    /// For a plugin: shows something of its own, or asks the user.
+    #[serde(untagged)]
+    Ui(UiRequest),
 }
 
 /// A file that comes with a prompt.
@@ -366,6 +387,12 @@ pub enum ViewCommand {
     /// Chooses what the tools panel shows.
     #[serde(rename = "view.select_tool")]
     SelectTool { tool: Tool },
+    /// Shows a plugin's panel in the tools panel.
+    #[serde(rename = "view.select_plugin_panel")]
+    SelectPluginPanel {
+        #[serde(flatten)]
+        panel: PluginView,
+    },
     /// Unfolds or folds a folder in the file browser.
     #[serde(rename = "view.set_folder_expanded")]
     SetFolderExpanded { folder: PathBuf, expanded: bool },
@@ -382,22 +409,23 @@ pub enum ViewCommand {
     GroupChangesByFolder { by_folder: bool },
 }
 
-/// Folders, roots or panes a request names at most: more than any screen
+/// Folders, roots, panes or views a request names at most: more than any screen
 /// shows, few enough that no request ties up the engine.
 pub const MOST_NAMED: usize = 256;
 
 impl Command {
-    /// Refuses one that names more folders, roots or panes than
+    /// Refuses one that names more folders, roots, panes or views than
     /// [`MOST_NAMED`].
     pub fn check_named(&self) -> Result<(), Failure> {
         let named = match self {
             Self::WatchFolders { folders } => folders.len(),
             Self::FindFiles { roots, .. } => roots.len(),
             Self::WatchConversations { panes } | Self::WatchScreens { panes } => panes.len(),
+            Self::WatchPlugins { views } => views.len(),
             _ => 0,
         };
         if named > MOST_NAMED {
-            let why = format!("At most {MOST_NAMED} folders or panes at once");
+            let why = format!("At most {MOST_NAMED} at once");
             return Err(Failure::new(ErrorCode::NotAllowed, why));
         }
         Ok(())
@@ -412,6 +440,7 @@ impl Command {
             | Self::RemoveProject { .. }
             | Self::CreateTab { .. }
             | Self::OpenSheet { .. }
+            | Self::OpenPage { .. }
             | Self::CloseTab { .. }
             | Self::SplitPane { .. }
             | Self::ClosePane { .. } => true,
@@ -472,6 +501,30 @@ impl Command {
         }
     }
 
+    /// The files and folders it names that are in a project as a rule: all
+    /// but a project's own folder, repositories, and what `disk` is asked,
+    /// which is about the whole computer.
+    #[must_use]
+    pub fn paths(&self) -> Vec<PathBuf> {
+        match self {
+            Self::WatchFolders { folders } => folders.clone(),
+            Self::FindFiles { roots, .. } => roots.clone(),
+            Self::File(
+                FileOp::CreateFile { path }
+                | FileOp::CreateFolder { path }
+                | FileOp::Trash { path },
+            ) => vec![path.clone()],
+            Self::File(FileOp::Rename { from, to }) => vec![from.clone(), to.clone()],
+            Self::Git(GitRequest::Commit { files, .. }) => files.clone(),
+            Self::Git(GitRequest::Diff {
+                source: crate::DiffSource::WorkTree { repository, path },
+            }) => {
+                vec![repository.join(path)]
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// The project, tab or pane the command is about, if one.
     #[must_use]
     pub fn target(&self) -> Option<Target> {
@@ -486,7 +539,8 @@ impl Command {
             | Self::ContinueSynced { project, .. }
             | Self::MoveProject { project, .. }
             | Self::CreateTab { project, .. }
-            | Self::OpenSheet { project, .. } => Some(Target::Project(*project)),
+            | Self::OpenSheet { project, .. }
+            | Self::OpenPage { project, .. } => Some(Target::Project(*project)),
             Self::CloseTab { tab } | Self::MoveTab { tab, .. } | Self::ResizeSplit { tab, .. } => {
                 Some(Target::Tab(*tab))
             }
@@ -524,6 +578,9 @@ impl Command {
             | Self::Database(_)
             | Self::Disk(_)
             | Self::Update(_)
+            | Self::Plugin(_)
+            | Self::WatchPlugins { .. }
+            | Self::Ui(_)
             | Self::DismissScreenshot { .. }
             | Self::ClearScreenshots
             | Self::CancelInvite { .. }
@@ -541,6 +598,16 @@ impl Command {
 }
 
 impl ViewCommand {
+    /// Goes to `target`, wherever it is.
+    #[must_use]
+    pub fn to(target: Target) -> Self {
+        match target {
+            Target::Project(project) => Self::SelectProject { project },
+            Target::Tab(tab) => Self::SelectTab { tab },
+            Target::Pane(pane) => Self::RevealPane { pane },
+        }
+    }
+
     /// The project, tab or pane the command is about, if one.
     #[must_use]
     pub fn target(&self) -> Option<Target> {
@@ -553,6 +620,7 @@ impl ViewCommand {
             Self::SetAllExpanded { .. }
             | Self::UpdatePanel { .. }
             | Self::SelectTool { .. }
+            | Self::SelectPluginPanel { .. }
             | Self::SetFolderExpanded { .. }
             | Self::ResetFolders
             | Self::SetHiding { .. }

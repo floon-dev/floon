@@ -19,6 +19,7 @@ pub mod empty;
 pub mod file_icons;
 pub mod file_search;
 pub mod files;
+pub mod form;
 pub mod grid;
 pub mod join;
 pub mod lines;
@@ -30,8 +31,11 @@ pub mod panes;
 pub mod phone;
 pub mod picker;
 pub mod placement;
+pub mod plugin_view;
+pub mod plugins_dialog;
 pub mod project_settings;
 pub mod qr;
+pub mod question_dialog;
 pub mod screenshots;
 pub mod share;
 pub mod sheet;
@@ -53,8 +57,8 @@ pub mod wording;
 pub use context::{ViewContext, unix_now};
 pub use draw::{
     Align, Button, ICON_BUTTON, Row, buttons_before, buttons_ending, card, centered,
-    dialog_buttons, fill_rounded, fill_row, floating_card, lift_text, list_scrollbar, panel_card,
-    panel_title, pill, pill_width, put, round_ends, slot, widen,
+    dialog_buttons, fill_rounded, fill_row, floating_card, letter_tile, lift_text, list_scrollbar,
+    panel_card, panel_title, pill, pill_width, put, round_ends, slot, widen,
 };
 /// Text of the pills and headings for agents asking the user something.
 pub const NEEDS_YOU: &str = "Needs you";

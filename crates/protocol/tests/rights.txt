@@ -38,6 +38,21 @@ database.trust_host                      -              | -     -     -
 database.set_writable                    -              | -     -     -
 database.commit                          -              | -     -     -
 database.rollback                        -              | -     -     -
+plugin.open_tab                          -              | -     -     -
+plugin.allow                             -              | -     -     -
+plugin.enable                            -              | -     -     -
+plugin.restart                           -              | -     -     -
+plugin.update                            -              | -     -     -
+plugin.look_for_updates                  -              | -     -     -
+plugin.remove                            -              | -     -     -
+plugin.set                               -              | -     -     -
+plugin.watch_views                       -              | -     -     -
+plugin.answer                            -              | -     -     -
+plugin.add                               -              | -     -     -
+plugin.search                            -              | -     -     -
+plugin.read_log                          -              | -     -     -
+plugin.run                               -              | -     -     -
+plugin.act                               -              | -     -     -
 sync.continue                            -              | -     -     -
 sync.set_project                         -              | -     -     -
 sync.set                                 -              | -     -     -
@@ -56,6 +71,7 @@ view.reset_folders                       yes            | -     -     -
 view.group_changes_by_folder             yes            | -     -     -
 view.set_hiding                          yes            | -     -     -
 view.select_tool                         yes            | -     -     -
+view.select_plugin_panel                 yes            | -     -     -
 view.update_panel                        yes            | -     -     -
 terminal.input key                       yes            | -     yes   -
 terminal.input mouse                     yes            | -     yes   -
@@ -103,6 +119,10 @@ visit.close_pairing                      -              | -     -     -
 visit.send                               -              | -     -     -
 visit.watch_screens                      -              | -     -     -
 update.check                             -              | -     -     -
+ui.show                                  -              | -     -     -
+ui.set_marks                             -              | -     -     -
+ui.notify                                -              | -     -     -
+ui.ask                                   -              | -     -     -
 window.use                               -              | -     -     -
 floon.stop                               -              | -     -     -
 disk.check_folder                        -              | -     -     -
