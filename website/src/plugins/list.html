@@ -38,15 +38,15 @@
   </section>
 
   [[?featured]]
-  <section class="mx-auto max-w-[1200px] px-6 pt-10 pb-8 max-[600px]:px-3.5 max-[600px]:pt-6" aria-labelledby="featured-title" data-aside>
-    <h2 class="px-1 font-round text-[34px] leading-[1.1] font-[560] tracking-[-0.032em] max-[600px]:text-[28px]" id="featured-title">Good to start with</h2>
+  <section class="mx-auto max-w-[1200px] px-6 pt-10 [[?listed]]pb-8[[/listed]][[?all_large]]pb-20 max-[600px]:pb-14[[/all_large]] max-[600px]:px-3.5 max-[600px]:pt-6" aria-labelledby="featured-title" data-aside>
+    <h2 class="px-1 font-round text-[34px] leading-[1.1] font-[560] tracking-[-0.032em] max-[600px]:text-[28px]" id="featured-title">[[starting]]</h2>
     <div class="mt-6 grid grid-cols-2 gap-5 max-[800px]:grid-cols-1 max-[600px]:gap-4">
       [[*picked]]
       [[?large]]
-      <article class="reveal [[sky]] group/card relative isolate col-span-2 grid grid-cols-[minmax(0,5fr)_minmax(0,7fr)] items-center gap-x-10 overflow-hidden rounded-[44px] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.55)] max-[800px]:col-span-1 max-[800px]:grid-cols-1 max-[600px]:rounded-[32px]">
+      <article class="reveal [[sky]] group/card relative isolate col-span-2 grid grid-cols-[minmax(0,5fr)_minmax(0,9fr)] items-center gap-x-10 max-[1150px]:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] max-[1150px]:gap-x-7 overflow-hidden rounded-[44px] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.55)] max-[800px]:col-span-1 max-[800px]:grid-cols-1 max-[600px]:rounded-[32px]">
         <span class="thread left-[108px] [--long:52px] max-[600px]:left-[68px] max-[600px]:[--long:34px]" aria-hidden="true"><span class="tile size-[104px] rounded-[30px] text-[23px] max-[600px]:size-[84px] max-[600px]:rounded-[24px]" data-icon>{{plugins tile}}</span></span>
         <div class="pt-[190px] pb-12 pl-14 max-[800px]:pr-8 max-[800px]:pb-8 max-[800px]:pl-14 max-[600px]:px-6 max-[600px]:pt-[142px]">
-          <h3 class="flex items-center gap-2 font-round text-[clamp(32px,3.600vw,44px)] leading-[1.06] font-[560] tracking-[-0.036em]"><a class="after:absolute after:inset-0" href="/plugins/[[id]]/" data-plugin="[[id]]">[[name]]</a>[[?official]]{{plugins official}}[[/official]]</h3>
+          <h3 class="flex items-center gap-2 font-round text-[clamp(32px,3.600vw,44px)] leading-[1.06] font-[560] tracking-[-0.036em]"><a class="after:absolute after:inset-0 after:z-[5]" href="/plugins/[[id]]/" data-plugin="[[id]]">[[name]]</a>[[?official]]{{plugins official}}[[/official]]</h3>
           <p class="mt-3 text-[20px] leading-[1.45] text-balance text-body max-[600px]:text-[18px]">[[description]].</p>
           <div class="mt-7 flex items-center gap-5">
             <a class="button button-ink relative z-10 h-12 px-7 text-[17px]" href="/plugins/[[id]]/#install" data-install="[[id]]" aria-label="Install [[name]]">Install</a>
@@ -54,7 +54,8 @@
           </div>
         </div>
         <div class="self-end pt-16 pr-0 max-[800px]:pt-0 max-[800px]:pl-14 max-[600px]:pl-6">
-          <div class="window relative w-[760px] rounded-tl-[20px] transition-transform duration-700 ease-out-soft group-hover/card:-translate-y-1.5 max-[600px]:w-[560px]"><img class="block h-auto w-full" src="[[picture]]" width="[[width]]" height="[[height]]" alt="[[name]] in floon" loading="lazy" decoding="async"></div>
+          <!-- The whole window; where there is no room for it, a second picture, which is mostly of the panel. -->
+          <div class="window relative rounded-tl-[20px] max-[800px]:max-h-[400px]"><picture>[[?closer]]<source media="(max-width: 800px)" srcset="[[closer]]">[[/closer]]<img class="block h-auto w-full" src="[[picture]]" width="[[width]]" height="[[height]]" alt="[[name]] in floon" loading="lazy" decoding="async"></picture></div>
         </div>
       </article>
       [[/large]]
@@ -63,7 +64,7 @@
         <span class="thread left-[88px] [--long:36px] max-[600px]:left-[62px] max-[600px]:[--long:30px]" aria-hidden="true"><span class="tile size-[84px] rounded-[24px] text-[19px] max-[600px]:size-[76px] max-[600px]:rounded-[22px]" data-icon>{{plugins tile}}</span></span>
         <div class="flex items-end justify-between gap-5 max-[1000px]:flex-col max-[1000px]:items-start px-[46px] pt-[146px] max-[600px]:px-6 max-[600px]:pt-[130px]">
           <div class="min-w-0">
-            <h3 class="flex items-center gap-2 font-round text-[30px] leading-[1.1] font-[560] tracking-[-0.032em] max-[600px]:text-[27px]"><a class="after:absolute after:inset-0" href="/plugins/[[id]]/" data-plugin="[[id]]">[[name]]</a>[[?official]]{{plugins official}}[[/official]]</h3>
+            <h3 class="flex items-center gap-2 font-round text-[30px] leading-[1.1] font-[560] tracking-[-0.032em] max-[600px]:text-[27px]"><a class="after:absolute after:inset-0 after:z-[5]" href="/plugins/[[id]]/" data-plugin="[[id]]">[[name]]</a>[[?official]]{{plugins official}}[[/official]]</h3>
             <p class="mt-2 line-clamp-3 min-h-[2.900em] text-[18px] leading-[1.45] text-body max-[600px]:min-h-0 max-[600px]:text-[17px]">[[description]]</p>
           </div>
           <a class="button button-ink relative z-10 mb-1 h-11 shrink-0 px-6 text-[16px]" href="/plugins/[[id]]/#install" data-install="[[id]]" aria-label="Install [[name]]">Install</a>
@@ -75,10 +76,23 @@
       [[/small]]
       [[/picked]]
     </div>
+    [[?all_large]]
+    <!-- What comes next is still half in the clouds. -->
+    <div class="reveal sky-dusk relative isolate mt-5 flex min-h-[224px] items-center overflow-hidden rounded-[44px] py-10 pr-[500px] pl-14 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.55)] max-[1000px]:pr-[370px] max-[800px]:block max-[800px]:pt-[246px] max-[600px]:pt-[200px] max-[800px]:pr-8 max-[800px]:pb-9 max-[600px]:mt-4 max-[600px]:rounded-[32px] max-[600px]:px-6 max-[600px]:pb-8">
+      <div class="absolute top-0 right-[56px] -z-10 h-[220px] w-[400px] max-[1000px]:right-[14px] max-[1000px]:h-[262px] max-[1000px]:[zoom:0.85] max-[800px]:h-[220px] max-[800px]:right-auto max-[800px]:[zoom:1] max-[800px]:left-1/2 max-[800px]:-translate-x-1/2 max-[600px]:[zoom:0.82]" aria-hidden="true">
+        <div class="hangs"><span class="thread left-[66px] [--long:62px]" style="--sway: 2.4deg; --time: 5s"><span class="tile size-[88px] rounded-[25px]"><svg class="size-[58%] opacity-75 blur-[5px]" viewBox="0 0 48 48" fill="none"><path d="M9 12a6 6 0 0 1 6-6h18a6 6 0 0 1 6 6v14a6 6 0 0 1-6 6H22l-9 8v-8a4 4 0 0 1-4-4z" fill="#FF7A5C"/></svg></span></span><span class="thread left-[204px] [--long:40px]" style="--sway: 1.6deg; --time: 6s"><span class="tile size-[112px] rounded-[32px]"><svg class="size-[58%] opacity-75 blur-[5px]" viewBox="0 0 48 48" fill="none"><rect x="7" y="22" width="9" height="19" rx="4" fill="#A893FF"/><rect x="20" y="7" width="9" height="34" rx="4" fill="#7C5CFF"/><rect x="33" y="15" width="9" height="26" rx="4" fill="#A893FF"/></svg></span></span><span class="thread left-[338px] [--long:74px]" style="--sway: 2.6deg; --time: 4.6s"><span class="tile size-[80px] rounded-[23px]"><svg class="size-[58%] opacity-75 blur-[5px]" viewBox="0 0 48 48" fill="none"><path d="M8 40C6 18 20 7 41 7c1 22-11 34-33 33Z" fill="#1FA971"/><path d="M8 40 27 21" stroke="#D7F5E6" stroke-width="4"/></svg></span></span></div>
+        <div class="absolute bottom-[2px] left-[54%] w-[700px] -translate-x-1/2 max-[1000px]:bottom-[26px] max-[1000px]:w-[640px] max-[800px]:bottom-[-14px] max-[800px]:left-1/2 max-[800px]:w-[900px] max-[600px]:bottom-[-2px] max-[600px]:w-[620px]"><img class="w-full max-w-none [mask-image:linear-gradient(#000_74%,transparent_98%)] motion-safe:animate-drift" src="/img/cloud-bank.webp" width="2200" height="588" alt="" loading="lazy" decoding="async"></div>
+      </div>
+      <div>
+        <h3 class="font-round text-[34px] leading-[1.1] font-[560] tracking-[-0.034em] max-[600px]:text-[28px]">More are on the way.</h3>
+        <p class="mt-2.5 max-w-[390px] text-[20px] max-[800px]:max-w-none leading-[1.45] text-balance text-body max-[600px]:text-[18px]">You will find them here, and under <b class="font-semibold whitespace-nowrap text-ink">Plugins › Discover</b> in floon.</p>
+      </div>
+    </div>
+    [[/all_large]]
   </section>
   [[/featured]]
 
-  [[?some]]
+  [[?listed]]
   <section class="mx-auto max-w-[1200px] px-6 pt-10 pb-20 max-[600px]:px-3.5 max-[600px]:pt-7 max-[600px]:pb-14" aria-labelledby="all-title" id="all">
     <h2 class="px-1 font-round text-[34px] leading-[1.1] font-[560] tracking-[-0.032em] max-[600px]:text-[28px]" id="all-title" aria-live="polite" data-heading>[[heading]]</h2>
     [[?chosen]]
@@ -98,7 +112,7 @@
     </div>
   </section>
   <template data-card>[[!blank]]</template>
-  [[/some]]
+  [[/listed]]
 
   [[?none]]
   <section class="mx-auto max-w-[1200px] px-6 pt-6 pb-16 text-center max-[600px]:px-3.5" aria-labelledby="none-title">

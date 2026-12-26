@@ -338,7 +338,7 @@
   @media (max-width: 389px) { .mobile { zoom: 0.59; } }
   @media (max-width: 345px) { .mobile { zoom: 0.53; } }
   @media (prefers-reduced-motion: no-preference) {
-    .mobile .arm, .mobile .thread, .thread.large { animation: hang var(--time, 6s) ease-in-out infinite alternate; }
+    .mobile .arm, .mobile .thread, .hangs .thread, .thread.large { animation: hang var(--time, 6s) ease-in-out infinite alternate; }
     .thread.large { --sway: 1.6deg; }
     .group\/card:hover .thread, .group\/card:focus-within .thread { animation: swing 2.2s var(--ease-out-soft); }
   }

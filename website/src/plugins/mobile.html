@@ -1,30 +1,23 @@
 <!-- A mobile, as it hangs over a cradle: the balloon carries the plugins,
      each on a thread. Every arm swings around the thread it hangs from. -->
+<!-- Where no plugin hangs yet, a drawing of one hangs for show. -->
 <div class="mobile" aria-label="Some of the plugins" role="group">
   <div class="absolute top-0 left-[120px] z-10 w-[196px]"><div class="origin-[50%_95%] motion-safe:animate-float"><span class="w-full [&>img]:drop-shadow-[0_26px_30px_rgba(176,66,36,0.28)]" data-balloon aria-hidden="true"><img src="/img/balloon.webp" width="648" height="744" alt="" fetchpriority="high"></span></div></div>
   <div class="arm top-[205px] left-[38px] w-[360px]" style="--sway: 1.500deg; --time: 6s">
     <svg class="absolute inset-0 overflow-visible" width="360" height="92" fill="none" stroke="#93493A" stroke-linecap="round" aria-hidden="true"><path d="M180 0V60" stroke-width="2"/><path d="M8 84Q180 38 352 84" stroke-width="5"/><path d="M8 82.500Q180 36.500 352 82.500" stroke="#fff" stroke-opacity=".45" stroke-width="1.200"/></svg>
-    [[?hanging]]
-    <a class="thread top-[83px] left-[10px] [--long:44px] [--sway:3deg] [--time:4.200s]" href="/plugins/[[to0]]/" aria-label="[[called0]]"><span class="tile size-[88px] rounded-[25px]"><img class="size-[60%]" src="[[tile0]]" alt=""></span></a>
-    <a class="thread top-[70px] left-[96px] [--long:150px] [--sway:2deg] [--time:5.600s]" href="/plugins/[[to1]]/" aria-label="[[called1]]"><span class="tile size-[72px] rounded-[21px]"><img class="size-[60%]" src="[[tile1]]" alt=""></span></a>
-    <a class="thread top-[62px] left-[204px] [--long:76px] [--sway:2.400deg] [--time:4.800s]" href="/plugins/[[to2]]/" aria-label="[[called2]]"><span class="tile size-[96px] rounded-[27px]"><img class="size-[60%]" src="[[tile2]]" alt=""></span></a>
-    [[/hanging]]
-    [[?kinds]]
-    <span class="thread top-[83px] left-[10px] [--long:44px] [--sway:3deg] [--time:4.200s]"><span class="tile size-[88px] rounded-[25px] text-accent-deep"><svg class="size-[52%]" aria-hidden="true"><use href="#p-panel"/></svg></span></span>
-    <span class="thread top-[70px] left-[96px] [--long:150px] [--sway:2deg] [--time:5.600s]"><span class="tile size-[72px] rounded-[21px] text-ink"><svg class="size-[52%]" aria-hidden="true"><use href="#p-net"/></svg></span></span>
-    <span class="thread top-[62px] left-[204px] [--long:76px] [--sway:2.400deg] [--time:4.800s]"><span class="tile size-[96px] rounded-[27px] text-ink"><svg class="size-[52%]" aria-hidden="true"><use href="#p-command"/></svg></span></span>
-    [[/kinds]]
+    [[?hangs0]]<a class="thread top-[83px] left-[10px] [--long:44px] [--sway:3deg] [--time:4.200s]" href="/plugins/[[to0]]/" aria-label="[[called0]]"><span class="tile size-[88px] rounded-[25px]"><img class="size-[60%]" src="[[tile0]]" alt=""></span></a>[[/hangs0]]
+    [[?hangs1]]<a class="thread top-[70px] left-[96px] [--long:150px] [--sway:2deg] [--time:5.600s]" href="/plugins/[[to1]]/" aria-label="[[called1]]"><span class="tile size-[72px] rounded-[21px]"><img class="size-[60%]" src="[[tile1]]" alt=""></span></a>[[/hangs1]]
+    [[?hangs2]]<a class="thread top-[62px] left-[204px] [--long:76px] [--sway:2.400deg] [--time:4.800s]" href="/plugins/[[to2]]/" aria-label="[[called2]]"><span class="tile size-[96px] rounded-[27px]"><img class="size-[60%]" src="[[tile2]]" alt=""></span></a>[[/hangs2]]
+    [[?kind0]]<span class="thread top-[83px] left-[10px] [--long:44px] [--sway:3deg] [--time:4.200s]" aria-hidden="true"><span class="tile size-[88px] rounded-[25px]">{{part drawn-pulls}}</span></span>[[/kind0]]
+    [[?kind1]]<span class="thread top-[70px] left-[96px] [--long:150px] [--sway:2deg] [--time:5.600s]" aria-hidden="true"><span class="tile size-[72px] rounded-[21px]">{{part drawn-moon}}</span></span>[[/kind1]]
+    [[?kind2]]<span class="thread top-[62px] left-[204px] [--long:76px] [--sway:2.400deg] [--time:4.800s]" aria-hidden="true"><span class="tile size-[96px] rounded-[27px]">{{part drawn-box}}</span></span>[[/kind2]]
     <div class="arm top-[83px] left-[266px] w-[170px]" style="--sway: 3.500deg; --time: 5.200s">
       <svg class="absolute inset-0 overflow-visible" width="170" height="60" fill="none" stroke="#93493A" stroke-linecap="round" aria-hidden="true"><path d="M85 0V27" stroke-width="2"/><path d="M6 40Q85 14 164 40" stroke-width="4.500"/><path d="M6 38.500Q85 12.500 164 38.500" stroke="#fff" stroke-opacity=".45" stroke-width="1.200"/></svg>
-      [[?hanging]]
-      <a class="thread top-[38px] left-[8px] [--long:122px] [--sway:2.400deg] [--time:5s]" href="/plugins/[[to3]]/" aria-label="[[called3]]"><span class="tile size-[66px] rounded-[19px]"><img class="size-[60%]" src="[[tile3]]" alt=""></span></a>
-      <a class="thread top-[28px] left-[92px] [--long:214px] [--sway:1.600deg] [--time:6.200s]" href="/plugins/[[to5]]/" aria-label="[[called5]]"><span class="tile size-[62px] rounded-[18px]"><img class="size-[60%]" src="[[tile5]]" alt=""></span></a>
-      <a class="thread top-[39px] left-[162px] [--long:52px] [--sway:3.200deg] [--time:4.400s]" href="/plugins/[[to4]]/" aria-label="[[called4]]"><span class="tile size-[78px] rounded-[22px]"><img class="size-[60%]" src="[[tile4]]" alt=""></span></a>
-      [[/hanging]]
-      [[?kinds]]
-      <span class="thread top-[38px] left-[8px] [--long:122px] [--sway:2.400deg] [--time:5s]"><span class="tile size-[66px] rounded-[19px] text-ink"><svg class="size-[52%]" aria-hidden="true"><use href="#p-page"/></svg></span></span>
-      <span class="thread top-[39px] left-[162px] [--long:52px] [--sway:3.200deg] [--time:4.400s]"><span class="tile size-[78px] rounded-[22px] text-accent-deep"><svg class="size-[52%]" aria-hidden="true"><use href="#p-setting"/></svg></span></span>
-      [[/kinds]]
+      [[?hangs3]]<a class="thread top-[38px] left-[8px] [--long:122px] [--sway:2.400deg] [--time:5s]" href="/plugins/[[to3]]/" aria-label="[[called3]]"><span class="tile size-[66px] rounded-[19px]"><img class="size-[60%]" src="[[tile3]]" alt=""></span></a>[[/hangs3]]
+      [[?hangs5]]<a class="thread top-[28px] left-[92px] [--long:214px] [--sway:1.600deg] [--time:6.200s]" href="/plugins/[[to5]]/" aria-label="[[called5]]"><span class="tile size-[62px] rounded-[18px]"><img class="size-[60%]" src="[[tile5]]" alt=""></span></a>[[/hangs5]]
+      [[?hangs4]]<a class="thread top-[39px] left-[162px] [--long:52px] [--sway:3.200deg] [--time:4.400s]" href="/plugins/[[to4]]/" aria-label="[[called4]]"><span class="tile size-[78px] rounded-[22px]"><img class="size-[60%]" src="[[tile4]]" alt=""></span></a>[[/hangs4]]
+      [[?kind3]]<span class="thread top-[38px] left-[8px] [--long:122px] [--sway:2.400deg] [--time:5s]" aria-hidden="true"><span class="tile size-[66px] rounded-[19px]">{{part drawn-board}}</span></span>[[/kind3]]
+      [[?kind4]]<span class="thread top-[39px] left-[162px] [--long:52px] [--sway:3.200deg] [--time:4.400s]" aria-hidden="true"><span class="tile size-[78px] rounded-[22px]">{{part drawn-flask}}</span></span>[[/kind4]]
     </div>
   </div>
 </div>

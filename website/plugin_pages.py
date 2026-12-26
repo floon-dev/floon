@@ -167,7 +167,19 @@ def write(expand, framed):
 
     # The lists.
     picked = [by_id[one] for one in featured if one in by_id and by_id[one]["images"]][:3]
-    hanging = ([by_id[one] for one in featured if one in by_id] + [plugin for plugin in plugins if plugin["id"] not in featured and plugin["icon"]])[:6]
+    # As long as there are only a few, each is shown large, and none in a list.
+    few = 0 < len(plugins) < SEARCHED_FROM
+    all_large = few and all(plugin["images"] for plugin in plugins)
+    if all_large:
+        picked = plugins
+    # Two in a row are small ones.
+    large = {1: 1, 2: 2, 3: 1, 4: 2}.get(len(picked), 0)
+    hanging = ([by_id[one] for one in featured if one in by_id] + [plugin for plugin in plugins if plugin["id"] not in featured])
+    hanging = [plugin for plugin in hanging if plugin["icon"]][:6]
+    # Where each hangs. While there are only a few, they take the places of
+    # the drawings one by one.
+    places = range(6) if len(hanging) == 6 else (5, 1, 3, 4, 0, 2)
+    hanging = dict(zip(places, hanging))
     listing = whole("list")
     # For the page's script, which fills it itself.
     blank = whole("card")
@@ -194,24 +206,27 @@ def write(expand, framed):
                 "title": title,
                 "says": says or "Have everything you work with right beside your agents.",
                 "total": len(plugins),
-                "some": bool(plugins),
+                "listed": bool(plugins) and not (first and all_large),
                 "none": not plugins,
                 "searched": len(plugins) >= SEARCHED_FROM,
-                "chips": chips if len(in_category) > 1 else [],
-                "chosen": len(in_category) > 1,
+                "chips": chips,
+                "chosen": len(in_category) > 1 and not few,
                 "heading": f"Page {page} of {pages}" if page > 1 else ("All plugins" if key is None else f"{len(found)} {'plugin' if len(found) == 1 else 'plugins'}"),
                 "cards": [{**for_card(plugin), "delay": at % 3 * 70} for at, plugin in enumerate(shown)],
-                "featured": first and len(picked) == 3,
+                "featured": first and (len(picked) == 3 or all_large),
+                "all_large": all_large,
+                "starting": "Available now" if all_large else "Good to start with",
                 "picked": [
                     {**for_card(plugin), "picture": f"/plugins/{plugin['id']}/{plugin['images'][0]['file']}", "width": plugin["images"][0]["width"],
-                     "height": plugin["images"][0]["height"], "large": at == 0, "small": at > 0}
+                     "closer": f"/plugins/{plugin['id']}/{plugin['images'][1]['file']}" if len(plugin["images"]) > 1 else "",
+                     "height": plugin["images"][0]["height"], "large": at < large, "small": at >= large}
                     for at, plugin in enumerate(picked if first else [])
                 ],
-                "hanging": len(hanging) == 6,
-                "kinds": len(hanging) < 6,
-                **{f"tile{at}": plugin["icon"] and f"/plugins/{plugin['id']}/{plugin['icon']}" or "" for at, plugin in enumerate(hanging)},
-                **{f"to{at}": plugin["id"] for at, plugin in enumerate(hanging)},
-                **{f"called{at}": plugin["name"] for at, plugin in enumerate(hanging)},
+                **{f"hangs{at}": at in hanging for at in range(6)},
+                **{f"kind{at}": at not in hanging for at in range(6)},
+                **{f"tile{at}": f"/plugins/{plugin['id']}/{plugin['icon']}" for at, plugin in hanging.items()},
+                **{f"to{at}": plugin["id"] for at, plugin in hanging.items()},
+                **{f"called{at}": plugin["name"] for at, plugin in hanging.items()},
                 **pager(page, pages, path),
             }
             values = {**{f"{key}{at}": "" for key in ("tile", "to", "called") for at in range(6)}, **values}
