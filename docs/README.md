@@ -4,7 +4,7 @@ What floon is and how to install it is in the [README](../README.md).
 
 | Folder | What it answers | For |
 |---|---|---|
-| [`develop/`](develop) | How to build on floon and work on it | Interfaces, later plugins; people and agents changing floon |
+| [`develop/`](develop) | How to build on floon and work on it | Plugins, interfaces; people and agents changing floon |
 | [`design/`](design) | How a feature works, and why that way | Whoever changes it, or wants to check what floon does with their data |
 | [`roadmap.md`](roadmap.md) | What is not built yet | Everyone |
 
@@ -12,6 +12,7 @@ What floon is and how to install it is in the [README](../README.md).
 
 - [Architecture](develop/architecture.md): the crates, who may do what, how
   floon runs. Start here.
+- [Plugins](develop/plugins.md): the guide to making one
 - [Protocol](develop/protocol.md): the messages between floon and an
   interface
 - [End-to-end tests](../tests/e2e/README.md): floon tested as it is used
@@ -28,6 +29,7 @@ What floon is and how to install it is in the [README](../README.md).
 - [Notifications](design/notifications.md): when the phone is told, and what
   the push service sees
 - [Sharing](design/sharing.md): a live agent session with a colleague
+- [Plugins](design/plugins.md): how floon runs and limits them, and why
 - [Sync](design/sync.md): an agent session continued on another of your
   computers
 

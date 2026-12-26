@@ -1,0 +1,395 @@
+//! `floon plugin`: the user's plugins, and what those who make one need.
+
+use std::{
+    io::{Read, Seek, SeekFrom, Write},
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+use clap::Subcommand;
+use miette::{IntoDiagnostic, miette};
+use plugins::{CheckError, Folders};
+use protocol::{
+    Answer, Command, Plugin, PluginAccess, PluginId, PluginRequest, PluginSource, PluginState,
+};
+
+use crate::{
+    running::{Running, the_one},
+    ui, window,
+};
+
+/// The guide for those who make plugins, as of this version.
+const GUIDE: &str = include_str!("../../../docs/develop/plugins.md");
+/// All methods and events.
+const REFERENCE: &str = include_str!("../../../docs/develop/protocol-reference.md");
+
+#[derive(Debug, Subcommand)]
+pub enum Action {
+    /// Make a new plugin, and turn it on.
+    New {
+        /// The folder to make, named after the plugin, e.g. ci-status.
+        folder: PathBuf,
+    },
+    /// Use the plugin in a folder: its changes take effect at once.
+    Add {
+        #[arg(default_value = ".")]
+        folder: PathBuf,
+        /// Allow what it asks for, without a question.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// List your plugins, and how they are.
+    List {
+        /// As JSON, for scripts.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Allow a plugin what it asks for.
+    Allow {
+        /// Its id or name.
+        plugin: String,
+        /// Without a question.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Turn a plugin on.
+    Enable {
+        /// Its id or name.
+        plugin: String,
+    },
+    /// Turn a plugin off.
+    Disable {
+        /// Its id or name.
+        plugin: String,
+    },
+    /// Start a plugin again.
+    Restart {
+        /// Its id or name.
+        plugin: String,
+    },
+    /// Remove a plugin and what it kept; its folder stays.
+    Remove {
+        /// Its id or name.
+        plugin: String,
+    },
+    /// Show what a plugin prints, and what goes wrong with it.
+    Log {
+        /// Its id.
+        plugin: String,
+        /// Go on as more comes, until Ctrl+C.
+        #[arg(long, short)]
+        follow: bool,
+    },
+    /// Check a plugin's manifest and types.
+    Check {
+        #[arg(default_value = ".")]
+        folder: PathBuf,
+    },
+    /// Print the guide on making plugins.
+    Docs {
+        /// Every method and event instead.
+        #[arg(long)]
+        reference: bool,
+    },
+}
+
+pub fn run(paths: &meta::Paths, action: Action) -> miette::Result<()> {
+    let folders = Folders::of(paths);
+    match action {
+        Action::Docs { reference } => {
+            let page = if reference { REFERENCE } else { GUIDE };
+            return print(with_whole_links(page).as_bytes());
+        }
+        Action::Check { folder } => return check(&folders, &folder),
+        Action::Log { plugin, follow } => return log(&folders, &plugin, follow),
+        _ => {}
+    }
+    window::runtime()?.block_on(async {
+        // Made first: that works without a running floon.
+        let made = match &action {
+            Action::New { folder } => Some(plugins::scaffold(&folders, folder).into_diagnostic()?),
+            _ => None,
+        };
+        if let Some(made) = &made {
+            ui::step("Made", &ui::short_path(&made.folder));
+        }
+        let mut floon = Running::connect(paths).await.map_err(|err| match &made {
+            Some(made) => miette!(
+                help = format!(
+                    "Start it, then run `{} plugin add {}`.",
+                    meta::APP_NAME,
+                    made.folder.display()
+                ),
+                "It is not turned on: {err}"
+            ),
+            None => err,
+        })?;
+        if !floon.plugins.served {
+            return Err(miette!(
+                "Plugins cannot run: see the log in {}",
+                paths.log_dir().display()
+            ));
+        }
+        match action {
+            Action::New { folder } => new(&mut floon, &folder).await,
+            Action::Add { folder, yes } => add(&mut floon, &folder, yes).await,
+            Action::List { json } => list(&floon, json),
+            Action::Allow { plugin, yes } => {
+                let id = find(&floon, &plugin)?.id.clone();
+                if let PluginState::Asks = find(&floon, &plugin)?.state {
+                    allow(&mut floon, &id, yes).await
+                } else {
+                    ui::skip(&plugin, "is allowed all it asks for");
+                    Ok(())
+                }
+            }
+            Action::Enable { plugin } => {
+                let plugin = find(&floon, &plugin)?.id.clone();
+                floon
+                    .ask(request(PluginRequest::Enable { plugin: plugin.clone(), enabled: true }))
+                    .await?;
+                settled(&mut floon, &plugin).await
+            }
+            Action::Disable { plugin } => {
+                let Plugin { id, about, .. } = find(&floon, &plugin)?.clone();
+                floon.ask(request(PluginRequest::Enable { plugin: id, enabled: false })).await?;
+                ui::step("Turned off", &about.name);
+                Ok(())
+            }
+            Action::Restart { plugin } => {
+                let plugin = find(&floon, &plugin)?.id.clone();
+                floon.ask(request(PluginRequest::Restart { plugin: plugin.clone() })).await?;
+                settled(&mut floon, &plugin).await
+            }
+            Action::Remove { plugin } => {
+                let Plugin { id, about, .. } = find(&floon, &plugin)?.clone();
+                floon.ask(request(PluginRequest::Remove { plugin: id })).await?;
+                ui::step("Removed", &about.name);
+                Ok(())
+            }
+            Action::Log { .. } | Action::Check { .. } | Action::Docs { .. } => Ok(()),
+        }
+    })
+}
+
+fn request(request: PluginRequest) -> Command {
+    Command::Plugin(request)
+}
+
+fn find<'a>(floon: &'a Running, named: &str) -> miette::Result<&'a Plugin> {
+    the_one(&floon.plugins.plugins, "plugin", named, |plugin| {
+        vec![plugin.id.to_string(), plugin.about.name.clone()]
+    })
+}
+
+/// Turns on a plugin just made. What it asks for is floon's own choice, and
+/// little.
+async fn new(floon: &mut Running, folder: &Path) -> miette::Result<()> {
+    add(floon, folder, true).await?;
+    let id = floon.plugins.plugins.iter().find(|plugin| is_in(plugin, folder));
+    let id = id.map(|plugin| plugin.id.to_string()).unwrap_or_default();
+    let name = meta::APP_NAME;
+    ui::done(&format!(
+        "Change main.ts and see `{name} plugin log {id}`. Or have your agent build it: AGENTS.md tells it how."
+    ));
+    Ok(())
+}
+
+fn is_in(plugin: &Plugin, folder: &Path) -> bool {
+    let PluginSource::Folder(own) = &plugin.source;
+    folder.canonicalize().is_ok_and(|folder| folder == *own)
+}
+
+async fn add(floon: &mut Running, folder: &Path, yes: bool) -> miette::Result<()> {
+    // As seen from here: floon runs in a folder of its own.
+    let folder =
+        folder.canonicalize().map_err(|_| miette!("{} is not a folder", folder.display()))?;
+    let source = PluginSource::Folder(folder);
+    let Answer::PluginAdded(added) = floon.ask(request(PluginRequest::Add { source })).await?
+    else {
+        return Err(miette!("The plugin was not added"));
+    };
+    let plugin = find(floon, &added.plugin.0)?;
+    ui::step("Added", &format!("{} {}", plugin.about.name, plugin.about.version));
+    if plugin.state == PluginState::Asks {
+        return allow(floon, &added.plugin, yes).await;
+    }
+    settled(floon, &added.plugin).await
+}
+
+/// Shows what the plugin asks for, and allows it if the user agrees.
+async fn allow(floon: &mut Running, id: &PluginId, yes: bool) -> miette::Result<()> {
+    let plugin = find(floon, &id.0)?.clone();
+    println!();
+    println!("  {}{} asks to:{}", ui::bold(), plugin.about.name, ui::reset());
+    for line in asks(&plugin.access) {
+        println!("  · {line}");
+    }
+    if let Some(why) = floon.plugins.cannot_limit.as_ref().filter(|_| plugin.access.unlimited) {
+        println!("  {}{why}, so plugins cannot be limited here.{}", ui::dim(), ui::reset());
+    }
+    if plugin.full_access {
+        println!(
+            "  {}So it could do all you can. Only allow it if you trust it.{}",
+            ui::bold(),
+            ui::reset()
+        );
+    }
+    println!();
+    if !yes && !ui::ask("Allow it").await? {
+        ui::note("Not allowed: it does not run.");
+        return Ok(());
+    }
+    let access = plugin.access;
+    floon.ask(request(PluginRequest::Allow { plugin: id.clone(), access })).await?;
+    ui::step("Allowed", &plugin.about.name);
+    settled(floon, id).await
+}
+
+/// What `access` lets a plugin do, a line for each.
+fn asks(access: &PluginAccess) -> Vec<String> {
+    let mut asks: Vec<String> =
+        access.rights.iter().map(|right| right.for_people().to_owned()).collect();
+    if access.unlimited {
+        asks.push("Run any program, with all your files and the internet".into());
+        return asks;
+    }
+    if !access.net.is_empty() {
+        let any = access.net.iter().any(|host| host == "*");
+        let hosts = if any { "any website".to_owned() } else { access.net.join(", ") };
+        asks.push(format!("Reach {hosts}"));
+    }
+    for (what, paths) in [("Read", &access.read), ("Read and change", &access.write)] {
+        asks.extend(paths.iter().map(|path| format!("{what} {}", ui::short_path(path))));
+    }
+    if asks.is_empty() {
+        asks.push("Nothing but run".into());
+    }
+    asks
+}
+
+/// Waits until the plugin runs or will not, and says which.
+async fn settled(floon: &mut Running, id: &PluginId) -> miette::Result<()> {
+    let mut said = false;
+    loop {
+        let Some(plugin) = floon.plugins.plugins.iter().find(|plugin| plugin.id == *id) else {
+            return Err(miette!("The plugin was removed"));
+        };
+        let name = &plugin.about.name;
+        match &plugin.state {
+            PluginState::Preparing if !said => {
+                said = true;
+                ui::skip("Fetching", "what it needs to run; the first plugin takes longer");
+            }
+            PluginState::Starting | PluginState::Preparing => {}
+            PluginState::Running => {
+                ui::step("Runs", name);
+                return Ok(());
+            }
+            PluginState::Ended => {
+                ui::step("Ran", &format!("{name}, and ended"));
+                return Ok(());
+            }
+            PluginState::Off => {
+                ui::skip(name, "is turned off");
+                return Ok(());
+            }
+            PluginState::Asks => {
+                let allow = format!("{} plugin allow {id}", meta::APP_NAME);
+                ui::skip(name, &format!("asks for more than you allowed: run `{allow}`"));
+                return Ok(());
+            }
+            PluginState::Failed { message } => {
+                let log = format!("`{} plugin log {id}` shows more.", meta::APP_NAME);
+                return Err(miette!(help = log, "{name} does not run: {message}"));
+            }
+        }
+        floon.next().await?;
+    }
+}
+
+fn list(floon: &Running, json: bool) -> miette::Result<()> {
+    let plugins = &floon.plugins.plugins;
+    if json {
+        return ui::json(plugins);
+    }
+    if plugins.is_empty() {
+        ui::skip("None", &format!("make one with `{} plugin new <folder>`", meta::APP_NAME));
+    }
+    for plugin in plugins {
+        let state = match &plugin.state {
+            PluginState::Off => "off",
+            PluginState::Asks => "asks for your permission",
+            PluginState::Preparing => "being prepared",
+            PluginState::Starting => "starting",
+            PluginState::Running => "running",
+            PluginState::Ended => "ended",
+            PluginState::Failed { message } => message.lines().next().unwrap_or("failed"),
+        };
+        let full = if plugin.full_access { "  ·  full access" } else { "" };
+        let PluginSource::Folder(folder) = &plugin.source;
+        let detail = format!("{}  ·  {state}{full}  ·  {}", plugin.id, ui::short_path(folder));
+        ui::entry(plugin.state == PluginState::Running, &plugin.about.name, &detail);
+    }
+    Ok(())
+}
+
+fn check(folders: &Folders, folder: &Path) -> miette::Result<()> {
+    let fetching = || ui::skip("Fetching", "TypeScript, for this first check");
+    match plugins::check(folders, folder, fetching) {
+        Ok(manifest) => {
+            ui::step("Right", &format!("{} {}", manifest.about.name, manifest.about.version));
+            Ok(())
+        }
+        Err(CheckError::Wrong(wrong)) => {
+            println!("{wrong}");
+            Err(miette!("The plugin is not right yet"))
+        }
+        Err(err) => Err(miette!("{err}")),
+    }
+}
+
+fn log(folders: &Folders, plugin: &str, follow: bool) -> miette::Result<()> {
+    let path = folders.log(&PluginId(plugin.to_owned()));
+    let open = || std::fs::File::open(&path);
+    let mut file = open().map_err(|_| {
+        let list = format!("`{} plugin list` lists your plugins.", meta::APP_NAME);
+        miette!(help = list, "There is no log of a plugin {plugin}")
+    })?;
+    let mut text = Vec::new();
+    loop {
+        text.clear();
+        file.read_to_end(&mut text).into_diagnostic()?;
+        print(&text)?;
+        if !follow {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        // Another file by now: it starts anew once it is large.
+        let at = file.stream_position().into_diagnostic()?;
+        if let Ok(mut now) = open()
+            && now.seek(SeekFrom::End(0)).into_diagnostic()? < at
+        {
+            now.rewind().into_diagnostic()?;
+            file = now;
+        }
+    }
+}
+
+/// A page of `docs/develop` with links that lead somewhere from anywhere.
+fn with_whole_links(page: &str) -> String {
+    let docs = format!("{}/blob/v{}/docs", meta::REPOSITORY, meta::VERSION);
+    page.replace("](../../", &format!("]({docs}/../"))
+        .replace("](../", &format!("]({docs}/"))
+        .replace("](protocol", &format!("]({docs}/develop/protocol"))
+}
+
+/// Prints `text`; a reader that has seen enough, such as `head`, is no
+/// error.
+fn print(text: &[u8]) -> miette::Result<()> {
+    let mut out = std::io::stdout().lock();
+    match out.write_all(text).and_then(|()| out.flush()) {
+        Err(err) if err.kind() != std::io::ErrorKind::BrokenPipe => Err(err).into_diagnostic(),
+        _ => Ok(()),
+    }
+}

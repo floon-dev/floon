@@ -673,6 +673,19 @@ impl DatabaseRequest {
         }
     }
 
+    /// Whether it only looks through tables.
+    #[must_use]
+    pub fn only_reads(&self) -> bool {
+        matches!(
+            self,
+            Self::Connections { .. }
+                | Self::Tables { .. }
+                | Self::Columns { .. }
+                | Self::Rows { .. }
+                | Self::Count { .. }
+        )
+    }
+
     /// The database it reads, if it reads one.
     #[must_use]
     pub fn connection(&self) -> Option<&str> {

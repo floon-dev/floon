@@ -83,9 +83,10 @@ def window():
         f.start()
         f.see("NEEDS YOU", "1 project")
         assert "open in a window" in f.cli("serve", code=1)
-        assert "open in a window" in f.cli("project", "list", code=1)
+        # The command line reaches it there too.
+        assert "project" in f.cli("project", "list")
         f.quit()
-        assert "No floon service runs" in f.cli("project", "list", code=1)
+        assert "floon does not run" in f.cli("project", "list", code=1)
 
 
 def versions():

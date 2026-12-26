@@ -103,6 +103,11 @@ visit.close_pairing                      -              | -     -     -
 visit.send                               -              | -     -     -
 visit.watch_screens                      -              | -     -     -
 update.check                             -              | -     -     -
+plugin.allow                             -              | -     -     -
+plugin.enable                            -              | -     -     -
+plugin.restart                           -              | -     -     -
+plugin.remove                            -              | -     -     -
+plugin.add                               -              | -     -     -
 window.use                               -              | -     -     -
 floon.stop                               -              | -     -     -
 disk.check_folder                        -              | -     -     -

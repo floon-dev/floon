@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AskId, DatabaseRequest, DeviceRequest, DiskRequest, ErrorCode, Failure, FileOp, GitRequest,
-    InviteId, Launch, SyncMode, Topic, UpdateRequest, VisitRequest, WindowUse, wire::PushAddress,
+    InviteId, Launch, PluginRequest, SyncMode, Topic, UpdateRequest, VisitRequest, WindowUse,
+    wire::PushAddress,
 };
 
 /// Names a request of one client: the answers to it repeat it. Clients
@@ -321,6 +322,10 @@ pub enum Command {
     /// `update.changed`.
     #[serde(untagged)]
     Update(UpdateRequest),
+    /// Adds a plugin, allows it what it asks for, or changes one; what came
+    /// of it shows in `plugin.changed`.
+    #[serde(untagged)]
+    Plugin(PluginRequest),
 }
 
 /// A file that comes with a prompt.
@@ -472,6 +477,30 @@ impl Command {
         }
     }
 
+    /// The files and folders it names that are in a project as a rule: all
+    /// but a project's own folder, repositories, and what `disk` is asked,
+    /// which is about the whole computer.
+    #[must_use]
+    pub fn paths(&self) -> Vec<PathBuf> {
+        match self {
+            Self::WatchFolders { folders } => folders.clone(),
+            Self::FindFiles { roots, .. } => roots.clone(),
+            Self::File(
+                FileOp::CreateFile { path }
+                | FileOp::CreateFolder { path }
+                | FileOp::Trash { path },
+            ) => vec![path.clone()],
+            Self::File(FileOp::Rename { from, to }) => vec![from.clone(), to.clone()],
+            Self::Git(GitRequest::Commit { files, .. }) => files.clone(),
+            Self::Git(GitRequest::Diff {
+                source: crate::DiffSource::WorkTree { repository, path },
+            }) => {
+                vec![repository.join(path)]
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// The project, tab or pane the command is about, if one.
     #[must_use]
     pub fn target(&self) -> Option<Target> {
@@ -524,6 +553,7 @@ impl Command {
             | Self::Database(_)
             | Self::Disk(_)
             | Self::Update(_)
+            | Self::Plugin(_)
             | Self::DismissScreenshot { .. }
             | Self::ClearScreenshots
             | Self::CancelInvite { .. }

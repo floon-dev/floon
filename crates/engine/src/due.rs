@@ -8,7 +8,7 @@ use crate::{ClientId, clients::Outbox};
 
 /// An answer to give.
 #[derive(Debug)]
-pub(crate) struct Due {
+pub struct Due {
     client: ClientId,
     /// None where the client wants no answer.
     request: Option<RequestId>,

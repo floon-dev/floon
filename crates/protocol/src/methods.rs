@@ -6,7 +6,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator};
 
 use crate::{
     Answer, Branches, Earlier, ErrorCode, FileData, FileDiff, Found, History, ImageData, Invited,
-    Opened, Subscribed,
+    Opened, PluginAdded, Subscribed,
     database::{
         DatabaseColumns, DatabaseConnections, DatabaseConsole, DatabaseCount, DatabaseEdited,
         DatabaseEdits, DatabaseRan, DatabaseRows, DatabaseSaved, DatabaseSettings, DatabaseTables,
@@ -138,6 +138,10 @@ methods! {
     "visit.send",
     "visit.watch_screens",
     "update.check",
+    "plugin.allow" [NotFound, PluginRefused],
+    "plugin.enable" [NotFound],
+    "plugin.restart" [NotFound],
+    "plugin.remove" [NotFound],
     "window.use",
     "floon.stop",
 
@@ -155,6 +159,9 @@ methods! {
 
     Invited => Answer::Invited;
     "sharing.invite" [NotFound, NoAgent],
+
+    PluginAdded => Answer::PluginAdded;
+    "plugin.add" [NotAFolder, PluginRefused],
 
     CheckedFolder => of_disk;
     "disk.check_folder" [NotAFolder],

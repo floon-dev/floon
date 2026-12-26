@@ -1,0 +1,4 @@
+{
+  "extends": "./.floon/tsconfig.json",
+  "include": ["**/*.ts"]
+}

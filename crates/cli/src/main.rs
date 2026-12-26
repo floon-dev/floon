@@ -6,6 +6,7 @@ mod font;
 mod launcher;
 mod legacy;
 mod logging;
+mod plugin;
 mod project;
 mod running;
 mod serve;
@@ -49,6 +50,11 @@ enum CliCommand {
     Project {
         #[command(subcommand)]
         action: project::Action,
+    },
+    /// Your plugins: make, add and remove them.
+    Plugin {
+        #[command(subcommand)]
+        action: plugin::Action,
     },
     /// Show where the configuration is, or its schema.
     Config {
@@ -119,6 +125,8 @@ fn parse() -> Cli {
 }
 
 fn main() -> miette::Result<()> {
+    // Not floon at all, but the start of a plugin.
+    service::run_helper();
     let cli = parse();
     let paths = meta::Paths::resolve().into_diagnostic()?;
     let config_path = paths.config_dir().join("config.toml");
@@ -128,6 +136,7 @@ fn main() -> miette::Result<()> {
         Some(CliCommand::Service { action }) => background::run(&paths, action),
         Some(CliCommand::Device { action }) => device::run(&paths, action),
         Some(CliCommand::Project { action }) => project::run(&paths, action),
+        Some(CliCommand::Plugin { action }) => plugin::run(&paths, action),
         Some(CliCommand::Config { action: ConfigAction::Path }) => {
             println!("{}", config_path.display());
             Ok(())

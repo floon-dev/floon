@@ -9,7 +9,8 @@ does and sends it commands.
                  └── socket ──────────┤
  phone, guests ── relay ── remote ────┼── engine ── terminals, agents,
                                       │             files, git, databases
- others' sessions ── relay ── guest ──┘
+ others' sessions ── relay ── guest ──┤
+ plugins ── sandbox ── plugins ───────┘
 ```
 
 ## The rule
@@ -34,6 +35,7 @@ scrolled to.
 | `engine` | The work: owns the workspace and all terminals, watches agents, folders and git, carries out commands |
 | `remote` | The user's devices: pairing, their sessions, notifications |
 | `guest` | Others' sessions, joined; pairing with another computer |
+| `plugins` | The user's [plugins](../design/plugins.md): their manifests, running them in a sandbox, TypeScript's types for them |
 | `update` | Finds, checks and installs new versions |
 
 **What an interface builds on**
@@ -75,7 +77,8 @@ serialized; what carries them is a `client::Transport`.
 ## Who may do what
 
 Every command needs one `Right`, and so does every event
-(`crates/protocol/src/rights.rs`). A client has a `Permit`: whose it is, and
+(`crates/protocol/src/rights.rs`). Some come in two: `agents.read` hears and
+reads, `agents` does the rest and includes it. A client has a `Permit`: whose it is, and
 its rights. The engine asks for the permit and nothing else about a client,
 so a new kind of client is a new set of rights.
 
@@ -83,6 +86,7 @@ so a new kind of client is a new set of rights.
 |---|---|
 | floon's own interface | All |
 | The owner's paired devices (`Rights::DEVICE`) | Workspace, terminals, agents, files, git, screenshots, sharing |
+| A plugin | Those of its manifest that the user allowed; never devices, plugins, sync or the computer itself |
 | Guests (`Rights::GUEST`) | Terminals, agents and sharing, and those only [in sessions shared with them](../design/sharing.md) |
 
 Who may send what is kept in `crates/protocol/tests/rights.txt`: a test
@@ -96,11 +100,12 @@ small program in Python.
 `floon serve` runs the service without a window and listens; it holds the
 first window's workspace, whose floon serves the user's devices. `floon`
 opens its window on it, and closing that leaves all running. Without a
-service, `floon` runs one in its own process, which ends with the window
-and does not listen. One window at a time shows a workspace
+service, `floon` runs one in its own process, which ends with the window.
+One window at a time shows a workspace
 (`window_open`): a further `floon` has a workspace of its own.
-`floon device` and `floon project` connect, ask and go
-(`cli/src/running.rs`). A window or command whose protocol revision is not
+`floon device`, `floon project` and `floon plugin` connect, ask and go
+(`cli/src/running.rs`), to the service or to the first window, which
+listens for them alone (`listen_beside_window`). A window or command whose protocol revision is not
 the service's says so and does not go on.
 
 `floon service` has the system run `floon serve` in the background
@@ -152,7 +157,7 @@ Phones and guests have no right to these (`Rights::DEVICE`,
   its own copy at once and asks for the same; both follow
   `protocol::edits`
 - **Session sync** between the user's computers
-- **Devices, joined sessions, updates:** parts beside the engine, each
+- **Devices, joined sessions, updates, plugins:** parts beside the engine, each
   served by its own crate through a `PartServer`
   (`engine/src/parts.rs`); the engine passes on what they are asked and
   how they are. New versions are looked for on start and every hour

@@ -1,6 +1,6 @@
-//! Reaching the floon that runs as a service on this computer.
+//! Reaching the floon that runs on this computer.
 
-use std::{io::ErrorKind, sync::Arc, time::Duration};
+use std::{io::ErrorKind, path::Path, sync::Arc, time::Duration};
 
 use client::{Client, ConnectError, Connected, Who};
 use miette::{IntoDiagnostic, miette};
@@ -46,9 +46,12 @@ pub async fn window(paths: &meta::Paths) -> miette::Result<Found> {
 }
 
 async fn connect(paths: &meta::Paths, window: bool) -> Result<Connected, ConnectError> {
+    connect_at(&service::socket(paths), window).await
+}
+
+async fn connect_at(path: &Path, window: bool) -> Result<Connected, ConnectError> {
     let who = Who { name: meta::APP_NAME, version: meta::VERSION, window };
-    let path = service::socket(paths);
-    tokio::time::timeout(ANSWER, client::connect(&path, who))
+    tokio::time::timeout(ANSWER, client::connect(path, who))
         .await
         .unwrap_or_else(|_| Err(std::io::Error::from(ErrorKind::TimedOut).into()))
 }
@@ -117,7 +120,7 @@ pub fn open_already(paths: &meta::Paths) -> miette::Report {
     }
 }
 
-/// The service, asked something from the command line.
+/// The floon that runs, asked something from the command line.
 pub struct Running {
     /// floon's version.
     pub version: String,
@@ -126,25 +129,34 @@ pub struct Running {
     pub workspace: Arc<model::Workspace>,
     pub activity: Arc<Activity>,
     pub devices: Arc<protocol::Devices>,
+    pub plugins: Arc<protocol::Plugins>,
 }
 
 impl Running {
-    /// Connects to it, and learns how things are.
+    /// Connects to it, whether it runs as a service or in a window, and
+    /// learns how things are.
     pub async fn connect(paths: &meta::Paths) -> miette::Result<Self> {
-        match checked(connect(paths, false).await)? {
-            Some(connected) if connected.floon.revision == PROTOCOL_REVISION => {
-                return Self::on(connected).await;
+        for path in [service::socket(paths), service::socket_beside_window(paths)] {
+            match checked(connect_at(&path, false).await)? {
+                Some(connected) if connected.floon.revision == PROTOCOL_REVISION => {
+                    let mut running = Self::on(connected).await?;
+                    // What another version may not know, asked of this one.
+                    let events =
+                        vec![Topic::Workspace, Topic::Activity, Topic::Devices, Topic::Plugins];
+                    running.ask(Command::Subscribe { events }).await?;
+                    return Ok(running);
+                }
+                Some(_) => return Err(other_version()),
+                None => {}
             }
-            Some(_) => return Err(other_version()),
-            None => {}
         }
         let name = meta::APP_DISPLAY_NAME;
         Err(match without_service(paths) {
             State::Window => miette!(
-                help = "Do this in its window.",
-                "{name} is open in a window, not as a service"
+                help = format!("Quit it, and open it again as version {}.", meta::VERSION),
+                "{name} is open in a window, but does not answer"
             ),
-            _ => miette!(help = background::how_to_start(), "No {name} service runs"),
+            _ => miette!(help = background::how_to_start(), "{name} does not run"),
         })
     }
 
@@ -155,6 +167,7 @@ impl Running {
             workspace: Arc::default(),
             activity: Arc::default(),
             devices: Arc::default(),
+            plugins: Arc::default(),
         };
         // How things are comes before the answer.
         let events = vec![Topic::Workspace, Topic::Activity, Topic::Devices];
@@ -174,7 +187,7 @@ impl Running {
     }
 
     /// Has it carry out `command`, and waits until it did.
-    pub async fn ask(&mut self, command: Command) -> miette::Result<()> {
+    pub async fn ask(&mut self, command: Command) -> miette::Result<Answer> {
         let asked = self.client.connection.send(command);
         let answered = async {
             loop {
@@ -182,7 +195,7 @@ impl Running {
                     Event::Answer { request, answer } if request == asked => {
                         return match answer {
                             Answer::Failed(failure) => Err(miette!("{}", failure.message)),
-                            _ => Ok(()),
+                            done => Ok(done),
                         };
                     }
                     _ => {}
@@ -192,18 +205,18 @@ impl Running {
         tokio::time::timeout(ANSWER, answered)
             .await
             .into_diagnostic()
-            .map_err(|_| miette!("The {} service does not answer", meta::APP_DISPLAY_NAME))?
+            .map_err(|_| miette!("{} does not answer", meta::APP_DISPLAY_NAME))?
     }
 
     /// The next event; what it tells of how things are is taken.
     pub async fn next(&mut self) -> miette::Result<Event> {
         let event = self.client.events.recv().await;
-        let event =
-            event.ok_or_else(|| miette!("The {} service stopped", meta::APP_DISPLAY_NAME))?;
+        let event = event.ok_or_else(|| miette!("{} stopped", meta::APP_DISPLAY_NAME))?;
         match &event {
             Event::Model { workspace, .. } => self.workspace = Arc::clone(workspace),
             Event::Activity { activity } => self.activity = Arc::clone(activity),
             Event::Devices { devices } => self.devices = Arc::clone(devices),
+            Event::Plugins { plugins } => self.plugins = Arc::clone(plugins),
             _ => {}
         }
         Ok(event)

@@ -37,17 +37,17 @@ macro_rules! topics {
 
 topics! {
     /// The workspace and the client's view of it.
-    Workspace = "workspace.changed": Some(Right::Workspace),
+    Workspace = "workspace.changed": Some(Right::WorkspaceRead),
     /// What runs in the panes.
-    Activity = "workspace.activity": Some(Right::Workspace),
+    Activity = "workspace.activity": Some(Right::WorkspaceRead),
     /// Each pane's status and label, worked out.
-    Overview = "workspace.overview": Some(Right::Workspace),
+    Overview = "workspace.overview": Some(Right::WorkspaceRead),
     /// An agent asks for the user.
-    Attention = "agent.attention": Some(Right::Agents),
+    Attention = "agent.attention": Some(Right::AgentsRead),
     /// The saved agent sessions: a long list, sent whenever an agent works.
-    Sessions = "agent.sessions": Some(Right::Agents),
+    Sessions = "agent.sessions": Some(Right::AgentsRead),
     /// Which repository runs which git operation.
-    GitBusy = "git.busy": Some(Right::Git),
+    GitBusy = "git.busy": Some(Right::GitRead),
     /// Open invites, what waits for the owner, and who is connected.
     Sharing = "sharing.changed": Some(Right::Sharing),
     /// The owner answered who asked to join.
@@ -66,6 +66,8 @@ topics! {
     Visits = "visit.changed": Some(Right::Visits),
     /// How looking for a new version goes.
     Updates = "update.changed": Some(Right::Host),
+    /// The user's plugins.
+    Plugins = "plugin.changed": Some(Right::Plugins),
     /// The changes to a table not submitted yet.
     TableEdits = "database.edits": Some(Right::Databases),
     /// The screenshots taken lately.
@@ -83,9 +85,13 @@ pub struct Topics(u32);
 impl Topics {
     pub const NONE: Self = Self(0);
     pub const ALL: Self = Self::of(Topic::ALL);
-    /// What floon's own interface shows: it works out an overview itself.
-    pub const INTERFACE: Self =
-        Self::ALL.without(Topic::Overview).without(Topic::Shared).without(Topic::Unshared);
+    /// What floon's own interface shows: it works out an overview itself,
+    /// and shows no plugins yet.
+    pub const INTERFACE: Self = Self::ALL
+        .without(Topic::Overview)
+        .without(Topic::Shared)
+        .without(Topic::Unshared)
+        .without(Topic::Plugins);
 
     /// What every guest is told, subscribed or not: what is shared with
     /// them, and that it no longer is, which may be so before they ask.
@@ -145,6 +151,7 @@ impl Event {
             Self::Devices { .. } => Topic::Devices,
             Self::Visits { .. } => Topic::Visits,
             Self::Updates { .. } => Topic::Updates,
+            Self::Plugins { .. } => Topic::Plugins,
             Self::TableEdits { .. } => Topic::TableEdits,
             Self::Screenshots { .. } => Topic::Screenshots,
             Self::Failed { .. } => Topic::Failed,

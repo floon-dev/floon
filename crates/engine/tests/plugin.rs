@@ -6,6 +6,7 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     path::Path,
     process::{Command, Stdio},
+    sync::Arc,
     time::Duration,
 };
 
@@ -38,7 +39,7 @@ async fn a_program_does_and_hears_only_what_its_rights_allow() {
     });
 
     let rights = Rights::of(&[Right::Workspace, Right::Agents]);
-    let mut wire = WireClient::limited(handle, screens, rights, "1");
+    let mut wire = WireClient::limited(handle, screens, rights, Arc::from([]), "1");
     let talk = async {
         loop {
             tokio::select! {
@@ -107,7 +108,8 @@ async fn the_client_in_the_docs_works() {
         .expect("python3");
     let mut input = shown.stdin.take().unwrap();
     let mut said = BufReader::new(shown.stdout.take().unwrap()).lines();
-    let mut wire = WireClient::limited(handle, screens, Rights::of(&[Right::Agents]), "1");
+    let mut wire =
+        WireClient::limited(handle, screens, Rights::of(&[Right::Agents]), Arc::from([]), "1");
     let mut tell = |message: &ServerMessage| {
         writeln!(input, "{}", serde_json::to_string(message).unwrap()).unwrap();
     };
@@ -125,5 +127,65 @@ async fn the_client_in_the_docs_works() {
     let told = String::from_utf8(ended.stderr).unwrap();
     assert!(ended.status.success(), "{told}");
     assert_eq!(told, format!("{pane}: needs_you\n"));
+    client.connection.send(protocol::Command::Shutdown);
+}
+
+/// Has floon watch, find, compare and check `path`, and says which of these
+/// it refused.
+async fn refused(wire: &mut WireClient, project: &Path, path: &Path) -> Vec<&'static str> {
+    let asks = [
+        ("files.watch", json!({"folders": [path]})),
+        ("files.find", json!({"roots": [path], "query": "x"})),
+        ("git.diff", json!({"source": {"of": "work_tree", "repository": project, "path": path}})),
+        ("git.outgoing", json!({"repository": path})),
+    ];
+    let mut refused = Vec::new();
+    for (id, (method, params)) in asks.into_iter().enumerate() {
+        let ask = json!({"jsonrpc": "2.0", "id": id + 10, "method": method, "params": params});
+        wire.receive(ask.to_string().as_bytes());
+        loop {
+            let message = tokio::time::timeout(Duration::from_secs(10), wire.next()).await;
+            let message = serde_json::to_value(message.unwrap().unwrap()).unwrap();
+            if message["id"] == id + 10 {
+                if message["error"]["data"]["kind"] == "not_allowed" {
+                    refused.push(method);
+                }
+                break;
+            }
+        }
+    }
+    refused
+}
+
+/// A plugin reaches files through floon in projects alone, wherever links
+/// lead, and never floon's own, even if a project holds them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_limited_client_stays_in_the_projects() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().canonicalize().unwrap();
+    // The repository begins above the project.
+    let (project, floons) = (root.join("repo/app"), root.join("repo/app/floons"));
+    for folder in [&project.join("src"), &floons, &root.join("outside")] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    std::fs::write(root.join("outside/secret"), "x").unwrap();
+    std::os::unix::fs::symlink(root.join("outside"), project.join("link")).unwrap();
+    let engine::Started { handle, client, screens, .. } =
+        engine::start(store::Saved::default(), None, &project);
+
+    let rights = Rights::of(&[Right::FilesRead, Right::GitRead]);
+    let mut wire = WireClient::limited(handle, screens, rights, Arc::from([floons.clone()]), "1");
+    let hello = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocol": 3, "client": {"name": "x", "version": "1"}}});
+    wire.receive(hello.to_string().as_bytes());
+
+    let all = ["files.watch", "files.find", "git.diff", "git.outgoing"];
+    for path in ["outside", "repo/app/link", "repo/app/floons", "repo/app/../../outside", "gone"] {
+        assert_eq!(refused(&mut wire, &project, &root.join(path)).await, all, "{path}");
+    }
+    let none: [&str; 0] = [];
+    assert_eq!(refused(&mut wire, &project, &project.join("src")).await, none);
+    // The repository around the project is there for git, its files not.
+    assert_eq!(refused(&mut wire, &project, &root.join("repo")).await, all[..3]);
     client.connection.send(protocol::Command::Shutdown);
 }

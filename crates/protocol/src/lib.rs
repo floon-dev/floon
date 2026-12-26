@@ -25,6 +25,7 @@ mod git;
 mod grant;
 mod methods;
 mod overview;
+mod plugins;
 pub mod reference;
 mod results;
 mod rights;
@@ -81,6 +82,11 @@ pub use grant::Grant;
 pub use methods::{Method, method};
 pub use model::SyncMode;
 pub use overview::{Overview, Summary};
+pub use plugins::{
+    Plugin, PluginAbout, PluginAccess, PluginAdded, PluginCategory, PluginId, PluginRequest,
+    PluginSource, PluginState, Plugins,
+};
+pub use results::NotAllowedData;
 pub use rights::{Permit, Right, Rights};
 pub use screen_update::{Line, Run, ScreenUpdate};
 pub use screenshot::{MAX_SCREENSHOTS, Screenshot};

@@ -124,7 +124,10 @@
         "data": {
           "kind": "not_allowed"
         },
-        "message": "The client may not do this."
+        "message": "The client may not do this.",
+        "x-data": {
+          "$ref": "#/components/schemas/NotAllowedData"
+        }
       },
       "not_found": {
         "code": -32004,
@@ -146,6 +149,13 @@
           "kind": "parse_error"
         },
         "message": "The message is not JSON."
+      },
+      "plugin_refused": {
+        "code": -32050,
+        "data": {
+          "kind": "plugin_refused"
+        },
+        "message": "The plugin cannot be used as it is, or asks for something else by now."
       },
       "question_gone": {
         "code": -32021,
@@ -2425,6 +2435,10 @@
           {
             "$ref": "#/components/schemas/UpdateRequest",
             "description": "Looks for a new version of floon; how that goes shows in\n`update.changed`."
+          },
+          {
+            "$ref": "#/components/schemas/PluginRequest",
+            "description": "Adds a plugin, allows it what it asks for, or changes one; what came\nof it shows in `plugin.changed`."
           }
         ],
         "description": "A request to change the workspace or the view of it, or to interact\nwith a terminal."
@@ -4625,6 +4639,11 @@
             "const": "change_failed",
             "description": "A change to a row failed, and none was made: `data` says which.",
             "type": "string"
+          },
+          {
+            "const": "plugin_refused",
+            "description": "The plugin cannot be used as it is, or asks for something else by now.",
+            "type": "string"
           }
         ]
       },
@@ -6214,6 +6233,23 @@
         ],
         "type": "object"
       },
+      "NotAllowedData": {
+        "description": "More of `ErrorCode.NotAllowed`.",
+        "properties": {
+          "right": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Right"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The right the client lacks, if it is that."
+          }
+        },
+        "type": "object"
+      },
       "Note": {
         "description": "What happened in a conversation besides what was said.",
         "oneOf": [
@@ -6797,6 +6833,472 @@
         "required": [
           "media_type",
           "data"
+        ],
+        "type": "object"
+      },
+      "Plugin": {
+        "description": "A plugin the user added.",
+        "properties": {
+          "about": {
+            "$ref": "#/components/schemas/PluginAbout"
+          },
+          "access": {
+            "$ref": "#/components/schemas/PluginAccess",
+            "description": "What it asks for."
+          },
+          "enabled": {
+            "description": "Whether the user turned it on.",
+            "type": "boolean"
+          },
+          "full_access": {
+            "description": "Whether that lets it do all the user may, if only in a roundabout\nway: an agent it may prompt runs as the user.",
+            "type": "boolean"
+          },
+          "id": {
+            "$ref": "#/components/schemas/PluginId"
+          },
+          "source": {
+            "$ref": "#/components/schemas/PluginSource"
+          },
+          "state": {
+            "$ref": "#/components/schemas/PluginState"
+          }
+        },
+        "required": [
+          "id",
+          "about",
+          "source",
+          "access",
+          "full_access",
+          "enabled",
+          "state"
+        ],
+        "type": "object"
+      },
+      "PluginAbout": {
+        "description": "What a plugin says of itself, for a list or a page about it.",
+        "properties": {
+          "author": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "categories": {
+            "items": {
+              "$ref": "#/components/schemas/PluginCategory"
+            },
+            "type": "array"
+          },
+          "description": {
+            "description": "In one sentence.",
+            "type": "string"
+          },
+          "homepage": {
+            "description": "Its website.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "icon": {
+            "description": "Its logo, a file in its folder.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "images": {
+            "description": "Pictures of it, files in its folder; the first stands for it.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "license": {
+            "description": "As an SPDX identifier, e.g. `MIT`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "repository": {
+            "description": "Where its code is.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "version"
+        ],
+        "type": "object"
+      },
+      "PluginAccess": {
+        "description": "What a plugin may do, beside its own folder and what it keeps.",
+        "properties": {
+          "net": {
+            "description": "The hosts it may reach, e.g. `api.github.com` or `*.example.com`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "read": {
+            "description": "Files and folders it may read.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "rights": {
+            "description": "What it may do in floon.",
+            "items": {
+              "$ref": "#/components/schemas/Right"
+            },
+            "type": "array"
+          },
+          "unlimited": {
+            "description": "Its program is held to none of this: it may do all the user may, as\nit asks to, or as this computer cannot limit it.",
+            "type": "boolean"
+          },
+          "write": {
+            "description": "Files and folders it may read and change.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "rights",
+          "net",
+          "read",
+          "write",
+          "unlimited"
+        ],
+        "type": "object"
+      },
+      "PluginAdded": {
+        "description": "What was added.",
+        "properties": {
+          "plugin": {
+            "$ref": "#/components/schemas/PluginId"
+          }
+        },
+        "required": [
+          "plugin"
+        ],
+        "type": "object"
+      },
+      "PluginCategory": {
+        "description": "What a plugin is for, to find it by.",
+        "enum": [
+          "agents",
+          "appearance",
+          "databases",
+          "files",
+          "git",
+          "notifications",
+          "productivity",
+          "services",
+          "testing",
+          "other"
+        ],
+        "type": "string"
+      },
+      "PluginId": {
+        "description": "Names a plugin, as its manifest does, e.g. `ci-status`.",
+        "type": "string"
+      },
+      "PluginRequest": {
+        "description": "What the user does about their plugins. What comes of it shows in\n`Plugins`.",
+        "oneOf": [
+          {
+            "description": "Adds a plugin. It runs once it is allowed what it asks for.",
+            "properties": {
+              "method": {
+                "const": "plugin.add",
+                "type": "string"
+              },
+              "params": {
+                "properties": {
+                  "source": {
+                    "$ref": "#/components/schemas/PluginSource"
+                  }
+                },
+                "required": [
+                  "source"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "method",
+              "params"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Allows a plugin what it asks for: `access`, as it was shown to the\nuser. Refused if it asks for something else by now.",
+            "properties": {
+              "method": {
+                "const": "plugin.allow",
+                "type": "string"
+              },
+              "params": {
+                "properties": {
+                  "access": {
+                    "$ref": "#/components/schemas/PluginAccess"
+                  },
+                  "plugin": {
+                    "$ref": "#/components/schemas/PluginId"
+                  }
+                },
+                "required": [
+                  "plugin",
+                  "access"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "method",
+              "params"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Turns a plugin on or off.",
+            "properties": {
+              "method": {
+                "const": "plugin.enable",
+                "type": "string"
+              },
+              "params": {
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "plugin": {
+                    "$ref": "#/components/schemas/PluginId"
+                  }
+                },
+                "required": [
+                  "plugin",
+                  "enabled"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "method",
+              "params"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Starts a plugin again, also one that failed.",
+            "properties": {
+              "method": {
+                "const": "plugin.restart",
+                "type": "string"
+              },
+              "params": {
+                "properties": {
+                  "plugin": {
+                    "$ref": "#/components/schemas/PluginId"
+                  }
+                },
+                "required": [
+                  "plugin"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "method",
+              "params"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Removes a plugin and what it kept. The folder of one used in place\nstays as it is.",
+            "properties": {
+              "method": {
+                "const": "plugin.remove",
+                "type": "string"
+              },
+              "params": {
+                "properties": {
+                  "plugin": {
+                    "$ref": "#/components/schemas/PluginId"
+                  }
+                },
+                "required": [
+                  "plugin"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "method",
+              "params"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "PluginSource": {
+        "description": "Where a plugin comes from.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "A folder on floon's computer, used in place: the plugin starts again\nwhen its files change.",
+            "properties": {
+              "folder": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "folder"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "PluginState": {
+        "description": "How a plugin is.",
+        "oneOf": [
+          {
+            "description": "Turned off by the user.",
+            "properties": {
+              "is": {
+                "const": "off",
+                "type": "string"
+              }
+            },
+            "required": [
+              "is"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "It asks for more than the user allowed so far.",
+            "properties": {
+              "is": {
+                "const": "asks",
+                "type": "string"
+              }
+            },
+            "required": [
+              "is"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "floon fetches what it needs to run.",
+            "properties": {
+              "is": {
+                "const": "preparing",
+                "type": "string"
+              }
+            },
+            "required": [
+              "is"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "is": {
+                "const": "starting",
+                "type": "string"
+              }
+            },
+            "required": [
+              "is"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "is": {
+                "const": "running",
+                "type": "string"
+              }
+            },
+            "required": [
+              "is"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Its program ended by itself, without an error.",
+            "properties": {
+              "is": {
+                "const": "ended",
+                "type": "string"
+              }
+            },
+            "required": [
+              "is"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "It does not run; the message says why, for people. floon tries again\nonce its files change, or when asked to.",
+            "properties": {
+              "is": {
+                "const": "failed",
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "is",
+              "message"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "Plugins": {
+        "description": "The user's plugins, and how they are.",
+        "properties": {
+          "cannot_limit": {
+            "description": "Why this computer cannot limit what a plugin's program does.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "plugins": {
+            "description": "By name.",
+            "items": {
+              "$ref": "#/components/schemas/Plugin"
+            },
+            "type": "array"
+          },
+          "served": {
+            "description": "Whether this floon runs plugins: of several windows on a computer,\nonly the first does. Without, the rest is empty.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "served",
+          "plugins"
         ],
         "type": "object"
       },
@@ -7596,6 +8098,41 @@
           {
             "const": "relay",
             "description": "Telling the engine what came through the relay: links of invites,\nand who asks to join.",
+            "type": "string"
+          },
+          {
+            "const": "plugins",
+            "description": "The user's plugins: adding, allowing and removing them.",
+            "type": "string"
+          },
+          {
+            "const": "workspace.read",
+            "description": "Of `Workspace`, seeing only.",
+            "type": "string"
+          },
+          {
+            "const": "terminals.read",
+            "description": "Of `Terminals`, their screens only.",
+            "type": "string"
+          },
+          {
+            "const": "agents.read",
+            "description": "Of `Agents`, what they do and said only.",
+            "type": "string"
+          },
+          {
+            "const": "files.read",
+            "description": "Of `Files`, listing and finding only.",
+            "type": "string"
+          },
+          {
+            "const": "git.read",
+            "description": "Of `Git`, what changes nothing.",
+            "type": "string"
+          },
+          {
+            "const": "databases.read",
+            "description": "Of `Databases`, looking through tables only.",
             "type": "string"
           }
         ]
@@ -9192,6 +9729,11 @@
             "type": "string"
           },
           {
+            "const": "plugin.changed",
+            "description": "The user's plugins.",
+            "type": "string"
+          },
+          {
             "const": "database.edits",
             "description": "The changes to a table not submitted yet.",
             "type": "string"
@@ -10443,7 +10985,7 @@
       "name": "MIT"
     },
     "title": "floon",
-    "version": "3.0.0"
+    "version": "3.1.0"
   },
   "methods": [
     {
@@ -11091,7 +11633,7 @@
         }
       },
       "summary": "The databases of the project: the one its `.env` names, if any, and those saved for it.",
-      "x-right": "databases"
+      "x-right": "databases.read"
     },
     {
       "errors": [
@@ -11127,7 +11669,7 @@
         }
       },
       "summary": "The tables of a database.",
-      "x-right": "databases"
+      "x-right": "databases.read"
     },
     {
       "errors": [
@@ -11170,7 +11712,7 @@
         }
       },
       "summary": "The columns of a table.",
-      "x-right": "databases"
+      "x-right": "databases.read"
     },
     {
       "errors": [
@@ -11220,7 +11762,7 @@
         }
       },
       "summary": "Rows of a table.",
-      "x-right": "databases"
+      "x-right": "databases.read"
     },
     {
       "description": "How many rows of a table meet `filter`, as after `WHERE`; all when empty. Counting reads them all: asked for only when needed.",
@@ -11271,7 +11813,7 @@
         }
       },
       "summary": "How many rows of a table meet `filter`, as after `WHERE`; all when empty.",
-      "x-right": "databases"
+      "x-right": "databases.read"
     },
     {
       "errors": [
@@ -12652,7 +13194,7 @@
         }
       },
       "summary": "The panes whose screens the client shows: floon tells each now and whenever it changes, in `terminal.screen`, and stops for those not named any more.",
-      "x-right": "terminals"
+      "x-right": "terminals.read"
     },
     {
       "description": "Writes a prompt to the agent in a pane and sends it off, as that agent takes one. An agent at work takes it after its turn.",
@@ -12815,7 +13357,7 @@
         }
       },
       "summary": "The panes whose agents' conversations the sender shows: the engine sends each now and whenever it goes on, in `agent.conversation`, and stops for those not named any more.",
-      "x-right": "agents"
+      "x-right": "agents.read"
     },
     {
       "description": "Reads the entries of the conversation in `pane` that came before the entry `before`, as many as floon sends at once. Only for a pane the sender watches (`agent.watch`), while its agent works on `session`.",
@@ -12856,7 +13398,7 @@
         }
       },
       "summary": "Reads the entries of the conversation in `pane` that came before the entry `before`, as many as floon sends at once.",
-      "x-right": "agents"
+      "x-right": "agents.read"
     },
     {
       "description": "Reads image `index` of what the tool call `tool` returned, as the agent saw it (a screenshot it took, a picture it opened). Only for a pane the sender watches, while its agent works on `session`.",
@@ -12906,7 +13448,7 @@
         }
       },
       "summary": "Reads image `index` of what the tool call `tool` returned, as the agent saw it (a screenshot it took, a picture it opened).",
-      "x-right": "agents"
+      "x-right": "agents.read"
     },
     {
       "description": "Reads a file that came with a prompt, a `PromptFile.id`. Only from paired devices, and only while floon keeps it.",
@@ -12933,7 +13475,7 @@
         }
       },
       "summary": "Reads a file that came with a prompt, a `PromptFile.id`.",
-      "x-right": "agents"
+      "x-right": "agents.read"
     },
     {
       "description": "How floon reaches a paired device while its app is not open: said on connecting and whenever the app goes to the background or comes back. While it is away or not connected, `agent.attention` becomes a push notification to `push`, sealed to the device's key.",
@@ -12997,7 +13539,7 @@
         }
       },
       "summary": "The folders whose entries the sender shows: the engine lists them now and again whenever they change, in `files.folder`, and stops watching those not named any more.",
-      "x-right": "files"
+      "x-right": "files.read"
     },
     {
       "description": "Creates an empty file, and the folders leading to it. Fails if it exists.",
@@ -13148,7 +13690,7 @@
         }
       },
       "summary": "Finds files and folders in `roots` (and below) whose path matches `query`.",
-      "x-right": "files"
+      "x-right": "files.read"
     },
     {
       "errors": [],
@@ -13772,6 +14314,159 @@
       "x-right": "host"
     },
     {
+      "description": "Allows a plugin what it asks for: `access`, as it was shown to the user. Refused if it asks for something else by now.",
+      "errors": [
+        {
+          "$ref": "#/components/errors/not_found"
+        },
+        {
+          "$ref": "#/components/errors/plugin_refused"
+        }
+      ],
+      "name": "plugin.allow",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "access",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/PluginAccess"
+          }
+        },
+        {
+          "name": "plugin",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/PluginId"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Done"
+        }
+      },
+      "summary": "Allows a plugin what it asks for: `access`, as it was shown to the user.",
+      "x-right": "plugins"
+    },
+    {
+      "errors": [
+        {
+          "$ref": "#/components/errors/not_found"
+        }
+      ],
+      "name": "plugin.enable",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "enabled",
+          "required": true,
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "plugin",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/PluginId"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Done"
+        }
+      },
+      "summary": "Turns a plugin on or off.",
+      "x-right": "plugins"
+    },
+    {
+      "errors": [
+        {
+          "$ref": "#/components/errors/not_found"
+        }
+      ],
+      "name": "plugin.restart",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "plugin",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/PluginId"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Done"
+        }
+      },
+      "summary": "Starts a plugin again, also one that failed.",
+      "x-right": "plugins"
+    },
+    {
+      "description": "Removes a plugin and what it kept. The folder of one used in place stays as it is.",
+      "errors": [
+        {
+          "$ref": "#/components/errors/not_found"
+        }
+      ],
+      "name": "plugin.remove",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "plugin",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/PluginId"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Done"
+        }
+      },
+      "summary": "Removes a plugin and what it kept.",
+      "x-right": "plugins"
+    },
+    {
+      "description": "Adds a plugin. It runs once it is allowed what it asks for.",
+      "errors": [
+        {
+          "$ref": "#/components/errors/not_a_folder"
+        },
+        {
+          "$ref": "#/components/errors/plugin_refused"
+        }
+      ],
+      "name": "plugin.add",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "source",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/PluginSource"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/PluginAdded"
+        }
+      },
+      "summary": "Adds a plugin.",
+      "x-right": "plugins"
+    },
+    {
       "errors": [],
       "name": "window.use",
       "paramStructure": "by-name",
@@ -14311,7 +15006,7 @@
         }
       },
       "summary": "The commits of `branch`, a local branch or with `remote` a remote's, or without one of the commit checked out.",
-      "x-right": "git"
+      "x-right": "git.read"
     },
     {
       "errors": [
@@ -14337,7 +15032,7 @@
         }
       },
       "summary": "The commits an update would bring in, as of the last fetch: those of the upstream the branch checked out lacks.",
-      "x-right": "git"
+      "x-right": "git.read"
     },
     {
       "description": "The commits a push would send, as of the last fetch: those of the branch checked out its upstream lacks, also while a push has to wait for an update. Only shows them.",
@@ -14364,7 +15059,7 @@
         }
       },
       "summary": "The commits a push would send, as of the last fetch: those of the branch checked out its upstream lacks, also while a push has to wait for an update.",
-      "x-right": "git"
+      "x-right": "git.read"
     },
     {
       "errors": [
@@ -14390,7 +15085,7 @@
         }
       },
       "summary": "The changes of a file.",
-      "x-right": "git"
+      "x-right": "git.read"
     },
     {
       "errors": [
@@ -14433,7 +15128,7 @@
         }
       },
       "summary": "The files a commit changed, or the commits from `since` up to it together.",
-      "x-right": "git"
+      "x-right": "git.read"
     }
   ],
   "openrpc": "1.3.2",
@@ -14535,7 +15230,7 @@
         }
       ],
       "summary": "The workspace or the receiver's view of it changed; carries both, complete, so that they never disagree.",
-      "x-right": "workspace",
+      "x-right": "workspace.read",
       "x-subscribe": true
     },
     {
@@ -14550,7 +15245,7 @@
         }
       ],
       "summary": "Programs in panes started or stopped.",
-      "x-right": "workspace",
+      "x-right": "workspace.read",
       "x-subscribe": true
     },
     {
@@ -14566,7 +15261,7 @@
         }
       ],
       "summary": "What the receiver shows, worked out: each pane's and tab's status and label, the agents waiting, the projects shown.",
-      "x-right": "workspace",
+      "x-right": "workspace.read",
       "x-subscribe": true
     },
     {
@@ -14588,7 +15283,7 @@
         }
       ],
       "summary": "An agent in a project the receiver shows started to wait for the user, or finished a long turn: worth a notification.",
-      "x-right": "agents",
+      "x-right": "agents.read",
       "x-subscribe": true
     },
     {
@@ -14699,7 +15394,7 @@
         }
       ],
       "summary": "The repositories where a git operation runs, and which; sent to all whenever it changes.",
-      "x-right": "git",
+      "x-right": "git.read",
       "x-subscribe": true
     },
     {
@@ -14760,7 +15455,7 @@
         }
       ],
       "summary": "Saved agent sessions changed.",
-      "x-right": "agents",
+      "x-right": "agents.read",
       "x-subscribe": true
     },
     {
@@ -14966,6 +15661,21 @@
       ],
       "summary": "How looking for a new version of floon goes; to floon's own interface, first and after every change.",
       "x-right": "host",
+      "x-subscribe": true
+    },
+    {
+      "name": "plugin.changed",
+      "params": [
+        {
+          "name": "plugins",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Plugins"
+          }
+        }
+      ],
+      "summary": "The user's plugins, and how they are; to clients that may manage them, first and after every change.",
+      "x-right": "plugins",
       "x-subscribe": true
     },
     {

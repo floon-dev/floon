@@ -18,8 +18,8 @@ use serde_json::{Map, Value, value::RawValue};
 
 use crate::{
     Answer, Command, DatabaseRequest, DeviceRequest, DiskRequest, ErrorCode, Event, Failure,
-    FileOp, GitRequest, RequestId, Right, ScreenUpdate, UpdateRequest, ViewCommand, VisitRequest,
-    results::Asked,
+    FileOp, GitRequest, PluginRequest, RequestId, Right, ScreenUpdate, UpdateRequest, ViewCommand,
+    VisitRequest, results::Asked,
 };
 
 /// The version of the protocol, raised with every change a client built
@@ -30,7 +30,7 @@ pub const PROTOCOL_VERSION: u32 = 3;
 /// Raised with every addition to the protocol that keeps its version: a
 /// method, an event, an optional field, a value of an enum. Reset to 0
 /// when the version is raised. A client learns it from [`Initialized`].
-pub const PROTOCOL_REVISION: u32 = 0;
+pub const PROTOCOL_REVISION: u32 = 1;
 
 /// The method a client calls first.
 pub const INITIALIZE: &str = "initialize";
@@ -281,7 +281,14 @@ impl ClientMessage {
         }
         match Command::read(&method, envelope.params) {
             Ok(command) => Ok(Self::Request { id, command }),
-            Err(err) => Err(not(id, answered, ErrorCode::InvalidParams, err.to_string())),
+            Err(err) => {
+                let mut why = err.to_string();
+                // Said where the method is one of several forms: of no help.
+                if why.contains("untagged enum") {
+                    why = format!("The parameters do not fit `{method}`");
+                }
+                Err(not(id, answered, ErrorCode::InvalidParams, why))
+            }
         }
     }
 }
@@ -322,6 +329,7 @@ impl Command {
             "device" => Self::Device(DeviceRequest::deserialize(call)?),
             "visit" => Self::Visit(VisitRequest::deserialize(call)?),
             "update" => Self::Update(UpdateRequest::deserialize(call)?),
+            "plugin" => Self::Plugin(PluginRequest::deserialize(call)?),
             _ => return Self::deserialize(call),
         })
     }

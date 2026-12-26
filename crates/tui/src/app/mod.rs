@@ -709,6 +709,8 @@ impl App {
             // For guests' clients only.
             | Event::Shared { .. }
             | Event::Unshared { .. }
+            // Not shown here yet.
+            | Event::Plugins { .. }
             | Event::ShutdownComplete => {
                 return false;
             }
@@ -736,6 +738,7 @@ impl App {
             | Answer::Image(_)
             | Answer::File(_)
             | Answer::Invited(_)
+            | Answer::PluginAdded(_)
             | Answer::Asked(_) => return false,
         }
         true

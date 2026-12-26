@@ -136,6 +136,22 @@ pub fn note(text: &str) {
     println!("{}{text}{}", dim(), reset());
 }
 
+/// Asks the user a question to answer with yes or no; no unless they say
+/// yes. Called within a runtime.
+pub async fn ask(question: &str) -> miette::Result<bool> {
+    print!("  {question} [y/N] ");
+    std::io::stdout().flush().into_diagnostic()?;
+    // On a thread of its own, left behind if the user stops here.
+    let (said, answer) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let read = std::io::stdin().read_line(&mut line);
+        let _ = said.send(read.map(|_| line));
+    });
+    let line = answer.await.into_diagnostic()?.into_diagnostic()?;
+    Ok(matches!(line.trim().to_lowercase().as_str(), "y" | "yes"))
+}
+
 /// A path as people read it: the home folder as `~`.
 pub fn short_path(path: &std::path::Path) -> String {
     let text = path.display().to_string();

@@ -60,8 +60,8 @@ use std::{
 use model::{PaneId, ProjectId, SessionRef, Tab, View, Workspace};
 use protocol::{
     Activity, AgentActivity, AgentSessions, Answer, Command, DeviceRequest, Devices, ErrorCode,
-    Event, Failure, Opened, PaneInput, RequestId, Right, SyncState, UpdateRequest, Updates,
-    VisitRequest, Visits,
+    Event, Failure, Opened, PaneInput, PluginRequest, Plugins, RequestId, Right, SyncState,
+    UpdateRequest, Updates, VisitRequest, Visits,
 };
 use store::{Saved, StateError, StateStore};
 use term::{GhosttyEmulator, GridSize, SpawnSpec, TerminalEvent, TerminalSession};
@@ -74,7 +74,6 @@ use crate::{
     clients::{Clients, Incoming},
     commands::Made,
     conversations::{Conversations, Readers, Reading, Wants},
-    due::Due,
     folders::{FolderChannels, Folders},
     git_requests::{Finished, GitWork},
     history::History,
@@ -91,10 +90,11 @@ use crate::{
 };
 pub use client::{Client, Connection, ScreenSource};
 
+pub use due::Due;
 pub use folders::expand_home;
-pub use parts::{DeviceServer, PartServer, ScreensInto, UpdateServer, VisitServer};
+pub use parts::{DeviceServer, PartServer, PluginServer, ScreensInto, UpdateServer, VisitServer};
 pub use syncing::SyncOptions;
-pub use wire::{WindowPlace, WireClient};
+pub use wire::{OutgoingLine, WindowPlace, WireClient};
 
 /// How often agent states are updated.
 const TICK: Duration = Duration::from_millis(250);
@@ -222,6 +222,7 @@ pub fn start_with(
         devices: Desk::default(),
         visits: Desk::default(),
         updates: Desk::default(),
+        plugins: Desk::default(),
         presence: presence.clone(),
     };
     let handle = EngineHandle::new(incoming_tx, presence);
@@ -303,6 +304,8 @@ struct Engine {
     /// Others' sessions joined, also another part's.
     visits: Desk<VisitRequest, Visits>,
     updates: Desk<UpdateRequest, Updates>,
+    /// The user's plugins, also another part's.
+    plugins: Desk<(PluginRequest, Due), Plugins>,
     /// Whether the user is at the window of an interface.
     presence: Presence,
     /// Agent sessions synced to the projects' remotes.
@@ -352,6 +355,8 @@ impl Engine {
                     Some(Incoming::Devices(told)) => self.on_devices(told),
                     Some(Incoming::Visits(told)) => self.on_visits(told),
                     Some(Incoming::Updates(told)) => self.on_updates(told),
+                    Some(Incoming::Plugins(told)) => self.on_plugins(told),
+                    Some(Incoming::Settled(due, outcome)) => due.settle(outcome),
                     Some(Incoming::WatchScreenshots(folder)) => self.screenshots.watch(folder),
                     Some(Incoming::Problem(message)) => self.on_problem(message),
                     Some(Incoming::VisitedScreen(pane)) => self.on_visited_screen(pane),
@@ -504,6 +509,35 @@ impl Engine {
 
     /// Whether `client` may do `command`. What it names in its own terms
     /// is made the engine's: where it moves a tab among those it sees.
+    /// Whether all `command` names on the disk is in a project, and not in
+    /// one of `floons`. In a repository of its own making, a plugin could
+    /// have git run what it likes, outside its sandbox.
+    fn check_in_projects(&self, command: &Command, floons: &[PathBuf]) -> Result<(), Failure> {
+        let projects = || self.workspace.projects.iter().map(|project| project.root.as_path());
+        let refuse = |path: &Path| {
+            let why = format!("{} is in no project", path.display());
+            Err(Failure::new(ErrorCode::NotAllowed, why))
+        };
+        if let Some(path) =
+            command.paths().iter().find(|path| !folders::is_in(path, projects(), floons))
+        {
+            return refuse(path);
+        }
+        // A repository may also begin above a project.
+        match command {
+            Command::Git(request) => {
+                let repository = request.repository();
+                let around = projects().any(|project| folders::is_in(project, [repository], &[]));
+                if around || folders::is_in(repository, projects(), floons) {
+                    Ok(())
+                } else {
+                    refuse(repository)
+                }
+            }
+            _ => Ok(()),
+        }
+    }
+
     fn check(&self, client: ClientId, command: &mut Command) -> Result<(), Failure> {
         let refuse = |code, why: &str| Err(Failure::new(code, why));
         let Some(viewer) = self.clients.get(client) else {
@@ -511,7 +545,10 @@ impl Engine {
         };
         let permit = viewer.permit();
         if let Some(refusal) = permit.refusal(command, &self.workspace) {
-            return refuse(ErrorCode::NotAllowed, refusal);
+            return match command.right().filter(|right| !permit.has(*right)) {
+                Some(right) if permit.guest().is_none() => Err(permit.lacks(right)),
+                _ => refuse(ErrorCode::NotAllowed, refusal),
+            };
         }
         if !permit.has(Right::Databases) {
             // Without databases, a client neither sees the tabs of sheets
@@ -535,6 +572,9 @@ impl Engine {
             return refuse(ErrorCode::NoAgent, "No agent runs there");
         }
         command.check_named()?;
+        if let Some(floons) = viewer.projects_but() {
+            self.check_in_projects(command, floons)?;
+        }
         // A project's folder is checked here, where it is, for every
         // interface; `~` is the home folder.
         if let Some(root) = command.project_root_mut() {
@@ -562,6 +602,7 @@ impl Engine {
             Command::Git(request) => self.git(due, request),
             Command::Database(request) => self.database(due, request),
             Command::Disk(request) => self.disk_request(due, request),
+            Command::Plugin(request) => self.plugin_request(due, request),
             command if command.is_sync() => self.sync_command(due, command),
             command => {
                 let outcome = self.carry_out(due.client(), command);

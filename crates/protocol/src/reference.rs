@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     Command, ErrorCode, Method, Topic,
-    results::{ChangeFailedData, GitRefusedData, UnknownHostData},
+    results::{ChangeFailedData, GitRefusedData, NotAllowedData, UnknownHostData},
     wire::{
         INITIALIZE, Initialize, Initialized, Notification, PROTOCOL_REVISION, PROTOCOL_VERSION,
         UnsupportedProtocolData,
@@ -100,6 +100,7 @@ pub fn openrpc() -> Value {
     let _ = generator.subschema_for::<UnknownHostData>();
     let _ = generator.subschema_for::<ChangeFailedData>();
     let _ = generator.subschema_for::<UnsupportedProtocolData>();
+    let _ = generator.subschema_for::<NotAllowedData>();
     let codes: Map<String, Value> =
         ErrorCode::ALL.iter().map(|code| (kind(*code), error(*code))).collect();
     let mut types = generator.take_definitions(true);
@@ -139,6 +140,7 @@ fn error(code: ErrorCode) -> Value {
         ErrorCode::UnknownHost => Some("UnknownHostData"),
         ErrorCode::ChangeFailed => Some("ChangeFailedData"),
         ErrorCode::UnsupportedProtocol => Some("UnsupportedProtocolData"),
+        ErrorCode::NotAllowed => Some("NotAllowedData"),
         _ => None,
     };
     let mut told =

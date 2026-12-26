@@ -22,6 +22,7 @@ use protocol::{
 };
 use term::Screen;
 use tokio::{
+    io::{AsyncWrite, AsyncWriteExt},
     sync::{OwnedSemaphorePermit, Semaphore},
     time::Instant,
 };
@@ -81,6 +82,46 @@ pub struct WireClient {
     in_window: Option<OwnedSemaphorePermit>,
 }
 
+/// A message on its way to a client as a line of JSON. It is written bit by
+/// bit, so that a client slow to read is heard meanwhile, and the engine's
+/// newer screens replace those not sent.
+#[derive(Debug, Default)]
+pub struct OutgoingLine {
+    line: Vec<u8>,
+    written: usize,
+}
+
+impl OutgoingLine {
+    /// Whether all of it is written: only then comes the next.
+    #[must_use]
+    pub fn is_sent(&self) -> bool {
+        self.written == self.line.len()
+    }
+
+    /// Takes the next message.
+    pub fn put(&mut self, message: &ServerMessage) {
+        self.line.clear();
+        self.written = 0;
+        if let Err(err) = message.write(&mut self.line) {
+            tracing::warn!(%err, "message not sent");
+        }
+        if !self.line.is_empty() {
+            self.line.push(b'\n');
+        }
+    }
+
+    /// Writes some of it. Nothing is lost when this is given up.
+    pub async fn write_some(&mut self, to: &mut (impl AsyncWrite + Unpin)) -> std::io::Result<()> {
+        match to.write(&self.line[self.written..]).await? {
+            0 => Err(std::io::ErrorKind::WriteZero.into()),
+            bytes => {
+                self.written += bytes;
+                Ok(())
+            }
+        }
+    }
+}
+
 /// The place of the one window that shows the workspace; free again once
 /// its client is dropped.
 #[derive(Debug, Clone)]
@@ -126,31 +167,36 @@ impl WireClient {
     /// floon's own interface, in a process of its own on this computer: it
     /// may do all, and is sent every screen as soon as it takes it. Of
     /// those given the same `window`, one at a time is a window that
-    /// follows its view; the others ask and go, such as `floon project`.
+    /// follows its view; the others, and all without one, ask and go, such
+    /// as `floon project`.
     #[must_use]
     pub fn interface(
         handle: EngineHandle,
         screens: Arc<dyn ScreenSource>,
         visited: Arc<dyn ScreenSource>,
-        window: WindowPlace,
+        window: Option<WindowPlace>,
         floon: impl Into<String>,
     ) -> Self {
         let options = ClientOptions { topics: Topics::NONE, ..ClientOptions::INTERFACE };
         let options = (options, Duration::ZERO);
         let client = Self::with(handle, screens, Some(visited), options, floon);
-        Self { window: Some(window), ..client }
+        Self { window, ..client }
     }
 
     /// A client of the owner's with just these `rights`, such as a plugin.
+    /// It reaches the files of projects alone, but nothing in `floons`,
+    /// floon's own folders.
     #[must_use]
     pub fn limited(
         handle: EngineHandle,
         screens: Arc<dyn ScreenSource>,
         rights: Rights,
+        floons: Arc<[PathBuf]>,
         floon: impl Into<String>,
     ) -> Self {
         let mut options = ClientOptions::device(Grant::Owner, Topics::NONE);
         options.permit.rights = rights;
+        options.projects_but = Some(floons);
         Self::with(handle, screens, None, (options, SCREEN_EVERY), floon)
     }
 
@@ -165,9 +211,9 @@ impl WireClient {
             handle,
             screens,
             visited,
-            options,
             screens_every,
             sees: options.permit.guest().map(|_| HashSet::new()),
+            options,
             floon: floon.into(),
             client: None,
             asked: HashMap::new(),
@@ -209,6 +255,18 @@ impl WireClient {
     #[must_use]
     pub fn ended(&self) -> bool {
         self.ended && self.ready.is_empty()
+    }
+
+    /// Whether the client said who it is, and was let in.
+    #[must_use]
+    pub fn initialized(&self) -> bool {
+        self.client.is_some()
+    }
+
+    /// How many answers it is still to be given.
+    #[must_use]
+    pub fn owes(&self) -> usize {
+        self.asked.len() + self.ready.len()
     }
 
     /// Takes a message of the client's. What is answered right away comes
@@ -256,7 +314,8 @@ impl WireClient {
         tracing::info!(client = who.client.name, version = who.client.version, "client connected");
         let keeps_view = self.options.keeps_view && who.window;
         self.follows_view = who.window;
-        self.client = Some(self.handle.connect(ClientOptions { keeps_view, ..self.options }));
+        self.client =
+            Some(self.handle.connect(ClientOptions { keeps_view, ..self.options.clone() }));
         // Files come only where they are kept, from the owner.
         let takes_files = self.folder_for_files().is_some();
         Ok(Initialized {
@@ -299,8 +358,8 @@ impl WireClient {
         command.check_named()?;
         match command {
             Command::WatchScreens { panes } => {
-                if !self.options.permit.has(Right::Terminals) {
-                    return Err(Failure::new(ErrorCode::NotAllowed, "Not allowed on this device"));
+                if !self.options.permit.has(Right::TerminalsRead) {
+                    return Err(self.options.permit.lacks(Right::TerminalsRead));
                 }
                 self.wanted = panes;
                 self.watch_screens();
@@ -425,7 +484,7 @@ impl WireClient {
 
     /// Watches the screens wanted that the client may see.
     fn watch_screens(&mut self) {
-        let may = self.options.permit.has(Right::Terminals);
+        let may = self.options.permit.has(Right::TerminalsRead);
         let sees = |pane: &PaneId| may && self.sees.as_ref().is_none_or(|sees| sees.contains(pane));
         let mut watched = HashMap::with_capacity(self.wanted.len());
         for pane in self.wanted.iter().filter(|pane| sees(pane)) {

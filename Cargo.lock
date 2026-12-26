@@ -625,6 +625,7 @@ dependencies = [
  "meta",
  "miette",
  "model",
+ "plugins",
  "protocol",
  "serde",
  "serde_json",
@@ -3440,6 +3441,32 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
+name = "plugins"
+version = "0.2.0"
+dependencies = [
+ "base64 0.22.1",
+ "engine",
+ "flate2",
+ "meta",
+ "notify",
+ "protocol",
+ "rustix 1.1.6",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "store",
+ "tar",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml",
+ "tracing",
+ "ureq",
+ "url",
+]
+
+[[package]]
 name = "png"
 version = "0.18.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4474,6 +4501,7 @@ dependencies = [
  "guest",
  "meta",
  "model",
+ "plugins",
  "protocol",
  "remote",
  "serde_json",

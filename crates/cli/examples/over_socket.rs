@@ -19,6 +19,7 @@ use tokio::signal::unix::{SignalKind, signal};
 const SERVE: &str = "serve";
 
 fn main() -> miette::Result<()> {
+    service::run_helper();
     let paths = meta::Paths::resolve().into_diagnostic()?;
     let _log_guard = logging::init(&paths.log_dir())?;
     let config_path = paths.config_dir().join("config.toml");
@@ -32,7 +33,13 @@ fn main() -> miette::Result<()> {
             let service = service::start(&paths, &claim, options);
             let mut listener = service::listen(&service, claim.socket()).into_diagnostic()?;
             // No window in this process: the interface that is not shown goes.
-            let service::Service { interface, remote: _remote, guest: _guest, .. } = service;
+            let service::Service {
+                interface,
+                remote: _remote,
+                guest: _guest,
+                plugins: _plugins,
+                ..
+            } = service;
             drop(interface);
             println!("{}", claim.socket().display());
             std::io::stdout().flush().into_diagnostic()?;

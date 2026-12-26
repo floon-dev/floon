@@ -1,0 +1,9 @@
+id = "notifier-php"
+name = "Notifier in PHP"
+description = "Posts to ntfy when an agent needs you or is done"
+version = "1.0.0"
+protocol = 3
+run = ["php", "main.php"]
+
+rights = ["agents.read"]
+net = ["localhost:18080"]

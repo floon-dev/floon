@@ -21,6 +21,7 @@ engine = { path = "crates/engine" }
 guest = { path = "crates/guest" }
 meta = { path = "crates/meta" }
 model = { path = "crates/model" }
+plugins = { path = "crates/plugins" }
 preview = { path = "crates/preview" }
 protocol = { path = "crates/protocol" }
 relay = { path = "crates/relay" }

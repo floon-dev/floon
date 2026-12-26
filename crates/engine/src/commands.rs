@@ -87,6 +87,7 @@ pub(crate) fn apply(
         | Command::Database(_)
         | Command::Disk(_)
         | Command::Update(_)
+        | Command::Plugin(_)
         | Command::DismissScreenshot { .. }
         | Command::ClearScreenshots
         | Command::Share { .. }

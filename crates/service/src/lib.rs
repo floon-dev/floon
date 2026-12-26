@@ -10,13 +10,15 @@ mod updates;
 
 use std::path::{Path, PathBuf};
 
-pub use claim::{Claim, ClaimError, socket};
+pub use claim::{Claim, ClaimError, socket, socket_beside_window};
 use client::Interface;
 use config::Config;
 use engine::EngineHandle;
 use guest::Guest;
+use plugins::Plugins;
+pub use plugins::run_helper;
 use remote::Remote;
-pub use socket::{Listener, listen};
+pub use socket::{Listener, listen, listen_beside_window};
 
 /// How the service starts.
 #[derive(Debug)]
@@ -41,6 +43,8 @@ pub struct Service {
     pub remote: Option<Remote>,
     /// Joins others' sessions until dropped; none where `remote` is none.
     pub guest: Option<Guest>,
+    /// Runs the user's plugins until dropped; none where `remote` is none.
+    pub plugins: Option<Plugins>,
 }
 
 /// Starts the service on the workspace claimed. Called within a runtime,
@@ -73,12 +77,14 @@ pub fn start(paths: &meta::Paths, claim: &Claim, options: Options) -> Service {
         interface: Interface { client, screens, visited, floon_stays: false },
         remote: None,
         guest: None,
+        plugins: None,
     };
     if let Some(problem) = problem {
         service.engine.tell_problem(problem);
     }
-    // One window serves phones, so that they see one workspace, and joins
-    // others' sessions, with one key for this computer.
+    // One window serves phones, so that they see one workspace, joins
+    // others' sessions, with one key for this computer, and runs plugins,
+    // each once.
     if claim.is_first() {
         service.remote =
             start_remote(options.config.remote.relay, folder.remote, &folder.identity, &service)
@@ -87,6 +93,8 @@ pub fn start(paths: &meta::Paths, claim: &Claim, options: Options) -> Service {
         service.guest = start_guest(folder.guest, folder.identity, &service)
             .map_err(|err| service.engine.tell_problem(err))
             .ok();
+        service.plugins =
+            start_plugins(paths, &service).map_err(|err| service.engine.tell_problem(err)).ok();
     }
     service
 }
@@ -141,4 +149,16 @@ fn start_guest(folder: PathBuf, identity: PathBuf, service: &Service) -> Result<
         }),
     };
     guest::start(options, &service.engine).map_err(|err| format!("Cannot join sessions: {err}"))
+}
+
+fn start_plugins(paths: &meta::Paths, service: &Service) -> Result<Plugins, String> {
+    let options = plugins::Options {
+        folders: plugins::Folders::of(paths),
+        hidden: [paths.config_dir(), paths.data_dir(), paths.state_dir()]
+            .map(Path::to_owned)
+            .into(),
+        helper: update::executable().map_err(|err| format!("Plugins cannot run: {err}"))?,
+    };
+    plugins::start(options, &service.engine, service.interface.screens.clone())
+        .map_err(|err| format!("Plugins cannot run: {err}"))
 }

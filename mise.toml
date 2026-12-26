@@ -20,5 +20,5 @@ python3 website/dev.py
 """
 
 [tasks.protocol-schema]
-description = "Writes the protocol's description (crates/protocol/schema/openrpc.json) and its reference in the docs after a change of the protocol"
-run = "FLOON_WRITE_SCHEMA=1 cargo test -p protocol --test reference"
+description = "Writes the protocol's description (crates/protocol/schema/openrpc.json) and its reference in the docs, and the types plugins get, after a change of the protocol"
+run = "FLOON_WRITE_SCHEMA=1 cargo test -p protocol --test reference && FLOON_WRITE_SCHEMA=1 cargo test -p plugins --test types"

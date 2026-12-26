@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Activity, AgentSessions, Answer, Ask, AskId, ConversationUpdate, Devices, ErrorCode, Folder,
-    Found, GitAction, GitStatus, Invite, Overview, Presence, RequestId, Screenshot, SharedSession,
-    SyncState, Unshare, Updates, Visits, edits::Edits,
+    Found, GitAction, GitStatus, Invite, Overview, Plugins, Presence, RequestId, Screenshot,
+    SharedSession, SyncState, Unshare, Updates, Visits, edits::Edits,
 };
 
 /// A notification from the engine.
@@ -122,6 +122,10 @@ pub enum Event {
     /// interface, first and after every change.
     #[serde(rename = "update.changed")]
     Updates { updates: Arc<Updates> },
+    /// The user's plugins, and how they are; to clients that may manage
+    /// them, first and after every change.
+    #[serde(rename = "plugin.changed")]
+    Plugins { plugins: Arc<Plugins> },
     /// All terminals are stopped and the workspace and view are saved.
     #[serde(rename = "floon.stopped")]
     ShutdownComplete,

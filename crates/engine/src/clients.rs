@@ -15,20 +15,20 @@ use std::{
 use client::{Client, Connection, Screens, Transport};
 use model::{PaneId, PersonId, View, Workspace};
 use protocol::{
-    Answer, Attention, Command, DeviceRequest, Devices, Event, Folder, GitStatus, Grant, Overview,
-    Permit, RequestId, Right, SharedSession, Snapshot, Subscribed, Topic, Topics, UpdateRequest,
-    Updates, VisitRequest, Visits,
+    Answer, Attention, Command, DeviceRequest, Devices, Event, Failure, Folder, GitStatus, Grant,
+    Overview, Permit, PluginRequest, Plugins, RequestId, Right, SharedSession, Snapshot,
+    Subscribed, Topic, Topics, UpdateRequest, Updates, VisitRequest, Visits,
 };
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::{Engine, attention, parts::FromPart, presence::Presence};
+use crate::{Engine, attention, due::Due, parts::FromPart, presence::Presence};
 
 /// Names a connected client, for as long as it is connected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ClientId(pub(crate) u64);
 
 /// What a client is to the engine: what it may do, and what it is sent.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct ClientOptions {
     pub permit: Permit,
     /// The events it is told, until it chooses others
@@ -36,18 +36,26 @@ pub struct ClientOptions {
     pub topics: Topics,
     /// Whether its view is the one saved.
     pub keeps_view: bool,
+    /// For one that is not trusted with the whole disk, such as a plugin: it
+    /// reaches files and repositories of the projects alone, and nothing in
+    /// these folders, which are floon's own.
+    pub projects_but: Option<Arc<[PathBuf]>>,
 }
 
 impl ClientOptions {
     /// floon's own interface.
-    pub const INTERFACE: Self =
-        Self { permit: Permit::INTERFACE, topics: Topics::INTERFACE, keeps_view: true };
+    pub const INTERFACE: Self = Self {
+        permit: Permit::INTERFACE,
+        topics: Topics::INTERFACE,
+        keeps_view: true,
+        projects_but: None,
+    };
 
     /// A part of floon working for the owner's devices, such as their
     /// notifications and invites, told of `topics`.
     #[must_use]
     pub const fn service(topics: Topics) -> Self {
-        Self { permit: Permit::SERVICE, topics, keeps_view: false }
+        Self { permit: Permit::SERVICE, topics, keeps_view: false, projects_but: None }
     }
 
     /// A device of the owner's, or of a guest's, told of `topics`; a guest
@@ -58,7 +66,7 @@ impl ClientOptions {
             Grant::Owner => topics,
             Grant::Guest(_) => topics.and(Topics::GUEST),
         };
-        Self { permit: Permit::device(grant), topics, keeps_view: false }
+        Self { permit: Permit::device(grant), topics, keeps_view: false, projects_but: None }
     }
 }
 
@@ -111,6 +119,10 @@ pub(crate) enum Incoming {
     Visits(FromPart<VisitRequest, Visits>),
     /// What the part that updates floon says.
     Updates(FromPart<UpdateRequest, Updates>),
+    /// From the part that runs plugins.
+    Plugins(FromPart<(PluginRequest, Due), Plugins>),
+    /// A part's answer to a request.
+    Settled(Due, Result<Answer, Failure>),
     /// Watches for screenshots in this folder, or where the system saves
     /// them.
     WatchScreenshots(Option<PathBuf>),
@@ -265,8 +277,8 @@ impl Recipient {
 }
 
 impl Outbox {
-    fn add(&self, client: ClientId, events: UnboundedSender<Event>, options: ClientOptions) {
-        let ClientOptions { permit, topics, .. } = options;
+    fn add(&self, client: ClientId, events: UnboundedSender<Event>, options: &ClientOptions) {
+        let ClientOptions { permit, topics, .. } = *options;
         let guest = permit.guest().map(|_| HashSet::new());
         let recipient = Recipient { permit, topics, events, guest };
         self.0.write().unwrap_or_else(std::sync::PoisonError::into_inner).insert(client, recipient);
@@ -330,6 +342,11 @@ impl Viewer {
         self.options.permit
     }
 
+    /// The folders that are not for it, if it reaches the projects alone.
+    pub(crate) fn projects_but(&self) -> Option<&[PathBuf]> {
+        self.options.projects_but.as_deref()
+    }
+
     /// The guest, for a guest's client.
     pub(crate) fn guest(&self) -> Option<PersonId> {
         self.permit().guest()
@@ -347,7 +364,7 @@ pub(crate) struct Clients {
 impl Clients {
     fn add(&mut self, connect: Connect, view: Arc<View>) {
         let Connect { client, options, events } = connect;
-        self.outbox.add(client, events, options);
+        self.outbox.add(client, events, &options);
         let viewer = Viewer {
             options,
             view,
@@ -449,7 +466,7 @@ impl Engine {
     /// Connects a client: it starts from the view saved, and learns what
     /// there is.
     pub(crate) fn connect(&mut self, connect: Connect) {
-        let (client, options) = (connect.client, connect.options);
+        let (client, options) = (connect.client, connect.options.clone());
         tracing::info!(?client, permit = ?options.permit, "client connected");
         let mut view = (*self.saved_view).clone();
         view.prune(&self.workspace);
@@ -508,7 +525,7 @@ impl Engine {
                     }
                 }
                 Topic::Sync => self.tell_sync(client),
-                Topic::Devices | Topic::Visits | Topic::Updates => {
+                Topic::Devices | Topic::Visits | Topic::Updates | Topic::Plugins => {
                     tell(self.state_of_part(topic));
                 }
                 Topic::TableEdits => self.tell_table_edits(client),

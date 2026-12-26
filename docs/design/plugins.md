@@ -1,0 +1,280 @@
+# Plugins
+
+A plugin adds something to floon without changing floon. How to make one is
+in the [guide](../develop/plugins.md); this is how floon runs them, and why
+that way. What is not built yet is under [To come](#to-come).
+
+## The idea
+
+A plugin is **a folder with a `plugin.toml`**, and mostly a program beside
+it, in TypeScript. floon's service starts the program and speaks the
+[protocol](../develop/protocol.md) with it over its standard input and
+output, as with every other client. The program does the work and says
+*what* to show; each interface decides *how* it looks.
+
+What follows from that:
+
+- **It belongs to the service, and to no interface.** It works in the
+  window, with `floon serve` on a server, and in any later interface. A
+  plugin never learns which interface shows it, and interfaces manage
+  plugins through the protocol (`plugin.*`), as `floon plugin` does.
+- One that crashes or hangs takes nothing else with it.
+- It can do whatever a program can once the user allows it, and gets every
+  new method of the protocol without the plugin system growing.
+- One used only by its author and one installed from a list are the same
+  thing, in the same folder layout.
+
+Everything it adds is to stand in the manifest, so that floon can show it
+without starting it. What a list needs, such as the icon, pictures,
+categories and links, stands there already and is checked from the start.
+
+## In the code
+
+`crates/plugins`, a part beside the engine as devices and updates are:
+
+| Module | What it does |
+|---|---|
+| `service` | Keeps the list, and carries out `plugin.*` |
+| `manifest`, `access` | What a plugin is and asks for; whether that was allowed |
+| `runner`, `program` | One plugin kept running; one run of its program |
+| `sandbox`, `proxy` | What limits it on Linux and macOS; its way to the web |
+| `fetch`, `sdk` | Bun and TypeScript; the module `floon` with its types, generated from the protocol |
+| `scaffold`, `watch`, `log` | `new` and `check`; changed files; what it prints |
+
+To the engine it is a `WireClient` with the rights the user allowed, and
+nothing else about it is special.
+
+Plugins run in the first window's floon or the service, once, as the user's
+devices do. Further windows with a workspace of their own have none.
+
+## The language
+
+**Plugins are written in TypeScript and run by [Bun](https://bun.com), in a
+sandbox that floon puts around it.**
+
+- **Coding agents write it well**, and its types let them find their mistakes
+  before a plugin runs: `floon plugin check` checks them against floon's own.
+- **One folder runs everywhere.** Nothing is compiled, for no platform.
+- **One program to bring along.** floon fetches a fixed version of Bun with
+  the first plugin, compares its checksum and keeps it for itself: 64 to
+  76 MB to download, 160 MB on the disk. The user installs nothing, and
+  floon itself stays as small as it is. Who develops plugins gets
+  TypeScript's checker too, as Bun checks no types.
+
+Bun is the lightest by far. Measured on a laptop: a small plugin, ten of it
+side by side, each after 200 answers of 50 rows:
+
+| | Ready after | One alone | Ten together |
+|---|---|---|---|
+| Bun 1.5 | 13 ms | 30 MB | 78 MB |
+| Deno 2.9 | 35 ms | 52 MB | 266 MB |
+| Node 24 | 54 ms | 58 MB | 269 MB |
+
+An answer takes under 0.2 ms with each. Bun goes on waking up for some
+seconds after its last work, then rests fully.
+
+**Another language is possible**, with `run = ["php", "main.php"]` in place
+of `main`: the protocol and the sandbox are the same. Such a plugin needs
+its language installed, and floon says so before installing.
+
+### The sandbox
+
+Bun itself holds a program to nothing. So floon has the system do it, the
+way Codex and Claude Code hold the commands they run:
+
+- **Linux:** bubblewrap, a small program most desktops have already, as
+  Flatpak uses it. The plugin sees a computer with only the folders it was
+  given, no other processes and no network.
+- **macOS:** Seatbelt, through `sandbox-exec`.
+- **Hosts:** the one way out is a proxy in floon, which lets the hosts of the
+  manifest through and looks no other name up.
+
+It holds for the programs a plugin starts too, where Deno's limits end.
+
+floon's own program is the first thing that runs in the Linux sandbox: it
+opens the proxy's port there, hands it out to floon, and becomes the plugin.
+Starting takes under 10 ms more; answering takes no longer.
+
+`tests/plugins/troublemaker` tries what it may not: reading the user's
+files, changing its own code, another host, going around the proxy, a
+server on the same computer, floon's and Docker's sockets, other processes,
+and the same through a program it starts; and through floon, files outside
+the projects and a repository it made to have git run a program.
+
+Landlock, tried first, holds as well and starts faster. But it only refuses
+what bubblewrap does not even show, and it limits connections from Linux 6.7
+on only. Codex moved from it to bubblewrap.
+
+Where floon cannot limit a plugin, as without bubblewrap, it says so and
+treats every plugin as having full access. The proxy speaks HTTP(S); other
+connections, to a database for example, come when a plugin needs them.
+
+What the sandbox does not do: it does not filter system calls (seccomp), and
+sets no limit to memory or processor time.
+
+### What others do
+
+| | Plugins are | Learned |
+|---|---|---|
+| Raycast | TypeScript, in a Node it fetches itself; JSON-RPC over standard input and output; what to show as data, drawn by the app | The same shape. It first built in a small JavaScript engine and gave it up: developers missed the libraries they know |
+| VS Code | TypeScript, in a process beside the editor; what a plugin adds is in its manifest; started when needed | The manifest and the late start. No limits on what an extension does, and malicious ones were installed millions of times |
+| Zed, Zellij | WebAssembly, in practice from Rust | Safe and fast, but has to be compiled, and few languages work well |
+| Omarchy | QML and a manifest, run inside its shell; a folder or a git address is enough; a list on the web, a `validate` command, a prompt for coding agents | How easy it is to start and to share. Its plugins are bound to one interface and not limited |
+| Figma | JavaScript in an engine of its own, compiled to WebAssembly; the hosts it may reach are in the manifest | Hosts by name, shown to the user. The engine lacks what Node and the browser have |
+
+## Trust
+
+A plugin is limited twice: its `rights` say what it may do through floon,
+and `net`, `read` and `write` which hosts and folders its program reaches.
+Without them it reaches its own folder and nothing else. Programs it starts
+are held to the same.
+
+**Some of what it may ask for reaches beyond any limit,** and floon shows
+such a plugin as having full access (`access::is_full`):
+
+- `terminals`, `agents` and `workspace`: what is typed, prompted or run in a
+  new tab runs outside the sandbox.
+- `files` and any `write`: settings of a shell, or of git, are run later.
+- `databases`: SQL reads and writes files, and with some servers runs
+  programs.
+- `sharing`: who is invited may prompt an agent.
+- `access = "full"`, or reading the whole home folder.
+
+**What is left, floon does for it only within the projects** (`check_in_projects`
+in the engine). Otherwise `git.read` would read any file, and in a
+repository the plugin made in its own folder, git would run any program:
+its settings can name some. floon's own folders do not count, even where a
+project holds them.
+
+- Nothing runs before the user allowed it, with its rights listed. A
+  manifest that asks for more asks again.
+- A plugin in a project's folder is never started by itself: cloning a
+  repository must not run code.
+- Some rights no plugin may ask for: the user's devices, plugins, sync,
+  joined sessions, stopping and updating floon.
+- floon's own folders stay hidden, also in a folder the user allowed.
+- Libraries come from npm, fetched in the sandbox and without running their
+  scripts.
+- Bun stays replaceable: plugins speak only the protocol, and use what Node
+  and the browser have too.
+
+## One gone wrong
+
+floon never waits for a plugin, and holds it to a pace: 500 messages a
+second, 4 MB a message, 64 requests at once, 1000 printed lines a second,
+2 MB of log. One that crashes starts again after 1, 2, 4 and 8 seconds and
+stays off after the fifth time. One that leaves what floon says unread for
+30 seconds has hung, and is started again too. When a run ends, everything
+it started ends with it.
+
+## To come
+
+### What a plugin can add
+
+| Kind | Example | Needs |
+|---|---|---|
+| **Reacts to events** | "Claude needs you" to Slack; tests after each turn | Built: events and methods |
+| **Commands**, in menus, by shortcut, in a command list, on the command line | "Send failed check to agent" | New |
+| **Panels**, a tab beside Files, Git and Database | Pull requests, issues, containers | New |
+| **Tabs**, a whole page in the main area | A task board | New |
+| **Marks** on a project, tab or agent, and in the status bar | "CI failed" | New |
+| **Notices and questions** to the user | "Deploy to production?" | New |
+| **Settings**, drawn by floon | A token, a channel | New |
+| **Themes**, prompts | A colour theme | Later, no program |
+| **Hooks**, asked before something happens | Refuse a commit with secrets in it | Later |
+| **Providers**, floon asks the plugin for what it does itself today | A fifth agent, another kind of database | Later |
+
+#### Three ways to show something
+
+No fixed set of building blocks is enough for every idea. So there are
+three, and a plugin takes the one that fits:
+
+1. **Blocks.** The plugin sends data: lists with a status and actions,
+   trees, tables, text and Markdown, forms, progress. floon draws them in
+   its own look, in every interface, on the phone too once opened there.
+   Right for most plugins.
+2. **A terminal program.** The tab runs any program for terminals, the
+   plugin's own or one like `lazygit`. Free to draw anything; needs an
+   interface with terminals.
+3. **A web page.** The plugin serves a page. The browser opens it, and the
+   phone through the tunnel that projects'
+   [web apps](web-apps.md) use; a desktop app could show it inside. Later.
+
+### What the protocol gains
+
+- **Calls both ways.** Today floon calls nothing of a client. It will call
+  plugins, for a command chosen or a row's action, and take an answer or an
+  error to show. Hooks and providers are more methods of this kind, so they
+  fit in later without a change of the base.
+- **`plugin.*`** grows by settings, installing from an address, and running a
+  command.
+- **`ui.*`**, for plugins: setting a panel or tab, marks, notices,
+  questions.
+- **`storage.*`** and settings: what a plugin keeps, for itself or for a
+  project. Secrets are kept in files only the user can read.
+
+### Speed
+
+- The window never waits for a plugin: it draws what it was last told.
+- `when_used` plugins start when their command is chosen, their panel shows
+  or an event they named comes, and end after a while of rest.
+- What a plugin sends to show is limited in size and rate; long lists are
+  read a page at a time; only the panel that shows is sent.
+
+### The Plugins dialog
+
+As editors have it: **Installed**, with on and off, settings, rights, update,
+log and remove; and later **Discover**, with search and install.
+
+### Publishing
+
+The code stays in its author's repository. The list is a repository of
+ours, `floon-dev/plugins`, with one small file for each plugin: its
+repository, and for each version the exact commit and a checksum. From it
+come the page on floon.dev and an `index.json` that floon searches. No
+server to run, and nothing in a plugin changes when it is listed.
+
+`floon plugin publish` checks the plugin and opens the pull request, so an
+agent can do it too. The checks run there by themselves, **for every
+version**: manifest, start in the sandbox, rights compared with the version
+before, known bad patterns. A new version that passes and wants no more
+rights is listed without waiting for us. A new plugin, and one that wants
+more, is looked at by a person.
+
+| | Where the code is | How it gets listed | Learned |
+|---|---|---|---|
+| Omarchy | Author's repository | A form on GitHub, checks, a maintainer's yes; the site reads one `catalog.json` | Nearly ours. But it installs the author's newest state, not the one that was checked. floon installs the exact commit |
+| Obsidian | Author's repository, files from its releases | Until May 2026 a pull request to one list, since then a site of its own with automatic checks | People could not keep up: 2,300 waited, and updates were never checked. So checks are automatic from the first day |
+| Raycast | All in Raycast's repository | One command opens a pull request | The one command. All code in one place means maintaining it |
+| Claude Code | Anywhere | Anyone may host a list, a `marketplace.json` | More lists than ours, a company's own for example, are possible later |
+
+### Steps
+
+Each ends with the tests, the speed compared, and a stop.
+
+Five plugins of our own prove the system. They live in `tests/plugins/`, run
+with the end-to-end tests and are never listed:
+
+| | Covers | From step |
+|---|---|---|
+| **Notifier** | Events; one host; from step 2 on a secret; the smallest plugin there is. Also in PHP, for another language | 1 |
+| **Troublemaker** | Tries everything it was not allowed, crashes, hangs, floods floon | 1 |
+| **Test runner** | Commands and settings; runs a project's tests after a turn and sends the failure to the agent, without going round in circles; full access | 2 |
+| **Pull requests** | Data from GitHub's API in a panel; actions, marks, long lists, no network, a limit reached | 3 |
+| **Task board** | A whole tab, forms and questions, storage that lasts, two windows at once; and a terminal program in a tab | 3 |
+
+1. **The base.** Built: manifest, Bun, the sandbox, rights with `.read`,
+   types for TypeScript, `floon plugin`. Proof: notifier and troublemaker.
+2. **Commands and settings:** floon calling plugins, starting them only when
+   used, menus, shortcuts, a command list in the
+   window, settings and secrets, storage. Proof: test runner.
+3. **Showing:** panels, tabs, marks, notices and questions with blocks; tabs
+   with a terminal program. Proof: pull requests and task board.
+4. **The Plugins dialog:** Installed.
+5. **The guide**, and the test with the four agents. The page grows from
+   step 1 on.
+6. **From a git address,** with updates.
+7. **The list:** repository, website, Discover.
+
+Hooks, providers, web pages, themes and plugins on the phone come after, as
+they are needed.

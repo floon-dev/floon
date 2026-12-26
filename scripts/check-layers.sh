@@ -8,7 +8,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 interfaces="client tui"
-core="database engine guest remote service store sync term update"
+core="database engine guest plugins remote service store sync term update"
 failed=0
 for interface in $interfaces; do
   reached=$(cargo tree --locked -p "$interface" -e normal --target all --prefix none --format '{p}' |

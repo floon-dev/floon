@@ -6,10 +6,14 @@ describes it.
 
 ## Plugins
 
-A plugin is to be a program of its own that floon starts, in any language,
-speaking the protocol like every other client, with just the rights the
-user granted. Still to design: how plugins are installed, asked for their
-rights and started, and what they may show.
+Plugins [run](develop/plugins.md) and hear what happens. Next, in this
+order ([design](design/plugins.md#to-come)):
+
+- Commands in menus and by shortcut, settings and secrets.
+- Panels, tabs, marks, notices and questions, drawn by each interface.
+- A Plugins dialog.
+- Installing from a git address, with updates.
+- A public list on floon.dev, with search in floon.
 
 ## Several interfaces at once
 

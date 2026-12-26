@@ -1,0 +1,14 @@
+id = "notifier"
+name = "Notifier"
+description = "Posts to ntfy when an agent needs you or is done"
+version = "1.0.0"
+protocol = 3
+main = "main.ts"
+
+rights = ["workspace.read", "agents.read"]
+net = ["localhost:18080"]
+
+author = "floon"
+license = "MIT"
+categories = ["notifications", "agents"]
+icon = "icon.svg"

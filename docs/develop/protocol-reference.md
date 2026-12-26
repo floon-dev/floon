@@ -1,6 +1,6 @@
 # Protocol reference
 
-Every method and event of version 3, revision 0. [protocol.md](protocol.md) says how they are used. Generated from the code: do not edit.
+Every method and event of version 3, revision 1. [protocol.md](protocol.md) says how they are used. Generated from the code: do not edit.
 
 The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrpc.json), which also describes all of this for programs ([OpenRPC](https://open-rpc.org)).
 
@@ -109,6 +109,11 @@ The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrp
 | [`visit.send`](#visitsend) | Has `floon` carry out `command`, as far as it lets a guest. |
 | [`visit.watch_screens`](#visitwatch_screens) | Watches the screens of `panes` of `floon`, and of no others. |
 | [`update.check`](#updatecheck) | Looks for a new version, and installs it. |
+| [`plugin.allow`](#pluginallow) | Allows a plugin what it asks for: `access`, as it was shown to the user. |
+| [`plugin.enable`](#pluginenable) | Turns a plugin on or off. |
+| [`plugin.restart`](#pluginrestart) | Starts a plugin again, also one that failed. |
+| [`plugin.remove`](#pluginremove) | Removes a plugin and what it kept. |
+| [`plugin.add`](#pluginadd) | Adds a plugin. |
 | [`window.use`](#windowuse) | How the user is at the sender's window. |
 | [`floon.stop`](#floonstop) | Save the workspace and stop all terminals. |
 | [`disk.check_folder`](#diskcheck_folder) | Whether `folder`, as typed, can be a project's: `~` is the home folder. |
@@ -160,6 +165,7 @@ The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrp
 | [`device.changed`](#devicechanged) | The user's own devices; to clients that may manage them, first and after every change. |
 | [`visit.changed`](#visitchanged) | Others' floons the user joined; to clients that may join them, first and after every change. |
 | [`update.changed`](#updatechanged) | How looking for a new version of floon goes; to floon's own interface, first and after every change. |
+| [`plugin.changed`](#pluginchanged) | The user's plugins, and how they are; to clients that may manage them, first and after every change. |
 | [`floon.stopped`](#floonstopped) | All terminals are stopped and the workspace and view are saved. |
 
 ## Errors
@@ -186,6 +192,7 @@ The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrp
 | `not_found` | -32004 | The project, tab, pane or whatever else is named is not there (any more). |
 | `not_initialized` | -32000 | The first request must be `initialize`, and only the first. |
 | `parse_error` | -32700 | The message is not JSON. |
+| `plugin_refused` | -32050 | The plugin cannot be used as it is, or asks for something else by now. |
 | `question_gone` | -32021 | The agent no longer asks the question answered. |
 | `transaction_over` | -32043 | The transaction ended before. |
 | `unknown_host` | -32041 | The SSH server is not known yet: `data` has its key, to trust it. |
@@ -391,7 +398,7 @@ The databases of the project: the one its `.env` names, if any, and those saved 
 |---|---|---|
 | `project` | ProjectId | |
 
-Result: DatabaseConnections · Right: `databases` · Errors: `database_failed`
+Result: DatabaseConnections · Right: `databases.read` · Errors: `database_failed`
 
 ### `database.tables`
 
@@ -402,7 +409,7 @@ The tables of a database.
 | `connection` | string | |
 | `project` | ProjectId | |
 
-Result: DatabaseTables · Right: `databases` · Errors: `database_failed`, `unknown_host`
+Result: DatabaseTables · Right: `databases.read` · Errors: `database_failed`, `unknown_host`
 
 ### `database.columns`
 
@@ -414,7 +421,7 @@ The columns of a table.
 | `project` | ProjectId | |
 | `table` | string | |
 
-Result: DatabaseColumns · Right: `databases` · Errors: `database_failed`, `unknown_host`
+Result: DatabaseColumns · Right: `databases.read` · Errors: `database_failed`, `unknown_host`
 
 ### `database.rows`
 
@@ -427,7 +434,7 @@ Rows of a table.
 | `query` | RowsQuery | |
 | `table` | string | |
 
-Result: DatabaseRows · Right: `databases` · Errors: `database_failed`, `unknown_host`
+Result: DatabaseRows · Right: `databases.read` · Errors: `database_failed`, `unknown_host`
 
 ### `database.count`
 
@@ -440,7 +447,7 @@ How many rows of a table meet `filter`, as after `WHERE`; all when empty. Counti
 | `table` | string | |
 | `filter` (optional) | string | |
 
-Result: DatabaseCount · Right: `databases` · Errors: `database_failed`, `unknown_host`
+Result: DatabaseCount · Right: `databases.read` · Errors: `database_failed`, `unknown_host`
 
 ### `database.count_run`
 
@@ -867,7 +874,7 @@ The panes whose screens the client shows: floon tells each now and whenever it c
 |---|---|---|
 | `panes` | PaneId[] | |
 
-Result: `{}` · Right: `terminals`
+Result: `{}` · Right: `terminals.read`
 
 ### `agent.prompt`
 
@@ -912,7 +919,7 @@ The panes whose agents' conversations the sender shows: the engine sends each no
 |---|---|---|
 | `panes` | PaneId[] | |
 
-Result: `{}` · Right: `agents`
+Result: `{}` · Right: `agents.read`
 
 ### `agent.read_earlier`
 
@@ -924,7 +931,7 @@ Reads the entries of the conversation in `pane` that came before the entry `befo
 | `pane` | PaneId | |
 | `session` | string | |
 
-Result: Earlier · Right: `agents` · Errors: `not_found`
+Result: Earlier · Right: `agents.read` · Errors: `not_found`
 
 ### `agent.read_image`
 
@@ -937,7 +944,7 @@ Reads image `index` of what the tool call `tool` returned, as the agent saw it (
 | `session` | string | |
 | `tool` | string | |
 
-Result: ImageData · Right: `agents` · Errors: `not_found`
+Result: ImageData · Right: `agents.read` · Errors: `not_found`
 
 ### `agent.read_attachment`
 
@@ -947,7 +954,7 @@ Reads a file that came with a prompt, a `PromptFile.id`. Only from paired device
 |---|---|---|
 | `file` | string | |
 
-Result: FileData · Right: `agents` · Errors: `not_found`
+Result: FileData · Right: `agents.read` · Errors: `not_found`
 
 ### `notifications.set`
 
@@ -968,7 +975,7 @@ The folders whose entries the sender shows: the engine lists them now and again 
 |---|---|---|
 | `folders` | string[] | |
 
-Result: `{}` · Right: `files`
+Result: `{}` · Right: `files.read`
 
 ### `files.create_file`
 
@@ -1020,7 +1027,7 @@ Finds files and folders in `roots` (and below) whose path matches `query`. Only 
 | `query` | string | |
 | `roots` | string[] | |
 
-Result: Found · Right: `files` · Errors: `cancelled`
+Result: Found · Right: `files.read` · Errors: `cancelled`
 
 ### `screenshot.dismiss`
 
@@ -1265,6 +1272,58 @@ Looks for a new version, and installs it. Nothing while floon looks for one alre
 
 Result: `{}` · Right: `host`
 
+### `plugin.allow`
+
+Allows a plugin what it asks for: `access`, as it was shown to the user. Refused if it asks for something else by now.
+
+| Parameter | Type | |
+|---|---|---|
+| `access` | PluginAccess | |
+| `plugin` | PluginId | |
+
+Result: `{}` · Right: `plugins` · Errors: `not_found`, `plugin_refused`
+
+### `plugin.enable`
+
+Turns a plugin on or off.
+
+| Parameter | Type | |
+|---|---|---|
+| `enabled` | boolean | |
+| `plugin` | PluginId | |
+
+Result: `{}` · Right: `plugins` · Errors: `not_found`
+
+### `plugin.restart`
+
+Starts a plugin again, also one that failed.
+
+| Parameter | Type | |
+|---|---|---|
+| `plugin` | PluginId | |
+
+Result: `{}` · Right: `plugins` · Errors: `not_found`
+
+### `plugin.remove`
+
+Removes a plugin and what it kept. The folder of one used in place stays as it is.
+
+| Parameter | Type | |
+|---|---|---|
+| `plugin` | PluginId | |
+
+Result: `{}` · Right: `plugins` · Errors: `not_found`
+
+### `plugin.add`
+
+Adds a plugin. It runs once it is allowed what it asks for.
+
+| Parameter | Type | |
+|---|---|---|
+| `source` | PluginSource | |
+
+Result: PluginAdded · Right: `plugins` · Errors: `not_a_folder`, `plugin_refused`
+
 ### `window.use`
 
 How the user is at the sender's window.
@@ -1440,7 +1499,7 @@ The commits of `branch`, a local branch or with `remote` a remote's, or without 
 | `branch` (optional) | string or null | |
 | `remote` (optional) | boolean | |
 
-Result: History · Right: `git` · Errors: `git_failed`
+Result: History · Right: `git.read` · Errors: `git_failed`
 
 ### `git.incoming`
 
@@ -1450,7 +1509,7 @@ The commits an update would bring in, as of the last fetch: those of the upstrea
 |---|---|---|
 | `repository` | string | |
 
-Result: History · Right: `git` · Errors: `git_failed`
+Result: History · Right: `git.read` · Errors: `git_failed`
 
 ### `git.outgoing`
 
@@ -1460,7 +1519,7 @@ The commits a push would send, as of the last fetch: those of the branch checked
 |---|---|---|
 | `repository` | string | |
 
-Result: History · Right: `git` · Errors: `git_failed`
+Result: History · Right: `git.read` · Errors: `git_failed`
 
 ### `git.diff`
 
@@ -1470,7 +1529,7 @@ The changes of a file.
 |---|---|---|
 | `source` | DiffSource | |
 
-Result: FileDiff · Right: `git` · Errors: `git_failed`
+Result: FileDiff · Right: `git.read` · Errors: `git_failed`
 
 ### `git.commit_files`
 
@@ -1482,7 +1541,7 @@ The files a commit changed, or the commits from `since` up to it together.
 | `repository` | string | |
 | `since` (optional) | string or null | |
 
-Result: CommitFiles · Right: `git` · Errors: `git_failed`
+Result: CommitFiles · Right: `git.read` · Errors: `git_failed`
 
 ## Each event
 
@@ -1522,7 +1581,7 @@ The workspace or the receiver's view of it changed; carries both, complete, so t
 | `view` | View | |
 | `workspace` | Workspace | |
 
-Subscribed to with `events.subscribe` · Right: `workspace`
+Subscribed to with `events.subscribe` · Right: `workspace.read`
 
 ### `workspace.activity`
 
@@ -1532,7 +1591,7 @@ Programs in panes started or stopped.
 |---|---|---|
 | `activity` | Activity | |
 
-Subscribed to with `events.subscribe` · Right: `workspace`
+Subscribed to with `events.subscribe` · Right: `workspace.read`
 
 ### `workspace.overview`
 
@@ -1542,7 +1601,7 @@ What the receiver shows, worked out: each pane's and tab's status and label, the
 |---|---|---|
 | `overview` | Overview | |
 
-Subscribed to with `events.subscribe` · Right: `workspace`
+Subscribed to with `events.subscribe` · Right: `workspace.read`
 
 ### `agent.attention`
 
@@ -1553,7 +1612,7 @@ An agent in a project the receiver shows started to wait for the user, or finish
 | `attention` | Attention | |
 | `pane` | PaneId | |
 
-Subscribed to with `events.subscribe` · Right: `agents`
+Subscribed to with `events.subscribe` · Right: `agents.read`
 
 ### `files.folder`
 
@@ -1602,7 +1661,7 @@ The repositories where a git operation runs, and which; sent to all whenever it 
 |---|---|---|
 | `busy` | object | |
 
-Subscribed to with `events.subscribe` · Right: `git`
+Subscribed to with `events.subscribe` · Right: `git.read`
 
 ### `screenshot.changed`
 
@@ -1631,7 +1690,7 @@ Saved agent sessions changed.
 |---|---|---|
 | `sessions` | AgentSessions | |
 
-Subscribed to with `events.subscribe` · Right: `agents`
+Subscribed to with `events.subscribe` · Right: `agents.read`
 
 ### `floon.failed`
 
@@ -1737,6 +1796,16 @@ How looking for a new version of floon goes; to floon's own interface, first and
 | `updates` | Updates | |
 
 Subscribed to with `events.subscribe` · Right: `host`
+
+### `plugin.changed`
+
+The user's plugins, and how they are; to clients that may manage them, first and after every change.
+
+| Parameter | Type | |
+|---|---|---|
+| `plugins` | Plugins | |
+
+Subscribed to with `events.subscribe` · Right: `plugins`
 
 ### `floon.stopped`
 
