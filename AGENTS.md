@@ -1,0 +1,142 @@
+# floon
+
+The terminal workspace for coding agents, in Rust: a service that runs
+terminals, agents, files, git, databases and plugins, and the interfaces
+that connect to it. This file is for whoever changes floon itself; the
+guide to making a plugin is `docs/develop/plugins.md`.
+
+Read before a larger change:
+
+| What you change | Read |
+|---|---|
+| Anything across crates | `docs/develop/architecture.md` |
+| Commands, events, rights | `docs/develop/protocol.md` |
+| A feature with a page in `docs/design/` | that page: how it works, and why that way |
+| The end-to-end tests | `tests/e2e/README.md` |
+
+The Android app is a repository of its own, `floon-mobile`, checked out
+next to this one.
+
+## Rules
+
+- **Features live in the service.** What another interface could ever use
+  goes into `engine` and `protocol`, even if only one interface uses it
+  today. An interface shows what the service does and sends it commands.
+- **Interfaces know `client` and plain data only**, never the service's
+  crates: `scripts/check-layers.sh` checks it.
+- **Who may use a feature is a right** (`crates/protocol/src/rights.rs`),
+  closed at first for phones, guests and plugins, and opened on purpose.
+- **Databases** are not shared with phones or guests, are read only until
+  the user allows writing, and are written to only when the user submits.
+- **All four agents:** Claude Code, Codex, OpenCode and Antigravity. What
+  one agent does differently stays in its folder in
+  `crates/engine/src/agents/`.
+- **Linux and macOS:** what only one of them has goes behind `cfg`, with an
+  answer for the other.
+- **Performance first.** Send what changed, not everything; use events, not
+  polling; never block drawing on the disk, the network or a process.
+  Measure before and after with `tests/e2e/speed.py`.
+- **Texts in the interface are short and clear:** what happens, with the
+  real names of buttons and places.
+- **One place for each thing.** Look for what exists before you write it
+  again: `crates/tui/src/views/` has the dialogs, forms, menus and lists,
+  `meta` the product's name, paths and addresses.
+
+## Commands
+
+Needs Rust and Zig (`mise install` gets Zig).
+
+```sh
+cargo build                     # target/debug/floon
+cargo test -p engine            # one crate, while working on it
+```
+
+Before a change is done, as CI runs it:
+
+```sh
+cargo fmt --all --check
+scripts/check-layers.sh
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+Clippy runs with `pedantic`, and `unsafe` is forbidden. Fix what it finds.
+Where it is wrong, use `#[expect(…, reason = "…")]`.
+
+## Generated files
+
+Never edit these by hand. Tests fail when they are out of date.
+
+| File | Written by |
+|---|---|
+| `crates/protocol/schema/openrpc.json`, `docs/develop/protocol-reference.md`, the types plugins get | `mise run protocol-schema` |
+| `crates/protocol/tests/rights.txt` | `FLOON_WRITE_RIGHTS=1 cargo test -p protocol --test rights` |
+
+Read the diff of `rights.txt`: it says who may do what now.
+
+## Changing the protocol
+
+1. Raise the number in `crates/protocol/src/wire.rs`, once per release:
+   `PROTOCOL_REVISION` for an addition, `PROTOCOL_VERSION` for anything an
+   existing client would not understand. A release fails without it.
+2. Give a new command or event its right.
+3. Write the generated files again.
+4. If the app needs it, run `npm run protocol` in `floon-mobile`.
+
+## Testing it for real
+
+Unit tests do not show how floon behaves in a terminal. After a change that
+can be seen or used, run its end-to-end tests:
+
+```sh
+cargo build --release --workspace --bins --example over_socket
+python3 tests/e2e/run.py
+FLOON_BIN=target/release/examples/over_socket python3 tests/e2e/run.py
+```
+
+- `tests/e2e/README.md` lists the others: databases, agents, plugins, the
+  service, the phone.
+- A change to how floon works with agents is tested with all four
+  (`agents.py`). That uses the user's sign-ins and quota: keep prompts
+  small.
+- Look at a changed dialog as it is drawn, in a small window too.
+
+**Never touch the floon the user works in.** You may be running inside it.
+Do not stop it, and do not run `floon` or its commands against its folders.
+The end-to-end tests give each floon folders of its own; to start one by
+hand, set all of these to a new folder:
+
+```sh
+d=$(mktemp -d /tmp/floon.XXXX)
+HOME=$d XDG_CONFIG_HOME=$d/config XDG_DATA_HOME=$d/data XDG_STATE_HOME=$d/state target/debug/floon
+```
+
+Leave the user's agent sessions, their settings and `~/.ssh` alone. Delete
+only sessions your test made.
+
+## Docs
+
+- `docs/develop/` is for building on floon, `docs/design/` says how a
+  feature works and why, `docs/roadmap.md` lists what is not built yet.
+- A change to what a page describes changes the page, in the same commit.
+  Pages describe what is, not how it came to be.
+- Comments say why, or what the code cannot: not what the next line does.
+
+## Website
+
+The sources are in `website/src`; `mise run website` builds the pages and
+CSS, `mise run website-dev` serves them. A push to `main` that changes
+`website/`, `install.sh` or `mise.toml` puts it online.
+
+## Git and releases
+
+- Commit, push and release only when the user asks for it: "commit" does
+  not mean push.
+- Messages are plain sentences: a subject that says what is different now,
+  then what matters about it. No attribution to an AI.
+- Split a change into commits where it separates cleanly, else make one.
+- The repository is public: no names, addresses, keys or paths of anyone's
+  computer.
+- A release is the version in `Cargo.toml`, committed to `main` with CI
+  green on Linux and macOS, and then its tag `vX.Y.Z`: GitHub builds and
+  publishes it.

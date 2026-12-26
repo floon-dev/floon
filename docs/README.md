@@ -10,6 +10,8 @@ What floon is and how to install it is in the [README](../README.md).
 
 ## Develop
 
+- [AGENTS.md](../AGENTS.md): the rules, commands and checks for changing
+  floon, for people and agents
 - [Architecture](develop/architecture.md): the crates, who may do what, how
   floon runs. Start here.
 - [Plugins](develop/plugins.md): the guide to making one
