@@ -14,6 +14,7 @@ mod fetch;
 mod fit;
 mod kept;
 mod log;
+mod lookup;
 mod manifest;
 mod program;
 mod proxy;
@@ -29,6 +30,7 @@ mod work;
 
 use std::path::{Path, PathBuf};
 
+pub use lookup::{lookup, similar};
 pub use manifest::{MANIFEST, Manifest};
 pub use sandbox::run_helper;
 pub use scaffold::{CheckError, Made, ScaffoldError, check, scaffold};

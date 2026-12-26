@@ -1,0 +1,302 @@
+//! What a plugin's view shows, printed: for those who make one, a coding
+//! agent above all, which cannot look at the window.
+
+use std::{sync::Arc, time::Duration};
+
+use miette::miette;
+use model::PluginView;
+use protocol::{
+    Answer, Command, Plugin, PluginAction, PluginBlock, PluginCells, PluginColumn, PluginContent,
+    PluginRequest, PluginRow, PluginTone, PluginViewIn,
+};
+use tokio::time::Instant;
+
+use super::{done, request};
+use crate::{
+    running::{Answers, Running},
+    ui,
+};
+
+/// How long a view may take to show something: its plugin may have to start
+/// and fetch.
+const SHOWS: Duration = Duration::from_secs(30);
+/// How long after an action its view may take to show what came of it.
+const FOLLOWS: Duration = Duration::from_millis(500);
+/// Between a row and what is chosen in its menu, in what the user names.
+const OF: &str = " > ";
+
+/// Lists the views of `plugin`.
+pub fn list(plugin: &Plugin) {
+    if plugin.views.is_empty() {
+        ui::skip(&plugin.about.name, "has no views");
+    }
+    for view in &plugin.views {
+        ui::entry(plugin.state.is_usable(), &view.id, &view.title);
+    }
+}
+
+/// What is chosen in a view, in turn, and what is answered when the plugin
+/// asks something then.
+pub struct Chosen<'a> {
+    pub titles: &'a [String],
+    pub answers: Answers,
+}
+
+/// Opens `view` as a window would, chooses what is `chosen` in it, and
+/// prints what it shows then.
+pub async fn show(
+    floon: &mut Running,
+    plugin: &Plugin,
+    view: String,
+    project: model::ProjectId,
+    mut chosen: Chosen<'_>,
+    json: bool,
+) -> miette::Result<()> {
+    let id = &plugin.id;
+    let name = meta::APP_NAME;
+    if !plugin.views.iter().any(|known| known.id == view) {
+        let list = format!("`{name} plugin show {id}` lists them.");
+        return Err(miette!(help = list, "{} has no view {view}", plugin.about.name));
+    }
+    if !plugin.state.is_usable() {
+        let state = plugin.state.for_people();
+        return Err(miette!(
+            help = format!("`{name} plugin log {id}` shows more."),
+            "{} does not run: {state}",
+            plugin.about.name
+        ));
+    }
+    let at = PluginViewIn { view: PluginView { plugin: id.clone(), view }, project };
+    floon.ask(Command::WatchPlugins { views: vec![at.clone()] }).await?;
+    let shows = async {
+        while floon.shown.is_none() {
+            floon.next().await?;
+        }
+        Ok::<_, miette::Report>(())
+    };
+    tokio::time::timeout(SHOWS, shows).await.map_err(|_| {
+        miette!(
+            help = format!(
+                "It has to call `floon.view(\"{}\", …)` as it starts; `{name} plugin log {id}` \
+                 shows what went wrong.",
+                at.view.view
+            ),
+            "It showed nothing within {} seconds",
+            SHOWS.as_secs()
+        )
+    })??;
+    for title in chosen.titles {
+        let content = floon.shown.clone().unwrap_or_else(nothing);
+        let action = find(&content, title)?.to_owned();
+        let act = PluginRequest::Act { at: at.clone(), action };
+        let Answer::PluginRan(ran) = floon.ask_plugin(request(act), &mut chosen.answers).await?
+        else {
+            return Err(miette!("Nothing was done"));
+        };
+        done(&ran, title);
+        // What it shows in the end: it may first say that it is busy.
+        let end = Instant::now() + FOLLOWS;
+        while let Ok(event) = tokio::time::timeout_at(end, floon.next()).await {
+            event?;
+        }
+    }
+    let content = floon.shown.clone().unwrap_or_else(nothing);
+    if json {
+        return ui::json(&*content);
+    }
+    match &*content {
+        PluginContent::Failed(why) => Err(miette!("It could not be shown: {why}")),
+        PluginContent::Blocks(blocks) => {
+            println!("{}", text(blocks));
+            Ok(())
+        }
+    }
+}
+
+fn nothing() -> Arc<PluginContent> {
+    Arc::new(PluginContent::Blocks(Vec::new()))
+}
+
+/// What can be chosen in a view: by its title, one in a row's menu after
+/// the row's.
+fn choices(content: &PluginContent) -> Vec<(String, &str)> {
+    let PluginContent::Blocks(blocks) = content else { return Vec::new() };
+    let mut all = Vec::new();
+    for block in blocks {
+        match block {
+            PluginBlock::Buttons { buttons } => {
+                all.extend(buttons.iter().map(|one| (one.title.clone(), &*one.action)));
+            }
+            PluginBlock::List { rows, .. } => {
+                for PluginRow { title, action, actions, .. } in rows {
+                    of_row(&mut all, title, action.as_deref(), actions);
+                }
+            }
+            PluginBlock::Table { rows, .. } => {
+                for PluginCells { cells, action, actions } in rows {
+                    let title = cells.first().map_or("", String::as_str);
+                    of_row(&mut all, title, action.as_deref(), actions);
+                }
+            }
+            PluginBlock::Heading { .. }
+            | PluginBlock::Text { .. }
+            | PluginBlock::Progress { .. } => {}
+        }
+    }
+    all
+}
+
+fn of_row<'a>(
+    all: &mut Vec<(String, &'a str)>,
+    title: &str,
+    action: Option<&'a str>,
+    menu: &'a [PluginAction],
+) {
+    all.extend(action.map(|action| (title.to_owned(), action)));
+    all.extend(menu.iter().map(|one| (format!("{title}{OF}{}", one.title), &*one.action)));
+}
+
+/// The plugin's name for what `chosen` names.
+fn find<'a>(content: &'a PluginContent, chosen: &str) -> miette::Result<&'a str> {
+    let all = choices(content);
+    if let Some((_, action)) = all.iter().find(|(title, _)| title == chosen) {
+        return Ok(action);
+    }
+    let there: Vec<_> = all.iter().take(20).map(|(title, _)| format!("\"{title}\"")).collect();
+    let there = if there.is_empty() {
+        "Nothing can be chosen in it.".to_owned()
+    } else {
+        format!("There is {}.", there.join(", "))
+    };
+    Err(miette!(help = there, "It shows no \"{chosen}\" to choose"))
+}
+
+/// The blocks as text. What can be chosen is in brackets.
+fn text(blocks: &[PluginBlock]) -> String {
+    let mut lines = Vec::new();
+    for (index, block) in blocks.iter().enumerate() {
+        if index > 0 && !matches!(blocks[index - 1], PluginBlock::Heading { .. }) {
+            lines.push(String::new());
+        }
+        match block {
+            PluginBlock::Heading { text } => lines.push(format!("## {text}")),
+            PluginBlock::Text { text, tone } => lines.push(format!("{}{text}", sign(*tone))),
+            PluginBlock::List { rows, empty } => {
+                if rows.is_empty() {
+                    lines.extend(empty.clone());
+                }
+                lines.extend(rows.iter().map(row));
+            }
+            PluginBlock::Table { columns, rows } => lines.extend(table(columns, rows)),
+            PluginBlock::Progress { title, done } => {
+                let far =
+                    done.map_or_else(|| "…".to_owned(), |done| format!("{:.0} %", done * 100.));
+                lines
+                    .push([title.as_deref().unwrap_or_default(), &far].join(" ").trim().to_owned());
+            }
+            PluginBlock::Buttons { buttons } => {
+                lines.push(menu(buttons).trim_start().to_owned());
+            }
+        }
+    }
+    lines.join("\n")
+}
+
+fn row(row: &PluginRow) -> String {
+    let title = if row.action.is_some() { format!("[{}]", row.title) } else { row.title.clone() };
+    let detail = row.detail.as_ref().map(|detail| format!("  {detail}")).unwrap_or_default();
+    format!("- {}{title}{detail}{}", row.status.map_or("", sign), menu(&row.actions))
+}
+
+fn menu(actions: &[PluginAction]) -> String {
+    actions.iter().fold(String::new(), |menu, action| menu + "  [" + &action.title + "]")
+}
+
+fn table(columns: &[PluginColumn], rows: &[PluginCells]) -> Vec<String> {
+    let width = |at: usize| {
+        let cells = rows.iter().filter_map(|row| row.cells.get(at));
+        cells.chain([&columns[at].title]).map(|cell| cell.chars().count()).max().unwrap_or(0)
+    };
+    let widths: Vec<_> = (0..columns.len()).map(width).collect();
+    let line = |cells: &mut dyn Iterator<Item = &String>| {
+        let cells = cells.zip(columns).zip(&widths).map(|((cell, column), &width)| {
+            if column.number { format!("{cell:>width$}") } else { format!("{cell:<width$}") }
+        });
+        cells.collect::<Vec<_>>().join("  ")
+    };
+    let head = line(&mut columns.iter().map(|column| &column.title));
+    let rule = "-".repeat(head.chars().count());
+    let rows = rows.iter().map(|row| {
+        let chosen = if row.action.is_some() { "  [choose]" } else { "" };
+        format!("{}{chosen}{}", line(&mut row.cells.iter()), menu(&row.actions))
+    });
+    [head, rule].into_iter().chain(rows).map(|line| line.trim_end().to_owned()).collect()
+}
+
+/// What stands for `tone`, with a space after it.
+fn sign(tone: PluginTone) -> &'static str {
+    match tone {
+        PluginTone::Plain => "",
+        PluginTone::Quiet => "○ ",
+        PluginTone::Good => "✓ ",
+        PluginTone::Warning => "! ",
+        PluginTone::Bad => "✗ ",
+        PluginTone::Busy => "… ",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn action(title: &str, action: &str) -> PluginAction {
+        PluginAction { title: title.into(), action: action.into() }
+    }
+
+    #[test]
+    fn a_view_reads_as_text_and_what_is_in_it_is_chosen_by_title() {
+        let blocks = vec![
+            PluginBlock::Heading { text: "Checks".into() },
+            PluginBlock::List {
+                rows: vec![PluginRow {
+                    title: "lint".into(),
+                    detail: Some("failed".into()),
+                    status: Some(PluginTone::Bad),
+                    action: Some("a1".into()),
+                    actions: vec![action("Forget it", "a2")],
+                }],
+                empty: None,
+            },
+            PluginBlock::Table {
+                columns: vec![
+                    PluginColumn { title: "Who".into(), number: false },
+                    PluginColumn { title: "Turns".into(), number: true },
+                ],
+                rows: vec![PluginCells {
+                    cells: vec!["Codex".into(), "12".into()],
+                    ..PluginCells::default()
+                }],
+            },
+            PluginBlock::Progress { title: Some("Fetching".into()), done: Some(0.5) },
+            PluginBlock::Buttons { buttons: vec![action("Refresh", "a3")] },
+        ];
+        let shown = "\
+## Checks
+- ✗ [lint]  failed  [Forget it]
+
+Who    Turns
+------------
+Codex     12
+
+Fetching 50 %
+
+[Refresh]";
+        assert_eq!(text(&blocks), shown);
+        let content = PluginContent::Blocks(blocks);
+        let chosen = |title| find(&content, title).ok();
+        assert_eq!(chosen("lint"), Some("a1"));
+        assert_eq!(chosen("lint > Forget it"), Some("a2"));
+        assert_eq!(chosen("Refresh"), Some("a3"));
+        assert_eq!(chosen("Codex"), None);
+    }
+}

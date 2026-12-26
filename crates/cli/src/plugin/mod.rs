@@ -1,28 +1,30 @@
 //! `floon plugin`: the user's plugins, and what those who make one need.
 
+mod show;
+
 use std::{
-    io::{Read, Seek, SeekFrom, Write},
+    io::{IsTerminal, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     time::Duration,
 };
 
 use clap::Subcommand;
 use miette::{IntoDiagnostic, miette};
-use plugins::{CheckError, Folders};
+use plugins::{CheckError, Folders, Manifest, lookup, similar};
 use protocol::{
-    Answer, Command, Plugin, PluginId, PluginRequest, PluginSetting, PluginSettingKind,
+    Answer, Command, Plugin, PluginId, PluginRan, PluginRequest, PluginSetting, PluginSettingKind,
     PluginSource, PluginState, PluginTarget, PluginValue,
 };
 
 use crate::{
-    running::{Running, the_one},
+    running::{Answers, GivenAnswer, Running, the_one},
     ui, window,
 };
 
 /// The guide for those who make plugins, as of this version.
-const GUIDE: &str = include_str!("../../../docs/develop/plugins.md");
+const GUIDE: &str = include_str!("../../../../docs/develop/plugins.md");
 /// All methods and events.
-const REFERENCE: &str = include_str!("../../../docs/develop/protocol-reference.md");
+const REFERENCE: &str = include_str!("../../../../docs/develop/protocol-reference.md");
 
 #[derive(Debug, Subcommand)]
 pub enum Action {
@@ -80,6 +82,31 @@ pub enum Action {
         /// The file or folder it is for.
         #[arg(long)]
         file: Option<PathBuf>,
+        /// Answer what the plugin asks: yes, no, or its fields as JSON,
+        /// {"title": "Milk"}. May be given again, for the next question.
+        #[arg(long, value_name = "ANSWER", value_parser = GivenAnswer::read)]
+        answer: Vec<GivenAnswer>,
+    },
+    /// Print what a plugin's view shows; without one, list its views.
+    Show {
+        /// Its id or name.
+        plugin: String,
+        /// The view's id.
+        view: Option<String>,
+        /// The project it is for, by name or id; else the one you are in.
+        #[arg(long)]
+        project: Option<String>,
+        /// Choose something in it first, by its title; "row > title" in a
+        /// row's menu. May be given again.
+        #[arg(long, value_name = "TITLE", requires = "view")]
+        choose: Vec<String>,
+        /// Answer what the plugin asks: yes, no, or its fields as JSON,
+        /// {"title": "Milk"}. May be given again, for the next question.
+        #[arg(long, value_name = "ANSWER", value_parser = GivenAnswer::read, requires = "choose")]
+        answer: Vec<GivenAnswer>,
+        /// As JSON, for scripts.
+        #[arg(long, requires = "view")]
+        json: bool,
     },
     /// Set a plugin's settings; without one, list them.
     Set {
@@ -108,13 +135,17 @@ pub enum Action {
     },
     /// Check a plugin's manifest and types.
     Check {
+        /// The plugin's folder.
         #[arg(default_value = ".")]
         folder: PathBuf,
     },
     /// Print the guide on making plugins.
     Docs {
+        /// What a method, event or type is made of instead, e.g.
+        /// agent.prompt or Workspace.
+        names: Vec<String>,
         /// Every method and event instead.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "names")]
         reference: bool,
     },
 }
@@ -122,10 +153,7 @@ pub enum Action {
 pub fn run(paths: &meta::Paths, action: Action) -> miette::Result<()> {
     let folders = Folders::of(paths);
     match action {
-        Action::Docs { reference } => {
-            let page = if reference { REFERENCE } else { GUIDE };
-            return print(with_whole_links(page).as_bytes());
-        }
+        Action::Docs { names, reference } => return docs(&names, reference),
         Action::Check { folder } => return check(&folders, &folder),
         Action::Log { plugin, follow } => return log(&folders, &plugin, follow),
         _ => {}
@@ -161,13 +189,12 @@ pub fn run(paths: &meta::Paths, action: Action) -> miette::Result<()> {
             Action::Add { folder, yes } => add(&mut floon, &folder, yes).await,
             Action::List { json } => list(&floon, json),
             Action::Allow { plugin, yes } => {
-                let id = find(&floon, &plugin)?.id.clone();
-                if let PluginState::Asks = find(&floon, &plugin)?.state {
-                    allow(&mut floon, &id, yes).await
-                } else {
-                    ui::skip(&plugin, "is allowed all it asks for");
-                    Ok(())
+                let Plugin { id, about, state, .. } = find(&floon, &plugin)?.clone();
+                if state == PluginState::Asks {
+                    return allow(&mut floon, &id, yes).await;
                 }
+                ui::skip(&about.name, "is allowed all it asks for");
+                Ok(())
             }
             Action::Enable { plugin } => {
                 let plugin = find(&floon, &plugin)?.id.clone();
@@ -193,14 +220,24 @@ pub fn run(paths: &meta::Paths, action: Action) -> miette::Result<()> {
                 ui::step("Removed", &about.name);
                 Ok(())
             }
-            Action::Run { plugin, command, project, file } => {
+            Action::Run { plugin, command, project, file, answer } => {
                 let plugin = find(&floon, &plugin)?.clone();
                 let Some(command) = command else {
                     commands(&plugin);
                     return Ok(());
                 };
                 let at = target(&floon, project.as_deref(), file.as_deref())?;
-                run_command(&mut floon, plugin.id, command, at).await
+                run_command(&mut floon, plugin.id, command, at, answer.into_iter()).await
+            }
+            Action::Show { plugin, view, project, choose, answer, json } => {
+                let plugin = find(&floon, &plugin)?.clone();
+                let Some(view) = view else {
+                    show::list(&plugin);
+                    return Ok(());
+                };
+                let project = shown_for(&floon, project.as_deref())?;
+                let chosen = show::Chosen { titles: &choose, answers: answer.into_iter() };
+                show::show(&mut floon, &plugin, view, project, chosen, json).await
             }
             Action::Set { plugin, setting, value, unset } => {
                 let plugin = find(&floon, &plugin)?.clone();
@@ -279,6 +316,14 @@ async fn allow(floon: &mut Running, id: &PluginId, yes: bool) -> miette::Result<
         );
     }
     println!();
+    if !yes && !std::io::stdin().is_terminal() {
+        // A script or a coding agent: neither may decide it.
+        let allow = format!("`{} plugin allow {id}`", meta::APP_NAME);
+        ui::note(&format!(
+            "It runs once the user allows it: under Plugins in the window, or with {allow}."
+        ));
+        return Ok(());
+    }
     if !yes && !ui::ask("Allow it").await? {
         ui::note("Not allowed: it does not run.");
         return Ok(());
@@ -363,21 +408,33 @@ fn target(
     Ok(PluginTarget { project, pane: None, file: file.map(whole).transpose()? })
 }
 
+/// The project a view shows for: the one named or around, else the first.
+fn shown_for(floon: &Running, named: Option<&str>) -> miette::Result<model::ProjectId> {
+    let first = floon.workspace.projects.first().map(|project| project.id);
+    let project = target(floon, named, None)?.project.or(first);
+    project.ok_or_else(|| miette!("There is no project to show it for"))
+}
+
 async fn run_command(
     floon: &mut Running,
     plugin: PluginId,
     command: String,
     at: PluginTarget,
+    mut answers: Answers,
 ) -> miette::Result<()> {
     let run = request(PluginRequest::Run { plugin, command: command.clone(), at });
-    // It takes as long as the plugin does.
-    match floon.ask_patiently(run).await? {
+    match floon.ask_plugin(run, &mut answers).await? {
         Answer::PluginRan(ran) => {
-            ui::step("Done", &ran.message.unwrap_or(command));
+            done(&ran, &command);
             Ok(())
         }
         _ => Err(miette!("The command was not run")),
     }
+}
+
+/// Says what came of `asked`.
+fn done(ran: &PluginRan, asked: &str) {
+    ui::step("Done", ran.message.as_deref().unwrap_or(asked));
 }
 
 fn settings(plugin: &Plugin) {
@@ -458,7 +515,27 @@ fn list(floon: &Running, json: bool) -> miette::Result<()> {
     Ok(())
 }
 
+/// Prints the guide or the reference, or what each of `names` is made of.
+fn docs(names: &[String], reference: bool) -> miette::Result<()> {
+    if names.is_empty() {
+        let page = if reference { REFERENCE } else { GUIDE };
+        return print(with_whole_links(page).as_bytes());
+    }
+    let found: Result<Vec<_>, _> = names.iter().map(|name| lookup(name).ok_or(name)).collect();
+    let found = found.map_err(|name| {
+        let like = similar(name);
+        let like = if like.is_empty() {
+            format!("`{} plugin docs --reference` has them all.", meta::APP_NAME)
+        } else {
+            format!("There is {}.", like.join(", "))
+        };
+        miette!(help = like, "No method, event or type is named {name}")
+    })?;
+    print((found.join("\n\n") + "\n").as_bytes())
+}
+
 fn check(folders: &Folders, folder: &Path) -> miette::Result<()> {
+    let folder = &checked_folder(folder)?;
     let fetching = || ui::skip("Fetching", "TypeScript, for this first check");
     match plugins::check(folders, folder, fetching) {
         Ok(manifest) => {
@@ -471,6 +548,19 @@ fn check(folders: &Folders, folder: &Path) -> miette::Result<()> {
         }
         Err(err) => Err(miette!("{err}")),
     }
+}
+
+/// The folder to check. In a plugin's folder its id is as good, as the
+/// other commands take that.
+fn checked_folder(named: &Path) -> miette::Result<PathBuf> {
+    let here = Path::new(".");
+    if named.is_dir() {
+        return Ok(named.to_owned());
+    }
+    if Manifest::read(here).is_ok_and(|manifest| Path::new(&manifest.id.0) == named) {
+        return Ok(here.to_owned());
+    }
+    Err(miette!(help = "Name the plugin's folder.", "{} is not a folder", named.display()))
 }
 
 fn log(folders: &Folders, plugin: &str, follow: bool) -> miette::Result<()> {

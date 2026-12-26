@@ -114,7 +114,7 @@ def life():
         # Asking for more waits for the user.
         manifest.write_text(right.replace("net = []", 'net = ["example.com"]'))
         assert f.is_("ci-status", "asks")["access"]["net"] == ["example.com"]
-        assert "Not allowed" in f.plugin("allow", "ci-status")
+        assert "once the user allows it" in f.plugin("allow", "ci-status")
         f.is_("ci-status", "asks")
         assert "Reach example.com" in f.plugin("allow", "ci-status", "--yes")
         f.is_("ci-status", "running")
@@ -497,6 +497,12 @@ def panel():
         f.see("ME/SHOP", "✗ Fix the", "Start faster", "#50 ada")
         # On the project, and apart.
         f.see("1 failed", "20 pulls")
+        # The same without a window, for those who make one.
+        assert "list" in f.plugin("show", "pull-requests")
+        said = f.plugin("show", "pull-requests", "list")
+        assert "✗ [Fix the" in said and "[Show more]" in said, said
+        f.plugin("show", "pull-requests", "list", "--choose", "Nothing", code=1)
+        f.gone("Which repository?")
         # Only what shows is fetched, page by page.
         f.click("ME/SHOP")
         f.key("End")

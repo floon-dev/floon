@@ -1,9 +1,9 @@
 # Making a plugin
 
 A plugin adds something to floon: a panel, a page, a command, or something
-done whenever an agent needs you. It is a folder with a `plugin.toml` and a program in
-TypeScript, which floon runs. Nothing has to be built, installed or
-published.
+done whenever an agent needs you. It is a folder with a `plugin.toml` and a
+program in TypeScript, which floon runs. Nothing has to be built, installed
+or published.
 
 This page is enough to make one, for people and for coding agents. It is
 the guide for the version of floon that prints it (`floon plugin docs`).
@@ -13,19 +13,23 @@ the guide for the version of floon that prints it (`floon plugin docs`).
 While floon runs, in a window or as a service:
 
 ```sh
-floon plugin new ci-status     # makes the folder, and turns the plugin on
-floon plugin log ci-status -f  # what it prints, and what goes wrong
+floon plugin new ci-status
 ```
 
-The folder is a plugin that works. Change `main.ts`, and floon starts it
-again by itself. Then, after each change:
+This makes the folder `ci-status` and turns the plugin on: it works already.
+One you wrote without `new`, `floon plugin add <folder>` turns on. Change
+`main.ts`, and floon starts it again by itself. Then, after each change:
 
 ```sh
-floon plugin check ci-status   # the manifest and the types
+floon plugin check ci-status        # the manifest and the types; takes the folder
+floon plugin log ci-status          # whether it started, and what it printed
+floon plugin run ci-status run      # does what a command does
+floon plugin show ci-status checks  # prints what a panel or page shows
 ```
 
 `check` finds most mistakes before the plugin runs. Without it a wrong type
-goes unnoticed, as nothing checks types when the plugin starts.
+goes unnoticed, as nothing checks types when the plugin starts. The others
+show whether it does what it should.
 
 ## The program
 
@@ -57,9 +61,23 @@ floon.on("agent.attention", async ({ pane, attention }) => {
 | `floon.rights()` | What it may do in floon |
 | `floon.version()` | floon's version |
 
-**Every event and method is in the [reference](protocol-reference.md)**,
-with the right it needs; `floon plugin docs --reference` prints it. Their types come with `floon`: `Methods` and
-`Events` have them all, and each type has its name from the reference.
+**Every event and method is in the [reference](protocol-reference.md)**, with
+the right it needs. In a terminal, look up any by its name; it prints what
+it carries, down to the last field:
+
+```sh
+floon plugin docs workspace.changed agent.prompt   # events, methods, types
+floon plugin docs floon.view Row                   # what `floon` has
+floon plugin docs --reference                      # the list of them all
+```
+
+The types come with `floon` too, by the same names:
+`import { floon, type Project } from "floon"`. The one you meet most:
+
+```ts
+workspace.projects[0]          // { id, name, root, tabs }, root is its folder
+panesOf(project)[0]            // { id, cwd, name, session }, one terminal
+```
 
 Good to start from:
 
@@ -103,8 +121,9 @@ floon.command("run", async ({ project, pane, file }) => {
 - The user finds it in the `menus` named, of a `project`, a `terminal` or a
   `file` (folders too), and in the list of commands (Alt+X), except one for
   files alone. A script runs it with `floon plugin run ci-status run`.
-- **`project`, `pane` and `file` say what it was chosen for.** Each may be
-  missing: from the list or a key, it is where the user is, without a file.
+- **`project`, `pane` and `file` say what it was chosen for**: two ids, to
+  look up in the workspace as above, and a path. Each may be missing: from
+  the list or a key, it is where the user is, without a file.
 - The text it returns shows to the user, in one line, and so does the
   message of an error it throws. Return nothing where there is nothing to
   say. It may take as long as it needs; floon does not wait.
@@ -122,7 +141,8 @@ floon.command("run", async ({ project, pane, file }) => {
 A plugin with nothing but commands, panels and pages need not run all the
 time. With `start = "when_used"` in the manifest it starts when a command is
 chosen or a view shows, and ends once it had nothing to do for 30 seconds.
-It hears no events in between; its marks stay until floon ends.
+It hears no events in between; its marks stay until floon ends. While a
+view shows, or a command, an action or a question is not done, it runs on.
 
 ### Panels and pages
 
@@ -169,12 +189,13 @@ floon.view("checks", async () => {
   ];
 });
 
-setInterval(() => floon.refresh("checks"), 60_000);
+setInterval(() => load().then(() => floon.refresh("checks"), console.error), 60_000);
 ```
 
 - **`render` is called when the user opens the view, after each of its
   actions, and by `floon.refresh`** — never for a view nobody sees. Keep
-  what you know in variables, change them, and it is drawn anew.
+  what you know in variables, change them, and it is drawn anew. Fetching
+  again is yours to do, as `Refresh` and the timer do above.
 - It is given `{ project }`, the project the user is in. A view is for one
   project; the same view in another is rendered apart.
 - An action is a function. It may be `async`, and returns what a
@@ -184,6 +205,20 @@ setInterval(() => floon.refresh("checks"), 60_000);
   says what to do.
 - The user finds panels in the tools panel, and pages in a project's menu,
   behind the `+` of the tabs and in the list (Alt+X).
+
+**See what you made** without the window, and choose something in it by its
+title, one in a row's menu after the row's:
+
+```sh
+floon plugin show ci-status checks
+floon plugin show ci-status checks --choose "Refresh" --choose "lint > Forget it"
+```
+
+It opens the view as a window would, and prints what it shows then. `--json`
+prints the blocks themselves, `--project` names another project than the one
+you are in. What the plugin [asks](#questions) waits for an answer in the window,
+unless you give one: `--answer yes`, `--answer no`, or the fields by their
+ids, `--answer '{"title": "Milk"}'`. `floon plugin run` takes it too.
 
 What a view can show, one below the other. A plain string is a paragraph,
 and `false` or `undefined` is left out, for `failed && "…"`:
@@ -422,7 +457,9 @@ user sees the list.
 right, and one refused says which: ``This needs the right `agents` ``.
 
 Files and repositories are those of the user's projects, wherever floon is
-asked for them.
+asked for them. **What stands in a file, a plugin reads itself**, with Bun or
+Node, and needs its folder in `read` for that: `files.read` finds files and
+says what changed, and no right opens them.
 
 `workspace`, `agents`, `terminals`, `files`, `databases`, `sharing`, any
 `write` and `access = "full"` show as **full access**, as they reach beyond
@@ -435,9 +472,11 @@ The rest is the sandbox's: another host, folder or program is not there for
 the plugin, nor for a program it starts. Most need no more than a right or
 two and a host.
 
-**After a change of what it asks for**, the plugin waits until the user
-allows it: `floon plugin allow ci-status`. A coding agent asks its user to
-do that, and does not do it itself.
+**A plugin you add, and one that asks for more than before**, waits until the
+user allows it, even one that asks for nothing: in the window or with
+`floon plugin allow ci-status`. One made with `new` is allowed. A coding
+agent asks its user to do that, does not do it itself, and goes on once
+`floon plugin list` says that the plugin runs.
 
 ## When it does not work
 
@@ -464,6 +503,7 @@ settings and its log, and adds and removes them. In a terminal:
 floon plugin add ./ci-status       # use a folder where it is
 floon plugin list
 floon plugin run ci-status         # its commands; with one, runs it
+floon plugin show ci-status        # its views; with one, prints what it shows
 floon plugin set ci-status         # its settings
 floon plugin disable ci-status     # and enable, restart
 floon plugin remove ci-status      # forgets it and its data; the folder stays

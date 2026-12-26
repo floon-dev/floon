@@ -5,7 +5,10 @@ export const PROTOCOL_VERSION = 3;
 
 /** What floon does when asked, by method. */
 export interface Methods {
-  /** Says who connects: the first request, and only the first. */
+  /**
+   * Says who connects: the first request, and only the first.
+   * Fails with `unsupported_protocol`, `window_open`.
+   */
   "initialize": { params: {
     client: Program;
     /** The version of the protocol the client speaks. */
@@ -22,134 +25,234 @@ export interface Methods {
   "events.subscribe": { params: {
     events: Array<Topic>;
   }; result: Subscribed };
-  /** Creates a project for the folder `root`, with a tab, and shows it. Named after its folder unless `name` says otherwise. */
+  /**
+   * Creates a project for the folder `root`, with a tab, and shows it. Named after its folder unless `name` says otherwise.
+   * Needs the right `workspace`.
+   * Fails with `not_a_folder`, `cannot_start`.
+   */
   "project.create": { params: {
     name?: string | null;
     root: string;
   }; result: Opened };
-  /** Closes a project with all that runs in it. Its folder stays. */
+  /**
+   * Closes a project with all that runs in it. Its folder stays.
+   * Needs the right `workspace`.
+   * Fails with `not_found`.
+   */
   "project.remove": { params: {
     project: ProjectId;
   }; result: Done };
-  /** Moves a project to `index` among the projects, counted without it. */
+  /**
+   * Moves a project to `index` among the projects, counted without it.
+   * Needs the right `workspace`.
+   * Fails with `not_found`.
+   */
   "project.move": { params: {
     index: number;
     project: ProjectId;
   }; result: Done };
-  /** Gives a project another color. */
+  /**
+   * Gives a project another color.
+   * Needs the right `workspace`.
+   * Fails with `not_found`.
+   */
   "project.set_color": { params: {
     color: ProjectColor;
     project: ProjectId;
   }; result: Done };
-  /** Marks a project to be hidden, or not, while projects are hidden; see `view.set_hiding`. */
+  /**
+   * Marks a project to be hidden, or not, while projects are hidden; see `view.set_hiding`.
+   * Needs the right `workspace`.
+   * Fails with `not_found`.
+   */
   "project.set_hideable": { params: {
     hideable: boolean;
     project: ProjectId;
   }; result: Done };
-  /** Sets a project's web app, for devices to open, or turns it off; without `preview`, it is forgotten. Connections open to it end at once. */
+  /**
+   * Sets a project's web app, for devices to open, or turns it off; without `preview`, it is forgotten. Connections open to it end at once.
+   * Needs the right `workspace`.
+   * Fails with `not_found`.
+   */
   "project.set_preview": { params: {
     preview?: Preview | null;
     project: ProjectId;
   }; result: Done };
-  /** Moves a project to another folder, e.g. after its folder was renamed: new tabs start there, the tools and saved sessions follow; open terminals stay where they are. Refused unless `root` is a folder. */
+  /**
+   * Moves a project to another folder, e.g. after its folder was renamed: new tabs start there, the tools and saved sessions follow; open terminals stay where they are. Refused unless `root` is a folder.
+   * Needs the right `workspace`.
+   * Fails with `not_found`, `not_a_folder`.
+   */
   "project.set_root": { params: {
     project: ProjectId;
     root: string;
   }; result: Done };
-  /** Lets the pages of a project's web app reach `origin` too, as when one reached for it (`project.preview_refused`). Refused for a project without a web app, and for a server that controls the computer or holds its data, such as Docker or a database, which only floon allows. */
+  /**
+   * Lets the pages of a project's web app reach `origin` too, as when one reached for it (`project.preview_refused`). Refused for a project without a web app, and for a server that controls the computer or holds its data, such as Docker or a database, which only floon allows.
+   * Needs the right `workspace`.
+   * Fails with `not_found`.
+   */
   "project.allow_preview_origin": { params: {
     origin: string;
     project: ProjectId;
   }; result: Done };
-  /** Opens a tab in the project: a shell, or one that starts an agent or continues an agent's session. A session open in a tab already is focused there instead. */
+  /**
+   * Opens a tab in the project: a shell, or one that starts an agent or continues an agent's session. A session open in a tab already is focused there instead.
+   * Needs the right `workspace`.
+   * Fails with `not_found`, `cannot_start`.
+   */
   "tab.create": { params: {
     /** Where the tab starts; the project's folder if not given. */
     cwd?: string | null;
     launch?: Launch | null;
     project: ProjectId;
   }; result: Opened };
-  /** Closes a tab with all that runs in it. */
+  /**
+   * Closes a tab with all that runs in it.
+   * Needs the right `workspace`.
+   * Fails with `not_found`.
+   */
   "tab.close": { params: {
     tab: TabId;
   }; result: Done };
-  /** Moves a tab to `index` among its project's tabs, counted without it: 0 makes it the first; past the end, the last. */
+  /**
+   * Moves a tab to `index` among its project's tabs, counted without it: 0 makes it the first; past the end, the last.
+   * Needs the right `workspace`.
+   * Fails with `not_found`.
+   */
   "tab.move": { params: {
     index: number;
     tab: TabId;
   }; result: Done };
-  /** Moves the divider of a split. */
+  /**
+   * Moves the divider of a split.
+   * Needs the right `workspace`.
+   * Fails with `not_found`.
+   */
   "tab.resize_split": { params: {
     path: Array<Branch>;
     ratio: number;
     tab: TabId;
   }; result: Done };
-  /** Splits `pane`; the new pane runs `launch` if given. */
+  /**
+   * Splits `pane`; the new pane runs `launch` if given.
+   * Needs the right `workspace`.
+   * Fails with `not_found`, `cannot_start`.
+   */
   "pane.split": { params: {
     axis: Axis;
     launch?: Launch | null;
     pane: PaneId;
   }; result: Opened };
-  /** Closes a pane with what runs in it. */
+  /**
+   * Closes a pane with what runs in it.
+   * Needs the right `workspace`.
+   * Fails with `not_found`.
+   */
   "pane.close": { params: {
     pane: PaneId;
   }; result: Done };
-  /** Opens a tab that shows a database's table or console, or shows the one that does already. */
+  /**
+   * Opens a tab that shows a database's table or console, or shows the one that does already.
+   * Needs the right `databases`.
+   * Fails with `not_found`.
+   */
   "database.open_sheet": { params: {
     project: ProjectId;
     sheet: Sheet;
   }; result: Opened };
-  /** The databases of the project: the one its `.env` names, if any, and those saved for it. */
+  /**
+   * The databases of the project: the one its `.env` names, if any, and those saved for it.
+   * Needs the right `databases.read`.
+   * Fails with `database_failed`.
+   */
   "database.connections": { params: {
     project: ProjectId;
   }; result: DatabaseConnections };
-  /** The tables of a database. */
+  /**
+   * The tables of a database.
+   * Needs the right `databases.read`.
+   * Fails with `database_failed`, `unknown_host`.
+   */
   "database.tables": { params: {
     connection: string;
     project: ProjectId;
   }; result: DatabaseTables };
-  /** The columns of a table. */
+  /**
+   * The columns of a table.
+   * Needs the right `databases.read`.
+   * Fails with `database_failed`, `unknown_host`.
+   */
   "database.columns": { params: {
     connection: string;
     project: ProjectId;
     table: string;
   }; result: DatabaseColumns };
-  /** Rows of a table. */
+  /**
+   * Rows of a table.
+   * Needs the right `databases.read`.
+   * Fails with `database_failed`, `unknown_host`.
+   */
   "database.rows": { params: {
     connection: string;
     project: ProjectId;
     query: RowsQuery;
     table: string;
   }; result: DatabaseRows };
-  /** How many rows of a table meet `filter`, as after `WHERE`; all when empty. Counting reads them all: asked for only when needed. */
+  /**
+   * How many rows of a table meet `filter`, as after `WHERE`; all when empty. Counting reads them all: asked for only when needed.
+   * Needs the right `databases.read`.
+   * Fails with `database_failed`, `unknown_host`.
+   */
   "database.count": { params: {
     connection: string;
     filter?: string;
     project: ProjectId;
     table: string;
   }; result: DatabaseCount };
-  /** How many rows a statement gives, read on from `cursor`. */
+  /**
+   * How many rows a statement gives, read on from `cursor`.
+   * Needs the right `databases`.
+   * Fails with `database_failed`, `unknown_host`, `transaction_over`.
+   */
   "database.count_run": { params: {
     connection: string;
     cursor?: number | null;
     project: ProjectId;
     statement: Statement;
   }; result: DatabaseCount };
-  /** Connects with `settings`, without saving them, to see that they work. A saved connection's password is used unless one is given. */
+  /**
+   * Connects with `settings`, without saving them, to see that they work. A saved connection's password is used unless one is given.
+   * Needs the right `databases`.
+   * Fails with `database_failed`, `unknown_host`.
+   */
   "database.test_connection": { params: {
     project: ProjectId;
     settings: ConnectionSettings;
   }; result: DatabaseTested };
-  /** Saves a connection for the project, or changes a saved one. */
+  /**
+   * Saves a connection for the project, or changes a saved one.
+   * Needs the right `databases`.
+   * Fails with `database_failed`.
+   */
   "database.save_connection": { params: {
     project: ProjectId;
     settings: ConnectionSettings;
   }; result: DatabaseSaved };
-  /** The settings of a saved connection, to change them; its password is left out. */
+  /**
+   * The settings of a saved connection, to change them; its password is left out.
+   * Needs the right `databases`.
+   * Fails with `database_failed`.
+   */
   "database.connection_settings": { params: {
     connection: string;
     project: ProjectId;
   }; result: DatabaseSettings };
-  /** Runs a statement and reads a page of what it gives. The rows are read on from where `cursor` left them, while it is open: a page further on costs only its rows. */
+  /**
+   * Runs a statement and reads a page of what it gives. The rows are read on from where `cursor` left them, while it is open: a page further on costs only its rows.
+   * Needs the right `databases`.
+   * Fails with `database_failed`, `unknown_host`, `needs_confirmation`, `transaction_over`.
+   */
   "database.run": { params: {
     connection: string;
     cursor?: number | null;
@@ -158,23 +261,39 @@ export interface Methods {
     project: ProjectId;
     statement: Statement;
   }; result: DatabaseRan };
-  /** A value whole, up to a million characters, where a page cut it. */
+  /**
+   * A value whole, up to a million characters, where a page cut it.
+   * Needs the right `databases`.
+   * Fails with `database_failed`, `unknown_host`, `transaction_over`.
+   */
   "database.value": { params: {
     connection: string;
     of: ValueOf;
     project: ProjectId;
   }; result: DatabaseValue };
-  /** The text of a database's console, as last saved. */
+  /**
+   * The text of a database's console, as last saved.
+   * Needs the right `databases`.
+   * Fails with `database_failed`.
+   */
   "database.console": { params: {
     connection: string;
     project: ProjectId;
   }; result: DatabaseConsole };
-  /** Begins a transaction that statements run in, kept open until committed or rolled back, or left unused for half an hour. */
+  /**
+   * Begins a transaction that statements run in, kept open until committed or rolled back, or left unused for half an hour.
+   * Needs the right `databases`.
+   * Fails with `database_failed`, `unknown_host`.
+   */
   "database.begin": { params: {
     connection: string;
     project: ProjectId;
   }; result: DatabaseTransaction };
-  /** Changes a table's rows, all in one transaction: all are made, or none. Each update or delete is to find its one row. */
+  /**
+   * Changes a table's rows, all in one transaction: all are made, or none. Each update or delete is to find its one row.
+   * Needs the right `databases`.
+   * Fails with `database_failed`, `unknown_host`, `needs_confirmation`, `change_failed`.
+   */
   "database.change_rows": { params: {
     changes: Array<RowChange>;
     confirmed?: boolean;
@@ -187,109 +306,188 @@ export interface Methods {
     project: ProjectId;
     table: string;
   }; result: DatabaseEdited };
-  /** Makes the changes held for `tab`, as `database.change_rows` does, and is answered as it is: made, they are no longer held. */
+  /**
+   * Makes the changes held for `tab`, as `database.change_rows` does, and is answered as it is: made, they are no longer held.
+   * Needs the right `databases`.
+   * Fails with `database_failed`, `unknown_host`, `needs_confirmation`, `change_failed`.
+   */
   "database.submit_edits": { params: {
     confirmed?: boolean;
     preview?: boolean;
     project: ProjectId;
     tab: TabId;
   }; result: DatabaseEdited };
-  /** Makes `edit` to the changes held for the table that `tab` shows, until submitted; the other interfaces are told with `database.edits`. */
+  /**
+   * Makes `edit` to the changes held for the table that `tab` shows, until submitted; the other interfaces are told with `database.edits`.
+   * Needs the right `databases`.
+   * Fails with `database_failed`.
+   */
   "database.hold_edit": { params: {
     edit: RowEdit;
     project: ProjectId;
     tab: TabId;
   }; result: DatabaseEdits };
-  /** Forgets a saved connection of the project. */
+  /**
+   * Forgets a saved connection of the project.
+   * Needs the right `databases`.
+   * Fails with `database_failed`.
+   */
   "database.remove_connection": { params: {
     connection: string;
     project: ProjectId;
   }; result: Done };
-  /** Closes a cursor no longer read, letting go of its connection. */
+  /**
+   * Closes a cursor no longer read, letting go of its connection.
+   * Needs the right `databases`.
+   * Fails with `database_failed`.
+   */
   "database.release": { params: {
     cursor: number;
     project: ProjectId;
   }; result: Done };
-  /** Keeps the text of a database's console, on this computer only. */
+  /**
+   * Keeps the text of a database's console, on this computer only.
+   * Needs the right `databases`.
+   * Fails with `database_failed`.
+   */
   "database.save_console": { params: {
     connection: string;
     project: ProjectId;
     text: string;
   }; result: Done };
-  /** Trusts an SSH server's key, as `unknown_host` told it: kept in `~/.ssh/known_hosts`, as `ssh` keeps it. */
+  /**
+   * Trusts an SSH server's key, as `unknown_host` told it: kept in `~/.ssh/known_hosts`, as `ssh` keeps it.
+   * Needs the right `databases`.
+   * Fails with `database_failed`.
+   */
   "database.trust_host": { params: {
     host: string;
     key: string;
     port: number;
     project: ProjectId;
   }; result: Done };
-  /** Allows changing a database, or makes it read only again. Kept on this computer, for where the database is now: once its settings point elsewhere, it is read only again. */
+  /**
+   * Allows changing a database, or makes it read only again. Kept on this computer, for where the database is now: once its settings point elsewhere, it is read only again.
+   * Needs the right `databases`.
+   * Fails with `database_failed`.
+   */
   "database.set_writable": { params: {
     connection: string;
     project: ProjectId;
     writable: boolean;
   }; result: Done };
-  /** Commits a transaction begun, ending it. */
+  /**
+   * Commits a transaction begun, ending it.
+   * Needs the right `databases`.
+   * Fails with `database_failed`, `transaction_over`.
+   */
   "database.commit": { params: {
     project: ProjectId;
     transaction: number;
   }; result: Done };
-  /** Rolls a transaction back, ending it. */
+  /**
+   * Rolls a transaction back, ending it.
+   * Needs the right `databases`.
+   * Fails with `database_failed`, `transaction_over`.
+   */
   "database.rollback": { params: {
     project: ProjectId;
     transaction: number;
   }; result: Done };
-  /** Opens a tab that shows a plugin's page, or shows the one that does already. */
+  /**
+   * Opens a tab that shows a plugin's page, or shows the one that does already.
+   * Needs the right `plugins`.
+   * Fails with `not_found`.
+   */
   "plugin.open_tab": { params: {
     plugin: PluginId;
     project: ProjectId;
     /** Its id within the plugin. */
     view: string;
   }; result: Opened };
-  /** Allows a plugin what it asks for: `access`, as it was shown to the user. Refused if it asks for something else by now. */
+  /**
+   * Allows a plugin what it asks for: `access`, as it was shown to the user. Refused if it asks for something else by now.
+   * Needs the right `plugins`.
+   * Fails with `not_found`, `plugin_refused`.
+   */
   "plugin.allow": { params: {
     access: PluginAccess;
     plugin: PluginId;
   }; result: Done };
-  /** Turns a plugin on or off. */
+  /**
+   * Turns a plugin on or off.
+   * Needs the right `plugins`.
+   * Fails with `not_found`.
+   */
   "plugin.enable": { params: {
     enabled: boolean;
     plugin: PluginId;
   }; result: Done };
-  /** Starts a plugin again, also one that failed. */
+  /**
+   * Starts a plugin again, also one that failed.
+   * Needs the right `plugins`.
+   * Fails with `not_found`.
+   */
   "plugin.restart": { params: {
     plugin: PluginId;
   }; result: Done };
-  /** Removes a plugin and what it kept. The folder of one used in place stays as it is. */
+  /**
+   * Removes a plugin and what it kept. The folder of one used in place stays as it is.
+   * Needs the right `plugins`.
+   * Fails with `not_found`.
+   */
   "plugin.remove": { params: {
     plugin: PluginId;
   }; result: Done };
-  /** Sets one of a plugin's settings; without a value, back to its default. */
+  /**
+   * Sets one of a plugin's settings; without a value, back to its default.
+   * Needs the right `plugins`.
+   * Fails with `not_found`, `plugin_refused`.
+   */
   "plugin.set": { params: {
     plugin: PluginId;
     /** Its id. */
     setting: string;
     value?: PluginValue | null;
   }; result: Done };
-  /** Sets the plugins' views the client shows, in place of those before: it is told what they show (`plugin.view`), now and after every change. */
+  /**
+   * Sets the plugins' views the client shows, in place of those before: it is told what they show (`plugin.view`), now and after every change.
+   * Needs the right `plugins`.
+   */
   "plugin.watch_views": { params: {
     views: Array<PluginViewIn>;
   }; result: Done };
-  /** Answers what a plugin asks the user; without `values`, they cancelled. The first answer counts. */
+  /**
+   * Answers what a plugin asks the user; without `values`, they cancelled. The first answer counts.
+   * Needs the right `plugins`.
+   * Fails with `not_found`, `plugin_refused`.
+   */
   "plugin.answer": { params: {
     question: number;
     /** What they filled in, by field. */
     values?: Record<string, PluginValue> | null;
   }; result: Done };
-  /** Adds a plugin. It runs once it is allowed what it asks for. */
+  /**
+   * Adds a plugin. It runs once it is allowed what it asks for.
+   * Needs the right `plugins`.
+   * Fails with `not_a_folder`, `plugin_refused`.
+   */
   "plugin.add": { params: {
     source: PluginSource;
   }; result: PluginAdded };
-  /** Reads the end of what a plugin printed, and what floon had to say of it. */
+  /**
+   * Reads the end of what a plugin printed, and what floon had to say of it.
+   * Needs the right `plugins`.
+   * Fails with `not_found`.
+   */
   "plugin.read_log": { params: {
     plugin: PluginId;
   }; result: PluginLog };
-  /** Runs a command of a plugin's; one that starts when it is used starts for it. Answered once the plugin is done with it. */
+  /**
+   * Runs a command of a plugin's; one that starts when it is used starts for it. Answered once the plugin is done with it.
+   * Needs the right `plugins`.
+   * Fails with `not_found`, `plugin_refused`, `plugin_failed`.
+   */
   "plugin.run": { params: {
     /** Its id. */
     command: string;
@@ -301,7 +499,11 @@ export interface Methods {
     /** The project it was chosen in. */
     project?: ProjectId | null;
   }; result: PluginRan };
-  /** Does something the user chose in one of a plugin's views. Answered once the plugin is done with it. */
+  /**
+   * Does something the user chose in one of a plugin's views. Answered once the plugin is done with it.
+   * Needs the right `plugins`.
+   * Fails with `not_found`, `plugin_refused`, `plugin_failed`.
+   */
   "plugin.act": { params: {
     /** As the plugin named it. */
     action: string;
@@ -310,102 +512,185 @@ export interface Methods {
     /** Its id within the plugin. */
     view: string;
   }; result: PluginRan };
-  /** Continues `version` of the project's sessions here: brings it up to date and opens it in a new tab. */
+  /**
+   * Continues `version` of the project's sessions here: brings it up to date and opens it in a new tab.
+   * Needs the right `sync`.
+   * Fails with `not_found`, `cannot_start`.
+   */
   "sync.continue": { params: {
     project: ProjectId;
     version: string;
   }; result: Opened };
-  /** Sets how the agent sessions of a project sync, unless one is set on its own (`sync.set`). */
+  /**
+   * Sets how the agent sessions of a project sync, unless one is set on its own (`sync.set`).
+   * Needs the right `sync`.
+   * Fails with `not_found`.
+   */
   "sync.set_project": { params: {
     mode: SyncMode;
     project: ProjectId;
   }; result: Done };
-  /** Sets how the agent session in `pane` syncs after each turn; off, what was synced stays. Turned on, it syncs at once. From floon's own interface only, as are the other sync commands. */
+  /**
+   * Sets how the agent session in `pane` syncs after each turn; off, what was synced stays. Turned on, it syncs at once. From floon's own interface only, as are the other sync commands.
+   * Needs the right `sync`.
+   * Fails with `no_agent`.
+   */
   "sync.set": { params: {
     mode: SyncMode;
     pane: PaneId;
   }; result: Done };
-  /** Syncs the agent session in `pane` now, and pushes it at once. */
+  /**
+   * Syncs the agent session in `pane` now, and pushes it at once.
+   * Needs the right `sync`.
+   * Fails with `no_agent`.
+   */
   "sync.now": { params: {
     pane: PaneId;
   }; result: Done };
-  /** Lists the versions on the projects' remotes again, now. */
+  /**
+   * Lists the versions on the projects' remotes again, now.
+   * Needs the right `sync`.
+   */
   "sync.list": { params: {}; result: Done };
-  /** Names a project, a tab or a pane. */
+  /**
+   * Names a project, a tab or a pane.
+   * Needs the right `workspace`.
+   * Fails with `not_found`.
+   */
   "workspace.rename": { params: {
     name: string;
     target: Target;
   }; result: Done };
-  /** Shows a project. */
+  /**
+   * Shows a project.
+   * Needs the right `workspace`.
+   * Fails with `not_found`.
+   */
   "view.select_project": { params: {
     project: ProjectId;
   }; result: Done };
-  /** Shows a tab. */
+  /**
+   * Shows a tab.
+   * Needs the right `workspace`.
+   * Fails with `not_found`.
+   */
   "view.select_tab": { params: {
     tab: TabId;
   }; result: Done };
-  /** Shows a tab while the user looks through the tabs, without counting it as shown; `view.select_tab` chooses one. */
+  /**
+   * Shows a tab while the user looks through the tabs, without counting it as shown; `view.select_tab` chooses one.
+   * Needs the right `workspace`.
+   * Fails with `not_found`.
+   */
   "view.preview_tab": { params: {
     tab: TabId;
   }; result: Done };
-  /** Gives a pane of the tab shown the focus. */
+  /**
+   * Gives a pane of the tab shown the focus.
+   * Needs the right `workspace`.
+   * Fails with `not_found`.
+   */
   "view.focus_pane": { params: {
     pane: PaneId;
   }; result: Done };
-  /** Focuses a pane and unfolds its project, to jump there from elsewhere. */
+  /**
+   * Focuses a pane and unfolds its project, to jump there from elsewhere.
+   * Needs the right `workspace`.
+   * Fails with `not_found`.
+   */
   "view.reveal_pane": { params: {
     pane: PaneId;
   }; result: Done };
-  /** Unfolds or folds a project in the sidebar. */
+  /**
+   * Unfolds or folds a project in the sidebar.
+   * Needs the right `workspace`.
+   * Fails with `not_found`.
+   */
   "view.set_project_expanded": { params: {
     expanded: boolean;
     project: ProjectId;
   }; result: Done };
-  /** Expands or collapses every project. */
+  /**
+   * Expands or collapses every project.
+   * Needs the right `workspace`.
+   */
   "view.set_all_expanded": { params: {
     expanded: boolean;
   }; result: Done };
-  /** Unfolds or folds a folder in the file browser. */
+  /**
+   * Unfolds or folds a folder in the file browser.
+   * Needs the right `workspace`.
+   * Fails with `not_found`.
+   */
   "view.set_folder_expanded": { params: {
     expanded: boolean;
     folder: string;
   }; result: Done };
-  /** Folds every folder of the file browser back to how it starts. */
+  /**
+   * Folds every folder of the file browser back to how it starts.
+   * Needs the right `workspace`.
+   */
   "view.reset_folders": { params: {}; result: Done };
-  /** Lists the git panel's changed files in their folders, or plainly. */
+  /**
+   * Lists the git panel's changed files in their folders, or plainly.
+   * Needs the right `workspace`.
+   */
   "view.group_changes_by_folder": { params: {
     by_folder: boolean;
   }; result: Done };
-  /** Hides the projects marked hideable, or shows them again. Hidden projects keep running; the agents waiting in them are not counted until they show. */
+  /**
+   * Hides the projects marked hideable, or shows them again. Hidden projects keep running; the agents waiting in them are not counted until they show.
+   * Needs the right `workspace`.
+   */
   "view.set_hiding": { params: {
     hiding: boolean;
   }; result: Done };
-  /** Chooses what the tools panel shows. */
+  /**
+   * Chooses what the tools panel shows.
+   * Needs the right `workspace`.
+   */
   "view.select_tool": { params: {
     tool: Tool;
   }; result: Done };
-  /** Shows a plugin's panel in the tools panel. */
+  /**
+   * Shows a plugin's panel in the tools panel.
+   * Needs the right `workspace`.
+   */
   "view.select_plugin_panel": { params: {
     plugin: PluginId;
     /** Its id within the plugin. */
     view: string;
   }; result: Done };
-  /** Shows, hides or resizes a panel. */
+  /**
+   * Shows, hides or resizes a panel.
+   * Needs the right `workspace`.
+   */
   "view.update_panel": { params: {
     kind: PanelKind;
     size?: number | null;
     visible?: boolean | null;
   }; result: Done };
-  /** Input for the terminal of a pane. */
+  /**
+   * Input for the terminal of a pane.
+   * Needs the right `terminals`.
+   * Fails with `not_found`.
+   */
   "terminal.input": { params: {
     input: PaneInput;
     pane: PaneId;
   }; result: Done };
-  /** The panes whose screens the client shows: floon tells each now and whenever it changes, in `terminal.screen`, and stops for those not named any more. */
+  /**
+   * The panes whose screens the client shows: floon tells each now and whenever it changes, in `terminal.screen`, and stops for those not named any more.
+   * Needs the right `terminals.read`.
+   */
   "terminal.watch": { params: {
     panes: Array<PaneId>;
   }; result: Done };
-  /** Writes a prompt to the agent in a pane and sends it off, as that agent takes one. An agent at work takes it after its turn. */
+  /**
+   * Writes a prompt to the agent in a pane and sends it off, as that agent takes one. An agent at work takes it after its turn.
+   * Needs the right `agents`.
+   * Fails with `no_agent`, `cannot_change_file`.
+   */
   "agent.prompt": { params: {
     /**
      * Files that come with it, such as photos, from a client that has
@@ -416,7 +701,11 @@ export interface Methods {
     pane: PaneId;
     text: string;
   }; result: Done };
-  /** Answers the question the agent in a pane asks. Refused when the agent no longer asks `question`, a `Question.id`. */
+  /**
+   * Answers the question the agent in a pane asks. Refused when the agent no longer asks `question`, a `Question.id`.
+   * Needs the right `agents`.
+   * Fails with `no_agent`, `question_gone`, `not_found`.
+   */
   "agent.answer": { params: {
     /**
      * The options chosen, by their place in
@@ -432,32 +721,54 @@ export interface Methods {
     pane: PaneId;
     question: string;
   }; result: Done };
-  /** Stops the turn of the agent in a pane, as the user would. */
+  /**
+   * Stops the turn of the agent in a pane, as the user would.
+   * Needs the right `agents`.
+   * Fails with `no_agent`.
+   */
   "agent.interrupt": { params: {
     pane: PaneId;
   }; result: Done };
-  /** The panes whose agents' conversations the sender shows: the engine sends each now and whenever it goes on, in `agent.conversation`, and stops for those not named any more. */
+  /**
+   * The panes whose agents' conversations the sender shows: the engine sends each now and whenever it goes on, in `agent.conversation`, and stops for those not named any more.
+   * Needs the right `agents.read`.
+   */
   "agent.watch": { params: {
     panes: Array<PaneId>;
   }; result: Done };
-  /** Reads the entries of the conversation in `pane` that came before the entry `before`, as many as floon sends at once. Only for a pane the sender watches (`agent.watch`), while its agent works on `session`. */
+  /**
+   * Reads the entries of the conversation in `pane` that came before the entry `before`, as many as floon sends at once. Only for a pane the sender watches (`agent.watch`), while its agent works on `session`.
+   * Needs the right `agents.read`.
+   * Fails with `not_found`.
+   */
   "agent.read_earlier": { params: {
     before: string;
     pane: PaneId;
     session: string;
   }; result: Earlier };
-  /** Reads image `index` of what the tool call `tool` returned, as the agent saw it (a screenshot it took, a picture it opened). Only for a pane the sender watches, while its agent works on `session`. */
+  /**
+   * Reads image `index` of what the tool call `tool` returned, as the agent saw it (a screenshot it took, a picture it opened). Only for a pane the sender watches, while its agent works on `session`.
+   * Needs the right `agents.read`.
+   * Fails with `not_found`.
+   */
   "agent.read_image": { params: {
     index: number;
     pane: PaneId;
     session: string;
     tool: string;
   }; result: ImageData };
-  /** Reads a file that came with a prompt, a `PromptFile.id`. Only from paired devices, and only while floon keeps it. */
+  /**
+   * Reads a file that came with a prompt, a `PromptFile.id`. Only from paired devices, and only while floon keeps it.
+   * Needs the right `agents.read`.
+   * Fails with `not_found`.
+   */
   "agent.read_attachment": { params: {
     file: string;
   }; result: FileData };
-  /** How floon reaches a paired device while its app is not open: said on connecting and whenever the app goes to the background or comes back. While it is away or not connected, `agent.attention` becomes a push notification to `push`, sealed to the device's key. */
+  /**
+   * How floon reaches a paired device while its app is not open: said on connecting and whenever the app goes to the background or comes back. While it is away or not connected, `agent.attention` becomes a push notification to `push`, sealed to the device's key.
+   * Needs the right `agents`.
+   */
   "notifications.set": { params: {
     /**
      * The app is in the background: what it would show, it would
@@ -470,148 +781,274 @@ export interface Methods {
      */
     push?: PushAddress | null;
   }; result: Done };
-  /** The folders whose entries the sender shows: the engine lists them now and again whenever they change, in `files.folder`, and stops watching those not named any more. */
+  /**
+   * The folders whose entries the sender shows: the engine lists them now and again whenever they change, in `files.folder`, and stops watching those not named any more.
+   * Needs the right `files.read`.
+   */
   "files.watch": { params: {
     folders: Array<string>;
   }; result: Done };
-  /** Creates an empty file, and the folders leading to it. Fails if it exists. */
+  /**
+   * Creates an empty file, and the folders leading to it. Fails if it exists.
+   * Needs the right `files`.
+   * Fails with `cannot_change_file`.
+   */
   "files.create_file": { params: {
     path: string;
   }; result: Done };
-  /** Creates a folder, and the folders leading to it. Fails if it exists. */
+  /**
+   * Creates a folder, and the folders leading to it. Fails if it exists.
+   * Needs the right `files`.
+   * Fails with `cannot_change_file`.
+   */
   "files.create_folder": { params: {
     path: string;
   }; result: Done };
-  /** Renames or moves a file or folder. Fails if `to` exists, instead of replacing it. */
+  /**
+   * Renames or moves a file or folder. Fails if `to` exists, instead of replacing it.
+   * Needs the right `files`.
+   * Fails with `cannot_change_file`.
+   */
   "files.rename": { params: {
     from: string;
     to: string;
   }; result: Done };
-  /** Moves a file or folder to the trash, where it can be restored from. */
+  /**
+   * Moves a file or folder to the trash, where it can be restored from.
+   * Needs the right `files`.
+   * Fails with `cannot_change_file`.
+   */
   "files.trash": { params: {
     path: string;
   }; result: Done };
-  /** Finds files and folders in `roots` (and below) whose path matches `query`. Only the latest query is answered. */
+  /**
+   * Finds files and folders in `roots` (and below) whose path matches `query`. Only the latest query is answered.
+   * Needs the right `files.read`.
+   * Fails with `cancelled`.
+   */
   "files.find": { params: {
     query: string;
     roots: Array<string>;
   }; result: Found };
-  /** Takes a screenshot off the list; the file stays. */
+  /**
+   * Takes a screenshot off the list; the file stays.
+   * Needs the right `screenshots`.
+   */
   "screenshot.dismiss": { params: {
     path: string;
   }; result: Done };
-  /** Empties the list of screenshots; the files stay. */
+  /**
+   * Empties the list of screenshots; the files stay.
+   * Needs the right `screenshots`.
+   */
   "screenshot.clear": { params: {}; result: Done };
-  /** Closes an invite before it expires. */
+  /**
+   * Closes an invite before it expires.
+   * Needs the right `sharing`.
+   */
   "sharing.cancel_invite": { params: {
     invite: InviteId;
   }; result: Done };
-  /** Answers what waits: lets them join, or write. */
+  /**
+   * Answers what waits: lets them join, or write.
+   * Needs the right `sharing`.
+   * Fails with `not_found`.
+   */
   "sharing.allow": { params: {
     ask: AskId;
   }; result: Done };
-  /** Answers what waits with no. */
+  /**
+   * Answers what waits with no.
+   * Needs the right `sharing`.
+   * Fails with `not_found`.
+   */
   "sharing.deny": { params: {
     ask: AskId;
   }; result: Done };
-  /** Lets a guest write to `pane`, instead of whoever did. */
+  /**
+   * Lets a guest write to `pane`, instead of whoever did.
+   * Needs the right `sharing`.
+   * Fails with `not_found`.
+   */
   "sharing.give_writing": { params: {
     pane: PaneId;
     person: PersonId;
   }; result: Done };
-  /** Lets no guest write to `pane`. */
+  /**
+   * Lets no guest write to `pane`.
+   * Needs the right `sharing`.
+   * Fails with `not_found`.
+   */
   "sharing.take_writing": { params: {
     pane: PaneId;
   }; result: Done };
-  /** Takes a guest out of `pane`. */
+  /**
+   * Takes a guest out of `pane`.
+   * Needs the right `sharing`.
+   * Fails with `not_found`.
+   */
   "sharing.remove_guest": { params: {
     pane: PaneId;
     person: PersonId;
   }; result: Done };
-  /** Takes every guest out of `pane` and closes its invites. */
+  /**
+   * Takes every guest out of `pane` and closes its invites.
+   * Needs the right `sharing`.
+   * Fails with `not_found`.
+   */
   "sharing.stop": { params: {
     pane: PaneId;
   }; result: Done };
-  /** Lets the guests of `pane` open its project's web app, or not. */
+  /**
+   * Lets the guests of `pane` open its project's web app, or not.
+   * Needs the right `sharing`.
+   * Fails with `not_found`.
+   */
   "sharing.share_web_app": { params: {
     pane: PaneId;
     shared: boolean;
   }; result: Done };
-  /** A guest asks the owner to let them write to `pane`. */
+  /**
+   * A guest asks the owner to let them write to `pane`.
+   * Needs the right `sharing`.
+   */
   "sharing.ask_to_write": { params: {
     pane: PaneId;
   }; result: Done };
-  /** A guest stops writing to `pane`. */
+  /**
+   * A guest stops writing to `pane`.
+   * Needs the right `sharing`.
+   * Fails with `not_found`.
+   */
   "sharing.give_back_writing": { params: {
     pane: PaneId;
   }; result: Done };
-  /** A guest leaves `pane`. */
+  /**
+   * A guest leaves `pane`.
+   * Needs the right `sharing`.
+   * Fails with `not_found`.
+   */
   "sharing.leave": { params: {
     pane: PaneId;
   }; result: Done };
-  /** Opens an invite to join `pane`, for `INVITE_FOR`, or keeps the open one that long again. Its link comes with `sharing.changed`. Only a pane running an agent is shared; its share ends when its agent ends, and a guest reaches it only while one runs there (see `SharedSession::waiting_for_agent`). */
+  /**
+   * Opens an invite to join `pane`, for `INVITE_FOR`, or keeps the open one that long again. Its link comes with `sharing.changed`. Only a pane running an agent is shared; its share ends when its agent ends, and a guest reaches it only while one runs there (see `SharedSession::waiting_for_agent`).
+   * Needs the right `sharing`.
+   * Fails with `not_found`, `no_agent`.
+   */
   "sharing.invite": { params: {
     pane: PaneId;
   }; result: Invited };
-  /** Opens an invite to pair a device, in place of an earlier one. */
+  /**
+   * Opens an invite to pair a device, in place of an earlier one.
+   * Needs the right `devices`.
+   */
   "device.pair": { params: {}; result: Done };
-  /** Closes the invite, and denies a device that waits. */
+  /**
+   * Closes the invite, and denies a device that waits.
+   * Needs the right `devices`.
+   */
   "device.stop_pairing": { params: {}; result: Done };
-  /** Allows the device that asks, or not. */
+  /**
+   * Allows the device that asks, or not.
+   * Needs the right `devices`.
+   */
   "device.answer": { params: {
     allow: boolean;
   }; result: Done };
-  /** Removes a paired device: it can no longer reach floon. */
+  /**
+   * Removes a paired device: it can no longer reach floon.
+   * Needs the right `devices`.
+   */
   "device.remove": { params: {
     device: DeviceId;
   }; result: Done };
-  /** Disconnects a paired device and keeps it out, or lets it in again; either way it stays paired. */
+  /**
+   * Disconnects a paired device and keeps it out, or lets it in again; either way it stays paired.
+   * Needs the right `devices`.
+   */
   "device.pause": { params: {
     device: DeviceId;
     paused: boolean;
   }; result: Done };
-  /** Asks to join the session of `link`, going by `name`, in place of a join under way. */
+  /**
+   * Asks to join the session of `link`, going by `name`, in place of a join under way.
+   * Needs the right `visits`.
+   */
   "visit.join": { params: {
     link: string;
     name: string;
   }; result: Done };
-  /** Cancels the join under way, or forgets why it failed. */
+  /**
+   * Cancels the join under way, or forgets why it failed.
+   * Needs the right `visits`.
+   */
   "visit.cancel_join": { params: {}; result: Done };
-  /** Pairs this computer with the floon whose pairing link is `link`: it becomes one of that floon's devices, and is given its sync key. */
+  /**
+   * Pairs this computer with the floon whose pairing link is `link`: it becomes one of that floon's devices, and is given its sync key.
+   * Needs the right `visits`.
+   */
   "visit.pair": { params: {
     link: string;
   }; result: Done };
-  /** Stops pairing, or forgets how it ended. */
+  /**
+   * Stops pairing, or forgets how it ended.
+   * Needs the right `visits`.
+   */
   "visit.close_pairing": { params: {}; result: Done };
-  /** Has `floon` carry out `command`, as far as it lets a guest. */
+  /**
+   * Has `floon` carry out `command`, as far as it lets a guest.
+   * Needs the right `visits`.
+   */
   "visit.send": { params: {
     command: Command;
     floon: FloonId;
   }; result: Done };
-  /** Watches the screens of `panes` of `floon`, and of no others. */
+  /**
+   * Watches the screens of `panes` of `floon`, and of no others.
+   * Needs the right `visits`.
+   */
   "visit.watch_screens": { params: {
     floon: FloonId;
     panes: Array<PaneId>;
   }; result: Done };
-  /** Looks for a new version, and installs it. Nothing while floon looks for one already. */
+  /**
+   * Looks for a new version, and installs it. Nothing while floon looks for one already.
+   * Needs the right `host`.
+   */
   "update.check": { params: {}; result: Done };
-  /** Sets what one of the plugin's views shows, in place of what it showed. Which show now, `ui.shown` tells; for others it counts for nothing. */
+  /**
+   * Sets what one of the plugin's views shows, in place of what it showed. Which show now, `ui.shown` tells; for others it counts for nothing.
+   * Needs the right `ui`.
+   * Fails with `not_found`, `plugin_refused`.
+   */
   "ui.show": { params: {
     content: PluginContent;
     project: ProjectId;
     /** Its id. */
     view: string;
   }; result: Done };
-  /** Sets all marks of the plugin's, in place of those it had. */
+  /**
+   * Sets all marks of the plugin's, in place of those it had.
+   * Needs the right `ui`.
+   * Fails with `plugin_refused`.
+   */
   "ui.set_marks": { params: {
     marks: Array<PluginMark>;
   }; result: Done };
-  /** Tells the user something, in one line that goes away by itself. */
+  /**
+   * Tells the user something, in one line that goes away by itself.
+   * Needs the right `ui`.
+   */
   "ui.notify": { params: {
     message: string;
     tone?: PluginTone;
   }; result: Done };
-  /** Asks the user something. Answered once they did, however long that takes. */
+  /**
+   * Asks the user something. Answered once they did, however long that takes.
+   * Needs the right `ui`.
+   * Fails with `plugin_refused`.
+   */
   "ui.ask": { params: {
     /** What yes is called, e.g. `Merge`. */
     confirm?: string | null;
@@ -622,96 +1059,177 @@ export interface Methods {
     /** The question, e.g. `Merge #12?` */
     title: string;
   }; result: PluginAnswered };
-  /** How the user is at the sender's window. */
+  /**
+   * How the user is at the sender's window.
+   * Needs the right `host`.
+   */
   "window.use": { params: {
     change: WindowUse;
   }; result: Done };
-  /** Save the workspace and stop all terminals. */
+  /**
+   * Save the workspace and stop all terminals.
+   * Needs the right `host`.
+   */
   "floon.stop": { params: {}; result: Done };
-  /** Whether `folder`, as typed, can be a project's: `~` is the home folder. */
+  /**
+   * Whether `folder`, as typed, can be a project's: `~` is the home folder.
+   * Needs the right `disk`.
+   * Fails with `not_a_folder`.
+   */
   "disk.check_folder": { params: {
     folder: string;
   }; result: CheckedFolder };
-  /** Whether the file at `path` is text. */
+  /**
+   * Whether the file at `path` is text.
+   * Needs the right `disk`.
+   */
   "disk.inspect_file": { params: {
     path: string;
   }; result: InspectedFile };
-  /** The screenshot at `path`, one of those listed, scaled to fit in `width` × `height` pixels. */
+  /**
+   * The screenshot at `path`, one of those listed, scaled to fit in `width` × `height` pixels.
+   * Needs the right `disk`.
+   * Fails with `cannot_read_file`.
+   */
   "disk.read_screenshot": { params: {
     height: number;
     path: string;
     width: number;
   }; result: Picture };
-  /** Fetches, then checks whether and how the branch can be updated with what came in. */
+  /**
+   * Fetches, then checks whether and how the branch can be updated with what came in.
+   * Needs the right `git`.
+   * Fails with `git_refused`, `git_failed`.
+   */
   "git.check_update": { params: {
     repository: string;
   }; result: UpdateCheck };
-  /** Checks what pushing would send. */
+  /**
+   * Checks what pushing would send.
+   * Needs the right `git`.
+   * Fails with `git_refused`, `git_failed`.
+   */
   "git.check_push": { params: {
     repository: string;
   }; result: PushCheck };
-  /** Checks what switching to `branch` does: a local branch, or with `remote` a remote's (e.g. `origin/dev`), which gets a local branch. */
+  /**
+   * Checks what switching to `branch` does: a local branch, or with `remote` a remote's (e.g. `origin/dev`), which gets a local branch.
+   * Needs the right `git`.
+   * Fails with `git_refused`, `git_failed`.
+   */
   "git.check_switch": { params: {
     branch: string;
     remote: boolean;
     repository: string;
   }; result: SwitchCheck };
-  /** Checks what deleting the local branch `branch` does. */
+  /**
+   * Checks what deleting the local branch `branch` does.
+   * Needs the right `git`.
+   * Fails with `git_refused`, `git_failed`.
+   */
   "git.check_delete_branch": { params: {
     branch: string;
     repository: string;
   }; result: DeleteCheck };
-  /** Brings in the incoming commits, as checked. */
+  /**
+   * Brings in the incoming commits, as checked.
+   * Needs the right `git`.
+   * Fails with `git_refused`, `git_failed`.
+   */
   "git.update": { params: {
     plan: UpdatePlan;
   }; result: GitDone };
-  /** Commits `files` (changed files of `repository`, by absolute path) as they are on disk, with `message`; other changes, staged or not, stay as they are. */
+  /**
+   * Commits `files` (changed files of `repository`, by absolute path) as they are on disk, with `message`; other changes, staged or not, stay as they are.
+   * Needs the right `git`.
+   * Fails with `git_refused`, `git_failed`.
+   */
   "git.commit": { params: {
     files: Array<string>;
     message: string;
     repository: string;
   }; result: GitDone };
-  /** Pushes, as checked. Never forced. */
+  /**
+   * Pushes, as checked. Never forced.
+   * Needs the right `git`.
+   * Fails with `git_refused`, `git_failed`.
+   */
   "git.push": { params: {
     plan: PushPlan;
   }; result: GitDone };
-  /** Switches, as checked. */
+  /**
+   * Switches, as checked.
+   * Needs the right `git`.
+   * Fails with `git_refused`, `git_failed`.
+   */
   "git.switch": { params: {
     plan: SwitchPlan;
   }; result: GitDone };
-  /** Makes a branch `name` from the commit checked out, and switches to it; uncommitted changes come along. */
+  /**
+   * Makes a branch `name` from the commit checked out, and switches to it; uncommitted changes come along.
+   * Needs the right `git`.
+   * Fails with `git_refused`, `git_failed`.
+   */
   "git.create_branch": { params: {
     name: string;
     repository: string;
   }; result: GitDone };
-  /** Deletes a branch, as checked. */
+  /**
+   * Deletes a branch, as checked.
+   * Needs the right `git`.
+   * Fails with `git_refused`, `git_failed`.
+   */
   "git.delete_branch": { params: {
     plan: DeletePlan;
   }; result: GitDone };
-  /** The branches; with `fetch`, after fetching every remote. */
+  /**
+   * The branches; with `fetch`, after fetching every remote.
+   * Needs the right `git`.
+   * Fails with `git_failed`.
+   */
   "git.branches": { params: {
     fetch: boolean;
     repository: string;
   }; result: Branches };
-  /** The commits of `branch`, a local branch or with `remote` a remote's, or without one of the commit checked out. */
+  /**
+   * The commits of `branch`, a local branch or with `remote` a remote's, or without one of the commit checked out.
+   * Needs the right `git.read`.
+   * Fails with `git_failed`.
+   */
   "git.history": { params: {
     branch?: string | null;
     remote?: boolean;
     repository: string;
   }; result: History };
-  /** The commits an update would bring in, as of the last fetch: those of the upstream the branch checked out lacks. */
+  /**
+   * The commits an update would bring in, as of the last fetch: those of the upstream the branch checked out lacks.
+   * Needs the right `git.read`.
+   * Fails with `git_failed`.
+   */
   "git.incoming": { params: {
     repository: string;
   }; result: History };
-  /** The commits a push would send, as of the last fetch: those of the branch checked out its upstream lacks, also while a push has to wait for an update. Only shows them. */
+  /**
+   * The commits a push would send, as of the last fetch: those of the branch checked out its upstream lacks, also while a push has to wait for an update. Only shows them.
+   * Needs the right `git.read`.
+   * Fails with `git_failed`.
+   */
   "git.outgoing": { params: {
     repository: string;
   }; result: History };
-  /** The changes of a file. */
+  /**
+   * The changes of a file.
+   * Needs the right `git.read`.
+   * Fails with `git_failed`.
+   */
   "git.diff": { params: {
     source: DiffSource;
   }; result: FileDiff };
-  /** The files a commit changed, or the commits from `since` up to it together. */
+  /**
+   * The files a commit changed, or the commits from `since` up to it together.
+   * Needs the right `git.read`.
+   * Fails with `git_failed`.
+   */
   "git.commit_files": { params: {
     commit: string;
     repository: string;
@@ -744,20 +1262,32 @@ export interface Events {
   "ui.shown": {
     views: Array<ShownView>;
   };
-  /** The workspace or the receiver's view of it changed; carries both, complete, so that they never disagree. */
+  /**
+   * The workspace or the receiver's view of it changed; carries both, complete, so that they never disagree.
+   * Needs the right `workspace.read`.
+   */
   "workspace.changed": {
     view: View;
     workspace: Workspace;
   };
-  /** Programs in panes started or stopped. */
+  /**
+   * Programs in panes started or stopped.
+   * Needs the right `workspace.read`.
+   */
   "workspace.activity": {
     activity: Activity;
   };
-  /** What the receiver shows, worked out: each pane's and tab's status and label, the agents waiting, the projects shown. Sent to clients in other processes whenever it changes, so that none works it out itself; floon's own interface asks a `Snapshot`. */
+  /**
+   * What the receiver shows, worked out: each pane's and tab's status and label, the agents waiting, the projects shown. Sent to clients in other processes whenever it changes, so that none works it out itself; floon's own interface asks a `Snapshot`.
+   * Needs the right `workspace.read`.
+   */
   "workspace.overview": {
     overview: Overview;
   };
-  /** An agent in a project the receiver shows started to wait for the user, or finished a long turn: worth a notification. */
+  /**
+   * An agent in a project the receiver shows started to wait for the user, or finished a long turn: worth a notification.
+   * Needs the right `agents.read`.
+   */
   "agent.attention": {
     attention: Attention;
     pane: PaneId;
@@ -778,16 +1308,25 @@ export interface Events {
     query: string;
     roots: Array<string>;
   };
-  /** The changes held for the table that `tab` shows, not submitted yet: first, and after another interface changed or submitted them; to clients that may use databases. */
+  /**
+   * The changes held for the table that `tab` shows, not submitted yet: first, and after another interface changed or submitted them; to clients that may use databases.
+   * Needs the right `databases`.
+   */
   "database.edits": {
     edits: Edits;
     tab: TabId;
   };
-  /** The repositories where a git operation runs, and which; sent to all whenever it changes. Another one there waits until it ends. */
+  /**
+   * The repositories where a git operation runs, and which; sent to all whenever it changes. Another one there waits until it ends.
+   * Needs the right `git.read`.
+   */
   "git.busy": {
     busy: Record<string, GitAction>;
   };
-  /** The screenshots taken since floon started, the latest first; sent after every change. */
+  /**
+   * The screenshots taken since floon started, the latest first; sent after every change.
+   * Needs the right `screenshots`.
+   */
   "screenshot.changed": {
     screenshots: Array<Screenshot>;
   };
@@ -796,7 +1335,10 @@ export interface Events {
     pane: PaneId;
     update?: ConversationUpdate | null;
   };
-  /** Saved agent sessions changed. */
+  /**
+   * Saved agent sessions changed.
+   * Needs the right `agents.read`.
+   */
   "agent.sessions": {
     sessions: AgentSessions;
   };
@@ -806,47 +1348,77 @@ export interface Events {
     /** Says what went wrong, for people. */
     message: string;
   };
-  /** Something went wrong as floon started, e.g. the saved workspace was unusable; to its own interfaces, on connecting. */
+  /**
+   * Something went wrong as floon started, e.g. the saved workspace was unusable; to its own interfaces, on connecting.
+   * Needs the right `host`.
+   */
   "floon.problem": {
     message: string;
   };
-  /** The open invites, what waits for the owner, and who of the guests is connected; to the owner's clients, first and after every change. Who is in which session is in the workspace, with each pane. */
+  /**
+   * The open invites, what waits for the owner, and who of the guests is connected; to the owner's clients, first and after every change. Who is in which session is in the workspace, with each pane.
+   * Needs the right `sharing`.
+   */
   "sharing.changed": {
     asks: Array<Ask>;
     invites: Array<Invite>;
     presence: Presence;
   };
-  /** The owner answered a join: `person` joined, or none for no. */
+  /**
+   * The owner answered a join: `person` joined, or none for no.
+   * Needs the right `sharing`.
+   */
   "sharing.joined": {
     ask: AskId;
     person?: PersonId | null;
   };
-  /** The sessions shared with the receiver, a guest; first and after every change. The only view of floon a guest has. */
+  /**
+   * The sessions shared with the receiver, a guest; first and after every change. The only view of floon a guest has.
+   * Needs the right `sharing`.
+   */
   "sharing.shared": {
     sessions: Array<SharedSession>;
   };
-  /** The receiver, a guest, is no longer in `pane`. Told without a subscription, as `sharing.shared` is. */
+  /**
+   * The receiver, a guest, is no longer in `pane`. Told without a subscription, as `sharing.shared` is.
+   * Needs the right `sharing`.
+   */
   "sharing.unshared": {
     pane: PaneId;
     why: Unshare;
   };
-  /** What syncs, and the versions to continue; to floon's own interface, first and after every change. */
+  /**
+   * What syncs, and the versions to continue; to floon's own interface, first and after every change.
+   * Needs the right `sync`.
+   */
   "sync.changed": {
     sync: SyncState;
   };
-  /** The user's own devices; to clients that may manage them, first and after every change. */
+  /**
+   * The user's own devices; to clients that may manage them, first and after every change.
+   * Needs the right `devices`.
+   */
   "device.changed": {
     devices: Devices;
   };
-  /** Others' floons the user joined; to clients that may join them, first and after every change. */
+  /**
+   * Others' floons the user joined; to clients that may join them, first and after every change.
+   * Needs the right `visits`.
+   */
   "visit.changed": {
     visits: Visits;
   };
-  /** How looking for a new version of floon goes; to floon's own interface, first and after every change. */
+  /**
+   * How looking for a new version of floon goes; to floon's own interface, first and after every change.
+   * Needs the right `host`.
+   */
   "update.changed": {
     updates: Updates;
   };
-  /** The user's plugins, and how they are; to clients that may manage them, first and after every change. */
+  /**
+   * The user's plugins, and how they are; to clients that may manage them, first and after every change.
+   * Needs the right `plugins`.
+   */
   "plugin.changed": {
     plugins: Plugins;
   };
@@ -858,7 +1430,10 @@ export interface Events {
     /** Its id within the plugin. */
     view: string;
   };
-  /** A plugin tells the user something, in one line that goes away by itself. */
+  /**
+   * A plugin tells the user something, in one line that goes away by itself.
+   * Needs the right `plugins`.
+   */
   "plugin.notice": {
     message: string;
     plugin: PluginId;

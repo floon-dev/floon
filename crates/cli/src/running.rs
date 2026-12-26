@@ -1,12 +1,49 @@
 //! Reaching the floon that runs on this computer.
 
-use std::{io::ErrorKind, path::Path, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, io::ErrorKind, path::Path, sync::Arc, time::Duration};
 
 use client::{Client, ConnectError, Connected, Who};
 use miette::{IntoDiagnostic, miette};
-use protocol::{Activity, Answer, Command, ErrorCode, Event, Topic, wire::PROTOCOL_REVISION};
+use protocol::{
+    Activity, Answer, Command, ErrorCode, Event, PluginQuestion, PluginRequest, PluginValue, Topic,
+    wire::PROTOCOL_REVISION,
+};
 
-use crate::background;
+use crate::{background, ui};
+
+/// Answers to what a plugin asks, one for each question.
+pub type Answers = std::vec::IntoIter<GivenAnswer>;
+
+/// An answer to a plugin's question, given on the command line.
+#[derive(Debug, Clone, PartialEq)]
+pub enum GivenAnswer {
+    /// Yes, with these in the fields; the others stay as they are.
+    Yes(BTreeMap<String, PluginValue>),
+    No,
+}
+
+impl GivenAnswer {
+    /// `yes`, `no`, or what the fields are filled with, as JSON.
+    pub fn read(text: &str) -> Result<Self, String> {
+        match text {
+            "yes" => Ok(Self::Yes(BTreeMap::new())),
+            "no" => Ok(Self::No),
+            _ => serde_json::from_str(text)
+                .map(Self::Yes)
+                .map_err(|_| "say yes, no, or fields such as {\"title\": \"Milk\"}".to_owned()),
+        }
+    }
+
+    /// What is answered to `asked`; none cancels it.
+    fn to(self, asked: &PluginQuestion) -> Option<BTreeMap<String, PluginValue>> {
+        let Self::Yes(given) = self else { return None };
+        let there = asked.fields.iter();
+        let there = there.filter_map(|field| Some((field.id.clone(), field.value.clone()?)));
+        let mut values: BTreeMap<_, _> = there.collect();
+        values.extend(given);
+        Some(values)
+    }
+}
 
 /// How long to wait for an answer.
 const ANSWER: Duration = Duration::from_secs(10);
@@ -130,6 +167,8 @@ pub struct Running {
     pub activity: Arc<Activity>,
     pub devices: Arc<protocol::Devices>,
     pub plugins: Arc<protocol::Plugins>,
+    /// What the view of a plugin's that is watched shows, once it does.
+    pub shown: Option<Arc<protocol::PluginContent>>,
 }
 
 impl Running {
@@ -168,6 +207,7 @@ impl Running {
             activity: Arc::default(),
             devices: Arc::default(),
             plugins: Arc::default(),
+            shown: None,
         };
         // How things are comes before the answer.
         let events = vec![Topic::Workspace, Topic::Activity, Topic::Devices];
@@ -203,6 +243,46 @@ impl Running {
         }
     }
 
+    /// Has a plugin carry out `command`, which takes as long as the plugin
+    /// does. What it asks the user meanwhile gets the next of `answers`;
+    /// without one, it is answered in a window.
+    pub async fn ask_plugin(
+        &mut self,
+        command: Command,
+        answers: &mut Answers,
+    ) -> miette::Result<Answer> {
+        let asked = self.client.connection.send(command);
+        let newest = |floon: &Self| floon.plugins.questions.iter().map(|asks| asks.question).max();
+        let mut said = newest(self);
+        loop {
+            if let Event::Answer { request, answer } = self.next().await?
+                && request == asked
+            {
+                return match answer {
+                    Answer::Failed(failure) => Err(miette!("{}", failure.message)),
+                    done => Ok(done),
+                };
+            }
+            let asks = self.plugins.questions.iter().filter(|asks| said < Some(asks.question));
+            for asks in asks {
+                let title = &asks.asked.title;
+                let Some(answer) = answers.next() else {
+                    let how = "answer it in the window, or here with --answer";
+                    ui::skip("Asks", &format!("{title}  ·  {how}"));
+                    continue;
+                };
+                let values = answer.to(&asks.asked);
+                ui::skip(
+                    "Asks",
+                    &format!("{title}  ·  {}", if values.is_some() { "yes" } else { "no" }),
+                );
+                let answer = PluginRequest::Answer { question: asks.question, values };
+                self.client.connection.send(Command::Plugin(answer));
+            }
+            said = said.max(newest(self));
+        }
+    }
+
     /// Has it carry out `command`, which it does right away.
     pub async fn ask(&mut self, command: Command) -> miette::Result<Answer> {
         tokio::time::timeout(ANSWER, self.ask_patiently(command))
@@ -220,6 +300,7 @@ impl Running {
             Event::Activity { activity } => self.activity = Arc::clone(activity),
             Event::Devices { devices } => self.devices = Arc::clone(devices),
             Event::Plugins { plugins } => self.plugins = Arc::clone(plugins),
+            Event::PluginView { content, .. } => self.shown = Some(Arc::clone(content)),
             _ => {}
         }
         Ok(event)
@@ -257,6 +338,25 @@ pub fn the_one<'a, T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn answers_fill_fields_and_leave_the_others() {
+        let field = |id: &str, value: Option<&str>| protocol::PluginField {
+            id: id.into(),
+            title: id.into(),
+            kind: protocol::PluginSettingKind::Text,
+            options: Vec::new(),
+            value: value.map(|value| PluginValue::Text(value.into())),
+        };
+        let fields = vec![field("title", None), field("lane", Some("To do"))];
+        let asked = PluginQuestion { fields, ..PluginQuestion::default() };
+        let text = |text: &str| PluginValue::Text(text.into());
+        let filled = GivenAnswer::read(r#"{"title": "Milk"}"#).unwrap().to(&asked).unwrap();
+        assert_eq!(filled, [("lane".into(), text("To do")), ("title".into(), text("Milk"))].into());
+        assert_eq!(GivenAnswer::read("yes").unwrap().to(&asked).unwrap().len(), 1);
+        assert_eq!(GivenAnswer::read("no").unwrap().to(&asked), None);
+        assert!(GivenAnswer::read("Milk").is_err());
+    }
 
     #[test]
     fn an_entry_is_found_by_name_or_id_if_only_one_has_it() {

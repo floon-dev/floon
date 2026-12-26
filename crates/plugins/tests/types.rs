@@ -67,7 +67,16 @@ fn types(document: &Value) -> String {
 fn comment(out: &mut String, of: &Value, depth: usize) {
     let Some(text) = of["description"].as_str().or_else(|| of["summary"].as_str()) else { return };
     let pad = "  ".repeat(depth);
-    let text = text.replace("*/", "* /");
+    let mut text = text.replace("*/", "* /");
+    if let Some(right) = of["x-right"].as_str() {
+        let _ = write!(text, "\nNeeds the right `{right}`.");
+    }
+    let errors = of["errors"].as_array().into_iter().flatten();
+    let errors = errors.filter_map(|error| error["$ref"].as_str()?.rsplit('/').next());
+    let errors: Vec<_> = errors.map(|error| format!("`{error}`")).collect();
+    if !errors.is_empty() {
+        let _ = write!(text, "\nFails with {}.", errors.join(", "));
+    }
     if text.contains('\n') {
         let _ = writeln!(out, "{pad}/**");
         for line in text.lines() {

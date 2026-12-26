@@ -315,8 +315,9 @@ with the end-to-end tests and are never listed:
    blocks; tabs with a terminal program. Proof: pull requests and task board.
 4. **The Plugins dialog.** Built: the installed plugins, all that
    `floon plugin` can do with them but making and checking one.
-5. **The guide**, and the test with the four agents. The page grows from
-   step 1 on.
+5. **The guide.** Built: the page, what looks things up in it (`floon plugin
+   docs <name>`) and shows what was made (`floon plugin show`). Proof: the
+   four agents each made a plugin from it alone (`tests/e2e/guide.py`).
 6. **From a git address,** with updates.
 7. **The list:** repository, website, Discover.
 

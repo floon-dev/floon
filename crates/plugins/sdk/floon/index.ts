@@ -298,16 +298,21 @@ async function contentOf(at: Open): Promise<{ content: PluginContent; actions: A
   }
 }
 
+/** Another one each time the plugin starts, so that what showed before does nothing else now. */
+const started = Date.now().toString(36);
+/** Names what a view shows now, for its actions. */
+const nameOf = (at: Open): string => `${started}.${at.shows}`;
+
 async function tell(at: Open, { content, actions }: { content: PluginContent; actions: Action[] }): Promise<void> {
   const told = JSON.stringify(content);
   const same = told === at.told;
   if (!same) at.shows++;
-  const named = new Map(actions.map((action, index) => [`${at.shows}.${index}`, action]));
+  const named = new Map(actions.map((action, index) => [`${nameOf(at)}.${index}`, action]));
   if (!same) at.before = at.actions;
   at.actions = named;
   if (same) return;
   at.told = told;
-  const prefixed = JSON.parse(told, (key, value) => (key === "action" ? `${at.shows}.${value}` : value)) as PluginContent;
+  const prefixed = JSON.parse(told, (key, value) => (key === "action" ? `${nameOf(at)}.${value}` : value)) as PluginContent;
   await floon.call("ui.show", { view: at.view, project: at.project, content: prefixed });
 }
 
