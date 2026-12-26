@@ -464,7 +464,7 @@ write = ["~/notes/plugin"]
 author = "Your name"
 license = "MIT"
 homepage = "https://example.com"
-repository = "https://github.com/you/ci-status"
+repository = "https://github.com/you/floon-plugin-ci-status"
 categories = ["git", "notifications"]
 icon = "icon.svg"
 images = ["images/one.png", "images/two.png"]
@@ -577,7 +577,7 @@ terminal:
 ```sh
 floon plugin search github         # in the plugin list; without a word, all
 floon plugin add ci-status         # from there, by its id
-floon plugin add github.com/you/ci-status  # from a repository; floon keeps a copy
+floon plugin add github.com/you/floon-plugin-ci-status  # from a repository; floon keeps a copy
 floon plugin add ./ci-status       # uses a folder where it is
 floon plugin update                # all that have a newer version; or name one
 floon plugin list
@@ -615,7 +615,9 @@ for each plugin, which floon writes.
    `categories`, and an [icon and pictures](#its-icon-and-pictures) and a
    `README.md` for its page.
 2. **Push it** to a public repository, over https, with `plugin.toml` at the
-   top.
+   top. Call it `floon-plugin-` and the plugin's id, such as
+   `floon-plugin-ci-status`: so all see what it is for, and find it. People
+   still add it by its id alone.
 3. **Publish it** from its folder:
 
 ```sh
