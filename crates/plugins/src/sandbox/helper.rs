@@ -24,10 +24,8 @@ pub(super) const ARGUMENT: &str = "--in-plugin-sandbox";
 /// Where the proxy is in the sandbox, whose network has nothing else.
 pub(super) const PORT: u16 = 8118;
 
-/// Does what the sandbox of a plugin needs, if this process was started for
-/// that, and never returns then. To be called first by every program that
-/// runs the service.
-pub fn run_helper() {
+/// Is the helper, if this process was started for that.
+pub(super) fn run() {
     let mut args = std::env::args_os().skip(1);
     if args.next().is_none_or(|argument| argument != ARGUMENT) {
         return;

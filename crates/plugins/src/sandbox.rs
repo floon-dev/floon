@@ -2,6 +2,7 @@
 //! allowed: bubblewrap on Linux, Seatbelt on macOS. The way to the web is a
 //! listener the [proxy](crate::proxy) serves.
 
+#[cfg(target_os = "linux")]
 mod helper;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -17,9 +18,16 @@ use std::{
     sync::Arc,
 };
 
-pub use helper::run_helper;
 use protocol::PluginAccess;
 use tokio::process::{Child, Command};
+
+/// Does what the sandbox of a plugin needs, if this process was started for
+/// that, and never returns then. To be called first by every program that
+/// runs the service.
+pub fn run_helper() {
+    #[cfg(target_os = "linux")]
+    helper::run();
+}
 
 /// What to start, and what it may reach.
 #[derive(Debug, Clone)]
@@ -40,6 +48,7 @@ pub(crate) struct Start {
     /// they are in.
     pub(crate) hidden: Arc<[PathBuf]>,
     /// floon's program, which lets the proxy into the sandbox.
+    #[cfg_attr(not(target_os = "linux"), expect(dead_code, reason = "for Linux"))]
     pub(crate) helper: PathBuf,
 }
 
@@ -65,6 +74,7 @@ pub(crate) fn cannot_limit() -> Option<String> {
 
 /// Starts it, held to its access. Called within a runtime, on a thread that
 /// lasts as long as it: on Linux it ends with the thread.
+#[cfg_attr(not(target_os = "linux"), expect(clippy::unused_async, reason = "for Linux"))]
 pub(crate) async fn start(start: &Start) -> io::Result<Started> {
     if start.access.unlimited {
         let mut command = Command::new(&start.program);
