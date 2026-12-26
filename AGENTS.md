@@ -22,6 +22,8 @@ next to this one.
 - **Features live in the service.** What another interface could ever use
   goes into `engine` and `protocol`, even if only one interface uses it
   today. An interface shows what the service does and sends it commands.
+- **A new feature is core or a plugin**, and the user confirms which before
+  you build it: [Core or plugin](#core-or-plugin).
 - **Interfaces know `client` and plain data only**, never the service's
   crates: `scripts/check-layers.sh` checks it.
 - **Who may use a feature is a right** (`crates/protocol/src/rights.rs`),
@@ -41,6 +43,32 @@ next to this one.
 - **One place for each thing.** Look for what exists before you write it
   again: `crates/tui/src/views/` has the dialogs, forms, menus and lists,
   `meta` the product's name, paths and addresses.
+
+## Core or plugin
+
+The core has what floon would feel incomplete without. The rest is a
+plugin.
+
+| Core | Plugin |
+|---|---|
+| Nearly everyone needs it, every day | Only some people want it, or it is a matter of taste |
+| Works on its own | Needs someone else's service or account: GitHub, ClickUp, Slack |
+| Has to work at both ends: on the phone, or for the people a session is shared with | Works on the user's own computer alone |
+| A fact only floon can know well, such as what an agent does, for each of the four | What is made of such facts: statistics, reports, rules |
+| Reacts to every key, or draws what plugins cannot: a diff, an SQL editor | Lists, tables, forms, marks, or a terminal program in a tab |
+
+- **Split it where both columns fit.** The core offers the fact to every
+  interface and plugin; a plugin makes something of it. Agent statistics:
+  how long an agent worked and the tokens it used are core, costs and
+  charts a plugin.
+- **When a plugin cannot do it yet,** extend what plugins can do, in a way
+  others can use too, instead of building that one feature into the core.
+- **In doubt, a plugin.** Moving it into the core later is easy, taking it
+  out is not.
+
+Before building a new feature, tell the user which of the two you suggest
+and why, in a sentence or two, and wait for their answer. Fixing or
+improving what exists needs no such question.
 
 ## Commands
 
