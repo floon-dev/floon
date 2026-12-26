@@ -91,6 +91,7 @@ pub(crate) fn apply(
         | Command::OpenPage { .. }
         | Command::WatchPlugins { .. }
         | Command::Ui(_)
+        | Command::Account(_)
         | Command::DismissScreenshot { .. }
         | Command::ClearScreenshots
         | Command::Share { .. }

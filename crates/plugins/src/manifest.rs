@@ -14,7 +14,7 @@ use protocol::{
 };
 use serde::Deserialize;
 
-use crate::{access, proxy::Host, settings};
+use crate::{access, accounts, proxy::Host, settings};
 
 /// The manifest's name in a plugin's folder.
 pub const MANIFEST: &str = "plugin.toml";
@@ -86,6 +86,8 @@ struct Written {
     read: Vec<String>,
     #[serde(default)]
     write: Vec<String>,
+    #[serde(default)]
+    accounts: Vec<String>,
     access: Option<Access>,
 
     author: Option<String>,
@@ -180,7 +182,7 @@ impl Manifest {
         let paths = |wrong: &mut Wrong, key, paths: Vec<String>| -> Vec<PathBuf> {
             paths.iter().filter_map(|path| wrong.path(key, path, home)).collect()
         };
-        wrong.reach(&written.rights, &written.net);
+        wrong.reach(&written.rights, &written.net, &written.accounts);
         let (projects, read): (Vec<_>, _) =
             written.read.into_iter().partition(|path| path == PROJECTS);
         let access = PluginAccess {
@@ -189,6 +191,7 @@ impl Manifest {
             read: paths(&mut wrong, "read", read),
             read_projects: !projects.is_empty(),
             write: paths(&mut wrong, "write", written.write),
+            accounts: written.accounts,
             unlimited: matches!(written.access, Some(Access::Full)),
         };
         wrong.check_pictures(folder, about.icon.as_deref(), &about.images);
@@ -220,7 +223,7 @@ pub(crate) fn check_listed(plugin: &ListedPlugin) -> Result<(), String> {
     let ListedPlugin { id, about, access, .. } = plugin;
     let mut wrong = Wrong::default();
     wrong.texts(&id.0, about);
-    wrong.reach(&access.rights, &access.net);
+    wrong.reach(&access.rights, &access.net, &access.accounts);
     for (key, paths) in [("read", &access.read), ("write", &access.write)] {
         for path in paths {
             wrong.path(key, &path.to_string_lossy(), Some(Path::new("/")));
@@ -351,13 +354,18 @@ impl Wrong {
     }
 
     /// Checks what it wants to do in floon and which hosts it wants to reach.
-    fn reach(&mut self, rights: &[Right], net: &[String]) {
+    fn reach(&mut self, rights: &[Right], net: &[String], accounts: &[String]) {
         for right in rights.iter().filter(|right| !access::may_ask_for(**right)) {
             self.add("rights", format!("plugins may not have `{}`", right.name()));
         }
         for host in net {
             if let Err(why) = host.parse::<Host>() {
                 self.add("net", why);
+            }
+        }
+        for account in accounts {
+            if let Err(why) = accounts::account(account) {
+                self.add("accounts", why);
             }
         }
     }

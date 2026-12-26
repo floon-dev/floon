@@ -4,7 +4,7 @@ members = ["crates/*"]
 default-members = ["crates/cli"]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.90"
 license = "MIT"
@@ -100,7 +100,7 @@ tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 ttf-parser = "0.25"
 ulid = { version = "3", features = ["serde"] }
-ureq = { version = "3.5", default-features = false, features = ["rustls", "json"] }
+ureq = { version = "3.5", default-features = false, features = ["gzip", "json", "rustls"] }
 url = "2"
 # A screen rebuilt from runs of text: its characters, and their widths.
 unicode-segmentation = "1.13"

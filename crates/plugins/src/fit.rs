@@ -5,7 +5,8 @@
 use std::collections::BTreeSet;
 
 use protocol::{
-    PluginAction, PluginBlock, PluginContent, PluginMark, PluginQuestion, PluginSettingKind,
+    PluginAction, PluginBlock, PluginContent, PluginMark, PluginMarkAt, PluginQuestion,
+    PluginSettingKind,
 };
 
 use crate::settings;
@@ -15,12 +16,16 @@ const MOST_BLOCKS: usize = 200;
 const MOST_ROWS: usize = 2000;
 const MOST_COLUMNS: usize = 20;
 const MOST_ACTIONS: usize = 20;
-const MOST_MARKS: usize = 200;
+const MOST_MARKS: usize = 500;
 const MOST_FIELDS: usize = 12;
 /// Characters of a line, and of a paragraph.
 const LINE: usize = 300;
 const TEXT: usize = 10_000;
 const MARK: usize = 40;
+/// Levels of a tree of rows: deeper ones stand where the last does.
+const LEVELS: u8 = 6;
+/// Characters of what was printed below a row.
+const OUTPUT: usize = 2000;
 
 /// `text` in one line of at most `most` characters.
 fn line(text: &mut String, most: usize) {
@@ -36,12 +41,17 @@ fn line(text: &mut String, most: usize) {
 
 /// `text` as paragraphs.
 fn text(text: &mut String) {
-    if text.contains(|c: char| c.is_control() && c != '\n') || text.len() > TEXT {
+    lines(text, TEXT);
+}
+
+/// `text` in lines, of at most `most` characters together.
+fn lines(text: &mut String, most: usize) {
+    if text.contains(|c: char| c.is_control() && c != '\n') || text.len() > most {
         *text = text
             .chars()
             .map(|c| if c == '\t' { ' ' } else { c })
             .filter(|c| !c.is_control() || *c == '\n')
-            .take(TEXT)
+            .take(most)
             .collect();
     }
 }
@@ -88,6 +98,8 @@ pub(crate) fn content(mut content: PluginContent) -> Result<PluginContent, Strin
                 for row in rows {
                     line(&mut row.title, LINE);
                     row.detail.iter_mut().for_each(|detail| line(detail, LINE));
+                    row.level = row.level.min(LEVELS);
+                    row.output.iter_mut().for_each(|output| lines(output, OUTPUT));
                     actions(&mut row.actions)?;
                 }
             }
@@ -120,6 +132,14 @@ pub(crate) fn marks(mut marks: Vec<PluginMark>) -> Result<Vec<PluginMark>, Strin
     at_most("marks", marks.len(), MOST_MARKS)?;
     for mark in &mut marks {
         line(&mut mark.text, MARK);
+        if let Some(PluginMarkAt::Commit(commit)) = &mut mark.at {
+            commit.make_ascii_lowercase();
+            let hash = matches!(commit.len(), 40 | 64)
+                && commit.bytes().all(|byte| byte.is_ascii_hexdigit());
+            if !hash {
+                return Err(format!("A commit is marked by its full hash, not {commit:?}"));
+            }
+        }
     }
     marks.retain(|mark| !mark.text.trim().is_empty());
     Ok(marks)

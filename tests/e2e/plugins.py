@@ -578,7 +578,7 @@ def trouble():
             f.key("Escape")
             f.gone(f"Question {n}?")
         assert "Question" not in f.screen()
-        f.click("▾", within=(115, 150))
+        f.click("TROUBLE", within=(115, 150))
         f.see("Row 0 of")
         f.click("project$")
         quick("show")
@@ -855,8 +855,8 @@ def panel():
             file.write_text(text.replace("api.github.com", f"127.0.0.1:{github.server_port}"))
         f.plugin("add", folder, "--yes")
         assert not f.listed("pull-requests")["full_access"]
-        # Beside Files there is room for its sign only.
-        f.click("▾", within=(115, 150))
+        # Beside Files, and named even where the tabs are tight.
+        f.click("PULLS", within=(115, 150))
         f.see("Shows the pull requests")
         assert not github.asked, "nothing is fetched before it is chosen"
         f.click("Choose one")
@@ -927,7 +927,7 @@ def panel():
         f.gone("limit is reached")
         github.limited = False
         asked = len(github.asked)
-        f.click("▾", within=(115, 150))
+        f.click("PULLS", within=(115, 150))
         f.see("limit is reached")
         f.plugin("restart", "pull-requests")
         f.see("ME/SHOP")
@@ -942,6 +942,118 @@ def panel():
         # Once it stays off, that is said where it showed.
         (folder / "main.ts").write_text("import 'floon'; process.exit(3);")
         f.see("does not run", timeout=40)
+        f.quit()
+
+
+class Account(HTTPServer):
+    """A host that knows the user by a token, and what it was asked."""
+
+    class Answers(BaseHTTPRequestHandler):
+        def answer(self):
+            known = self.headers["Authorization"] == "Bearer s3cret"
+            self.server.asked.append((self.command, self.path, known))
+            checks = [{"name": "tests", "passed": False, "log": "assertion failed\n\n  left: 1"},
+                      {"name": "lint", "passed": True}]
+            body = json.dumps(checks).encode()
+            self.send_response(200 if known else 401)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Set-Cookie", "session=s3cret")
+            self.end_headers()
+            self.wfile.write(body)
+
+        do_GET = do_POST = answer
+
+        def log_message(self, *_):
+            pass
+
+    def __init__(self):
+        super().__init__(("127.0.0.1", 0), self.Answers)
+        self.asked = []
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+
+def account():
+    """What a plugin does as the user: with git's sign-in, which it never
+    sees; and marks on commits, a tree, and addresses it opens."""
+    host = Account()
+    at = f"127.0.0.1:{host.server_port}"
+    with Plugins("plugin-account") as f:
+        # What the desktop would open is written down.
+        programs, opened = f.dir / "bin", f.dir / "opened"
+        programs.mkdir()
+        (programs / "xdg-open").write_text(f'#!/bin/sh\necho "$1" >> {opened}\n')
+        (programs / "xdg-open").chmod(0o755)
+        f.env["PATH"] = f"{programs}:{f.env['PATH']}"
+        (f.home / ".gitconfig").write_text(
+            "[user]\nname = Ada\nemail = ada@example.com\n[init]\ndefaultBranch = main\n"
+            f'[credential "http://{at}"]\n'
+            'helper = "!f() { echo username=ada; echo password=s3cret; }; f"\n')
+        f.shell("git init -q && git commit -q --allow-empty -m First && git commit -q --allow-empty -m Second"
+                " && git remote add origin https://ada:s3cret@git.example/shop.git")
+        head = f.shell("git rev-parse HEAD").strip()
+        folder = f.copy("checks")
+        for file in (folder / "plugin.toml", folder / "main.ts"):
+            text = file.read_text().replace("https://api.github.com", f"http://{at}")
+            file.write_text(text.replace('"github.com"', f'"{at}"'))
+        f.start()
+        f.see("project$")
+        said = f.plugin("add", folder, "--yes")
+        assert f"Read {at} with your sign-in" in said, said
+        assert not f.listed("checks")["full_access"]
+        said = f.plugin("show", "checks", "list")
+        assert "## main https://git.example/shop.git" in said and "▾ ✗ [Signed in]" in said, said
+        assert "  - ✗ [tests]\n    | assertion failed\n    | \n    |   left: 1" in said, said
+        assert host.asked[-1] == ("GET", f"/checks/{head}", True)
+        # The sign of the commit, in the git panel and the history, leads to
+        # the plugin's panel.
+        f.click("GIT")
+        f.see("✗ 1 failed", "⑂ main")
+        f.click("↺")
+        f.see(f"{head[:7]} ✗ Second")
+        f.click("✗ Second")
+        f.gone("HISTORY")
+        f.see("Signed in", "assertion failed", "✓ lint")
+        # On the project there is the sign alone, which leads there too, and
+        # says more when pointed at.
+        f.click("FILES")
+        f.gone("Signed in")
+        x, y = f.wait_at("✗", within=(0, 30))
+        f.mouse(35, x, y)
+        f.see("1 failed · Checks")
+        f.click("✗", within=(0, 30))
+        f.see("Signed in")
+        # The arrows close and open what a row holds, also right after the
+        # panel opened again.
+        f.key("Down", "Left")
+        f.gone("assertion failed")
+        f.see("▸ ✗ Signed in")
+        f.key("Right")
+        f.see("▾ ✗ Signed in", "assertion failed")
+        # An address opens in the browser, and nothing else does.
+        f.click("✓ lint")
+        f.until(lambda: opened.exists() and "https://github.com/checks/lint" in opened.read_text(), "opened")
+        f.click("A file")
+        f.see("no address on the web")
+        f.click("Elsewhere")
+        f.see("does not name the host")
+        # Before a change floon asks, in its own words.
+        f.click("Again")
+        f.see("Change this on", "Run the failed checks again", f"POST http://{at}/again")
+        time.sleep(0.6)
+        f.click("Cancel")
+        f.gone("Change this on")
+        time.sleep(0.3)
+        assert not [asked for asked in host.asked if asked[0] == "POST"]
+        f.click("Again")
+        f.see("Change this on")
+        time.sleep(0.6)
+        f.click("Allow")
+        f.see("It says 200")
+        assert ("POST", "/again", True) in host.asked
+        assert opened.read_text().count("\n") == 1
+        log = f.log("checks")
+        assert "content-length" in log and "s3cret" not in log, "the plugin saw the sign-in"
+        assert not [file for file in f.state.rglob("*") if file.is_file() and b"s3cret" in file.read_bytes()]
         f.quit()
 
 
@@ -1230,7 +1342,7 @@ def agent(name):
             delete(f, made)
 
 
-SCENARIOS = [life, limits, projects, installs, listed, published, trouble, crashes, ends, commands, settings, used, panel, page, dialog, service]
+SCENARIOS = [life, limits, projects, installs, listed, published, trouble, crashes, ends, commands, settings, used, panel, account, page, dialog, service]
 AGENTS = ["claude", "codex", "opencode", "antigravity"]
 
 

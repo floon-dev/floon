@@ -1,6 +1,6 @@
 # Protocol reference
 
-Every method and event of version 3, revision 2. [protocol.md](protocol.md) says how they are used. Generated from the code: do not edit.
+Every method and event of version 3, revision 3. [protocol.md](protocol.md) says how they are used. Generated from the code: do not edit.
 
 The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrpc.json), which also describes all of this for programs ([OpenRPC](https://open-rpc.org)).
 
@@ -131,6 +131,7 @@ The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrp
 | [`ui.ask`](#uiask) | Asks the user something. |
 | [`window.use`](#windowuse) | How the user is at the sender's window. |
 | [`floon.stop`](#floonstop) | Save the workspace and stop all terminals. |
+| [`account.fetch`](#accountfetch) | Makes a request to one of the hosts the plugin's manifest names under `accounts`, or to its `api.`, signed in as git is there. |
 | [`disk.check_folder`](#diskcheck_folder) | Whether `folder`, as typed, can be a project's: `~` is the home folder. |
 | [`disk.inspect_file`](#diskinspect_file) | Whether the file at `path` is text. |
 | [`disk.read_screenshot`](#diskread_screenshot) | The screenshot at `path`, one of those listed, scaled to fit in `width` × `height` pixels. |
@@ -148,6 +149,7 @@ The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrp
 | [`git.history`](#githistory) | The commits of `branch`, a local branch or with `remote` a remote's, or without one of the commit checked out. |
 | [`git.incoming`](#gitincoming) | The commits an update would bring in, as of the last fetch: those of the upstream the branch checked out lacks. |
 | [`git.outgoing`](#gitoutgoing) | The commits a push would send, as of the last fetch: those of the branch checked out its upstream lacks, also while a push has to wait for an update. |
+| [`git.describe`](#gitdescribe) | What is checked out in the repository a folder is in, and where its remotes are. |
 | [`git.diff`](#gitdiff) | The changes of a file. |
 | [`git.commit_files`](#gitcommit_files) | The files a commit changed, or the commits from `since` up to it together. |
 
@@ -205,6 +207,7 @@ The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrp
 | `cannot_start` | -32011 | A terminal, an agent or a session could not be started. |
 | `change_failed` | -32044 | A change to a row failed, and none was made: `data` says which. |
 | `database_failed` | -32040 | The database failed; the message is what it said. |
+| `declined` | -32053 | The user was asked, and said no. |
 | `git_failed` | -32031 | Git failed; the message is what it said. |
 | `git_refused` | -32030 | The git operation was not carried out: `data.refusal` says why. |
 | `internal` | -32603 | floon ran into a bug. |
@@ -223,6 +226,7 @@ The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrp
 | `question_gone` | -32021 | The agent no longer asks the question answered. |
 | `transaction_over` | -32043 | The transaction ended before. |
 | `unknown_host` | -32041 | The SSH server is not known yet: `data` has its key, to trust it. |
+| `unreachable` | -32052 | A host on the web could not be reached. |
 | `unsupported_protocol` | -32001 | floon speaks another version of the protocol: `data` says which. |
 | `window_open` | -32002 | Another window shows the workspace already. |
 
@@ -1533,6 +1537,20 @@ Save the workspace and stop all terminals.
 
 Result: `{}` · Right: `host`
 
+### `account.fetch`
+
+Makes a request to one of the hosts the plugin's manifest names under `accounts`, or to its `api.`, signed in as git is there. Where git has no sign-in, it is made without one. The user is asked before any but a `GET` or `HEAD`, however long that takes.
+
+| Parameter | Type | |
+|---|---|---|
+| `url` | string | Where, e.g. `https://api.github.com/user/repos`. |
+| `body` (optional) | string or null | |
+| `headers` (optional) | object | What to say along, but for who asks: that is for floon. |
+| `method` (optional) | string or null | `GET` where it is left out. |
+| `why` (optional) | string or null | What it does, for the user who is asked, e.g. `Run the failed jobs of CI again`. |
+
+Result: Fetched · Right: `ui` · Errors: `plugin_refused`, `unreachable`, `declined`
+
 ### `disk.check_folder`
 
 Whether `folder`, as typed, can be a project's: `~` is the home folder.
@@ -1713,6 +1731,16 @@ The commits a push would send, as of the last fetch: those of the branch checked
 | `repository` | string | |
 
 Result: History · Right: `git.read` · Errors: `git_failed`
+
+### `git.describe`
+
+What is checked out in the repository a folder is in, and where its remotes are.
+
+| Parameter | Type | |
+|---|---|---|
+| `repository` | string | The repository, or a folder in it. |
+
+Result: Described · Right: `git.read` · Errors: `git_failed`
 
 ### `git.diff`
 

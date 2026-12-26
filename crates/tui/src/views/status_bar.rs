@@ -10,8 +10,11 @@ use ratatui::{
 };
 
 use super::{
-    Button, ICON_BUTTON, ViewContext, buttons_before, fill_row, plugin_view::tone_style, put,
-    screenshots::Shelf, text::text_width,
+    Button, ICON_BUTTON, ViewContext, buttons_before, fill_row,
+    plugin_view::{sign, tone_style},
+    put,
+    screenshots::Shelf,
+    text::text_width,
 };
 use crate::{
     geometry::{INSET, bar_content},
@@ -112,12 +115,17 @@ pub fn render(
     );
     // What plugins say about nothing in particular.
     x = link.right();
-    for mark in ctx.plugins.marks(None) {
-        if x + 5 + text_width(&mark.text) > end {
+    for (index, mark) in ctx.plugins.marks(None) {
+        let text = if mark.sign { sign(mark.tone, ctx) } else { &mark.text };
+        if x + 5 + text_width(text) > end {
             break;
         }
         x = put(buf, x, area.y, "  ·  ", ctx.theme.muted, end).right();
-        x = put(buf, x, area.y, &mark.text, tone_style(mark.tone, ctx), end).right();
+        let drawn = put(buf, x, area.y, text, ctx.mark_style(index, mark), end);
+        if mark.sign || mark.panel.is_some() {
+            hits.add(drawn, Hit::PluginMark(index));
+        }
+        x = drawn.right();
     }
 }
 

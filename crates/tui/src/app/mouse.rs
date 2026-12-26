@@ -9,8 +9,8 @@ use std::{
 use crossterm::event::{KeyModifiers, MouseButton as CtButton, MouseEvent, MouseEventKind};
 use model::{Axis, PaneId, PanelKind, ProjectId, Side, TabId, Target, Tool};
 use protocol::{
-    ChangeRowKind, Command, EntryKind, FileStatus, PaneInput, PluginMenu, PluginTarget, RowKind,
-    ViewCommand,
+    ChangeRowKind, Command, EntryKind, FileStatus, PaneInput, PluginMarkAt, PluginMenu,
+    PluginTarget, RowKind, ViewCommand,
 };
 use ratatui::layout::{Position, Rect};
 use screen::{MouseAction, MouseButton, MouseInput, Scroll};
@@ -508,6 +508,10 @@ impl App {
                 self.open_branches(index);
                 return false;
             }
+            Hit::PluginMark(mark) => {
+                self.open_mark(mark);
+                return false;
+            }
             Hit::FileRow(_)
             | Hit::FileTree
             | Hit::FileSearch
@@ -597,6 +601,7 @@ impl App {
                 | Hit::CommitMessage
                 | Hit::GitButton(_)
                 | Hit::GitCount(..)
+                | Hit::PluginMark(_)
                 | Hit::Branch(_)
                 | Hit::ExpandChanges(_)
                 | Hit::GroupChanges(_)
@@ -1107,7 +1112,18 @@ impl App {
         Some((x, y))
     }
 
+    /// The row a mark is part of, for what is not the mark's own.
+    fn row_of_mark(&self, hit: Hit) -> Hit {
+        let Hit::PluginMark(mark) = hit else { return hit };
+        match self.plugins.every_mark().nth(mark).and_then(|(_, mark)| mark.at.as_ref()) {
+            Some(PluginMarkAt::Project(project)) => Hit::Project(*project),
+            Some(PluginMarkAt::Tab(tab)) => Hit::SidebarTab(*tab),
+            _ => hit,
+        }
+    }
+
     pub(super) fn open_context_menu(&mut self, hit: Hit, at: Position) {
+        let hit = self.row_of_mark(hit);
         let entries = match hit {
             Hit::Project(project) => self.project_menu(project),
             Hit::Tab(tab) | Hit::SidebarTab(tab) | Hit::CloseTab(tab) => {

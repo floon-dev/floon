@@ -14,9 +14,9 @@ use std::{
 use engine::{Due, EngineHandle, ForPlugins, PluginServer, ScreenSource};
 use notify::RecommendedWatcher;
 use protocol::{
-    Answer, ErrorCode, Failure, Plugin, PluginAbout, PluginAccess, PluginAdded, PluginCall,
-    PluginContent, PluginId, PluginLog, PluginMark, PluginRequest, PluginSource, PluginState,
-    PluginValue, PluginView, PluginViewIn, ShownView, UiRequest,
+    AccountFetch, AccountRequest, Answer, ErrorCode, Failure, Plugin, PluginAbout, PluginAccess,
+    PluginAdded, PluginCall, PluginContent, PluginId, PluginLog, PluginMark, PluginRequest,
+    PluginSource, PluginState, PluginValue, PluginView, PluginViewIn, ShownView, UiRequest,
 };
 use tokio::{
     sync::{
@@ -33,6 +33,7 @@ use fetched::{Fetching, ForList, Listing, Looked};
 use crate::{
     Folders, Manifest,
     access::{self, covers, is_full},
+    accounts::{Accounts, Request},
     copies::{self, Copy},
     fit,
     kept::{self, Kept},
@@ -41,7 +42,7 @@ use crate::{
     runner::{Host, Run, Says},
     sandbox,
     settings::{self, Settings, Values},
-    showing::{Notices, Showing},
+    showing::{Notices, Showing, Waits},
     watch,
     work::{Giver, Job},
 };
@@ -107,6 +108,7 @@ pub fn start(
         plugins: Vec::new(),
         settings,
         showing: Showing::default(),
+        accounts: Accounts::new(),
         projects: None,
         leaving: HashMap::new(),
         limits: Limits::Unknown,
@@ -171,6 +173,7 @@ struct Service {
     plugins: Vec<Entry>,
     settings: Settings,
     showing: Showing,
+    accounts: Accounts,
     /// The public list, once it was fetched, and where it is.
     list: Option<List>,
     list_from: String,
@@ -199,6 +202,9 @@ impl Service {
                     Some(ForPlugins::Asked(request, due)) => self.request(request, due).await,
                     Some(ForPlugins::Ui(plugin, request, due)) => {
                         self.ui(&plugin, request, due);
+                    }
+                    Some(ForPlugins::Account(plugin, AccountRequest::Fetch(fetch), due)) => {
+                        self.fetch_as_the_user(&plugin, fetch, due);
                     }
                     Some(ForPlugins::Shown(views)) => {
                         self.showing.set_views(views);
@@ -274,8 +280,16 @@ impl Service {
                 return give(giver, PluginCall::Act { view, project, action }, due);
             }
             PluginRequest::Answer { question, values } => {
-                self.showing.answer(question, values).map(|(asked, answer)| {
-                    self.server.answer(asked, Ok(answer));
+                self.showing.answer(question, values).map(|(waits, answered)| {
+                    match waits {
+                        Waits::Asked(due) => {
+                            self.server.answer(due, Ok(Answer::PluginAnswered(answered)));
+                        }
+                        Waits::Change(change, due) if answered.confirmed => {
+                            self.accounts.fetch(*change, |outcome| due.settle(outcome));
+                        }
+                        Waits::Change(_, due) => due.fail(ErrorCode::Declined, "You said no"),
+                    }
                     Answer::Done
                 })
             }
@@ -438,12 +452,37 @@ impl Service {
         Ok(Answer::Done)
     }
 
+    /// Where a plugin that runs is, among all. One that was stopped may have
+    /// had something left to say.
+    fn running(&self, id: &PluginId) -> Option<usize> {
+        self.find(id).ok().filter(|at| self.plugins[*at].run.is_some())
+    }
+
+    /// Makes a plugin's request with the user's sign-in; asks them first
+    /// where it changes something.
+    fn fetch_as_the_user(&mut self, id: &PluginId, fetch: AccountFetch, due: Due) {
+        let manifest = self.running(id).and_then(|at| self.plugins[at].manifest.as_ref().ok());
+        let accounts = manifest.map_or(&[][..], |manifest| &manifest.access.accounts);
+        let request = match Request::of(fetch, accounts) {
+            Ok(request) => request,
+            Err(why) => return due.fail(ErrorCode::PluginRefused, why),
+        };
+        if request.fetch.only_reads() {
+            return self.accounts.fetch(request, |outcome| due.settle(outcome));
+        }
+        match fit::question(request.question()) {
+            Ok(question) => {
+                self.showing.ask(id, question, Waits::Change(Box::new(request), due));
+                self.publish();
+            }
+            Err(why) => due.fail(ErrorCode::PluginRefused, why),
+        }
+    }
+
     /// Does what a plugin wants to show or ask.
     fn ui(&mut self, id: &PluginId, request: UiRequest, due: Due) {
-        // One that was stopped may have had something left to say.
-        let at = match self.find(id) {
-            Ok(at) if self.plugins[at].run.is_some() => at,
-            _ => return due.fail(ErrorCode::PluginRefused, "It does not run"),
+        let Some(at) = self.running(id) else {
+            return due.fail(ErrorCode::PluginRefused, "It does not run");
         };
         let entry = &mut self.plugins[at];
         let outcome = match request {
@@ -472,7 +511,7 @@ impl Service {
             }
             UiRequest::Ask(question) => match fit::question(question) {
                 Ok(question) => {
-                    self.showing.ask(id, question, due);
+                    self.showing.ask(id, question, Waits::Asked(due));
                     return self.publish();
                 }
                 Err(why) => Err(refused(why)),

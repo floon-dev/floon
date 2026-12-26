@@ -185,7 +185,7 @@ fn text(blocks: &[PluginBlock]) -> String {
                 if rows.is_empty() {
                     lines.extend(empty.clone());
                 }
-                lines.extend(rows.iter().map(row));
+                lines.extend(rows.iter().flat_map(row));
             }
             PluginBlock::Table { columns, rows } => lines.extend(table(columns, rows)),
             PluginBlock::Progress { title, done } => {
@@ -202,10 +202,16 @@ fn text(blocks: &[PluginBlock]) -> String {
     lines.join("\n")
 }
 
-fn row(row: &PluginRow) -> String {
+/// A row, and what was printed below it.
+fn row(row: &PluginRow) -> Vec<String> {
+    let indent = "  ".repeat(row.level.into());
+    let arrow = row.expanded.map_or("", |expanded| if expanded { "▾ " } else { "▸ " });
     let title = if row.action.is_some() { format!("[{}]", row.title) } else { row.title.clone() };
     let detail = row.detail.as_ref().map(|detail| format!("  {detail}")).unwrap_or_default();
-    format!("- {}{title}{detail}{}", row.status.map_or("", sign), menu(&row.actions))
+    let sign = row.status.map_or("", sign);
+    let line = format!("{indent}- {arrow}{sign}{title}{detail}{}", menu(&row.actions));
+    let output = row.output.iter().flat_map(|output| output.lines());
+    [line].into_iter().chain(output.map(|line| format!("{indent}  | {line}"))).collect()
 }
 
 fn menu(actions: &[PluginAction]) -> String {
@@ -237,7 +243,7 @@ fn table(columns: &[PluginColumn], rows: &[PluginCells]) -> Vec<String> {
 fn sign(tone: PluginTone) -> &'static str {
     match tone {
         PluginTone::Plain => "",
-        PluginTone::Quiet => "○ ",
+        PluginTone::Quiet => "– ",
         PluginTone::Good => "✓ ",
         PluginTone::Warning => "! ",
         PluginTone::Bad => "✗ ",
@@ -258,13 +264,23 @@ mod tests {
         let blocks = vec![
             PluginBlock::Heading { text: "Checks".into() },
             PluginBlock::List {
-                rows: vec![PluginRow {
-                    title: "lint".into(),
-                    detail: Some("failed".into()),
-                    status: Some(PluginTone::Bad),
-                    action: Some("a1".into()),
-                    actions: vec![action("Forget it", "a2")],
-                }],
+                rows: vec![
+                    PluginRow {
+                        title: "lint".into(),
+                        detail: Some("failed".into()),
+                        status: Some(PluginTone::Bad),
+                        action: Some("a1".into()),
+                        actions: vec![action("Forget it", "a2")],
+                        expanded: Some(true),
+                        ..PluginRow::default()
+                    },
+                    PluginRow {
+                        title: "step".into(),
+                        level: 1,
+                        output: Some("one\ntwo".into()),
+                        ..PluginRow::default()
+                    },
+                ],
                 empty: None,
             },
             PluginBlock::Table {
@@ -282,7 +298,10 @@ mod tests {
         ];
         let shown = "\
 ## Checks
-- ✗ [lint]  failed  [Forget it]
+- ▾ ✗ [lint]  failed  [Forget it]
+  - step
+    | one
+    | two
 
 Who    Turns
 ------------

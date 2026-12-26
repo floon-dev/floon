@@ -10,7 +10,7 @@ use std::{
 use model::{PaneId, PluginId, PluginView, ProjectId, Target};
 use serde::{Deserialize, Serialize};
 
-use crate::{PluginAsks, PluginMark, PluginViewIn, Right};
+use crate::{PluginAsks, PluginMark, PluginMarkAt, PluginViewIn, Right};
 
 /// What the user does about their plugins. What comes of it shows in
 /// [`Plugins`].
@@ -147,6 +147,10 @@ pub struct PluginRan {
     /// they chose it in shows that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show: Option<Target>,
+    /// An address on the web the user goes on to: the interface opens it
+    /// in their browser.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open: Option<String>,
 }
 
 /// Where a plugin comes from.
@@ -268,6 +272,11 @@ pub struct PluginAccess {
     pub read_projects: bool,
     /// Files and folders it may read and change.
     pub write: Vec<PathBuf>,
+    /// The hosts where it may do things as the user, e.g. `github.com`, by
+    /// `account.fetch`: with the sign-in git has there. floon asks the user
+    /// before it changes something.
+    #[serde(default)]
+    pub accounts: Vec<String>,
     /// Its program is held to none of this: it may do all the user may, as
     /// it asks to, or as this computer cannot limit it.
     pub unlimited: bool,
@@ -281,6 +290,9 @@ impl PluginAccess {
         let said = |right: &&Right| !self.rights.iter().any(|all| all.reading() == Some(**right));
         let mut lines: Vec<String> =
             self.rights.iter().filter(said).map(|right| right.for_people().to_owned()).collect();
+        lines.extend(self.accounts.iter().map(|host| {
+            format!("Read {host} with your sign-in, and ask you before changing something there")
+        }));
         if self.unlimited {
             lines.push("Run any program, with all your files and the internet".into());
             return lines;
@@ -346,10 +358,27 @@ impl Plugins {
         Some((plugin, plugin.views.iter().find(|known| known.id == view.view)?))
     }
 
+    /// All marks, each with its plugin.
+    pub fn every_mark(&self) -> impl Iterator<Item = (&Plugin, &PluginMark)> {
+        self.plugins.iter().flat_map(|plugin| plugin.marks.iter().map(move |mark| (plugin, mark)))
+    }
+
     /// The marks at `at`: of a project, tab or terminal, or those shown
-    /// apart.
-    pub fn marks(&self, at: Option<Target>) -> impl Iterator<Item = &PluginMark> {
-        self.plugins.iter().flat_map(|plugin| &plugin.marks).filter(move |mark| mark.at == at)
+    /// apart; each with its place in [`Self::every_mark`].
+    pub fn marks(&self, at: Option<Target>) -> impl Iterator<Item = (usize, &PluginMark)> {
+        let at = at.map(PluginMarkAt::from);
+        self.numbered_marks().filter(move |(_, mark)| mark.at == at)
+    }
+
+    /// Those of a commit, by its full hash.
+    pub fn commit_marks(&self, commit: &str) -> impl Iterator<Item = (usize, &PluginMark)> {
+        self.numbered_marks().filter(
+            move |(_, mark)| matches!(&mark.at, Some(PluginMarkAt::Commit(of)) if of == commit),
+        )
+    }
+
+    fn numbered_marks(&self) -> impl Iterator<Item = (usize, &PluginMark)> {
+        self.every_mark().map(|(_, mark)| mark).enumerate()
     }
 }
 

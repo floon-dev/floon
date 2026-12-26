@@ -257,6 +257,8 @@ impl App {
             self.tools.changes.asked.remove(repository);
         }
         match reply {
+            // For plugins.
+            GitReply::Described { .. } => {}
             GitReply::UpdateChecked { repository, result } => match result {
                 Ok(None) => {
                     let branch = self.branch_of(&repository);
@@ -525,6 +527,11 @@ impl App {
                 None => self.close_commits(),
             },
             CommitsOutcome::Close => self.close_commits(),
+            CommitsOutcome::Mark(mark) => {
+                if self.open_mark(*mark) {
+                    self.close_commits();
+                }
+            }
             CommitsOutcome::Update => {
                 if let Some(open) = &self.commits {
                     let repository = open.of.repository().to_owned();

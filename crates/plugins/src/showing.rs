@@ -8,12 +8,12 @@ use std::{
 
 use engine::Due;
 use protocol::{
-    Answer, ErrorCode, Failure, PluginAnswered, PluginAsks, PluginId, PluginQuestion, PluginValue,
+    ErrorCode, Failure, PluginAnswered, PluginAsks, PluginId, PluginQuestion, PluginValue,
     PluginViewIn, ShownView,
 };
 use tokio::time::Instant;
 
-use crate::settings;
+use crate::{accounts::Request, settings};
 
 /// How many questions of a plugin may wait.
 const MOST_QUESTIONS: usize = 5;
@@ -26,10 +26,27 @@ const NOTICES_WITHIN: Duration = Duration::from_secs(10);
 pub(crate) struct Showing {
     /// The views any interface shows.
     views: BTreeSet<PluginViewIn>,
-    /// The oldest first, each with the answer due for it.
-    questions: Vec<(PluginAsks, Due)>,
+    /// The oldest first, each with what waits for its answer.
+    questions: Vec<(PluginAsks, Waits)>,
     /// How many questions there were.
     asked: u64,
+}
+
+/// What waits for the user's answer to a question.
+#[derive(Debug)]
+pub(crate) enum Waits {
+    /// The plugin that asked: the answer is due to it.
+    Asked(Due),
+    /// A change floon makes for it on the web once the user allows it; what
+    /// comes of that is due.
+    Change(Box<Request>, Due),
+}
+
+impl Waits {
+    fn fail(self, code: ErrorCode, why: &str) {
+        let (Self::Asked(due) | Self::Change(_, due)) = self;
+        due.fail(code, why);
+    }
 }
 
 impl Showing {
@@ -44,25 +61,25 @@ impl Showing {
             .collect()
     }
 
-    /// Has the user asked `question`, and the answer given to `due`.
-    pub(crate) fn ask(&mut self, plugin: &PluginId, asked: PluginQuestion, due: Due) {
+    /// Has the user asked `question`, for what `waits` for the answer.
+    pub(crate) fn ask(&mut self, plugin: &PluginId, asked: PluginQuestion, waits: Waits) {
         let waiting = self.questions.iter().filter(|(asks, _)| asks.plugin == *plugin).count();
         if waiting >= MOST_QUESTIONS {
             let why = format!("{MOST_QUESTIONS} questions wait for the user already");
-            return due.fail(ErrorCode::PluginRefused, why);
+            return waits.fail(ErrorCode::PluginRefused, &why);
         }
         self.asked += 1;
         let asks = PluginAsks { question: self.asked, plugin: plugin.clone(), asked };
-        self.questions.push((asks, due));
+        self.questions.push((asks, waits));
     }
 
-    /// Takes the user's answer to `question`; gives it with whom it is due
-    /// to.
+    /// Takes the user's answer to `question`; gives it with what waited for
+    /// it.
     pub(crate) fn answer(
         &mut self,
         question: u64,
         values: Option<BTreeMap<String, PluginValue>>,
-    ) -> Result<(Due, Answer), Failure> {
+    ) -> Result<(Waits, PluginAnswered), Failure> {
         let at = self.questions.iter().position(|(asks, _)| asks.question == question);
         let at = at.ok_or_else(|| Failure::new(ErrorCode::NotFound, "It is answered already"))?;
         let confirmed = values.is_some();
@@ -77,15 +94,17 @@ impl Showing {
             settings::fits(field.kind, &field.options, value)
                 .map_err(|why| refused(format!("{} is {why}", field.title)))?;
         }
-        let (_, due) = self.questions.remove(at);
-        Ok((due, Answer::PluginAnswered(PluginAnswered { confirmed, values })))
+        let (_, waits) = self.questions.remove(at);
+        Ok((waits, PluginAnswered { confirmed, values }))
     }
 
     /// Drops the questions of `plugin`, which waits for no answer any more;
     /// whether there were any.
     pub(crate) fn drop_questions(&mut self, plugin: &PluginId) -> bool {
         let of_it = self.questions.extract_if(.., |(asks, _)| asks.plugin == *plugin);
-        of_it.map(|(_, due)| due.fail(ErrorCode::PluginRefused, "It is asked no longer")).count()
+        of_it
+            .map(|(_, waits)| waits.fail(ErrorCode::PluginRefused, "It is asked no longer"))
+            .count()
             > 0
     }
 

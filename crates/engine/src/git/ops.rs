@@ -196,7 +196,7 @@ fn tracked(status: &Report, branch: &str) -> Result<protocol::Upstream, Stop> {
 /// no uncommitted change and, where it merges, that it conflicts nowhere.
 fn plan_update(work_tree: &Path, status: &Report, branch: String) -> Result<UpdatePlan, Stop> {
     let upstream = tracked(status, &branch)?;
-    let Some(head) = status.head.clone() else {
+    let Some(head) = status.status.head.clone() else {
         return Err(Stop::Failed(format!("“{branch}” has no commits yet; use a git tool.")));
     };
     let target = commit_of(work_tree, "@{upstream}")?;
@@ -279,7 +279,7 @@ pub(crate) fn update(plan: &UpdatePlan) -> Result<String, Stop> {
     let status = read(work_tree)?;
     let branch = settled(&status)?;
     let still = branch == plan.branch
-        && status.head.as_deref() == Some(plan.head.as_str())
+        && status.status.head.as_deref() == Some(plan.head.as_str())
         && commit_of(work_tree, "@{upstream}")? == plan.target;
     if !still {
         return Err(Refusal::Changed.into());
@@ -374,7 +374,7 @@ pub(crate) fn commit(work_tree: &Path, files: &[PathBuf], message: &str) -> Resu
 pub(crate) fn check_push(work_tree: &Path) -> Result<PushPlan, Stop> {
     let status = read(work_tree)?;
     let branch = settled(&status)?;
-    let Some(head) = status.head.clone() else { return Err(Refusal::NothingToPush.into()) };
+    let Some(head) = status.status.head.clone() else { return Err(Refusal::NothingToPush.into()) };
     let plan = |remote: String, remote_branch: String, new_branch, commits| PushPlan {
         repository: work_tree.to_owned(),
         branch: branch.clone(),
@@ -458,7 +458,7 @@ pub(crate) fn push(plan: &PushPlan) -> Result<String, Stop> {
     let work_tree = &plan.repository;
     let status = read(work_tree)?;
     let branch = settled(&status)?;
-    if branch != plan.branch || status.head.as_deref() != Some(plan.head.as_str()) {
+    if branch != plan.branch || status.status.head.as_deref() != Some(plan.head.as_str()) {
         return Err(Refusal::Changed.into());
     }
     // The commit planned, not whatever the branch is by then; nothing

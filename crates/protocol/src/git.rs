@@ -124,6 +124,13 @@ pub enum GitRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         since: Option<String>,
     },
+    /// What is checked out in the repository a folder is in, and where its
+    /// remotes are.
+    #[serde(rename = "git.describe")]
+    Describe {
+        /// The repository, or a folder in it.
+        repository: PathBuf,
+    },
     /// The branches; with `fetch`, after fetching every remote.
     #[serde(rename = "git.branches")]
     Branches { repository: PathBuf, fetch: bool },
@@ -163,6 +170,30 @@ pub enum GitRequest {
     /// for an update. Only shows them.
     #[serde(rename = "git.outgoing")]
     Outgoing { repository: PathBuf },
+}
+
+/// A repository in short.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Described {
+    /// The folder it is checked out in.
+    pub folder: PathBuf,
+    /// The branch checked out; none for a commit without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// The commit checked out, by its full hash; none before the first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+    /// The one the branch is pushed to first.
+    pub remotes: Vec<Remote>,
+}
+
+/// Another copy of a repository, such as the one on GitHub.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Remote {
+    /// E.g. `origin`.
+    pub name: String,
+    /// Where it is, as git has it but for a password in it.
+    pub address: String,
 }
 
 /// What a request changes, for showing that it runs and what failed.
@@ -218,6 +249,7 @@ impl GitRequest {
             Self::CheckUpdate { repository }
             | Self::Commit { repository, .. }
             | Self::CheckPush { repository }
+            | Self::Describe { repository }
             | Self::CommitFiles { repository, .. }
             | Self::Branches { repository, .. }
             | Self::CheckSwitch { repository, .. }
@@ -253,6 +285,7 @@ impl GitRequest {
             Self::CreateBranch { .. } => Some(GitAction::Branch),
             Self::CheckDelete { .. } | Self::Delete { .. } => Some(GitAction::Delete),
             Self::Diff { .. }
+            | Self::Describe { .. }
             | Self::CommitFiles { .. }
             | Self::Branches { fetch: false, .. }
             | Self::History { .. }
@@ -547,6 +580,11 @@ pub enum GitReply {
         repository: PathBuf,
         result: Result<History, String>,
     },
+    /// What is checked out, and the remotes.
+    Described {
+        repository: PathBuf,
+        result: Result<Described, String>,
+    },
     /// An operation was carried out; `summary`
     /// says what it did, e.g. "Pushed 2 commits to origin/main".
     Done {
@@ -598,6 +636,7 @@ impl GitReply {
             Self::Diff { .. }
             | Self::CommitFiles { .. }
             | Self::History { .. }
+            | Self::Described { .. }
             | Self::Branches { fetched: false, .. } => None,
         }
     }

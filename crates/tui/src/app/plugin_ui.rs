@@ -6,14 +6,15 @@ use std::{sync::Arc, time::Instant};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use model::{PanelKind, PluginView, ProjectId, TabId, Tool};
 use protocol::{
-    Command, Plugin, PluginContent, PluginId, PluginPlace, PluginRequest, PluginTone, PluginViewIn,
-    PluginViewInfo, ViewCommand,
+    Command, Plugin, PluginContent, PluginId, PluginMarkAt, PluginPlace, PluginRequest, PluginTone,
+    PluginViewIn, PluginViewInfo, ViewCommand,
 };
 use ratatui::layout::Position;
 
 use super::{App, Drag};
 use crate::{
     actions::{Action, MenuEntry},
+    desktop,
     hit::{Hit, PluginHit, PluginSpot, QuestionHit},
     views::{
         menu::Menu,
@@ -84,6 +85,62 @@ impl App {
                 self.engine.send(Command::OpenPage { project, view });
             }
             _ => {}
+        }
+    }
+
+    /// Goes to what a mark is about and shows the panel that says more;
+    /// whether it has one.
+    pub(super) fn open_mark(&mut self, mark: usize) -> bool {
+        let Some((plugin, mark)) = self.plugins.every_mark().nth(mark) else { return false };
+        let view = mark
+            .panel
+            .clone()
+            .map(|view| PluginView { plugin: plugin.id.clone(), view })
+            .filter(|view| self.plugins.view(view).is_some());
+        // The panel shows the project the user is in.
+        let go = match mark.at {
+            Some(PluginMarkAt::Project(project))
+                if !self.view.is_active_project(&self.workspace, project) =>
+            {
+                Some(ViewCommand::SelectProject { project })
+            }
+            Some(PluginMarkAt::Tab(tab)) => Some(ViewCommand::SelectTab { tab }),
+            Some(PluginMarkAt::Pane(pane)) => Some(ViewCommand::FocusPane { pane }),
+            Some(PluginMarkAt::Project(_) | PluginMarkAt::Commit(_)) | None => None,
+        };
+        if let Some(go) = go {
+            self.engine.send(go.into());
+        }
+        let Some(view) = view else { return false };
+        self.open_plugin_view(view, None);
+        true
+    }
+
+    /// What a mark says, for the pointer on it.
+    pub(super) fn mark_hint(&self, mark: usize) -> Option<String> {
+        let (plugin, mark) = self.plugins.every_mark().nth(mark)?;
+        Some(format!("{} · {}", mark.text, plugin.about.name))
+    }
+
+    /// Whether a sign in view may be of something under way.
+    pub(super) fn mark_spins(&self) -> bool {
+        let shows = |kind| self.view.panel(kind).is_some_and(|panel| panel.visible);
+        self.plugins.every_mark().filter(|(_, mark)| mark.tone == PluginTone::Busy).any(
+            |(_, mark)| match &mark.at {
+                Some(PluginMarkAt::Commit(_)) => {
+                    let git = self.shown_tool() == Tool::Git && shows(PanelKind::Tools);
+                    git || self.commits.is_some()
+                }
+                Some(_) => mark.sign && shows(PanelKind::Projects),
+                None => mark.sign,
+            },
+        )
+    }
+
+    /// Opens an address a plugin takes the user to in their browser.
+    pub(super) fn open_address(&mut self, address: &str) {
+        if desktop::open_with_system(address).is_err() {
+            self.toast(format!("Open {address} in your browser"), ToastKind::Info);
         }
     }
 

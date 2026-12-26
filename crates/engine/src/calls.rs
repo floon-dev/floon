@@ -41,9 +41,13 @@ impl Calls {
             ran.map_err(|err| format!("Its answer cannot be read: {err}"))
         });
         due.settle(match outcome {
-            Ok(PluginRan { message, show }) => {
+            Ok(PluginRan { open: Some(address), .. }) if !is_on_the_web(&address) => {
+                let why = "It wants to open what is no address on the web";
+                Err(Failure::new(ErrorCode::PluginFailed, why))
+            }
+            Ok(PluginRan { message, show, open }) => {
                 let message = message.map(|said| one_line(&said)).filter(|said| !said.is_empty());
-                Ok(Answer::PluginRan(PluginRan { message, show }))
+                Ok(Answer::PluginRan(PluginRan { message, show, open }))
             }
             Err(why) => Err(Failure::new(ErrorCode::PluginFailed, one_line(&why))),
         });
@@ -61,11 +65,27 @@ impl Calls {
     }
 }
 
+/// Whether `address` is one for a browser: the system would open others in
+/// whatever program they are for.
+fn is_on_the_web(address: &str) -> bool {
+    let on_the_web = address.strip_prefix("https://").or(address.strip_prefix("http://"));
+    on_the_web.is_some_and(|rest| !rest.is_empty())
+        && !address.contains(|c: char| c.is_whitespace() || c.is_control())
+}
+
 /// What a plugin says, fit to be shown anywhere: its first line with text,
 /// and no control characters, which could move a terminal's cursor.
 fn one_line(said: &str) -> String {
     let line = said.lines().find(|line| !line.trim().is_empty()).unwrap_or_default();
     line.trim().chars().filter(|c| !c.is_control()).take(MOST_SAID).collect()
+}
+
+#[test]
+fn only_addresses_on_the_web_are_opened() {
+    assert!(is_on_the_web("https://github.com/ada/shop/actions"));
+    for other in ["file:///etc/passwd", "--help", "https://", "ssh://a", "https://a b", ""] {
+        assert!(!is_on_the_web(other), "{other}");
+    }
 }
 
 #[test]

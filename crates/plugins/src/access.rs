@@ -23,6 +23,7 @@ pub(crate) fn covers(allowed: &PluginAccess, asked: &PluginAccess) -> bool {
         asked.iter().all(|one| allowed.contains(one))
     }
     all(&allowed.rights, &asked.rights)
+        && all(&allowed.accounts, &asked.accounts)
         && (allowed.unlimited
             || !asked.unlimited
                 && all(&allowed.net, &asked.net)
@@ -32,7 +33,7 @@ pub(crate) fn covers(allowed: &PluginAccess, asked: &PluginAccess) -> bool {
 }
 
 /// Whether `access` lets a plugin do all the user may, if only in a
-/// roundabout way. What is typed into a terminal, asked of an agent or run in
+/// roundabout way. Accounts do not: the user is asked before each change. What is typed into a terminal, asked of an agent or run in
 /// a new tab runs as the user, databases read and write files, and who is
 /// invited may prompt agents. What is written outside the plugin's own folder
 /// may be run later: settings of a shell, or of git.
@@ -100,6 +101,8 @@ mod tests {
         assert!(!covers(&allowed, &projects) && covers(&projects, &allowed));
         let writes = PluginAccess { write: vec!["/srv".into()], ..allowed.clone() };
         assert!(!covers(&allowed, &writes));
+        let accounts = PluginAccess { accounts: vec!["github.com".into()], ..allowed.clone() };
+        assert!(!covers(&allowed, &accounts) && covers(&accounts, &allowed));
         // Allowed all on the computer, but still not all in floon.
         let unlimited = PluginAccess { unlimited: true, ..rights(&[Right::GitRead]) };
         assert!(!covers(&allowed, &unlimited));

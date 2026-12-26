@@ -1099,6 +1099,25 @@ export interface Methods {
    */
   "floon.stop": { params: {}; result: Done };
   /**
+   * Makes a request to one of the hosts the plugin's manifest names under `accounts`, or to its `api.`, signed in as git is there. Where git has no sign-in, it is made without one. The user is asked before any but a `GET` or `HEAD`, however long that takes.
+   * Needs the right `ui`.
+   * Fails with `plugin_refused`, `unreachable`, `declined`.
+   */
+  "account.fetch": { params: {
+    body?: string | null;
+    /** What to say along, but for who asks: that is for floon. */
+    headers?: Record<string, string>;
+    /** `GET` where it is left out. */
+    method?: string | null;
+    /** Where, e.g. `https://api.github.com/user/repos`. */
+    url: string;
+    /**
+     * What it does, for the user who is asked, e.g.
+     * `Run the failed jobs of CI again`.
+     */
+    why?: string | null;
+  }; result: Fetched };
+  /**
    * Whether `folder`, as typed, can be a project's: `~` is the home folder.
    * Needs the right `disk`.
    * Fails with `not_a_folder`.
@@ -1244,6 +1263,15 @@ export interface Methods {
   "git.outgoing": { params: {
     repository: string;
   }; result: History };
+  /**
+   * What is checked out in the repository a folder is in, and where its remotes are.
+   * Needs the right `git.read`.
+   * Fails with `git_failed`.
+   */
+  "git.describe": { params: {
+    /** The repository, or a folder in it. */
+    repository: string;
+  }; result: Described };
   /**
    * The changes of a file.
    * Needs the right `git.read`.
@@ -1519,6 +1547,28 @@ export const TOPICS: readonly Topic[] = [
 
 /** Whether a statement may change the database. */
 export type Access = "read_only" | "read_write";
+
+/** A request to make. */
+export type AccountFetch = {
+  body?: string | null;
+  /** What to say along, but for who asks: that is for floon. */
+  headers?: Record<string, string>;
+  /** `GET` where it is left out. */
+  method?: string | null;
+  /** Where, e.g. `https://api.github.com/user/repos`. */
+  url: string;
+  /**
+   * What it does, for the user who is asked, e.g.
+   * `Run the failed jobs of CI again`.
+   */
+  why?: string | null;
+};
+
+/** What a plugin does with the user's sign-ins. Of plugins only. */
+export type AccountRequest = {
+  method: "account.fetch";
+  params: AccountFetch;
+};
 
 /** Activity of all panes and projects. */
 export type Activity = {
@@ -2085,7 +2135,7 @@ export type Command = {
   };
 } | {
   method: "floon.stop";
-} | ViewCommand | FileOp | GitRequest | DatabaseRequest | DiskRequest | DeviceRequest | VisitRequest | UpdateRequest | PluginRequest | UiRequest;
+} | ViewCommand | FileOp | GitRequest | DatabaseRequest | DiskRequest | DeviceRequest | VisitRequest | UpdateRequest | PluginRequest | UiRequest | AccountRequest;
 
 /** The files commits changed. */
 export type CommitFiles = {
@@ -2479,6 +2529,18 @@ export type DeletePlan = {
   repository: string;
 };
 
+/** A repository in short. */
+export type Described = {
+  /** The branch checked out; none for a commit without one. */
+  branch?: string | null;
+  /** The folder it is checked out in. */
+  folder: string;
+  /** The commit checked out, by its full hash; none before the first. */
+  head?: string | null;
+  /** The one the branch is pushed to first. */
+  remotes: Array<Remote>;
+};
+
 /** Names a paired device: its public key, as text. */
 export type DeviceId = string;
 
@@ -2664,7 +2726,19 @@ export type EntryKind = "folder" | "file";
  * What kind of thing went wrong, for a client to react to; the
  * message says it for people. By name in an error's `data.kind`.
  */
-export type ErrorCode = "parse_error" | "invalid_request" | "method_not_found" | "invalid_params" | "internal" | "not_initialized" | "unsupported_protocol" | "window_open" | "not_allowed" | "not_found" | "cancelled" | "not_a_folder" | "cannot_start" | "cannot_change_file" | "cannot_read_file" | "cannot_save" | "no_agent" | "question_gone" | "git_refused" | "git_failed" | "database_failed" | "unknown_host" | "needs_confirmation" | "transaction_over" | "change_failed" | "plugin_refused" | "plugin_failed";
+export type ErrorCode = "parse_error" | "invalid_request" | "method_not_found" | "invalid_params" | "internal" | "not_initialized" | "unsupported_protocol" | "window_open" | "not_allowed" | "not_found" | "cancelled" | "not_a_folder" | "cannot_start" | "cannot_change_file" | "cannot_read_file" | "cannot_save" | "no_agent" | "question_gone" | "git_refused" | "git_failed" | "database_failed" | "unknown_host" | "needs_confirmation" | "transaction_over" | "change_failed" | "plugin_refused" | "plugin_failed" | "unreachable" | "declined";
+
+/** What came back, also where the host says that it failed. */
+export type Fetched = {
+  /** As text; empty without one. */
+  body: string;
+  /** By their names in lower case. */
+  headers: Record<string, string>;
+  /** Whether git had a sign-in for the host. */
+  signed_in: boolean;
+  /** E.g. 200, or 404 where there is no such thing or it is hidden. */
+  status: number;
+};
 
 /**
  * What a tool changed in a file: the parts that changed, with the lines
@@ -2837,6 +2911,12 @@ export type GitRequest = {
     since?: string | null;
   };
 } | {
+  method: "git.describe";
+  params: {
+    /** The repository, or a folder in it. */
+    repository: string;
+  };
+} | {
   method: "git.branches";
   params: {
     fetch: boolean;
@@ -2904,6 +2984,8 @@ export type GitStatus = {
    * tracked.
    */
   files: Record<string, FileStatus>;
+  /** The commit checked out, by its full hash; none before the first. */
+  head?: string | null;
   /** What git is in the middle of, if anything. */
   operation?: Operation | null;
   /** Without an upstream, the commits a push would publish, if any. */
@@ -3342,6 +3424,12 @@ export type PluginAbout = {
 
 /** What a plugin may do, beside its own folder and what it keeps. */
 export type PluginAccess = {
+  /**
+   * The hosts where it may do things as the user, e.g. `github.com`, by
+   * `account.fetch`: with the sign-in git has there. floon asks the user
+   * before it changes something.
+   */
+  accounts?: Array<string>;
   /** The hosts it may reach, e.g. `api.github.com` or `*.example.com`. */
   net: Array<string>;
   /** Files and folders it may read. */
@@ -3492,13 +3580,40 @@ export type PluginLog = {
   text: string;
 };
 
-/** Something said about a project, tab or terminal wherever it is listed. */
+/**
+ * Something said about a project, tab, terminal or commit wherever it is
+ * listed.
+ */
 export type PluginMark = {
   /** What it is about; without it, about all, and shown apart. */
-  at?: Target | null;
-  /** A word or two, e.g. `CI failed`. */
+  at?: PluginMarkAt | null;
+  /**
+   * The plugin's panel that says more, by its id: a click on the mark
+   * opens it.
+   */
+  panel?: string | null;
+  /**
+   * Shows only the sign of its tone, and `text` when pointed at: it
+   * leaves the name of what it is about more room.
+   */
+  sign?: boolean;
+  /**
+   * A word or two, e.g. `CI failed`. On a commit there may be room for
+   * the sign of its tone only.
+   */
   text: string;
   tone?: PluginTone;
+};
+
+/** What a mark is about. */
+export type PluginMarkAt = {
+  project: ProjectId;
+} | {
+  tab: TabId;
+} | {
+  pane: PaneId;
+} | {
+  commit: string;
 };
 
 /** A menu a plugin's command may be in. */
@@ -3538,6 +3653,11 @@ export type PluginQuestion = {
 export type PluginRan = {
   /** Said to the user, in one line; nothing where that shows by itself. */
   message?: string | null;
+  /**
+   * An address on the web the user goes on to: the interface opens it
+   * in their browser.
+   */
+  open?: string | null;
   /**
    * Where the user goes on, such as a tab made for them: the interface
    * they chose it in shows that.
@@ -3659,6 +3779,21 @@ export type PluginRow = {
   actions?: Array<PluginAction>;
   /** More about it, less visible. */
   detail?: string | null;
+  /**
+   * Whether the rows that belong to it are there; none for one that has
+   * none. Choosing it is to show or hide them.
+   */
+  expanded?: boolean | null;
+  /**
+   * How far below others it stands, for rows that make a tree: 1 for one
+   * that belongs to the row at 0 before it.
+   */
+  level?: number;
+  /**
+   * What stands below it as it was printed, such as an error. Its first
+   * line stands out.
+   */
+  output?: string | null;
   /**
    * How it stands, shown as a sign before its title; none for one
    * without a state.
@@ -3997,6 +4132,14 @@ export type Refusal = {
 
 /** The connection to the relay. */
 export type RelayState = "connecting" | "connected" | "off";
+
+/** Another copy of a repository, such as the one on GitHub. */
+export type Remote = {
+  /** Where it is, as git has it but for a password in it. */
+  address: string;
+  /** E.g. `origin`. */
+  name: string;
+};
 
 /** Something a client may do, or be told of. */
 export type Right = "workspace" | "terminals" | "agents" | "files" | "disk" | "git" | "screenshots" | "sharing" | "databases" | "sync" | "devices" | "visits" | "host" | "relay" | "plugins" | "ui" | "workspace.read" | "terminals.read" | "agents.read" | "files.read" | "git.read" | "databases.read";

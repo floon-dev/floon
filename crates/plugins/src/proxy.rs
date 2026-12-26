@@ -72,7 +72,12 @@ impl FromStr for Host {
 }
 
 impl Host {
-    fn is(&self, name: &str, port: u16) -> bool {
+    /// Its name, if it is one host alone.
+    pub(crate) fn name(&self) -> Option<&str> {
+        if let Name::Exactly(name) = &self.name { Some(name) } else { None }
+    }
+
+    pub(crate) fn is(&self, name: &str, port: u16) -> bool {
         let named = match &self.name {
             Name::Any => true,
             Name::Below(below) => name
@@ -85,9 +90,9 @@ impl Host {
 
     /// Whether it names a computer at home or this one: then, and only
     /// then, it may be there.
-    fn is_near(&self) -> bool {
+    pub(crate) fn is_near(&self) -> bool {
         const NEAR: [&str; 5] = [".local", ".lan", ".internal", ".home.arpa", ".localhost"];
-        let Name::Exactly(name) = &self.name else { return false };
+        let Some(name) = self.name() else { return false };
         name.parse::<IpAddr>().is_ok()
             || !name.contains('.')
             || NEAR.iter().any(|ending| name.ends_with(ending))

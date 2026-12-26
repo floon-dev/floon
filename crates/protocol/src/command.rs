@@ -10,9 +10,9 @@ use screen::{GridSize, KeyInput, MouseInput, Scroll};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AskId, DatabaseRequest, DeviceRequest, DiskRequest, ErrorCode, Failure, FileOp, GitRequest,
-    InviteId, Launch, PluginRequest, PluginViewIn, SyncMode, Topic, UiRequest, UpdateRequest,
-    VisitRequest, WindowUse, wire::PushAddress,
+    AccountRequest, AskId, DatabaseRequest, DeviceRequest, DiskRequest, ErrorCode, Failure, FileOp,
+    GitRequest, InviteId, Launch, PluginRequest, PluginViewIn, SyncMode, Topic, UiRequest,
+    UpdateRequest, VisitRequest, WindowUse, wire::PushAddress,
 };
 
 /// Names a request of one client: the answers to it repeat it. Clients
@@ -342,6 +342,9 @@ pub enum Command {
     /// For a plugin: shows something of its own, or asks the user.
     #[serde(untagged)]
     Ui(UiRequest),
+    /// For a plugin: does something on the web as the user.
+    #[serde(untagged)]
+    Account(AccountRequest),
 }
 
 /// A file that comes with a prompt.
@@ -581,6 +584,7 @@ impl Command {
             | Self::Plugin(_)
             | Self::WatchPlugins { .. }
             | Self::Ui(_)
+            | Self::Account(_)
             | Self::DismissScreenshot { .. }
             | Self::ClearScreenshots
             | Self::CancelInvite { .. }

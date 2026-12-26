@@ -125,6 +125,7 @@ ui.notify                                -              | -     -     -
 ui.ask                                   -              | -     -     -
 window.use                               -              | -     -     -
 floon.stop                               -              | -     -     -
+account.fetch                            -              | -     -     -
 disk.check_folder                        -              | -     -     -
 disk.inspect_file                        -              | -     -     -
 disk.read_screenshot                     -              | -     -     -
@@ -142,5 +143,6 @@ git.branches                             yes            | -     -     -
 git.history                              yes            | -     -     -
 git.incoming                             yes            | -     -     -
 git.outgoing                             yes            | -     -     -
+git.describe                             yes            | -     -     -
 git.diff                                 yes            | -     -     -
 git.commit_files                         yes            | -     -     -

@@ -12,8 +12,8 @@ address or the public list, and are found and managed in the Plugins dialog.
 Next ([design](design/plugins.md#to-come)):
 
 - New versions that ask for no more listed without waiting for a person.
-- Trees and Markdown in what plugins show, web pages, themes, and asking
-  plugins before something happens, as plugins need them.
+- Markdown and a board with columns in what plugins show, web pages, themes,
+  and asking plugins before something happens, as plugins need them.
 
 ## Several interfaces at once
 

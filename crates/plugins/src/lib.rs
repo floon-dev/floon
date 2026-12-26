@@ -10,6 +10,7 @@
 //! `docs/develop/plugins.md` for how a plugin is made.
 
 mod access;
+mod accounts;
 mod copies;
 mod fetch;
 mod fit;

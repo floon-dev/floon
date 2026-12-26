@@ -23,7 +23,7 @@ use crate::{
     background::unwinding,
     due::Due,
     git::{
-        branches, diff,
+        self, branches, diff,
         ops::{self, Stop},
     },
 };
@@ -248,6 +248,9 @@ fn answer(request: &GitRequest) -> GitReply {
         }
         GitRequest::Outgoing { .. } => {
             GitReply::History { result: branches::outgoing(&repository), repository }
+        }
+        GitRequest::Describe { .. } => {
+            GitReply::Described { result: git::describe(&repository), repository }
         }
         GitRequest::CommitFiles { commit, since, .. } => GitReply::CommitFiles {
             files: diff::commit_files(&repository, commit, since.as_deref()),

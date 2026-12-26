@@ -615,6 +615,7 @@ impl App {
             || self.tools.plugins.is_busy()
             || self.connection_dialog.as_ref().is_some_and(ConnectionDialog::is_busy)
             || self.updates.busy()
+            || self.mark_spins()
     }
 
     /// Closes the window: floon ends with it, or goes on.
@@ -793,6 +794,9 @@ impl App {
                 if let Some(target) = ran.show.filter(|_| known) {
                     self.engine.send(ViewCommand::to(target).into());
                 }
+                if let Some(address) = ran.open.filter(|_| known) {
+                    self.open_address(&address);
+                }
                 return known;
             }
             Answer::Failed(failure) => return self.on_failure(request, failure),
@@ -810,6 +814,7 @@ impl App {
             | Answer::File(_)
             | Answer::Invited(_)
             | Answer::PluginAnswered(_)
+            | Answer::Fetched(_)
             | Answer::Asked(_) => return false,
         }
         true
