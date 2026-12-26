@@ -189,10 +189,10 @@ def pair(phone, floon):
 
 def paste_link(phone, link):
     phone.tap("Pair with your computer|Add machine|Add a machine", 60)
-    phone.see("Close code scanner|Paste a pairing link")
-    if phone.find("Close code scanner"):
-        phone.tap("Close code scanner")
-    phone.tap("Paste a pairing link")
+    # Google's scanner opens by itself, sometimes a while after the page.
+    while not phone.find("^Pairing link$"):
+        phone.tap("Close code scanner|Paste a pairing link")
+        time.sleep(1)
     phone.write("^Pairing link$", link)
     phone.tap("^Pair$")
     phone.see("Check the code")

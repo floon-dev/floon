@@ -10,7 +10,8 @@ use clap::Subcommand;
 use miette::{IntoDiagnostic, miette};
 use plugins::{CheckError, Folders};
 use protocol::{
-    Answer, Command, Plugin, PluginAccess, PluginId, PluginRequest, PluginSource, PluginState,
+    Answer, Command, Plugin, PluginAccess, PluginId, PluginRequest, PluginSetting,
+    PluginSettingKind, PluginSource, PluginState, PluginTarget, PluginValue,
 };
 
 use crate::{
@@ -66,6 +67,31 @@ pub enum Action {
     Restart {
         /// Its id or name.
         plugin: String,
+    },
+    /// Run a command of a plugin's; without one, list its commands.
+    Run {
+        /// Its id or name.
+        plugin: String,
+        /// The command's id.
+        command: Option<String>,
+        /// The project it is for, by name or id; else the one you are in.
+        #[arg(long)]
+        project: Option<String>,
+        /// The file or folder it is for.
+        #[arg(long)]
+        file: Option<PathBuf>,
+    },
+    /// Set a plugin's settings; without one, list them.
+    Set {
+        /// Its id or name.
+        plugin: String,
+        /// The setting's id.
+        setting: Option<String>,
+        /// Without it you are asked, so that a secret shows nowhere.
+        value: Option<String>,
+        /// Back to its default.
+        #[arg(long, conflicts_with = "value", requires = "setting")]
+        unset: bool,
     },
     /// Remove a plugin and what it kept; its folder stays.
     Remove {
@@ -166,6 +192,23 @@ pub fn run(paths: &meta::Paths, action: Action) -> miette::Result<()> {
                 floon.ask(request(PluginRequest::Remove { plugin: id })).await?;
                 ui::step("Removed", &about.name);
                 Ok(())
+            }
+            Action::Run { plugin, command, project, file } => {
+                let plugin = find(&floon, &plugin)?.clone();
+                let Some(command) = command else {
+                    commands(&plugin);
+                    return Ok(());
+                };
+                let at = target(&floon, project.as_deref(), file.as_deref())?;
+                run_command(&mut floon, plugin.id, command, at).await
+            }
+            Action::Set { plugin, setting, value, unset } => {
+                let plugin = find(&floon, &plugin)?.clone();
+                let Some(setting) = setting else {
+                    settings(&plugin);
+                    return Ok(());
+                };
+                set(&mut floon, &plugin, &setting, value, unset).await
             }
             Action::Log { .. } | Action::Check { .. } | Action::Docs { .. } => Ok(()),
         }
@@ -286,6 +329,10 @@ async fn settled(floon: &mut Running, id: &PluginId) -> miette::Result<()> {
                 ui::step("Runs", name);
                 return Ok(());
             }
+            PluginState::Waiting => {
+                ui::step("Ready", &format!("{name}, starts when it is used"));
+                return Ok(());
+            }
             PluginState::Ended => {
                 ui::step("Ran", &format!("{name}, and ended"));
                 return Ok(());
@@ -308,6 +355,112 @@ async fn settled(floon: &mut Running, id: &PluginId) -> miette::Result<()> {
     }
 }
 
+fn commands(plugin: &Plugin) {
+    if plugin.commands.is_empty() {
+        ui::skip(&plugin.about.name, "has no commands");
+    }
+    for command in &plugin.commands {
+        ui::entry(plugin.state.is_usable(), &command.id, &command.title);
+    }
+}
+
+/// What a command run from here is for.
+fn target(
+    floon: &Running,
+    project: Option<&str>,
+    file: Option<&Path>,
+) -> miette::Result<PluginTarget> {
+    let whole =
+        |path: &Path| path.canonicalize().map_err(|_| miette!("There is no {}", path.display()));
+    let projects = &floon.workspace.projects;
+    let project = if let Some(named) = project {
+        let names = |project: &model::Project| vec![project.id.to_string(), project.name.clone()];
+        Some(the_one(projects, "project", named, names)?)
+    } else {
+        let here = whole(Path::new("."))?;
+        let around = projects.iter().filter(|project| here.starts_with(&project.root));
+        around.max_by_key(|project| project.root.components().count())
+    };
+    let project = project.map(|project| project.id);
+    Ok(PluginTarget { project, pane: None, file: file.map(whole).transpose()? })
+}
+
+async fn run_command(
+    floon: &mut Running,
+    plugin: PluginId,
+    command: String,
+    at: PluginTarget,
+) -> miette::Result<()> {
+    let run = request(PluginRequest::Run { plugin, command: command.clone(), at });
+    // It takes as long as the plugin does.
+    match floon.ask_patiently(run).await? {
+        Answer::PluginRan(ran) => {
+            ui::step("Done", &ran.message.unwrap_or(command));
+            Ok(())
+        }
+        _ => Err(miette!("The command was not run")),
+    }
+}
+
+fn settings(plugin: &Plugin) {
+    if plugin.settings.is_empty() {
+        ui::skip(&plugin.about.name, "has no settings");
+    }
+    for setting in &plugin.settings {
+        let value = match &setting.value {
+            Some(PluginValue::Switch(on)) => if *on { "on" } else { "off" }.to_owned(),
+            Some(PluginValue::Number(number)) => number.to_string(),
+            Some(PluginValue::Text(text)) => text.clone(),
+            None if setting.is_set => "set".to_owned(),
+            None => "not set".to_owned(),
+        };
+        let about = setting.description.as_ref().map(|about| format!("  ·  {about}"));
+        let detail = format!("{value}  ·  {}{}", setting.title, about.unwrap_or_default());
+        ui::entry(setting.is_set, &setting.id, &detail);
+    }
+}
+
+async fn set(
+    floon: &mut Running,
+    plugin: &Plugin,
+    setting: &str,
+    value: Option<String>,
+    unset: bool,
+) -> miette::Result<()> {
+    let known = plugin.settings.iter().find(|known| known.id == setting).ok_or_else(|| {
+        let list = format!("`{} plugin set {}` lists them.", meta::APP_NAME, plugin.id);
+        miette!(help = list, "{} has no setting {setting}", plugin.about.name)
+    })?;
+    let value = match value {
+        _ if unset => None,
+        Some(value) => Some(value),
+        None => Some(ui::read_line(&known.title, known.kind == PluginSettingKind::Secret)?),
+    };
+    let value = value.map(|text| read_value(known, text)).transpose()?;
+    let set = PluginRequest::Set { plugin: plugin.id.clone(), setting: known.id.clone(), value };
+    floon.ask(request(set)).await?;
+    ui::step(if unset { "Unset" } else { "Set" }, &known.title);
+    Ok(())
+}
+
+/// `text` as a value of `setting`; floon checks whether it fits.
+fn read_value(setting: &PluginSetting, text: String) -> miette::Result<PluginValue> {
+    match setting.kind {
+        PluginSettingKind::Switch => match text.to_lowercase().as_str() {
+            "on" | "true" | "yes" => Ok(PluginValue::Switch(true)),
+            "off" | "false" | "no" => Ok(PluginValue::Switch(false)),
+            _ => Err(miette!("{} is on or off", setting.title)),
+        },
+        PluginSettingKind::Number => {
+            let number = text.trim().parse().map(PluginValue::Number);
+            number.map_err(|_| miette!("{} is a whole number", setting.title))
+        }
+        PluginSettingKind::Text | PluginSettingKind::Secret | PluginSettingKind::Choice => {
+            Ok(PluginValue::Text(text))
+        }
+    }
+}
+
 fn list(floon: &Running, json: bool) -> miette::Result<()> {
     let plugins = &floon.plugins.plugins;
     if json {
@@ -320,6 +473,7 @@ fn list(floon: &Running, json: bool) -> miette::Result<()> {
         let state = match &plugin.state {
             PluginState::Off => "off",
             PluginState::Asks => "asks for your permission",
+            PluginState::Waiting => "starts when used",
             PluginState::Preparing => "being prepared",
             PluginState::Starting => "starting",
             PluginState::Running => "running",
@@ -329,7 +483,8 @@ fn list(floon: &Running, json: bool) -> miette::Result<()> {
         let full = if plugin.full_access { "  ·  full access" } else { "" };
         let PluginSource::Folder(folder) = &plugin.source;
         let detail = format!("{}  ·  {state}{full}  ·  {}", plugin.id, ui::short_path(folder));
-        ui::entry(plugin.state == PluginState::Running, &plugin.about.name, &detail);
+        let on = matches!(plugin.state, PluginState::Running | PluginState::Waiting);
+        ui::entry(on, &plugin.about.name, &detail);
     }
     Ok(())
 }

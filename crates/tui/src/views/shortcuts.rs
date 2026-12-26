@@ -1,6 +1,7 @@
 //! The list of keyboard shortcuts, for the dialog the status bar opens.
 
 use config::KeyConfig;
+use protocol::Plugins;
 
 use crate::keys::label;
 
@@ -8,7 +9,7 @@ use crate::keys::label;
 /// does, under a heading, as `Dialog::table` takes them. Shortcuts the
 /// configuration turned off are left out, and so are groups left empty.
 #[must_use]
-pub fn lines(keys: &KeyConfig) -> Vec<String> {
+pub fn lines(keys: &KeyConfig, plugins: &Plugins) -> Vec<String> {
     let configured =
         |key: &str, what: &str| (!key.trim().is_empty()).then(|| format!("{}\t{what}", label(key)));
     let fixed = |key: &str, what: &str| Some(format!("{key}\t{what}"));
@@ -43,11 +44,18 @@ pub fn lines(keys: &KeyConfig) -> Vec<String> {
         fixed("Ctrl+D", "Show the diff of the file selected in git"),
         fixed("F7 / Shift+F7", "Next / previous change in the diff view"),
     ];
+    let of_plugins = plugins.commands().map(|(plugin, command)| {
+        let key = keys.plugins.get(&format!("{}.{}", plugin.id, command.id))?;
+        configured(key, &command.title)
+    });
+    let list = plugins.commands().next().map(|_| "List the commands of plugins");
+    let list = list.and_then(|what| configured(&keys.plugin_commands, what));
     let mut lines = Vec::new();
     for (heading, group) in [
         ("TERMINALS AND TABS", Vec::from(terminals)),
         ("WINDOW", Vec::from(window)),
         ("FILES AND GIT", Vec::from(files)),
+        ("PLUGINS", std::iter::once(list).chain(of_plugins).collect()),
     ] {
         let group: Vec<String> = group.into_iter().flatten().collect();
         if group.is_empty() {
@@ -92,7 +100,7 @@ mod tests {
     #[test]
     fn configured_keys_are_listed_and_turned_off_ones_left_out() {
         let keys = KeyConfig { toggle_sides: String::new(), ..KeyConfig::default() };
-        let lines = lines(&keys);
+        let lines = lines(&keys, &Plugins::default());
         assert_eq!(lines[..2], ["TERMINALS AND TABS", "Alt+N\tOpen a new tab"]);
         assert!(!lines.iter().any(|line| line.contains("both side panels")));
         assert!(lines.contains(&"Ctrl+Q\tQuit floon".to_owned()));
@@ -100,7 +108,7 @@ mod tests {
 
     #[test]
     fn groups_are_apart_and_empty_ones_left_out() {
-        let lines = lines(&KeyConfig::default());
+        let lines = lines(&KeyConfig::default(), &Plugins::default());
         let at = lines.iter().position(|line| line == "WINDOW").unwrap();
         assert_eq!(lines[at - 1], "");
         let off = KeyConfig {
@@ -113,17 +121,17 @@ mod tests {
             quit: String::new(),
             ..KeyConfig::default()
         };
-        let lines = super::lines(&off);
+        let lines = super::lines(&off, &Plugins::default());
         assert!(!lines.iter().any(|line| line == "WINDOW"));
         assert_eq!(lines.iter().filter(|line| line.is_empty()).count(), 1);
     }
 
     #[test]
     fn arrows_that_share_their_modifiers_show_on_one_line() {
-        let lines = lines(&KeyConfig::default());
+        let lines = lines(&KeyConfig::default(), &Plugins::default());
         assert!(lines.contains(&"Alt+Arrows\tMove to the split terminal that way".to_owned()));
         let keys = KeyConfig { focus_up: "ctrl+k".into(), ..KeyConfig::default() };
-        let lines = super::lines(&keys);
+        let lines = super::lines(&keys, &Plugins::default());
         assert!(lines.contains(&"Ctrl+K\tMove to the split terminal above".to_owned()));
         assert!(lines.contains(&"Alt+Left\tMove to the split terminal on the left".to_owned()));
     }

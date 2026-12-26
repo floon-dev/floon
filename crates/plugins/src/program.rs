@@ -13,7 +13,12 @@ use tokio::{
     time::{Instant, sleep, sleep_until, timeout},
 };
 
-use crate::{log::Log, sandbox::Started};
+use crate::{
+    log::Log,
+    manifest::Starts,
+    sandbox::Started,
+    work::{News, Work},
+};
 
 /// How long it may take to say `initialize`.
 const INITIALIZE: Duration = Duration::from_secs(15);
@@ -26,12 +31,16 @@ const END: Duration = Duration::from_secs(2);
 const MOST_LINE: usize = 4 * 1024 * 1024;
 /// How many requests may wait for their answers; more are read later.
 const MOST_WAITING: usize = 64;
+/// How long after its last word one that starts when it is used ends.
+const REST: Duration = Duration::from_secs(30);
 
 /// How a run ended.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum End {
     /// By itself, and without an error.
     Done,
+    /// It had nothing to do for a while.
+    Rested,
     /// As floon wanted it to.
     Stopped,
     /// With an error, for people: a next run may go better.
@@ -43,6 +52,7 @@ pub(crate) enum End {
 pub(crate) async fn run(
     started: Started,
     mut client: WireClient,
+    (work, starts): (&mut Work, Starts),
     log: &Log,
     stop: &mut oneshot::Receiver<()>,
     ready: impl FnOnce(),
@@ -65,18 +75,22 @@ pub(crate) async fn run(
     let initialize_by = Instant::now() + INITIALIZE;
     // When what is being written was last taken from.
     let mut read_last = Instant::now();
+    let mut said_last = Instant::now();
     let end = loop {
         let read = async {
             sleep_until(pace.next()).await;
             said.next().await
         };
+        let more = Work::can_take_more(&client);
         tokio::select! {
             read = read, if client.owes() < MOST_WAITING => match read {
                 Ok(Some(message)) if is_message(message) => {
                     pace.take();
+                    said_last = Instant::now();
                     client.receive(message);
                     if client.initialized() && let Some(ready) = ready.take() {
                         ready();
+                        work.tell_settings(&mut client);
                     }
                 }
                 Ok(Some(printed)) => {
@@ -99,6 +113,15 @@ pub(crate) async fn run(
                 // floon stopped, or did not let it in.
                 None => break if client.initialized() { Some(End::Stopped) } else { None },
             },
+            news = work.news(more), if client.initialized() => match news {
+                News::Jobs => work.hand_over(&mut client),
+                News::Settings => work.tell_settings(&mut client),
+            },
+            () = sleep_until(said_last + REST),
+                if starts == Starts::WhenUsed && client.initialized() && client.calls() == 0 =>
+            {
+                break Some(End::Rested);
+            }
             () = sleep_until(initialize_by), if !client.initialized() => {
                 let seconds = INITIALIZE.as_secs();
                 break Some(End::Crashed(format!("It did not initialize within {seconds} seconds")));
@@ -120,12 +143,18 @@ pub(crate) async fn run(
     // Its last words, unless something it started still holds on to them.
     let _ = timeout(Duration::from_millis(500), &mut printing).await;
     printing.abort();
-    Ok(end.unwrap_or_else(|| match (by_itself, status.code()) {
+    let end = end.unwrap_or_else(|| match (by_itself, status.code()) {
         (true, Some(0)) => End::Done,
         (true, Some(code)) => End::Crashed(format!("It stopped with exit code {code}")),
         (true, None) => End::Crashed("It was killed".into()),
         (false, _) => End::Crashed("It closed its output and went on running".into()),
-    }))
+    });
+    client.give_up_calls(match &end {
+        End::Crashed(why) => why,
+        End::Done | End::Rested => "It ended before it was done",
+        End::Stopped => "It was stopped before it was done",
+    });
+    Ok(end)
 }
 
 /// Whether a line is a message of the protocol, and not something printed.

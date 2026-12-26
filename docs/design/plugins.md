@@ -167,6 +167,23 @@ stays off after the fifth time. One that leaves what floon says unread for
 30 seconds has hung, and is started again too. When a run ends, everything
 it started ends with it.
 
+## Commands and settings
+
+- **floon asks, the plugin answers.** A command chosen is a request to the
+  plugin (`command.run`), as every other is one to floon; its answer or
+  error goes to whoever chose it. Hooks and providers can be more requests
+  of this kind.
+- **An interface shows what plugins have, and floon runs it.** Menus, the
+  list and `floon plugin run` all send `plugin.run`, so another interface
+  needs nothing but to draw them. Phones and guests may not yet.
+- **A key is the user's to give.** A plugin that could take one would take
+  it from a terminal's program.
+- **Settings are floon's to keep**, in one file only the user can read.
+  Interfaces are told that a secret is set, never what it is.
+- **A `when_used` plugin rests** until one of its commands is chosen, and
+  again after 30 seconds without work. What it was asked while it crashed
+  fails with it, and is not tried again: it may have done half of it.
+
 ## To come
 
 ### What a plugin can add
@@ -174,12 +191,12 @@ it started ends with it.
 | Kind | Example | Needs |
 |---|---|---|
 | **Reacts to events** | "Claude needs you" to Slack; tests after each turn | Built: events and methods |
-| **Commands**, in menus, by shortcut, in a command list, on the command line | "Send failed check to agent" | New |
+| **Commands**, in menus, by shortcut, in a command list, on the command line | "Send failed check to agent" | Built |
 | **Panels**, a tab beside Files, Git and Database | Pull requests, issues, containers | New |
 | **Tabs**, a whole page in the main area | A task board | New |
 | **Marks** on a project, tab or agent, and in the status bar | "CI failed" | New |
 | **Notices and questions** to the user | "Deploy to production?" | New |
-| **Settings**, drawn by floon | A token, a channel | New |
+| **Settings**, drawn by floon | A token, a channel | Built; a window for them comes with the Plugins dialog |
 | **Themes**, prompts | A colour theme | Later, no program |
 | **Hooks**, asked before something happens | Refuse a commit with secrets in it | Later |
 | **Providers**, floon asks the plugin for what it does itself today | A fifth agent, another kind of database | Later |
@@ -202,22 +219,17 @@ three, and a plugin takes the one that fits:
 
 ### What the protocol gains
 
-- **Calls both ways.** Today floon calls nothing of a client. It will call
-  plugins, for a command chosen or a row's action, and take an answer or an
-  error to show. Hooks and providers are more methods of this kind, so they
-  fit in later without a change of the base.
-- **`plugin.*`** grows by settings, installing from an address, and running a
-  command.
+- **More that floon asks of plugins**, for a row's action, and later for
+  hooks and providers.
+- **`plugin.*`** grows by installing from an address.
 - **`ui.*`**, for plugins: setting a panel or tab, marks, notices,
   questions.
-- **`storage.*`** and settings: what a plugin keeps, for itself or for a
-  project. Secrets are kept in files only the user can read.
 
 ### Speed
 
 - The window never waits for a plugin: it draws what it was last told.
-- `when_used` plugins start when their command is chosen, their panel shows
-  or an event they named comes, and end after a while of rest.
+- `when_used` plugins start also when their panel shows or an event they
+  named comes.
 - What a plugin sends to show is limited in size and rate; long lists are
   read a page at a time; only the panel that shows is sent.
 
@@ -265,9 +277,9 @@ with the end-to-end tests and are never listed:
 
 1. **The base.** Built: manifest, Bun, the sandbox, rights with `.read`,
    types for TypeScript, `floon plugin`. Proof: notifier and troublemaker.
-2. **Commands and settings:** floon calling plugins, starting them only when
-   used, menus, shortcuts, a command list in the
-   window, settings and secrets, storage. Proof: test runner.
+2. **Commands and settings.** Built: floon calling plugins, starting them
+   only when used, menus, shortcuts, a command list, settings and secrets.
+   Storage is the plugin's own folder. Proof: test runner.
 3. **Showing:** panels, tabs, marks, notices and questions with blocks; tabs
    with a terminal program. Proof: pull requests and task board.
 4. **The Plugins dialog:** Installed.

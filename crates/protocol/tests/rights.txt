@@ -107,7 +107,9 @@ plugin.allow                             -              | -     -     -
 plugin.enable                            -              | -     -     -
 plugin.restart                           -              | -     -     -
 plugin.remove                            -              | -     -     -
+plugin.set                               -              | -     -     -
 plugin.add                               -              | -     -     -
+plugin.run                               -              | -     -     -
 window.use                               -              | -     -     -
 floon.stop                               -              | -     -     -
 disk.check_folder                        -              | -     -     -

@@ -11,6 +11,7 @@ mod hit;
 mod input;
 mod json;
 mod keys;
+mod plugin_keys;
 mod pointer;
 mod screen_guard;
 mod selection;

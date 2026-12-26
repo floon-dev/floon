@@ -235,6 +235,7 @@ impl Serialize for Answer {
             Self::File(file) => file.serialize(serializer),
             Self::Invited(invited) => invited.serialize(serializer),
             Self::PluginAdded(added) => added.serialize(serializer),
+            Self::PluginRan(ran) => ran.serialize(serializer),
             Self::Disk(reply) => reply.result(serializer).unwrap_or_else(|| Err(not_a_result())),
             Self::Database(DatabaseReply::Done | DatabaseReply::Removed) => {
                 serializer.serialize_map(Some(0))?.end()

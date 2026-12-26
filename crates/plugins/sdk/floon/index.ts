@@ -3,7 +3,17 @@
 
 import { Console } from "node:console";
 
-import { PROTOCOL_VERSION, type Events, type Methods, type Right } from "./protocol";
+import {
+  PROTOCOL_VERSION,
+  TOPICS,
+  type Calls,
+  type Events,
+  type Methods,
+  type Pane,
+  type PluginValue,
+  type Project,
+  type Right,
+} from "./protocol";
 
 export type * from "./protocol";
 
@@ -14,6 +24,13 @@ type Params<M extends keyof Methods> = Methods[M]["params"];
 /** Methods without parameters are called with the name alone. */
 type Given<P> = {} extends P ? [params?: P] : [params: P];
 type Handler<E extends keyof Events> = (event: Events[E]) => unknown;
+/** What a command was chosen for. */
+export type CommandTarget = Omit<Calls["command.run"]["params"], "command">;
+/** What a command does; what it returns is said to the user, in one line. */
+type CommandHandler = (at: CommandTarget) => string | void | Promise<string | void>;
+/** Events that tell how things are, not what happened. */
+type State = Extract<keyof Events, `${string}.changed`> | "workspace.activity" | "workspace.overview";
+type Settings = Record<string, PluginValue | undefined>;
 
 /** Why floon did not do what it was asked. */
 export class FloonError extends Error {
@@ -42,12 +59,21 @@ const waiting = new Map<number, Waiting>();
 const handlers = new Map<string, Handler<never>[]>();
 /** The last of each event that tells how things are, for who asks later. */
 const last = new Map<string, unknown>();
+const commands = new Map<string, CommandHandler>();
+/** Commands that came before the plugin said what they do. */
+const early = new Map<string, () => void>();
 let asked = 0;
 let subscribing = false;
+/** Settled once floon told what was subscribed to last. */
+let subscribed: Promise<void> = Promise.resolve();
+
+function say(message: object): void {
+  process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+}
 
 function send(method: string, params: unknown): Promise<never> {
   const id = ++asked;
-  process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+  say({ id, method, params });
   const called = new Error();
   return new Promise((resolve, reject) => waiting.set(id, { resolve, reject, called }));
 }
@@ -77,18 +103,14 @@ export const floon = {
    */
   on<E extends keyof Events>(event: E, handler: Handler<E>): void {
     const others = handlers.get(event);
-    if (others) {
-      others.push(handler as Handler<never>);
-      if (last.has(event)) queueMicrotask(() => void handle(event, handler as Handler<never>, last.get(event)));
-      return;
-    }
-    handlers.set(event, [handler as Handler<never>]);
-    if (subscribing) return;
+    handlers.set(event, [...(others ?? []), handler as Handler<never>]);
+    if (last.has(event)) queueMicrotask(() => void handle(event, handler as Handler<never>, last.get(event)));
+    if (others || !isTopic(event) || subscribing) return;
     subscribing = true;
     // Once for all that are added together.
-    queueMicrotask(async () => {
+    subscribed = Promise.resolve().then(async () => {
       subscribing = false;
-      const events = [...handlers.keys()] as Params<"events.subscribe">["events"];
+      const events = [...handlers.keys()].filter(isTopic);
       try {
         const told = await floon.call("events.subscribe", { events });
         for (const name of events) {
@@ -98,6 +120,35 @@ export const floon = {
         console.error(`Not told of ${events.join(", ")}:`, error);
       }
     });
+  },
+
+  /**
+   * How things are now, such as the projects by `workspace.changed`. Also
+   * right after the start, when no event came yet.
+   */
+  async now<E extends State>(event: E): Promise<Events[E]> {
+    if (!handlers.has(event)) floon.on(event, () => {});
+    if (!last.has(event)) await subscribed;
+    if (!last.has(event)) throw new Error(`Not told of ${event}: "rights" in plugin.toml does not allow it`);
+    return last.get(event) as Events[E];
+  },
+
+  /**
+   * Says what the command `id` of plugin.toml does. What `handler` returns is
+   * said to the user, and an error it throws too.
+   */
+  command(id: string, handler: CommandHandler): void {
+    commands.set(id, handler);
+    early.get(id)?.();
+  },
+
+  /**
+   * The plugin's settings, by id, as they are now. One without a value or a
+   * default is undefined. `plugin.settings` tells when the user changes one.
+   */
+  async settings<S extends Settings = Settings>(): Promise<S> {
+    await told;
+    return (last.get("plugin.settings") as Events["plugin.settings"]).settings as S;
   },
 
   /** What this plugin may do in floon. */
@@ -111,6 +162,23 @@ export const floon = {
   },
 };
 
+/** Settled once floon told the settings, which it does right away. */
+let heard = (): void => {};
+const told = new Promise<void>((resolve) => (heard = resolve));
+
+function isTopic(event: string): event is (typeof TOPICS)[number] {
+  return (TOPICS as readonly string[]).includes(event);
+}
+
+function tellsState(event: string): boolean {
+  return event.endsWith(".changed") || ["workspace.activity", "workspace.overview", "plugin.settings"].includes(event);
+}
+
+/** The terminals of a project, in the order of its tabs. */
+export function panesOf(project: Project): Pane[] {
+  return project.tabs.flatMap((tab) => ("panes" in tab ? tab.panes : []));
+}
+
 /** An error in a handler is printed, and the plugin goes on. */
 async function handle(event: string, handler: Handler<never>, params: unknown): Promise<void> {
   try {
@@ -118,6 +186,33 @@ async function handle(event: string, handler: Handler<never>, params: unknown): 
   } catch (error) {
     console.error(`${event}:`, error);
   }
+}
+
+/** Does what floon asks, and answers it. */
+async function answer(id: number, method: string, params: unknown): Promise<void> {
+  try {
+    if (method !== "command.run") throw new Error(`The plugin does not know ${method}`);
+    const { command, ...at } = params as Calls["command.run"]["params"];
+    const message = await (await handlerOf(command))(at);
+    say({ id, result: typeof message === "string" ? { message } : {} });
+  } catch (error) {
+    console.error(`${method}:`, error);
+    say({ id, error: { code: -32051, message: error instanceof Error ? error.message : String(error) } });
+  }
+}
+
+/** A plugin may still be starting, and say soon what its command does. */
+async function handlerOf(command: string): Promise<CommandHandler> {
+  if (!commands.has(command)) {
+    await new Promise<void>((resolve) => {
+      early.set(command, resolve);
+      setTimeout(resolve, 10_000);
+    });
+    early.delete(command);
+  }
+  const handler = commands.get(command);
+  if (!handler) throw new Error(`The plugin does not say what "${command}" does: floon.command("${command}", …)`);
+  return handler;
 }
 
 interface Message {
@@ -129,8 +224,10 @@ interface Message {
 }
 
 function receive({ id, method, params, result, error }: Message): void {
+  if (method !== undefined && id !== undefined) return void answer(id, method, params);
   if (method !== undefined) {
-    if (method.endsWith(".changed")) last.set(method, params);
+    if (tellsState(method)) last.set(method, params);
+    if (method === "plugin.settings") heard();
     for (const handler of handlers.get(method) ?? []) void handle(method, handler, params);
     return;
   }

@@ -1,12 +1,16 @@
 //! A picker over the terminals: for a new tab of a project, a terminal, a
 //! coding agent or one of its saved sessions to continue; or a branch of a
-//! repository to switch to, look through or delete, or a new one to make.
+//! repository to switch to, look through or delete, or a new one to make; or
+//! a command of a plugin to run.
 //! A search narrows long lists; the wheel scrolls.
 
 use std::{iter, path::PathBuf};
 
 use model::ProjectId;
-use protocol::{AgentSession, Branch, BranchPlace, Branches, Command, GitRequest, SyncedVersion};
+use protocol::{
+    AgentSession, Branch, BranchPlace, Branches, Command, GitRequest, Plugin, PluginCommand,
+    PluginMenu, PluginTarget, SyncedVersion,
+};
 use ratatui::{
     buffer::Buffer,
     layout::{Margin, Position, Rect},
@@ -20,6 +24,7 @@ use super::{
     text_width, truncate,
 };
 use crate::{
+    actions::Action,
     hit::{Hit, HitMap, Movable},
     widgets::{TextInput, scrollbar},
 };
@@ -40,6 +45,8 @@ pub enum Choice {
     NewTab(ProjectId),
     /// A branch of the repository to switch to.
     Branch(BranchChoice),
+    /// A command of a plugin to run, for this.
+    PluginCommand(PluginTarget),
 }
 
 /// The branches a picker offers, as the engine listed them.
@@ -62,6 +69,7 @@ pub enum Entry<'a> {
     Branch(BranchPlace, &'a Branch),
     /// Makes a branch: named like the search, where one is typed.
     NewBranch(&'a str),
+    PluginCommand(&'a Plugin, &'a PluginCommand),
 }
 
 impl Entry<'_> {
@@ -70,7 +78,10 @@ impl Entry<'_> {
     #[must_use]
     pub fn hint(&self) -> Option<&'static str> {
         match self {
-            Self::Branch(BranchPlace::Current, _) | Self::NewTab(_) | Self::NewBranch(_) => None,
+            Self::Branch(BranchPlace::Current, _)
+            | Self::NewTab(_)
+            | Self::NewBranch(_)
+            | Self::PluginCommand(..) => None,
             Self::Synced(_) => Some("Continue it here"),
             Self::Branch(_, branch) if branch.remote.is_some() => {
                 Some("Check out as a local branch")
@@ -111,12 +122,18 @@ impl Picker {
         Self::new(Choice::Branch(BranchChoice { repository, ..BranchChoice::default() }))
     }
 
+    /// The commands of the user's plugins, to run one for `at`.
+    #[must_use]
+    pub fn plugin_commands(at: PluginTarget) -> Self {
+        Self::new(Choice::PluginCommand(at))
+    }
+
     /// The branches it offers, if it offers branches.
     #[must_use]
     pub fn branch_choice(&mut self) -> Option<&mut BranchChoice> {
         match &mut self.of {
             Choice::Branch(choice) => Some(choice),
-            Choice::NewTab(_) => None,
+            Choice::NewTab(_) | Choice::PluginCommand(_) => None,
         }
     }
 
@@ -140,6 +157,7 @@ impl Picker {
             Choice::Branch(choice) => {
                 choice.branches.as_ref().map_or_else(Vec::new, |b| branch_entries(b, query))
             }
+            Choice::PluginCommand(at) => plugin_commands(ctx, at, query).collect(),
         }
     }
 
@@ -159,6 +177,21 @@ impl Picker {
         match (self.entries(ctx).get(index)?, &self.of) {
             (Entry::Synced(version), Choice::NewTab(project)) => {
                 Some((*project, version.version.clone()))
+            }
+            _ => None,
+        }
+    }
+
+    /// Running the plugin's command at `index`, if one is there.
+    #[must_use]
+    pub fn plugin_command(&self, index: usize, ctx: &ViewContext<'_>) -> Option<Action> {
+        match (self.entries(ctx).get(index)?, &self.of) {
+            (Entry::PluginCommand(plugin, command), Choice::PluginCommand(at)) => {
+                Some(Action::RunPlugin {
+                    plugin: plugin.id.clone(),
+                    command: command.id.clone(),
+                    at: at.clone(),
+                })
             }
             _ => None,
         }
@@ -332,6 +365,7 @@ pub fn render(
             format!("New tab · {name}")
         }
         Choice::Branch(choice) => branches::title(choice),
+        Choice::PluginCommand(_) => "Plugin commands".to_owned(),
     };
     let title_style = Style::new().add_modifier(Modifier::BOLD);
     let border = ctx.theme.float_border;
@@ -354,6 +388,7 @@ pub fn render(
             Choice::NewTab(_) => "No sessions match the search",
             Choice::Branch(BranchChoice { branches: None, .. }) => "Listing branches…",
             Choice::Branch(_) => "No branches match the search",
+            Choice::PluginCommand(_) => "No commands match the search",
         };
         put(buf, list.x + 2, list.y, text, ctx.theme.muted, list.right());
         return Some(cursor);
@@ -362,7 +397,7 @@ pub fn render(
         Choice::NewTab(project) => {
             Columns::of(ctx.state.sessions.of(*project), ctx.sync.versions(*project))
         }
-        Choice::Branch(_) => Columns { agent: 0, branch: 0 },
+        Choice::Branch(_) | Choice::PluginCommand(_) => Columns { agent: 0, branch: 0 },
     };
     let outside = ctx.theme.surface_color();
     let highlighted = picker.lit(ctx.hover);
@@ -384,10 +419,11 @@ pub fn render(
                 put(buf, row.x + 5, row.y, &label, style, row.right());
             }
             Entry::Branch(place, branch) => branches::row(row, *place, branch, buf, ctx),
+            Entry::PluginCommand(plugin, command) => command_row(row, plugin, command, buf, ctx),
             Entry::NewBranch(name) => {
                 let current = match &picker.of {
                     Choice::Branch(choice) => choice.branches.as_ref(),
-                    Choice::NewTab(_) => None,
+                    Choice::NewTab(_) | Choice::PluginCommand(_) => None,
                 };
                 let current = current.and_then(|branches| branches.current.as_deref());
                 branches::new_branch_row(row, name, current, buf, ctx);
@@ -442,6 +478,23 @@ fn synced<'a>(
     })
 }
 
+/// The commands of plugins that match `query`, by their title and plugin. One
+/// for files alone needs a file, which only its menu knows.
+fn plugin_commands<'a>(
+    ctx: &ViewContext<'a>,
+    at: &PluginTarget,
+    query: &str,
+) -> impl Iterator<Item = Entry<'a>> + use<'a> {
+    let has_file = at.file.is_some();
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    ctx.plugins.commands().filter_map(move |(plugin, command)| {
+        let text = format!("{} {}", command.title, plugin.about.name).to_lowercase();
+        let listed = (has_file || command.menus != [PluginMenu::File])
+            && words.iter().all(|word| text.contains(word.as_str()));
+        listed.then_some(Entry::PluginCommand(plugin, command))
+    })
+}
+
 /// The rows of the branches matching `query`: making a new one first
 /// while not searching; else last, named like the search, unless a local
 /// branch has that name.
@@ -472,6 +525,7 @@ fn footer(picker: &Picker, entries: &[Entry<'_>], rows: usize) -> String {
             let branches = entries.iter().filter(|e| matches!(e, Entry::Branch(..)));
             (branches.count(), "branch", "branches")
         }
+        Choice::PluginCommand(_) => (entries.len(), "command", "commands"),
     };
     let counted = format!("{counted} {}", if counted == 1 { one } else { many });
     match &picker.of {
@@ -479,7 +533,7 @@ fn footer(picker: &Picker, entries: &[Entry<'_>], rows: usize) -> String {
         Choice::NewTab(_) if entries.len() > rows => {
             format!("{counted} · scroll for more, or type to search")
         }
-        Choice::NewTab(_) => counted,
+        Choice::NewTab(_) | Choice::PluginCommand(_) => counted,
     }
 }
 
@@ -495,6 +549,7 @@ fn search_field(picker: &Picker, row: Rect, buf: &mut Buffer, ctx: &ViewContext<
         let hint = match picker.of {
             Choice::NewTab(_) => "Search sessions",
             Choice::Branch(_) => "Search branches",
+            Choice::PluginCommand(_) => "Search commands",
         };
         put(buf, text.x, text.y, hint, ctx.theme.muted, text.right());
         Position::new(text.x, text.y)
@@ -570,6 +625,25 @@ fn session_row(
     text.label(buf, &session.title, Style::new());
 }
 
+/// Columns of a command's key ("Ctrl+Shift+T").
+const KEY_WIDTH: u16 = 12;
+
+/// A plugin's command: its title, then its plugin and its key in columns.
+fn command_row(
+    row: Rect,
+    plugin: &Plugin,
+    command: &PluginCommand,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+) {
+    let mut text = Row::new(row, row.x + 2, row.right().saturating_sub(2)).min_label(MIN_TITLE);
+    let key = ctx.plugin_keys.label_of(&plugin.id, &command.id).unwrap_or_default();
+    text.column(buf, KEY_WIDTH, key, ctx.theme.muted, Align::Right);
+    let names = ctx.plugins.commands().map(|(plugin, _)| text_width(&plugin.about.name));
+    text.column(buf, names.max().unwrap_or(0), &plugin.about.name, ctx.theme.muted, Align::Left);
+    text.label(buf, &command.title, Style::new());
+}
+
 /// A version synced elsewhere, laid out like a saved session: the sync
 /// icon and its title; when, and where it was synced, its branch and
 /// agent in the columns. `newer` where it went on elsewhere.
@@ -627,7 +701,7 @@ mod tests {
                 .map(|entry| match entry {
                     Entry::NewBranch(name) => format!("new {name}"),
                     Entry::Branch(_, branch) => branch.name.clone(),
-                    Entry::NewTab(_) | Entry::Synced(_) => unreachable!(),
+                    _ => unreachable!(),
                 })
                 .collect()
         };

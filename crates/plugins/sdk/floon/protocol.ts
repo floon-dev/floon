@@ -536,10 +536,29 @@ export interface Methods {
   "plugin.remove": { params: {
     plugin: PluginId;
   }; result: Done };
+  /** Sets one of a plugin's settings; without a value, back to its default. */
+  "plugin.set": { params: {
+    plugin: PluginId;
+    /** Its id. */
+    setting: string;
+    value?: PluginValue | null;
+  }; result: Done };
   /** Adds a plugin. It runs once it is allowed what it asks for. */
   "plugin.add": { params: {
     source: PluginSource;
   }; result: PluginAdded };
+  /** Runs a command of a plugin's; one that starts when it is used starts for it. Answered once the plugin is done with it. */
+  "plugin.run": { params: {
+    /** Its id. */
+    command: string;
+    /** The file or folder. */
+    file?: string | null;
+    /** The terminal. */
+    pane?: PaneId | null;
+    plugin: PluginId;
+    /** The project it was chosen in. */
+    project?: ProjectId | null;
+  }; result: PluginRan };
   /** How the user is at the sender's window. */
   "window.use": { params: {
     change: WindowUse;
@@ -654,6 +673,10 @@ export interface Events {
     origin: string;
     project: ProjectId;
   };
+  /** For a plugin: what its settings are, by id; those with neither a value nor a default are left out. Told once it is connected, and whenever the user changes one. */
+  "plugin.settings": {
+    settings: Record<string, PluginValue>;
+  };
   /** The workspace or the receiver's view of it changed; carries both, complete, so that they never disagree. */
   "workspace.changed": {
     view: View;
@@ -763,6 +786,44 @@ export interface Events {
   /** All terminals are stopped and the workspace and view are saved. */
   "floon.stopped": {};
 }
+
+/** What floon asks of a plugin, by method. */
+export interface Calls {
+  /** Run a command of the plugin's, which the user chose. */
+  "command.run": { params: {
+    /** Its id. */
+    command: string;
+    /** The file or folder. */
+    file?: string | null;
+    /** The terminal. */
+    pane?: PaneId | null;
+    /** The project it was chosen in. */
+    project?: ProjectId | null;
+  }; result: PluginRan };
+}
+
+/** The events a plugin subscribes to; the others come by themselves. */
+export const TOPICS: readonly Topic[] = [
+  "workspace.changed",
+  "workspace.activity",
+  "workspace.overview",
+  "agent.attention",
+  "database.edits",
+  "git.busy",
+  "screenshot.changed",
+  "agent.sessions",
+  "floon.failed",
+  "floon.problem",
+  "sharing.changed",
+  "sharing.joined",
+  "sharing.shared",
+  "sharing.unshared",
+  "sync.changed",
+  "device.changed",
+  "visit.changed",
+  "update.changed",
+  "plugin.changed",
+];
 
 /** Whether a statement may change the database. */
 export type Access = "read_only" | "read_write";
@@ -1897,7 +1958,7 @@ export type EntryKind = "folder" | "file";
  * What kind of thing went wrong, for a client to react to; the
  * message says it for people. By name in an error's `data.kind`.
  */
-export type ErrorCode = "parse_error" | "invalid_request" | "method_not_found" | "invalid_params" | "internal" | "not_initialized" | "unsupported_protocol" | "window_open" | "not_allowed" | "not_found" | "cancelled" | "not_a_folder" | "cannot_start" | "cannot_change_file" | "cannot_read_file" | "cannot_save" | "no_agent" | "question_gone" | "git_refused" | "git_failed" | "database_failed" | "unknown_host" | "needs_confirmation" | "transaction_over" | "change_failed" | "plugin_refused";
+export type ErrorCode = "parse_error" | "invalid_request" | "method_not_found" | "invalid_params" | "internal" | "not_initialized" | "unsupported_protocol" | "window_open" | "not_allowed" | "not_found" | "cancelled" | "not_a_folder" | "cannot_start" | "cannot_change_file" | "cannot_read_file" | "cannot_save" | "no_agent" | "question_gone" | "git_refused" | "git_failed" | "database_failed" | "unknown_host" | "needs_confirmation" | "transaction_over" | "change_failed" | "plugin_refused" | "plugin_failed";
 
 /**
  * What a tool changed in a file: the parts that changed, with the lines
@@ -2527,6 +2588,7 @@ export type Plugin = {
   about: PluginAbout;
   /** What it asks for. */
   access: PluginAccess;
+  commands?: Array<PluginCommand>;
   /** Whether the user turned it on. */
   enabled: boolean;
   /**
@@ -2535,6 +2597,7 @@ export type Plugin = {
    */
   full_access: boolean;
   id: PluginId;
+  settings?: Array<PluginSetting>;
   source: PluginSource;
   state: PluginState;
 };
@@ -2584,8 +2647,27 @@ export type PluginAdded = {
 /** What a plugin is for, to find it by. */
 export type PluginCategory = "agents" | "appearance" | "databases" | "files" | "git" | "notifications" | "productivity" | "services" | "testing" | "other";
 
+/** Something the user may have a plugin do. */
+export type PluginCommand = {
+  /** Names it within the plugin, e.g. `run-tests`. */
+  id: string;
+  /** The menus it is in, beside the list of all commands. */
+  menus?: Array<PluginMenu>;
+  /** As the user reads it, e.g. `Run the tests`. */
+  title: string;
+};
+
 /** Names a plugin, as its manifest does, e.g. `ci-status`. */
 export type PluginId = string;
+
+/** A menu a plugin's command may be in. */
+export type PluginMenu = "project" | "terminal" | "file";
+
+/** What came of a command. */
+export type PluginRan = {
+  /** Said to the user, in one line; nothing where that shows by itself. */
+  message?: string | null;
+};
 
 /**
  * What the user does about their plugins. What comes of it shows in
@@ -2618,7 +2700,50 @@ export type PluginRequest = {
   params: {
     plugin: PluginId;
   };
+} | {
+  method: "plugin.run";
+  /** What a command was chosen for, as far as it was for something. */
+  params: {
+    /** Its id. */
+    command: string;
+    /** The file or folder. */
+    file?: string | null;
+    /** The terminal. */
+    pane?: PaneId | null;
+    plugin: PluginId;
+    /** The project it was chosen in. */
+    project?: ProjectId | null;
+  };
+} | {
+  method: "plugin.set";
+  params: {
+    plugin: PluginId;
+    /** Its id. */
+    setting: string;
+    value?: PluginValue | null;
+  };
 };
+
+/** Something about a plugin the user may set. */
+export type PluginSetting = {
+  /** More about it, in a sentence. */
+  description?: string | null;
+  /** Names it within the plugin, e.g. `token`. */
+  id: string;
+  /** Whether the user set it. */
+  is_set: boolean;
+  kind: PluginSettingKind;
+  /** What there is to choose from, for a choice. */
+  options?: Array<string>;
+  title: string;
+  /**
+   * What counts now: what the user set, or its default. Never told of a
+   * secret.
+   */
+  value?: PluginValue | null;
+};
+
+export type PluginSettingKind = "text" | "secret" | "number" | "switch" | "choice";
 
 /** Where a plugin comes from. */
 export type PluginSource = {
@@ -2631,6 +2756,8 @@ export type PluginState = {
 } | {
   is: "asks";
 } | {
+  is: "waiting";
+} | {
   is: "preparing";
 } | {
   is: "starting";
@@ -2642,6 +2769,9 @@ export type PluginState = {
   is: "failed";
   message: string;
 };
+
+/** What a setting is set to. */
+export type PluginValue = boolean | number | string;
 
 /** The user's plugins, and how they are. */
 export type Plugins = {

@@ -2,7 +2,7 @@
 //! disk it is: it never looks itself. What the user did goes on with the
 //! answer.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use model::Axis;
 use protocol::{Command, DiskReply, DiskRequest, EntryKind, Launch, RequestId};
@@ -134,9 +134,21 @@ impl App {
             text,
             changed: self.tools.files.has_diff(&menu.file),
         };
-        let project = self.snapshot().active_project().map(|project| project.id);
-        let entries = actions::file_menu(entry, menu.root.as_deref(), project);
+        let entries = self.file_menu(entry, menu.root.as_deref());
         self.menu = Some(Menu::new(menu.at, entries));
+    }
+
+    /// The menu of a file or folder, with what plugins add to it.
+    pub(super) fn file_menu(
+        &self,
+        entry: actions::FileEntry<'_>,
+        root: Option<&Path>,
+    ) -> Vec<actions::MenuEntry> {
+        let project = self.snapshot().active_project().map(|project| project.id);
+        let of_plugins = self.file_plugin_entries(entry.path);
+        let mut entries = actions::file_menu(entry, root, project);
+        entries.extend(of_plugins);
+        entries
     }
 
     /// Asks whether `folder`, typed in the dialog open, can be a

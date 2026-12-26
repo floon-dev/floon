@@ -1,23 +1,27 @@
 //! A plugin's `plugin.toml`: what it is, how it runs, and what it asks for.
 
 use std::{
+    collections::BTreeSet,
     fmt::Write as _,
     io::Read,
     path::{Component, Path, PathBuf},
 };
 
 use protocol::{
-    PluginAbout, PluginAccess, PluginCategory, PluginId, Right, wire::PROTOCOL_VERSION,
+    PluginAbout, PluginAccess, PluginCategory, PluginCommand, PluginId, PluginMenu, PluginSetting,
+    PluginSettingKind, PluginValue, Right, wire::PROTOCOL_VERSION,
 };
 use serde::Deserialize;
 
-use crate::{access, proxy::Host};
+use crate::{access, proxy::Host, settings};
 
 /// The manifest's name in a plugin's folder.
 pub const MANIFEST: &str = "plugin.toml";
 
 /// The most pictures a plugin shows of itself.
 const MOST_IMAGES: usize = 8;
+/// The most commands, and the most settings.
+const MOST_ENTRIES: usize = 30;
 const ICON_BYTES: u64 = 512 * 1024;
 const IMAGE_BYTES: u64 = 5 * 1024 * 1024;
 
@@ -29,6 +33,21 @@ pub struct Manifest {
     /// What it asks for.
     pub access: PluginAccess,
     pub(crate) program: Program,
+    pub(crate) starts: Starts,
+    pub(crate) commands: Vec<PluginCommand>,
+    /// Each at its default.
+    pub(crate) settings: Vec<PluginSetting>,
+}
+
+/// When a plugin's program starts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Starts {
+    /// With floon, and it goes on running.
+    #[default]
+    Always,
+    /// For its commands, and it ends after them.
+    WhenUsed,
 }
 
 /// What of a plugin runs.
@@ -51,6 +70,8 @@ struct Written {
     protocol: u32,
     main: Option<PathBuf>,
     run: Option<Vec<String>>,
+    #[serde(default)]
+    start: Starts,
 
     #[serde(default)]
     rights: Vec<Right>,
@@ -71,6 +92,32 @@ struct Written {
     icon: Option<PathBuf>,
     #[serde(default)]
     images: Vec<PathBuf>,
+
+    #[serde(default)]
+    commands: Vec<WrittenCommand>,
+    #[serde(default)]
+    settings: Vec<WrittenSetting>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WrittenCommand {
+    id: String,
+    title: String,
+    #[serde(default)]
+    menus: Vec<PluginMenu>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WrittenSetting {
+    id: String,
+    title: String,
+    description: Option<String>,
+    kind: PluginSettingKind,
+    #[serde(default)]
+    options: Vec<String>,
+    default: Option<PluginValue>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -118,6 +165,11 @@ impl Manifest {
             unlimited: matches!(written.access, Some(Access::Full)),
         };
         wrong.check_pictures(folder, written.icon.as_deref(), &written.images);
+        let commands = wrong.commands(written.commands);
+        let settings = wrong.settings(written.settings);
+        if written.start == Starts::WhenUsed && commands.is_empty() {
+            wrong.add("start", "only a plugin with commands is used");
+        }
         let Some(program) = program.filter(|_| wrong.0.is_empty()) else {
             return Err(wrong.0);
         };
@@ -137,6 +189,9 @@ impl Manifest {
             },
             access,
             program,
+            starts: written.start,
+            commands,
+            settings,
         })
     }
 }
@@ -153,28 +208,90 @@ impl Wrong {
         let _ = write!(self.0, "{MANIFEST}: `{key}`: {why}");
     }
 
-    fn check_texts(&mut self, written: &Written) {
+    /// Checks what names something, for programs.
+    fn id(&mut self, key: &str, id: &str) {
         let letter = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
-        let id = &written.id;
         if !(2..=40).contains(&id.len())
             || !id.chars().all(letter)
             || !id.starts_with(|c: char| c.is_ascii_lowercase())
             || id.ends_with('-')
         {
-            self.add("id", "2 to 40 lowercase letters, digits and dashes, a letter first");
+            let why = "2 to 40 lowercase letters, digits and dashes, a letter first";
+            self.add(key, format!("{why}, not {id:?}"));
         }
-        let mut line = |key, text: Option<&String>, most| {
-            let Some(text) = text else { return };
-            if text.trim().is_empty() || text.chars().any(char::is_control) {
-                self.add(key, "one line of text");
-            } else if text.chars().count() > most {
-                self.add(key, format!("at most {most} characters"));
+    }
+
+    /// Checks one line of text for people.
+    fn line(&mut self, key: &str, text: Option<&String>, most: usize) {
+        let Some(text) = text else { return };
+        if text.trim().is_empty() || text.chars().any(char::is_control) {
+            self.add(key, "one line of text");
+        } else if text.chars().count() > most {
+            self.add(key, format!("at most {most} characters"));
+        }
+    }
+
+    /// Checks that `ids` are ids, each there once.
+    fn ids<'a>(&mut self, key: &str, ids: impl ExactSizeIterator<Item = &'a String>) {
+        if ids.len() > MOST_ENTRIES {
+            self.add(key, format!("at most {MOST_ENTRIES}"));
+        }
+        let mut seen = BTreeSet::new();
+        for id in ids {
+            self.id(key, id);
+            if !seen.insert(id) {
+                self.add(key, format!("{id} is there twice"));
             }
+        }
+    }
+
+    fn commands(&mut self, written: Vec<WrittenCommand>) -> Vec<PluginCommand> {
+        self.ids("commands", written.iter().map(|command| &command.id));
+        let command = |WrittenCommand { id, title, menus }| {
+            self.line("commands", Some(&title), 40);
+            PluginCommand { id, title, menus }
         };
-        line("name", Some(&written.name), 40);
-        line("description", Some(&written.description), 160);
-        line("author", written.author.as_ref(), 80);
-        line("license", written.license.as_ref(), 80);
+        written.into_iter().map(command).collect()
+    }
+
+    fn settings(&mut self, written: Vec<WrittenSetting>) -> Vec<PluginSetting> {
+        self.ids("settings", written.iter().map(|setting| &setting.id));
+        let setting = |WrittenSetting { id, title, description, kind, options, default }| {
+            self.line("settings", Some(&title), 40);
+            self.line("settings", description.as_ref(), 160);
+            for option in &options {
+                self.line("settings", Some(option), 40);
+            }
+            if (kind == PluginSettingKind::Choice) == options.is_empty() {
+                self.add("settings", format!("{id}: `options` are for a choice, which needs some"));
+            }
+            if kind == PluginSettingKind::Secret && default.is_some() {
+                self.add("settings", format!("{id}: a secret has no default"));
+            }
+            // Always one or the other: there is no third to handle.
+            let value = default.or_else(|| match kind {
+                PluginSettingKind::Switch => Some(PluginValue::Switch(false)),
+                PluginSettingKind::Choice => options.first().cloned().map(PluginValue::Text),
+                _ => None,
+            });
+            let is_set = false;
+            let setting = PluginSetting { id, title, description, kind, options, value, is_set };
+            if let Some(Err(why)) =
+                setting.value.as_ref().map(|value| settings::fits(&setting, value))
+            {
+                self.add("settings", format!("{}: its default: {why}", setting.id));
+            }
+            setting
+        };
+        written.into_iter().map(setting).collect()
+    }
+
+    fn check_texts(&mut self, written: &Written) {
+        self.id("id", &written.id);
+        self.line("name", Some(&written.name), 40);
+        self.line("description", Some(&written.description), 160);
+        self.line("author", written.author.as_ref(), 80);
+        self.line("license", written.license.as_ref(), 80);
         if semver::Version::parse(&written.version).is_err() {
             self.add("version", "three numbers, such as 1.0.0");
         }
@@ -400,6 +517,61 @@ icon = "no.png"
         let php = both.replace("main = \"main.ts\"", "");
         let program = Program::Command(vec!["php".into(), "main.php".into()]);
         assert_eq!(read(&folder(), &php).unwrap().program, program);
+    }
+
+    #[test]
+    fn commands_and_settings_are_read() {
+        let text = SMALL.to_owned()
+            + r#"
+start = "when_used"
+[[commands]]
+id = "run"
+title = "Run the tests"
+menus = ["project", "terminal"]
+[[settings]]
+id = "token"
+title = "Token"
+kind = "secret"
+[[settings]]
+id = "often"
+title = "How often"
+kind = "choice"
+options = ["always", "never"]
+"#;
+        let manifest = read(&folder(), &text).unwrap();
+        assert_eq!(manifest.starts, Starts::WhenUsed);
+        assert_eq!(manifest.commands[0].menus, [PluginMenu::Project, PluginMenu::Terminal]);
+        assert_eq!(manifest.settings[0].value, None);
+        assert_eq!(manifest.settings[1].value, Some(PluginValue::Text("always".into())));
+    }
+
+    #[test]
+    fn commands_and_settings_that_cannot_be_are_named() {
+        let text = SMALL.to_owned()
+            + r#"
+start = "when_used"
+[[settings]]
+id = "many"
+title = "Many"
+kind = "number"
+default = "three"
+[[settings]]
+id = "many"
+title = "Many"
+kind = "choice"
+[[settings]]
+id = "Key"
+title = "Key"
+kind = "secret"
+default = "x"
+"#;
+        let wrong = read(&folder(), &text).unwrap_err();
+        for why in ["`start`", "twice", "\"Key\"", "many: its default", "needs some", "no default"]
+        {
+            assert!(wrong.contains(why), "{why} in {wrong}");
+        }
+        let unknown = format!("{SMALL}[[commands]]\nid = \"run\"\ntitle = \"Run\"\nkey = \"x\"");
+        assert!(read(&folder(), &unknown).unwrap_err().contains("unknown field `key`"));
     }
 
     #[cfg(unix)]

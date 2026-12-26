@@ -43,7 +43,19 @@ fn types(document: &Value) -> String {
         let name = event["name"].as_str().unwrap();
         let _ = writeln!(out, "  \"{name}\": {};", params(event, 1));
     }
-    out.push_str("}\n");
+    out.push_str("}\n\n/** What floon asks of a plugin, by method. */\nexport interface Calls {\n");
+    for call in document["x-plugin-calls"].as_array().unwrap() {
+        comment(&mut out, call, 1);
+        let name = call["name"].as_str().unwrap();
+        let params = params(call, 1);
+        let result = of(&call["result"]["schema"], 1);
+        let _ = writeln!(out, "  \"{name}\": {{ params: {params}; result: {result} }};");
+    }
+    out.push_str("}\n\n/** The events a plugin subscribes to; the others come by themselves. */\n");
+    let topics = document["x-events"].as_array().unwrap().iter();
+    let topics = topics.filter(|event| event["x-subscribe"] == true);
+    let topics: Vec<_> = topics.map(|event| format!("  {},\n", event["name"])).collect();
+    let _ = writeln!(out, "export const TOPICS: readonly Topic[] = [\n{}];", topics.concat());
     for (name, schema) in document["components"]["schemas"].as_object().unwrap() {
         out.push('\n');
         comment(&mut out, schema, 0);

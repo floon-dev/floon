@@ -21,7 +21,9 @@ mod sandbox;
 mod scaffold;
 mod sdk;
 mod service;
+mod settings;
 mod watch;
+mod work;
 
 use std::path::{Path, PathBuf};
 
@@ -56,6 +58,11 @@ impl Folders {
     /// The user's plugins, and what each may do.
     fn list(&self) -> PathBuf {
         self.data.join("plugins.json")
+    }
+
+    /// What the user set for their plugins, secrets among it.
+    fn settings(&self) -> PathBuf {
+        self.data.join("settings.json")
     }
 
     /// What `plugin` keeps, the one folder it may write to.

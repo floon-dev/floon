@@ -5,7 +5,7 @@
 //! socket.
 
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     path::PathBuf,
     sync::Arc,
     time::Duration,
@@ -13,8 +13,8 @@ use std::{
 
 use model::PaneId;
 use protocol::{
-    Answer, Command, ErrorCode, Event, Failure, FileData, Grant, RequestId, Right, Rights,
-    ScreenUpdate, Topics, VisitRequest,
+    Answer, Command, ErrorCode, Event, Failure, FileData, Grant, PluginCall, PluginValue,
+    RequestId, Right, Rights, ScreenUpdate, Topics, VisitRequest,
     wire::{
         ClientMessage, Id, Initialize, Initialized, NotUnderstood, Notification, PROTOCOL_REVISION,
         PROTOCOL_VERSION, Program, PushAddress, ServerMessage, UnsupportedProtocolData,
@@ -27,7 +27,7 @@ use tokio::{
     time::Instant,
 };
 
-use crate::{Client, ClientOptions, EngineHandle, ScreenSource, attachments};
+use crate::{Client, ClientOptions, Due, EngineHandle, ScreenSource, attachments, calls::Calls};
 
 /// How often a watched screen is sent at most: often enough to follow an
 /// agent's output, rarely enough that a busy terminal costs little.
@@ -80,6 +80,8 @@ pub struct WireClient {
     window: Option<WindowPlace>,
     /// Held while it is.
     in_window: Option<OwnedSemaphorePermit>,
+    /// What floon asked of it, for a plugin.
+    calls: Calls,
 }
 
 /// A message on its way to a client as a line of JSON. It is written bit by
@@ -230,6 +232,7 @@ impl WireClient {
             notifications: None,
             window: None,
             in_window: None,
+            calls: Calls::default(),
         }
     }
 
@@ -263,6 +266,30 @@ impl WireClient {
         self.client.is_some()
     }
 
+    /// Asks a plugin to do something; what comes of it is `due`.
+    pub fn call(&mut self, call: PluginCall, due: Due) {
+        let message = self.calls.ask(call, due);
+        self.ready.push_back(message);
+    }
+
+    /// How many calls the plugin has not answered yet.
+    #[must_use]
+    pub fn calls(&self) -> usize {
+        self.calls.waiting()
+    }
+
+    /// Says of all calls not answered that nothing comes of them any more,
+    /// and why.
+    pub fn give_up_calls(&mut self, why: &str) {
+        self.calls.give_up(why);
+    }
+
+    /// Tells a plugin what its settings are.
+    pub fn tell_settings(&mut self, settings: BTreeMap<String, PluginValue>) {
+        let told = Notification::PluginSettings { settings };
+        self.ready.push_back(ServerMessage::Notification(told));
+    }
+
     /// How many answers it is still to be given.
     #[must_use]
     pub fn owes(&self) -> usize {
@@ -281,6 +308,7 @@ impl WireClient {
                 Err(failure) => self.fail(Some(id), failure),
             },
             Ok(ClientMessage::Request { id, command }) => self.request(id, command),
+            Ok(ClientMessage::Answer { id, outcome }) => self.calls.answered(&id, outcome),
             Err(NotUnderstood { id, answered: true, failure, .. }) => self.fail(id, failure),
             Err(NotUnderstood { failure, .. }) => tracing::debug!(?failure, "not understood"),
         }

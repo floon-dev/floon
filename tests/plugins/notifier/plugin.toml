@@ -12,3 +12,9 @@ author = "floon"
 license = "MIT"
 categories = ["notifications", "agents"]
 icon = "icon.svg"
+
+[[settings]]
+id = "token"
+title = "Access token"
+description = "Only for a topic that asks for one"
+kind = "secret"

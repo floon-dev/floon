@@ -8,13 +8,16 @@ use std::{
 
 use crossterm::event::{KeyModifiers, MouseButton as CtButton, MouseEvent, MouseEventKind};
 use model::{Axis, PaneId, PanelKind, ProjectId, Side, TabId, Target, Tool};
-use protocol::{ChangeRowKind, Command, EntryKind, FileStatus, PaneInput, RowKind, ViewCommand};
+use protocol::{
+    ChangeRowKind, Command, EntryKind, FileStatus, PaneInput, PluginMenu, PluginTarget, RowKind,
+    ViewCommand,
+};
 use ratatui::layout::{Position, Rect};
 use screen::{MouseAction, MouseButton, MouseInput, Scroll};
 
 use super::{App, Drag, disk::FileMenu};
 use crate::{
-    actions::{self, Action},
+    actions::{self, Action, MenuEntry},
     hit::{DialogButton, GitCount, Hit, Movable, PaneButton, SheetHit, ShellButton},
     input::{modifiers, mouse_button},
     pointer::Pointer,
@@ -636,7 +639,8 @@ impl App {
                 return false;
             }
             ShellButton::Shortcuts => {
-                let lines = crate::views::shortcuts::lines(&self.options.config.keys);
+                let lines =
+                    crate::views::shortcuts::lines(&self.options.config.keys, &self.plugins);
                 self.dialog =
                     Some(crate::views::dialog::Dialog::table("Keyboard shortcuts", lines));
                 return false;
@@ -1049,23 +1053,19 @@ impl App {
 
     pub(super) fn open_context_menu(&mut self, hit: Hit, at: Position) {
         let entries = match hit {
-            Hit::Project(project) => actions::project_menu(project),
+            Hit::Project(project) => self.project_menu(project),
             Hit::Tab(tab) | Hit::SidebarTab(tab) | Hit::CloseTab(tab) => {
-                let only = self.only_pane(tab).map(|pane| (pane, self.offers(pane)));
-                actions::tab_menu(tab, only)
+                self.tab_menu(tab, self.only_pane(tab))
             }
             // The buttons of a tab's only terminal are on the tab.
             Hit::PaneButton(pane, _) if let Some(tab) = self.alone(pane) => {
-                actions::tab_menu(tab, Some((pane, self.offers(pane))))
+                self.tab_menu(tab, Some(pane))
             }
             Hit::PaneBody(pane)
             | Hit::PaneHeader(pane)
             | Hit::PaneButton(pane, _)
             | Hit::Scrollbar(pane)
-            | Hit::Inbox(pane) => {
-                let has_selection = self.selection.is_some_and(|s| s.pane == pane && !s.is_empty());
-                actions::pane_menu(pane, has_selection, self.alone(pane), self.offers(pane))
-            }
+            | Hit::Inbox(pane) => self.pane_menu(pane),
             Hit::Screenshot(index) => match self.shelf.get(index) {
                 Some(shot) => actions::screenshot_menu(&shot.path),
                 None => return,
@@ -1089,8 +1089,7 @@ impl App {
                     text: false,
                     changed: self.tools.files.has_diff(&row.path),
                 };
-                let project = self.snapshot().active_project().map(|p| p.id);
-                actions::file_menu(entry, root, project)
+                self.file_menu(entry, root)
             }
             Hit::FileMatch(index) => {
                 self.tools.focus(Some(Tool::Files));
@@ -1107,8 +1106,7 @@ impl App {
                     text: false,
                     changed: self.tools.files.has_diff(&found.path),
                 };
-                let project = self.snapshot().active_project().map(|p| p.id);
-                actions::file_menu(entry, Some(&found.root), project)
+                self.file_menu(entry, Some(&found.root))
             }
             Hit::ChangeRow(index) | Hit::ChangeCheck(index) => {
                 self.tools.focus(Some(Tool::Git));
@@ -1116,7 +1114,10 @@ impl App {
                 let Some(row) = self.tools.changes.list.rows.get(index) else { return };
                 let ChangeRowKind::File { path, status, .. } = &row.kind else { return };
                 let cwd = self.tools.files.root_containing(path).or(Some(&row.repository));
-                actions::change_menu(path, *status == FileStatus::Deleted, cwd)
+                let of_plugins = self.file_plugin_entries(path);
+                let mut entries = actions::change_menu(path, *status == FileStatus::Deleted, cwd);
+                entries.extend(of_plugins);
+                entries
             }
             Hit::Sheet(crate::hit::SheetHit::Cell(row, column)) => {
                 let Some(shown) = self.shown_sheet() else { return };
@@ -1142,6 +1143,27 @@ impl App {
             _ => return,
         };
         self.menu = Some(Menu::new(at, entries));
+    }
+
+    fn project_menu(&self, project: ProjectId) -> Vec<MenuEntry> {
+        let at = PluginTarget { project: Some(project), ..PluginTarget::default() };
+        let mut entries = actions::project_menu(project);
+        entries.extend(self.plugin_entries(PluginMenu::Project, &at));
+        entries
+    }
+
+    /// `only` is the terminal of a tab with one.
+    fn tab_menu(&self, tab: TabId, only: Option<PaneId>) -> Vec<MenuEntry> {
+        let mut entries = actions::tab_menu(tab, only.map(|pane| (pane, self.offers(pane))));
+        entries.extend(only.into_iter().flat_map(|pane| self.pane_plugin_entries(pane)));
+        entries
+    }
+
+    fn pane_menu(&self, pane: PaneId) -> Vec<MenuEntry> {
+        let selected = self.selection.is_some_and(|s| s.pane == pane && !s.is_empty());
+        let mut entries = actions::pane_menu(pane, selected, self.alone(pane), self.offers(pane));
+        entries.extend(self.pane_plugin_entries(pane));
+        entries
     }
 }
 

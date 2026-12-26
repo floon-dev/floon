@@ -36,8 +36,8 @@ class Plugins(Floon):
         (self.data / "plugins").mkdir(parents=True)
         (self.data / "plugins/tools").symlink_to(TOOLS)
 
-    def plugin(self, *args, code=0):
-        return self.cli("plugin", *args, code=code)
+    def plugin(self, *args, **options):
+        return self.cli("plugin", *args, **options)
 
     def copy(self, plugin, **does):
         """One of the test plugins, in a folder of its own."""
@@ -141,7 +141,7 @@ def life():
         assert "](../" not in guide and "agent.prompt" in f.plugin("docs", "--reference")
         (f.project / "early/main.ts").write_text(re.search("```ts\n(.*?)```", guide, re.S)[1])
         assert "Right" in f.plugin("check", "early")
-        for plugin in ("notifier", "notifier-php", "troublemaker"):
+        for plugin in ("notifier", "notifier-php", "test-runner", "troublemaker"):
             assert "Right" in f.plugin("check", f.copy(plugin))
 
 
@@ -252,12 +252,164 @@ def ends():
         f.until(lambda: not ours(folder), "its programs ended", 5)
 
 
+def commands():
+    """A plugin's commands run from menus, the list, a key and the command
+    line, for the project, terminal or file they are chosen for."""
+    with Plugins("plugin-commands") as f:
+        config = f.config.read_text()
+        f.config.write_text(config + '\n[keys.plugins]\n"test-runner.run" = "alt+t"\n')
+        f.start()
+        f.see("project$")
+        f.plugin("add", f.copy("test-runner"), "--yes")
+        f.is_("test-runner", "running")
+        assert "Run the tests" in f.plugin("run", "test-runner")
+        f.plugin("set", "test-runner", "tests", "echo ran >> ran.txt")
+        ran = lambda: (f.project / "ran.txt").read_text().count("ran") if (f.project / "ran.txt").exists() else 0
+        passed = "Test runner: The tests of project pass"
+        # Its own key.
+        f.key("M-t")
+        f.see(passed)
+        assert ran() == 1
+        f.gone(passed, 15)
+        # The menu of a terminal.
+        f.click("project$", button=2)
+        f.see("Run the tests", "Alt+T")
+        f.click("Run the tests")
+        f.until(lambda: ran() == 2, "run from the menu")
+        f.see(passed)
+        f.gone(passed, 15)
+        # The list, by a search.
+        f.key("M-x")
+        f.see("Plugin commands", "Test runner")
+        f.type("tests runner")
+        f.see("Run the tests")
+        f.key("Enter")
+        f.until(lambda: ran() == 3, "run from the list")
+        # The command line, in a project's folder and by its name.
+        assert "The tests of project pass" in f.plugin("run", "test-runner", "run")
+        assert "The tests of project pass" in f.plugin("run", "Test runner", "run", "--project", "project")
+        assert ran() == 5
+        # What goes wrong is said, wherever it was run.
+        f.plugin("set", "test-runner", "tests", "echo two broke; exit 1")
+        assert "The tests of project fail: two broke" in f.plugin("run", "test-runner", "run", code=1)
+        f.key("M-t")
+        f.see("The tests of project fail: two broke")
+        assert "no command" in f.plugin("run", "test-runner", "nothing", code=1)
+        # A menu has room for some, and leads to the rest.
+        many = f.dir / "plugins/many"
+        many.mkdir(parents=True)
+        (many / "plugin.toml").write_text(
+            'id = "many"\nname = "Many"\ndescription = "Has many commands"\nversion = "1.0.0"\nprotocol = 3\n'
+            'main = "main.ts"\nstart = "when_used"\n'
+            + "".join(f'[[commands]]\nid = "c{n}0"\ntitle = "Command {n}"\nmenus = ["terminal"]\n' for n in range(9)))
+        (many / "main.ts").write_text(
+            'import { floon } from "floon";\nfloon.command("c80", ({ pane }) => pane ? "here" : "nowhere");\n')
+        f.plugin("add", many, "--yes")
+        f.click("project$", button=2)
+        f.click("More commands…")
+        f.see("Plugin commands")
+        f.type("command 8")
+        f.gone("Command 7")
+        f.key("Enter")
+        f.see("Many: here")
+        # Without its plugin, a key is the terminal's again.
+        f.plugin("disable", "test-runner")
+        f.run("cat -v")
+        f.key("M-t")
+        f.see("^[t")
+        f.quit()
+
+
+def settings():
+    """What the user sets reaches the plugin, and a secret shows nowhere."""
+    with Plugins("plugin-settings") as f:
+        f.serve()
+        f.plugin("add", f.copy("test-runner"), "--yes")
+        said = f.plugin("set", "test-runner")
+        assert "npm test" in said and "After each turn" in said, said
+        assert "whole number" in f.plugin("set", "test-runner", "tries", "many", code=1)
+        assert "on or off" in f.plugin("set", "test-runner", "after-turns", "maybe", code=1)
+        assert "no setting" in f.plugin("set", "test-runner", "try", "1", code=1)
+        f.plugin("set", "test-runner", "tries", "5")
+        f.plugin("set", "test-runner", "after-turns", "on")
+        kept = {one["id"]: one.get("value") for one in f.listed("test-runner")["settings"]}
+        assert kept == {"tests": "npm test", "after-turns": True, "tries": 5}, kept
+        f.plugin("set", "test-runner", "tries", "--unset")
+        assert "3" in f.plugin("set", "test-runner")
+        # A secret is asked for, kept for the user alone and never told.
+        f.plugin("add", f.copy("notifier"), "--yes")
+        f.plugin("set", "notifier", "token", input="tk_hidden\n")
+        file = f.data / "plugins/settings.json"
+        assert "tk_hidden" in file.read_text() and file.stat().st_mode & 0o777 == 0o600
+        assert "tk_hidden" not in f.plugin("list", "--json") + f.plugin("set", "notifier")
+        assert f.listed("notifier")["settings"][0]["is_set"]
+        f.plugin("remove", "notifier")
+        assert "tk_hidden" not in file.read_text()
+
+
+USED = {
+    "plugin.toml": """id = "helper"
+name = "Helper"
+description = "Only runs when it is used"
+version = "1.0.0"
+protocol = 3
+main = "main.ts"
+start = "when_used"
+rights = ["workspace.read"]
+
+[[commands]]
+id = "say"
+title = "Say the file"
+menus = ["file"]
+
+[[commands]]
+id = "crash"
+title = "Crash"
+""",
+    "main.ts": """import { floon } from "floon";
+
+console.log("started");
+floon.command("say", async ({ file }) => {
+  const { workspace } = await floon.now("workspace.changed");
+  return `${workspace.projects.length} project, for ${file ?? "nothing"}`;
+});
+floon.command("crash", () => process.exit(7));
+""",
+}
+
+
+def used():
+    """One that only has commands starts when it is used, and rests after."""
+    with Plugins("plugin-used") as f:
+        folder = f.dir / "plugins/helper"
+        folder.mkdir(parents=True)
+        for name, text in USED.items():
+            (folder / name).write_text(text)
+        f.serve()
+        f.plugin("add", folder, "--yes")
+        f.is_("helper", "waiting")
+        assert not ours(folder) and "starts when used" in f.plugin("list")
+        (f.project / "a.txt").write_text("a")
+        assert "1 project, for nothing" in f.plugin("run", "helper", "say")
+        assert str(f.project / "a.txt") in f.plugin("run", "helper", "say", "--file", "a.txt")
+        f.is_("helper", "running")
+        assert f.log("helper").count("started") == 1
+        # What it was asked fails with it, and it can be used again.
+        assert f.plugin("run", "helper", "crash", code=1)
+        assert "for nothing" in f.plugin("run", "helper", "say")
+        assert f.log("helper").count("started") == 2
+        f.is_("helper", "waiting", timeout=45)
+        f.until(lambda: not ours(folder), "its programs ended", 5)
+        assert "for nothing" in f.plugin("run", "helper", "say")
+
+
 class Ntfy(HTTPServer):
     """Takes what the notifiers post."""
 
     class Takes(BaseHTTPRequestHandler):
         def do_POST(self):
             body = self.rfile.read(int(self.headers["Content-Length"])).decode()
+            self.server.tokens.add(self.headers["Authorization"])
             self.server.taken.append(body)
             self.send_response(200)
             self.send_header("Content-Length", "2")
@@ -270,6 +422,7 @@ class Ntfy(HTTPServer):
     def __init__(self):
         super().__init__(("127.0.0.1", 0), self.Takes)
         self.taken = []
+        self.tokens = set()
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
 
@@ -280,6 +433,7 @@ def notifiers(f, ntfy):
         for file in (folder / "plugin.toml", folder / main):
             file.write_text(file.read_text().replace("18080", str(ntfy.server_port)))
         assert "Runs" in f.plugin("add", folder, "--yes")
+    f.plugin("set", "notifier", "token", input="tk_test\n")
 
 
 def agent(name):
@@ -295,13 +449,25 @@ def agent(name):
             prompt(f, "Count from 1 to 1000, one number per line, no tools, nothing left out.")
             for said in ("project is done", "php: done"):
                 f.until(lambda: said in ntfy.taken, f"{said!r} posted: {ntfy.taken}", 120)
+            assert ntfy.tokens == {"Bearer tk_test", None}, ntfy.tokens
+            # Tests that always fail are sent to it twice, and not again.
+            f.plugin("add", f.copy("test-runner"), "--yes")
+            f.plugin("set", "test-runner", "tests",
+                     "echo There is nothing to fix. Use no tools, just reply with the word ok.; exit 1")
+            f.plugin("set", "test-runner", "tries", "2")
+            f.plugin("set", "test-runner", "after-turns", "on")
+            prompt(f, "Reply with just the word pong, no tools.")
+            f.logs("test-runner", "Not sent again: sent 2 times in a row", timeout=240)
+            time.sleep(10)
+            log = f.log("test-runner")
+            assert log.count("Sent to the agent") == 2 and log.count("Not sent again") == 1, log
         finally:
             made = sessions(f)
             f.kill()
             delete(f, made)
 
 
-SCENARIOS = [life, limits, trouble, crashes, ends]
+SCENARIOS = [life, limits, trouble, crashes, ends, commands, settings, used]
 AGENTS = ["claude", "codex", "opencode", "antigravity"]
 
 
@@ -316,7 +482,7 @@ def main():
             f.plugin("new", "tools", code=1)
             f.cli("plugin", "check", "tools")
     failed = 0
-    with ThreadPoolExecutor(5) as beside:
+    with ThreadPoolExecutor(8) as beside:
         for name, done in [(name, beside.submit(one)) for name, one in run.items()]:
             try:
                 done.result()

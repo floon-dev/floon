@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 
+use model::{PaneId, ProjectId};
 use serde::{Deserialize, Serialize};
 
 use crate::Right;
@@ -43,6 +44,64 @@ pub enum PluginRequest {
     /// stays as it is.
     #[serde(rename = "plugin.remove")]
     Remove { plugin: PluginId },
+    /// Runs a command of a plugin's; one that starts when it is used starts
+    /// for it. Answered once the plugin is done with it.
+    #[serde(rename = "plugin.run")]
+    Run {
+        plugin: PluginId,
+        /// Its id.
+        command: String,
+        #[serde(flatten)]
+        at: PluginTarget,
+    },
+    /// Sets one of a plugin's settings; without a value, back to its
+    /// default.
+    #[serde(rename = "plugin.set")]
+    Set {
+        plugin: PluginId,
+        /// Its id.
+        setting: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        value: Option<PluginValue>,
+    },
+}
+
+/// What a command was chosen for, as far as it was for something.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PluginTarget {
+    /// The project it was chosen in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<ProjectId>,
+    /// The terminal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane: Option<PaneId>,
+    /// The file or folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<PathBuf>,
+}
+
+/// What floon asks of a plugin: a request the other way round, which the
+/// plugin answers with a result or an error, whose message the user is
+/// shown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "method", content = "params")]
+pub enum PluginCall {
+    /// Run a command of the plugin's, which the user chose.
+    #[serde(rename = "command.run")]
+    RunCommand {
+        /// Its id.
+        command: String,
+        #[serde(flatten)]
+        at: PluginTarget,
+    },
+}
+
+/// What came of a command.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PluginRan {
+    /// Said to the user, in one line; nothing where that shows by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
 }
 
 /// Where a plugin comes from.
@@ -83,6 +142,15 @@ pub struct Plugins {
     pub plugins: Vec<Plugin>,
 }
 
+impl Plugins {
+    /// The commands there are to choose from: those of plugins that run, or
+    /// start when they are used.
+    pub fn commands(&self) -> impl Iterator<Item = (&Plugin, &PluginCommand)> {
+        let usable = self.plugins.iter().filter(|plugin| plugin.state.is_usable());
+        usable.flat_map(|plugin| plugin.commands.iter().map(move |command| (plugin, command)))
+    }
+}
+
 /// A plugin the user added.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Plugin {
@@ -97,6 +165,79 @@ pub struct Plugin {
     /// Whether the user turned it on.
     pub enabled: bool,
     pub state: PluginState,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<PluginCommand>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub settings: Vec<PluginSetting>,
+}
+
+/// Something the user may have a plugin do.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PluginCommand {
+    /// Names it within the plugin, e.g. `run-tests`.
+    pub id: String,
+    /// As the user reads it, e.g. `Run the tests`.
+    pub title: String,
+    /// The menus it is in, beside the list of all commands.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub menus: Vec<PluginMenu>,
+}
+
+/// A menu a plugin's command may be in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginMenu {
+    /// A project's.
+    Project,
+    /// A terminal's: its `pane` comes with it.
+    Terminal,
+    /// A file's or folder's: its `file` comes with it.
+    File,
+}
+
+/// Something about a plugin the user may set.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PluginSetting {
+    /// Names it within the plugin, e.g. `token`.
+    pub id: String,
+    pub title: String,
+    /// More about it, in a sentence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub kind: PluginSettingKind,
+    /// What there is to choose from, for a choice.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<String>,
+    /// What counts now: what the user set, or its default. Never told of a
+    /// secret.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<PluginValue>,
+    /// Whether the user set it.
+    pub is_set: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginSettingKind {
+    /// One line of text.
+    Text,
+    /// Text no one is shown again, such as a token.
+    Secret,
+    /// A whole number.
+    Number,
+    /// On or off.
+    Switch,
+    /// One of its options.
+    Choice,
+}
+
+/// What a setting is set to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(untagged)]
+pub enum PluginValue {
+    Switch(bool),
+    Number(i64),
+    Text(String),
 }
 
 /// What a plugin says of itself, for a list or a page about it.
@@ -151,6 +292,8 @@ pub enum PluginState {
     Off,
     /// It asks for more than the user allowed so far.
     Asks,
+    /// It starts when it is used.
+    Waiting,
     /// floon fetches what it needs to run.
     Preparing,
     Starting,
@@ -162,6 +305,14 @@ pub enum PluginState {
     Failed {
         message: String,
     },
+}
+
+impl PluginState {
+    /// Whether its commands can be run.
+    #[must_use]
+    pub fn is_usable(&self) -> bool {
+        matches!(self, Self::Waiting | Self::Preparing | Self::Starting | Self::Running)
+    }
 }
 
 /// What was added.
@@ -179,7 +330,18 @@ fn requests_travel_as_json_inside_a_command() {
         PluginRequest::Allow { plugin: plugin.clone(), access },
         PluginRequest::Enable { plugin: plugin.clone(), enabled: false },
         PluginRequest::Restart { plugin: plugin.clone() },
-        PluginRequest::Remove { plugin },
+        PluginRequest::Remove { plugin: plugin.clone() },
+        PluginRequest::Run {
+            plugin: plugin.clone(),
+            command: "run".into(),
+            at: PluginTarget { file: Some("/tmp/a".into()), ..PluginTarget::default() },
+        },
+        PluginRequest::Set {
+            plugin: plugin.clone(),
+            setting: "often".into(),
+            value: Some(PluginValue::Number(3)),
+        },
+        PluginRequest::Set { plugin, setting: "often".into(), value: None },
     ] {
         let command = crate::Command::Plugin(request);
         let json = serde_json::to_string(&command).unwrap();

@@ -186,23 +186,26 @@ impl Running {
         self.workspace.projects.iter().map(|project| self.busy(project)).sum()
     }
 
-    /// Has it carry out `command`, and waits until it did.
-    pub async fn ask(&mut self, command: Command) -> miette::Result<Answer> {
+    /// Has it carry out `command`, and waits until it did, however long
+    /// that takes.
+    pub async fn ask_patiently(&mut self, command: Command) -> miette::Result<Answer> {
         let asked = self.client.connection.send(command);
-        let answered = async {
-            loop {
-                match self.next().await? {
-                    Event::Answer { request, answer } if request == asked => {
-                        return match answer {
-                            Answer::Failed(failure) => Err(miette!("{}", failure.message)),
-                            done => Ok(done),
-                        };
-                    }
-                    _ => {}
+        loop {
+            match self.next().await? {
+                Event::Answer { request, answer } if request == asked => {
+                    return match answer {
+                        Answer::Failed(failure) => Err(miette!("{}", failure.message)),
+                        done => Ok(done),
+                    };
                 }
+                _ => {}
             }
-        };
-        tokio::time::timeout(ANSWER, answered)
+        }
+    }
+
+    /// Has it carry out `command`, which it does right away.
+    pub async fn ask(&mut self, command: Command) -> miette::Result<Answer> {
+        tokio::time::timeout(ANSWER, self.ask_patiently(command))
             .await
             .into_diagnostic()
             .map_err(|_| miette!("{} does not answer", meta::APP_DISPLAY_NAME))?

@@ -12,7 +12,7 @@ use std::{
 use engine::{EngineHandle, ScreenSource, WireClient};
 use protocol::{PluginAccess, PluginState, Rights};
 use tokio::{
-    sync::{Mutex, oneshot},
+    sync::{Mutex, oneshot, watch},
     task::JoinHandle,
     time::Instant,
 };
@@ -20,11 +20,13 @@ use tokio::{
 use crate::{
     Folders, Manifest, fetch,
     log::Log,
-    manifest::Program,
+    manifest::{Program, Starts},
     program::{self, End},
     proxy,
     sandbox::{self, Start},
     sdk,
+    settings::Values,
+    work::{Giver, Work, work},
 };
 
 /// How long after a crash it starts again, doubled with each.
@@ -53,12 +55,15 @@ pub(crate) struct Plugin {
     pub(crate) folder: PathBuf,
     /// What it may do.
     pub(crate) access: PluginAccess,
+    pub(crate) settings: watch::Receiver<Values>,
 }
 
 /// A plugin kept running until this is dropped.
 pub(crate) struct Run {
     _stop: oneshot::Sender<()>,
     task: JoinHandle<()>,
+    /// Gives it something to do.
+    pub(crate) giver: Giver,
 }
 
 impl Run {
@@ -71,16 +76,22 @@ impl Run {
         tell: impl Fn(PluginState) + Send + Sync + 'static,
     ) -> Self {
         let (keep, mut stop) = oneshot::channel();
+        let (giver, mut work) = work(plugin.settings.clone());
         let task = tokio::spawn(async move {
             if let Some(after) = after {
                 let _ = after.await;
             }
             let log = Log::at(&host.folders.log(&plugin.manifest.id));
-            if let Some(last) = run(&host, &plugin, &log, &mut stop, &tell).await {
+            let last = run(&host, &plugin, &mut work, &log, &mut stop, &tell).await;
+            work.close(match &last {
+                Some(PluginState::Failed { message }) => message,
+                _ => "It does not run",
+            });
+            if let Some(last) = last {
                 tell(last);
             }
         });
-        Self { _stop: keep, task }
+        Self { _stop: keep, task, giver }
     }
 
     /// Stops it, and gives what ends once it did.
@@ -94,6 +105,7 @@ impl Run {
 async fn run(
     host: &Host,
     plugin: &Plugin,
+    work: &mut Work,
     log: &Log,
     stop: &mut oneshot::Receiver<()>,
     tell: &(impl Fn(PluginState) + Send + Sync),
@@ -115,17 +127,40 @@ async fn run(
     };
     let mut crashes = 0;
     loop {
+        if manifest.starts == Starts::WhenUsed {
+            tell(PluginState::Waiting);
+            tokio::select! {
+                () = work.wait() => {}
+                _ = &mut *stop => return None,
+            }
+        }
         tell(PluginState::Starting);
         let began = Instant::now();
         let ready = || {
             log.note(&format!("{} {} runs", manifest.about.name, manifest.about.version));
             tell(PluginState::Running);
         };
-        let why = match run_once(host, plugin, &start, log, stop, ready).await {
+        let end = run_once(host, plugin, (&start, work), log, stop, ready).await;
+        let why = match end {
             Ok(End::Stopped) => return None,
+            Ok(End::Rested) => {
+                log.note("It rests until it is used");
+                continue;
+            }
             Ok(End::Done) => {
                 log.note("It ended");
-                return Some(PluginState::Ended);
+                if manifest.starts == Starts::Always {
+                    return Some(PluginState::Ended);
+                }
+                work.refuse("It ended before it was done");
+                continue;
+            }
+            // It starts again when it is used again: whoever used it now
+            // hears why nothing came of it.
+            Ok(End::Crashed(why)) if manifest.starts == Starts::WhenUsed => {
+                log.note(&why);
+                work.refuse(&why);
+                continue;
             }
             Ok(End::Crashed(why)) => why,
             // It could not even start, and would not the next time.
@@ -146,7 +181,7 @@ async fn run(
 async fn run_once(
     host: &Host,
     plugin: &Plugin,
-    start: &Start,
+    (start, work): (&Start, &mut Work),
     log: &Log,
     stop: &mut oneshot::Receiver<()>,
     ready: impl FnOnce(),
@@ -158,7 +193,7 @@ async fn run_once(
     let rights = Rights::of(&plugin.access.rights);
     let client =
         WireClient::limited(engine, screens, rights, Arc::clone(&host.hidden), meta::VERSION);
-    program::run(started, client, log, stop, ready).await
+    program::run(started, client, (work, plugin.manifest.starts), log, stop, ready).await
 }
 
 /// A task that ends with what holds this.
@@ -189,7 +224,7 @@ async fn prepare(
     log: &Log,
     tell: &(impl Fn(PluginState) + Send + Sync),
 ) -> io::Result<Start> {
-    let Plugin { manifest, folder, access } = plugin;
+    let Plugin { manifest, folder, access, .. } = plugin;
     let data = host.folders.data_of(&manifest.id);
     std::fs::create_dir_all(&data)?;
     let mut start = Start {

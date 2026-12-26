@@ -7,7 +7,8 @@ use model::{PaneId, ProjectId, TabId};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AskId, DatabaseReply, DiskReply, Entry, Found, GitReply, InviteId, PluginAdded, Topic,
+    AskId, DatabaseReply, DiskReply, Entry, Found, GitReply, InviteId, PluginAdded, PluginRan,
+    Topic,
 };
 
 /// The answer to a request.
@@ -28,6 +29,8 @@ pub enum Answer {
     File(FileData),
     Invited(Invited),
     PluginAdded(PluginAdded),
+    /// What came of a plugin's command.
+    PluginRan(PluginRan),
     /// Someone asks to join: what waits for the owner now. Within floon.
     Asked(AskId),
     Failed(Failure),
@@ -212,6 +215,8 @@ codes! {
     ChangeFailed = -32044,
     /// The plugin cannot be used as it is, or asks for something else by now.
     PluginRefused = -32050,
+    /// The plugin did not do it; the message is what it said.
+    PluginFailed = -32051,
 }
 
 impl From<&model::Error> for ErrorCode {

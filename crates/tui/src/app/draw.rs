@@ -112,6 +112,8 @@ impl App {
             guest: &self.guest.state,
             visiting: self.guest.visiting.as_ref().map(|visit| visit.pane),
             sync: &self.sync,
+            plugins: &self.plugins,
+            plugin_keys: &self.plugin_keys,
         }
     }
 

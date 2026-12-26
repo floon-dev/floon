@@ -83,8 +83,9 @@ pub use methods::{Method, method};
 pub use model::SyncMode;
 pub use overview::{Overview, Summary};
 pub use plugins::{
-    Plugin, PluginAbout, PluginAccess, PluginAdded, PluginCategory, PluginId, PluginRequest,
-    PluginSource, PluginState, Plugins,
+    Plugin, PluginAbout, PluginAccess, PluginAdded, PluginCall, PluginCategory, PluginCommand,
+    PluginId, PluginMenu, PluginRan, PluginRequest, PluginSetting, PluginSettingKind, PluginSource,
+    PluginState, PluginTarget, PluginValue, Plugins,
 };
 pub use results::NotAllowedData;
 pub use rights::{Permit, Right, Rights};

@@ -10,6 +10,7 @@ mod keyboard;
 mod mouse;
 mod perform;
 mod phone;
+mod plugins;
 mod requests;
 mod share;
 mod sync;
@@ -41,6 +42,7 @@ use crate::{
     geometry::{Divider, PanelArea, ScreenLayout},
     hit::{CommitsList, DiffPane, Hit, HitMap, Movable},
     keys::KeyBinding,
+    plugin_keys::PluginKeys,
     pointer::Pointer,
     screen_guard::ScreenGuard,
     selection::Selection,
@@ -255,6 +257,14 @@ struct App {
     screenshots_key: Option<KeyBinding>,
     /// Opens the phone dialog.
     phone_key: Option<KeyBinding>,
+    /// Opens the list of plugins' commands.
+    commands_key: Option<KeyBinding>,
+    /// The keys the user gave to plugins' commands.
+    plugin_keys: PluginKeys,
+    /// The user's plugins, as floon last told.
+    plugins: Arc<protocol::Plugins>,
+    /// Commands of plugins not done yet, each with its plugin's name.
+    plugin_runs: HashMap<RequestId, String>,
     hide_key: Option<KeyBinding>,
     /// The screenshots to paste with a click.
     shelf: Shelf,
@@ -368,6 +378,8 @@ impl App {
         let focus_keys = FocusKeys::of(&options.config.keys);
         let screenshots_key = parse_binding(&options.config.keys.screenshots);
         let phone_key = parse_binding(&options.config.keys.phone);
+        let commands_key = parse_binding(&options.config.keys.plugin_commands);
+        let plugin_keys = PluginKeys::of(&options.config.keys.plugins);
         let hide_key = parse_binding(&options.config.keys.hide_projects);
         let animations = Animations::new(options.config.ui.animations);
         Self {
@@ -388,6 +400,10 @@ impl App {
             panel_keys,
             screenshots_key,
             phone_key,
+            commands_key,
+            plugin_keys,
+            plugins: Arc::default(),
+            plugin_runs: HashMap::new(),
             hide_key,
             shelf: Shelf::new(picker),
             theme: *theme,
@@ -696,6 +712,7 @@ impl App {
             Event::Sharing { invites, asks, presence } => self.on_sharing(invites, asks, presence),
             Event::Sync { sync } => self.on_sync(sync),
             Event::Devices { devices } => self.on_devices(devices),
+            Event::Plugins { plugins } => self.on_plugins(plugins),
             Event::Visits { visits } => self.on_visits(visits),
             Event::Joined { ask, person } => {
                 self.on_joined(ask, person);
@@ -709,8 +726,6 @@ impl App {
             // For guests' clients only.
             | Event::Shared { .. }
             | Event::Unshared { .. }
-            // Not shown here yet.
-            | Event::Plugins { .. }
             | Event::ShutdownComplete => {
                 return false;
             }
@@ -727,6 +742,9 @@ impl App {
             Answer::Database(reply) => return self.on_database_reply(request, reply),
             Answer::Disk(reply) => return self.on_disk_answer(request, Ok(reply)),
             Answer::Found(found) => return self.tools.files.search.answered_by(request, found),
+            Answer::PluginRan(ran) => {
+                return self.on_plugin_ran(request, ran.message.as_deref(), ToastKind::Info);
+            }
             Answer::Failed(failure) => return self.on_failure(request, failure),
             // What they opened or changed is told as an event before; the
             // others are for apps that show agents as a chat, and within
@@ -753,6 +771,9 @@ impl App {
         if self.database_asks.contains_key(&request) {
             let reply = DatabaseReply::Failed { message: failure.message };
             return self.on_database_reply(request, reply);
+        }
+        if self.on_plugin_ran(request, Some(&failure.message), ToastKind::Error) {
+            return true;
         }
         self.git_failed(request);
         // One asked after it counts.
@@ -877,6 +898,8 @@ impl App {
                 self.focus_keys = FocusKeys::of(&config.keys);
                 self.screenshots_key = parse_binding(&config.keys.screenshots);
                 self.phone_key = parse_binding(&config.keys.phone);
+                self.commands_key = parse_binding(&config.keys.plugin_commands);
+                self.plugin_keys = PluginKeys::of(&config.keys.plugins);
                 self.hide_key = parse_binding(&config.keys.hide_projects);
                 self.animations.set_enabled(config.ui.animations);
                 self.theme = self.theme.with_icons(Icons::of(config.ui.icons));

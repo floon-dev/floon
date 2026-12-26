@@ -69,8 +69,10 @@ One JSON message per line, UTF-8, both ways:
   such as a push, does not hold up the next.
 - **Without an `id`**, a message is done and not answered, not even refused:
   for keys typed and the like.
-- **Parameters go by name.** Batches are not taken, and floon calls nothing
-  of the client.
+- **Parameters go by name.** Batches are not taken.
+- **floon asks plugins too:** a request from floon has an `id` of its own,
+  and is answered as any other. So far it is `command.run`; other clients
+  are asked nothing.
 
 ## Errors
 

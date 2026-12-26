@@ -8,7 +8,7 @@ published.
 This page is enough to make one, for people and for coding agents. It is
 the guide for the version of floon that prints it (`floon plugin docs`).
 
-Plugins cannot show panels, add commands or have settings yet: see the
+Plugins cannot show panels or tabs of their own yet: see the
 [roadmap](../roadmap.md#plugins).
 
 ## Start
@@ -33,16 +33,12 @@ goes unnoticed, as nothing checks types when the plugin starts.
 ## The program
 
 ```ts
-import { floon, type Workspace } from "floon";
-
-let workspace: Workspace | undefined;
-floon.on("workspace.changed", (changed) => {
-  workspace = changed.workspace;
-});
+import { floon, panesOf } from "floon";
 
 floon.on("agent.attention", async ({ pane, attention }) => {
   if (attention !== "needs_you") return;
-  const project = workspace?.projects.find((one) => JSON.stringify(one.tabs).includes(pane));
+  const { workspace } = await floon.now("workspace.changed");
+  const project = workspace.projects.find((one) => panesOf(one).some(({ id }) => id === pane));
   await fetch("https://ntfy.sh/my-topic", { method: "POST", body: `${project?.name} needs you` });
 });
 ```
@@ -52,7 +48,10 @@ floon.on("agent.attention", async ({ pane, attention }) => {
 | | |
 |---|---|
 | `floon.on(event, handler)` | Calls `handler` from now on. For events that say how things are, such as `workspace.changed`, at once with how they are now |
+| `await floon.now(event)` | How things are right now, for `workspace.changed`, `workspace.overview`, `workspace.activity` and the other events ending in `.changed` |
 | `floon.call(method, params)` | Has floon do something, or asks it. Gives the result, or throws a `FloonError` |
+| `floon.command(id, handler)` | What a [command](#commands) does |
+| `await floon.settings()` | What the user [set](#settings-and-secrets) |
 | `floon.data` | The plugin's own folder, to keep files in |
 | `floon.rights()` | What it may do in floon |
 | `floon.version()` | floon's version |
@@ -77,6 +76,91 @@ Good to start from:
 | Prompt an agent | `agent.prompt` | `agents` |
 | Open a tab or project | `tab.create`, `project.create` | `workspace` |
 
+### Commands
+
+A command is something the user starts. Name it in the manifest, and say in
+the program what it does:
+
+```toml
+[[commands]]
+id = "run"
+title = "Run the tests"
+menus = ["project", "terminal"]
+```
+
+```ts
+floon.command("run", async ({ project, pane, file }) => {
+  const { workspace } = await floon.now("workspace.changed");
+  const chosen = workspace.projects.find(({ id }) => id === project);
+  if (!chosen) throw new Error("Choose a project first");
+  return `All tests of ${chosen.name} pass`;
+});
+```
+
+- The user finds it in the `menus` named, of a `project`, a `terminal` or a
+  `file` (folders too), and in the list of commands (Alt+X), except one for
+  files alone. A script runs it with `floon plugin run ci-status run`.
+- **`project`, `pane` and `file` say what it was chosen for.** Each may be
+  missing: from the list or a key, it is where the user is, without a file.
+- The text it returns shows to the user, in one line, and so does the
+  message of an error it throws. Return nothing where there is nothing to
+  say. It may take as long as it needs; floon does not wait.
+- **A key is the user's choice.** Say in the `README.md` which would fit; it
+  goes to `config.toml` (`floon config path`):
+
+```toml
+[keys.plugins]
+"ci-status.run" = "alt+t"
+```
+
+A plugin that only has commands need not run all the time. With
+`start = "when_used"` in the manifest it starts when one is chosen, and ends
+once it had nothing to do for 30 seconds. It hears no events in between.
+
+### Settings and secrets
+
+What differs from user to user is a setting, never a line to change in the
+program:
+
+```toml
+[[settings]]
+id = "token"
+title = "GitHub token"
+description = "To read private repositories"
+kind = "secret"
+
+[[settings]]
+id = "every"
+title = "Minutes between checks"
+kind = "number"
+default = 5
+```
+
+```ts
+const { token, every } = await floon.settings<{ token?: string; every: number }>();
+```
+
+| `kind` | A value is |
+|---|---|
+| `text` | Text |
+| `secret` | Text that floon shows nowhere, kept in a file only the user can read |
+| `number` | A whole number |
+| `switch` | `true` or `false`; without a `default`, `false` |
+| `choice` | One of `options = ["…", "…"]` |
+
+One without a `default` is missing until the user set it: say so, or do
+without. Ask for the settings where you need them, and they are as the user
+last set them; `floon.on("plugin.settings", …)` tells of a change.
+
+```sh
+floon plugin set ci-status             # lists them
+floon plugin set ci-status every 10
+floon plugin set ci-status token       # asks for it, so that it shows nowhere
+```
+
+**Never ask the user to give a secret to a coding agent**, or to write it
+in a file of the plugin.
+
 ### Errors
 
 ```ts
@@ -97,13 +181,14 @@ and turns it off after the fifth time in a row.
 
 ### How it runs
 
-- It runs as long as floon does. Keep listening; a program that ends by
+- It runs as long as floon does, unless it starts `when_used`. Keep listening; a program that ends by
   itself is not started again until a file changes.
 - It runs once, not once per window, and also where floon has no window.
 - When floon is done with it, its input ends, and it has 2 seconds to end.
 - `console.log` goes to the log. Standard output itself is for floon.
 - What it holds in memory is gone after a restart. Keep files in
-  `floon.data`; it stays until the plugin is removed.
+  `floon.data`; it stays until the plugin is removed:
+  `await Bun.write(floon.data + "/seen.json", JSON.stringify(seen))`.
 - It is held to 500 messages to floon a second.
 - **Do not go round in circles:** a plugin that prompts an agent once it is
   done is told again when that prompt is done. Count, and stop.
@@ -131,6 +216,7 @@ description = "Tells you when a check fails"
 version = "1.0.0"
 protocol = 3
 main = "main.ts"
+start = "always"               # or "when_used", with commands only
 
 # What it asks for. All may be left out.
 rights = ["workspace.read", "agents.read"]
@@ -146,6 +232,20 @@ repository = "https://github.com/you/ci-status"
 categories = ["git", "notifications"]
 icon = "icon.svg"
 images = ["images/one.png", "images/two.png"]
+
+# What the user can do with it, and set. Up to 30 each.
+[[commands]]
+id = "run"
+title = "Check now"
+menus = ["project"]            # or "terminal", "file"; may be left out
+
+[[settings]]
+id = "branch"
+title = "Branch"
+description = "The one to check"
+kind = "choice"                # or "text", "secret", "number", "switch"
+options = ["main", "current"]
+default = "main"
 ```
 
 - **`icon`:** an SVG or PNG, square, up to 512 KB.
@@ -210,6 +310,7 @@ do that, and does not do it itself.
 | "Not allowed to reach …" | Add the host to `net` |
 | A file that is there is not found | Add its folder to `read` |
 | "… is in no project" | floon finds and compares files in projects only; read others with `read` |
+| "The plugin does not say what … does" | Call `floon.command` for it as the program starts |
 | "did not initialize" | `main.ts` has to import `floon` |
 | Nothing at all happens | Is it the right event? Print it, and see the log |
 
@@ -218,6 +319,8 @@ do that, and does not do it itself.
 ```sh
 floon plugin add ./ci-status       # use a folder where it is
 floon plugin list
+floon plugin run ci-status         # its commands; with one, runs it
+floon plugin set ci-status         # its settings
 floon plugin disable ci-status     # and enable, restart
 floon plugin remove ci-status      # forgets it and its data; the folder stays
 ```

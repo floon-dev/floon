@@ -7,7 +7,7 @@ use schemars::{Schema, SchemaGenerator, generate::SchemaSettings};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    Command, ErrorCode, Method, Topic,
+    Command, ErrorCode, Method, PluginCall, PluginRan, Topic,
     results::{ChangeFailedData, GitRefusedData, NotAllowedData, UnknownHostData},
     wire::{
         INITIALIZE, Initialize, Initialized, Notification, PROTOCOL_REVISION, PROTOCOL_VERSION,
@@ -95,6 +95,7 @@ pub fn openrpc() -> Value {
             Some(event)
         })
         .collect();
+    let of_plugins = plugin_calls(&mut generator);
     // Named by the errors.
     let _ = generator.subschema_for::<GitRefusedData>();
     let _ = generator.subschema_for::<UnknownHostData>();
@@ -105,7 +106,7 @@ pub fn openrpc() -> Value {
         ErrorCode::ALL.iter().map(|code| (kind(*code), error(*code))).collect();
     let mut types = generator.take_definitions(true);
     // Only made of the methods and events above.
-    for made in ["Notification", "Event", "Initialize"] {
+    for made in ["Notification", "Event", "Initialize", "PluginCall"] {
         types.remove(made);
     }
     let mut document = json!({
@@ -118,11 +119,28 @@ pub fn openrpc() -> Value {
         },
         "methods": methods,
         "x-events": events,
+        "x-plugin-calls": of_plugins,
         "x-errors": ALWAYS.iter().map(|code| kind(*code)).collect::<Vec<_>>(),
         "components": { "schemas": types, "errors": codes },
     });
     unlink(&mut document);
     document
+}
+
+/// What floon asks of plugins.
+fn plugin_calls(generator: &mut SchemaGenerator) -> Vec<Value> {
+    let calls = generator.subschema_for::<PluginCall>();
+    let ran = generator.subschema_for::<PluginRan>();
+    let call = |form: &Value| {
+        let mut call = json!({
+            "name": named(form),
+            "params": params(&form["properties"]["params"], generator),
+            "result": { "name": "result", "schema": ran },
+        });
+        describe(&mut call, form);
+        call
+    };
+    forms(calls.as_value(), generator).iter().map(call).collect()
 }
 
 /// The name an error's `data.kind` has.

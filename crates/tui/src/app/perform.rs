@@ -112,6 +112,8 @@ impl App {
             }
             Action::Pair(link) => self.start_pairing(link),
             Action::Share(pane) => self.open_share(pane),
+            Action::RunPlugin { plugin, command, at } => self.run_plugin(plugin, command, at),
+            Action::ListPluginCommands(at) => self.picker = Some(Picker::plugin_commands(at)),
             Action::AskToSync(pane) => self.ask_to_sync(pane),
             Action::CopySelection => self.perform_copy(),
             Action::Paste(pane) => match self.clipboard.paste() {

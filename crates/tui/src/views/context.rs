@@ -37,6 +37,9 @@ pub struct ViewContext<'a> {
     pub visiting: Option<model::PaneId>,
     /// What syncs, and the versions synced elsewhere.
     pub sync: &'a protocol::SyncState,
+    pub plugins: &'a protocol::Plugins,
+    /// The keys of their commands.
+    pub plugin_keys: &'a crate::plugin_keys::PluginKeys,
 }
 
 /// Seconds since the Unix epoch.

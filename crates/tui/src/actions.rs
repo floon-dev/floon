@@ -1,10 +1,13 @@
 //! Things the user can do. Buttons, menu items, dialogs and keys all produce
 //! an [`Action`]; the app performs it in one place.
 
-use std::path::{Path, PathBuf};
+use std::{
+    borrow::Cow,
+    path::{Path, PathBuf},
+};
 
 use model::{Axis, PaneId, ProjectId, TabId, Target};
-use protocol::{Command, EntryKind, SyncMode, ViewCommand};
+use protocol::{Command, EntryKind, PluginId, PluginTarget, SyncMode, ViewCommand};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
@@ -79,6 +82,14 @@ pub enum Action {
         tab: TabId,
         action: SheetAction,
     },
+    /// Run a command of a plugin's.
+    RunPlugin {
+        plugin: PluginId,
+        command: String,
+        at: PluginTarget,
+    },
+    /// List the plugins' commands, to run one for this.
+    ListPluginCommands(PluginTarget),
     /// Quit after confirmation if programs are running.
     RequestQuit,
     Quit,
@@ -102,6 +113,9 @@ impl Action {
             | Self::AskToSync(pane)
             | Self::ClosePane(pane)
             | Self::PasteScreenshot { pane: Some(pane), .. } => Some(Target::Pane(*pane)),
+            Self::RunPlugin { at, .. } | Self::ListPluginCommands(at) => {
+                at.pane.map(Target::Pane).or(at.project.map(Target::Project))
+            }
             Self::CloseTab(tab) | Self::Sheet { tab, .. } => Some(Target::Tab(*tab)),
             Self::NewProject
             | Self::Pair(_)
@@ -273,7 +287,7 @@ pub struct MenuEntry {
     pub action: Action,
     pub danger: bool,
     /// The key that does the same, shown on the right.
-    pub shortcut: Option<&'static str>,
+    pub shortcut: Option<Cow<'static, str>>,
     /// Starts a new group: a line is drawn above it.
     pub divided: bool,
 }
@@ -291,7 +305,7 @@ impl MenuEntry {
 
     #[must_use]
     pub fn shortcut(self, key: &'static str) -> Self {
-        Self { shortcut: Some(key), ..self }
+        Self { shortcut: Some(key.into()), ..self }
     }
 
     #[must_use]

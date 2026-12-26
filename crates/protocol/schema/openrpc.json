@@ -150,6 +150,13 @@
         },
         "message": "The message is not JSON."
       },
+      "plugin_failed": {
+        "code": -32051,
+        "data": {
+          "kind": "plugin_failed"
+        },
+        "message": "The plugin did not do it; the message is what it said."
+      },
       "plugin_refused": {
         "code": -32050,
         "data": {
@@ -4644,6 +4651,11 @@
             "const": "plugin_refused",
             "description": "The plugin cannot be used as it is, or asks for something else by now.",
             "type": "string"
+          },
+          {
+            "const": "plugin_failed",
+            "description": "The plugin did not do it; the message is what it said.",
+            "type": "string"
           }
         ]
       },
@@ -6846,6 +6858,12 @@
             "$ref": "#/components/schemas/PluginAccess",
             "description": "What it asks for."
           },
+          "commands": {
+            "items": {
+              "$ref": "#/components/schemas/PluginCommand"
+            },
+            "type": "array"
+          },
           "enabled": {
             "description": "Whether the user turned it on.",
             "type": "boolean"
@@ -6856,6 +6874,12 @@
           },
           "id": {
             "$ref": "#/components/schemas/PluginId"
+          },
+          "settings": {
+            "items": {
+              "$ref": "#/components/schemas/PluginSetting"
+            },
+            "type": "array"
           },
           "source": {
             "$ref": "#/components/schemas/PluginSource"
@@ -7016,9 +7040,67 @@
         ],
         "type": "string"
       },
+      "PluginCommand": {
+        "description": "Something the user may have a plugin do.",
+        "properties": {
+          "id": {
+            "description": "Names it within the plugin, e.g. `run-tests`.",
+            "type": "string"
+          },
+          "menus": {
+            "description": "The menus it is in, beside the list of all commands.",
+            "items": {
+              "$ref": "#/components/schemas/PluginMenu"
+            },
+            "type": "array"
+          },
+          "title": {
+            "description": "As the user reads it, e.g. `Run the tests`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "type": "object"
+      },
       "PluginId": {
         "description": "Names a plugin, as its manifest does, e.g. `ci-status`.",
         "type": "string"
+      },
+      "PluginMenu": {
+        "description": "A menu a plugin's command may be in.",
+        "oneOf": [
+          {
+            "const": "project",
+            "description": "A project's.",
+            "type": "string"
+          },
+          {
+            "const": "terminal",
+            "description": "A terminal's: its `pane` comes with it.",
+            "type": "string"
+          },
+          {
+            "const": "file",
+            "description": "A file's or folder's: its `file` comes with it.",
+            "type": "string"
+          }
+        ]
+      },
+      "PluginRan": {
+        "description": "What came of a command.",
+        "properties": {
+          "message": {
+            "description": "Said to the user, in one line; nothing where that shows by itself.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
       },
       "PluginRequest": {
         "description": "What the user does about their plugins. What comes of it shows in\n`Plugins`.",
@@ -7155,6 +7237,186 @@
               "params"
             ],
             "type": "object"
+          },
+          {
+            "description": "Runs a command of a plugin's; one that starts when it is used starts\nfor it. Answered once the plugin is done with it.",
+            "properties": {
+              "method": {
+                "const": "plugin.run",
+                "type": "string"
+              },
+              "params": {
+                "description": "What a command was chosen for, as far as it was for something.",
+                "properties": {
+                  "command": {
+                    "description": "Its id.",
+                    "type": "string"
+                  },
+                  "file": {
+                    "description": "The file or folder.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "pane": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/PaneId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The terminal."
+                  },
+                  "plugin": {
+                    "$ref": "#/components/schemas/PluginId"
+                  },
+                  "project": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/ProjectId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The project it was chosen in."
+                  }
+                },
+                "required": [
+                  "plugin",
+                  "command"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "method",
+              "params"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Sets one of a plugin's settings; without a value, back to its\ndefault.",
+            "properties": {
+              "method": {
+                "const": "plugin.set",
+                "type": "string"
+              },
+              "params": {
+                "properties": {
+                  "plugin": {
+                    "$ref": "#/components/schemas/PluginId"
+                  },
+                  "setting": {
+                    "description": "Its id.",
+                    "type": "string"
+                  },
+                  "value": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/PluginValue"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "plugin",
+                  "setting"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "method",
+              "params"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "PluginSetting": {
+        "description": "Something about a plugin the user may set.",
+        "properties": {
+          "description": {
+            "description": "More about it, in a sentence.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "Names it within the plugin, e.g. `token`.",
+            "type": "string"
+          },
+          "is_set": {
+            "description": "Whether the user set it.",
+            "type": "boolean"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PluginSettingKind"
+          },
+          "options": {
+            "description": "What there is to choose from, for a choice.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PluginValue"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What counts now: what the user set, or its default. Never told of a\nsecret."
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "kind",
+          "is_set"
+        ],
+        "type": "object"
+      },
+      "PluginSettingKind": {
+        "oneOf": [
+          {
+            "const": "text",
+            "description": "One line of text.",
+            "type": "string"
+          },
+          {
+            "const": "secret",
+            "description": "Text no one is shown again, such as a token.",
+            "type": "string"
+          },
+          {
+            "const": "number",
+            "description": "A whole number.",
+            "type": "string"
+          },
+          {
+            "const": "switch",
+            "description": "On or off.",
+            "type": "string"
+          },
+          {
+            "const": "choice",
+            "description": "One of its options.",
+            "type": "string"
           }
         ]
       },
@@ -7197,6 +7459,19 @@
             "properties": {
               "is": {
                 "const": "asks",
+                "type": "string"
+              }
+            },
+            "required": [
+              "is"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "It starts when it is used.",
+            "properties": {
+              "is": {
+                "const": "waiting",
                 "type": "string"
               }
             },
@@ -7273,6 +7548,21 @@
             "type": "object"
           }
         ]
+      },
+      "PluginValue": {
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "format": "int64",
+            "type": "integer"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "What a setting is set to."
       },
       "Plugins": {
         "description": "The user's plugins, and how they are.",
@@ -10985,7 +11275,7 @@
       "name": "MIT"
     },
     "title": "floon",
-    "version": "3.1.0"
+    "version": "3.2.0"
   },
   "methods": [
     {
@@ -14437,6 +14727,57 @@
       "x-right": "plugins"
     },
     {
+      "errors": [
+        {
+          "$ref": "#/components/errors/not_found"
+        },
+        {
+          "$ref": "#/components/errors/plugin_refused"
+        }
+      ],
+      "name": "plugin.set",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "plugin",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/PluginId"
+          }
+        },
+        {
+          "description": "Its id.",
+          "name": "setting",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "value",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PluginValue"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Done"
+        }
+      },
+      "summary": "Sets one of a plugin's settings; without a value, back to its default.",
+      "x-right": "plugins"
+    },
+    {
       "description": "Adds a plugin. It runs once it is allowed what it asks for.",
       "errors": [
         {
@@ -14464,6 +14805,88 @@
         }
       },
       "summary": "Adds a plugin.",
+      "x-right": "plugins"
+    },
+    {
+      "description": "Runs a command of a plugin's; one that starts when it is used starts for it. Answered once the plugin is done with it.",
+      "errors": [
+        {
+          "$ref": "#/components/errors/not_found"
+        },
+        {
+          "$ref": "#/components/errors/plugin_refused"
+        },
+        {
+          "$ref": "#/components/errors/plugin_failed"
+        }
+      ],
+      "name": "plugin.run",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Its id.",
+          "name": "command",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "plugin",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/PluginId"
+          }
+        },
+        {
+          "description": "The file or folder.",
+          "name": "file",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "The terminal.",
+          "name": "pane",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaneId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "description": "The project it was chosen in.",
+          "name": "project",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/PluginRan"
+        }
+      },
+      "summary": "Runs a command of a plugin's; one that starts when it is used starts for it.",
       "x-right": "plugins"
     },
     {
@@ -15212,6 +15635,23 @@
       "summary": "A page of the project's web app, opened on this device, reached for a server on floon's computer that the project does not allow: a Vite dev server or a WebSocket server not named in its settings."
     },
     {
+      "description": "For a plugin: what its settings are, by id; those with neither a value nor a default are left out. Told once it is connected, and whenever the user changes one.",
+      "name": "plugin.settings",
+      "params": [
+        {
+          "name": "settings",
+          "required": true,
+          "schema": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PluginValue"
+            },
+            "type": "object"
+          }
+        }
+      ],
+      "summary": "For a plugin: what its settings are, by id; those with neither a value nor a default are left out."
+    },
+    {
       "name": "workspace.changed",
       "params": [
         {
@@ -15682,6 +16122,69 @@
       "name": "floon.stopped",
       "params": [],
       "summary": "All terminals are stopped and the workspace and view are saved."
+    }
+  ],
+  "x-plugin-calls": [
+    {
+      "name": "command.run",
+      "params": [
+        {
+          "description": "Its id.",
+          "name": "command",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "description": "The file or folder.",
+          "name": "file",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "The terminal.",
+          "name": "pane",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaneId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "description": "The project it was chosen in.",
+          "name": "project",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/PluginRan"
+        }
+      },
+      "summary": "Run a command of the plugin's, which the user chose."
     }
   ]
 }

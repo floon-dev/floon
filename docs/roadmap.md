@@ -6,12 +6,11 @@ describes it.
 
 ## Plugins
 
-Plugins [run](develop/plugins.md) and hear what happens. Next, in this
-order ([design](design/plugins.md#to-come)):
+Plugins [run](develop/plugins.md), hear what happens, and have commands and
+settings. Next, in this order ([design](design/plugins.md#to-come)):
 
-- Commands in menus and by shortcut, settings and secrets.
 - Panels, tabs, marks, notices and questions, drawn by each interface.
-- A Plugins dialog.
+- A Plugins dialog, with their settings.
 - Installing from a git address, with updates.
 - A public list on floon.dev, with search in floon.
 

@@ -1,4 +1,4 @@
-import { floon, type Attention, type Workspace } from "floon";
+import { floon, panesOf, type Attention } from "floon";
 
 const TOPIC = "http://localhost:18080/floon";
 
@@ -7,14 +7,12 @@ const SAYS: Partial<Record<Attention, string>> = {
   done: "is done",
 };
 
-let workspace: Workspace | undefined;
-floon.on("workspace.changed", (changed) => {
-  workspace = changed.workspace;
-});
-
 floon.on("agent.attention", async ({ pane, attention }) => {
-  const project = workspace?.projects.find((project) => JSON.stringify(project.tabs).includes(pane));
+  const { workspace } = await floon.now("workspace.changed");
+  const project = workspace.projects.find((project) => panesOf(project).some(({ id }) => id === pane));
   const body = `${project?.name ?? "An agent"} ${SAYS[attention] ?? attention}`;
-  const sent = await fetch(TOPIC, { method: "POST", body });
+  const { token } = await floon.settings<{ token?: string }>();
+  const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+  const sent = await fetch(TOPIC, { method: "POST", body, headers });
   console.log(`Sent "${body}": ${sent.status}`);
 });

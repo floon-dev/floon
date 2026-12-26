@@ -182,7 +182,8 @@ impl App {
         if let Some(sides) = self.panel_keys.sides(&key) {
             return Some(self.toggle_sides(sides));
         }
-        None
+        // Last: floon's own shortcuts come first.
+        self.on_plugin_key(&key).then_some(false)
     }
 
     /// Hides the projects marked to hide, or shows them again; says why
@@ -438,6 +439,11 @@ impl App {
         if let Some((project, version)) = picker.synced_at(index, &self.view_context()) {
             self.picker = None;
             self.open_continue(project, &version);
+            return;
+        }
+        if let Some(action) = picker.plugin_command(index, &self.view_context()) {
+            self.picker = None;
+            self.perform(action);
             return;
         }
         if let Some(dialog) = picker.new_branch_dialog(index, &self.view_context()) {

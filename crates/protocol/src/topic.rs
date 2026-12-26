@@ -85,13 +85,9 @@ pub struct Topics(u32);
 impl Topics {
     pub const NONE: Self = Self(0);
     pub const ALL: Self = Self::of(Topic::ALL);
-    /// What floon's own interface shows: it works out an overview itself,
-    /// and shows no plugins yet.
-    pub const INTERFACE: Self = Self::ALL
-        .without(Topic::Overview)
-        .without(Topic::Shared)
-        .without(Topic::Unshared)
-        .without(Topic::Plugins);
+    /// What floon's own interface shows: it works out an overview itself.
+    pub const INTERFACE: Self =
+        Self::ALL.without(Topic::Overview).without(Topic::Shared).without(Topic::Unshared);
 
     /// What every guest is told, subscribed or not: what is shared with
     /// them, and that it no longer is, which may be so before they ask.

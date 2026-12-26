@@ -1,6 +1,6 @@
 # Protocol reference
 
-Every method and event of version 3, revision 1. [protocol.md](protocol.md) says how they are used. Generated from the code: do not edit.
+Every method and event of version 3, revision 2. [protocol.md](protocol.md) says how they are used. Generated from the code: do not edit.
 
 The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrpc.json), which also describes all of this for programs ([OpenRPC](https://open-rpc.org)).
 
@@ -113,7 +113,9 @@ The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrp
 | [`plugin.enable`](#pluginenable) | Turns a plugin on or off. |
 | [`plugin.restart`](#pluginrestart) | Starts a plugin again, also one that failed. |
 | [`plugin.remove`](#pluginremove) | Removes a plugin and what it kept. |
+| [`plugin.set`](#pluginset) | Sets one of a plugin's settings; without a value, back to its default. |
 | [`plugin.add`](#pluginadd) | Adds a plugin. |
+| [`plugin.run`](#pluginrun) | Runs a command of a plugin's; one that starts when it is used starts for it. |
 | [`window.use`](#windowuse) | How the user is at the sender's window. |
 | [`floon.stop`](#floonstop) | Save the workspace and stop all terminals. |
 | [`disk.check_folder`](#diskcheck_folder) | Whether `folder`, as typed, can be a project's: `~` is the home folder. |
@@ -143,6 +145,7 @@ The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrp
 | [`terminal.screen`](#terminalscreen) | The screen of a pane watched (`terminal.watch`): all of it first, then what changed. |
 | [`visit.screen`](#visitscreen) | The screen of a session of another floon the user joined, while an interface watches it; none once it is no longer watched. |
 | [`project.preview_refused`](#projectpreview_refused) | A page of the project's web app, opened on this device, reached for a server on floon's computer that the project does not allow: a Vite dev server or a WebSocket server not named in its settings. |
+| [`plugin.settings`](#pluginsettings) | For a plugin: what its settings are, by id; those with neither a value nor a default are left out. |
 | [`workspace.changed`](#workspacechanged) | The workspace or the receiver's view of it changed; carries both, complete, so that they never disagree. |
 | [`workspace.activity`](#workspaceactivity) | Programs in panes started or stopped. |
 | [`workspace.overview`](#workspaceoverview) | What the receiver shows, worked out: each pane's and tab's status and label, the agents waiting, the projects shown. |
@@ -168,6 +171,12 @@ The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrp
 | [`plugin.changed`](#pluginchanged) | The user's plugins, and how they are; to clients that may manage them, first and after every change. |
 | [`floon.stopped`](#floonstopped) | All terminals are stopped and the workspace and view are saved. |
 
+## What floon asks of plugins
+
+| Request | |
+|---|---|
+| [`command.run`](#commandrun) | Run a command of the plugin's, which the user chose. |
+
 ## Errors
 
 | `data.kind` | `code` | |
@@ -192,6 +201,7 @@ The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrp
 | `not_found` | -32004 | The project, tab, pane or whatever else is named is not there (any more). |
 | `not_initialized` | -32000 | The first request must be `initialize`, and only the first. |
 | `parse_error` | -32700 | The message is not JSON. |
+| `plugin_failed` | -32051 | The plugin did not do it; the message is what it said. |
 | `plugin_refused` | -32050 | The plugin cannot be used as it is, or asks for something else by now. |
 | `question_gone` | -32021 | The agent no longer asks the question answered. |
 | `transaction_over` | -32043 | The transaction ended before. |
@@ -1314,6 +1324,18 @@ Removes a plugin and what it kept. The folder of one used in place stays as it i
 
 Result: `{}` · Right: `plugins` · Errors: `not_found`
 
+### `plugin.set`
+
+Sets one of a plugin's settings; without a value, back to its default.
+
+| Parameter | Type | |
+|---|---|---|
+| `plugin` | PluginId | |
+| `setting` | string | Its id. |
+| `value` (optional) | PluginValue or null | |
+
+Result: `{}` · Right: `plugins` · Errors: `not_found`, `plugin_refused`
+
 ### `plugin.add`
 
 Adds a plugin. It runs once it is allowed what it asks for.
@@ -1323,6 +1345,20 @@ Adds a plugin. It runs once it is allowed what it asks for.
 | `source` | PluginSource | |
 
 Result: PluginAdded · Right: `plugins` · Errors: `not_a_folder`, `plugin_refused`
+
+### `plugin.run`
+
+Runs a command of a plugin's; one that starts when it is used starts for it. Answered once the plugin is done with it.
+
+| Parameter | Type | |
+|---|---|---|
+| `command` | string | Its id. |
+| `plugin` | PluginId | |
+| `file` (optional) | string or null | The file or folder. |
+| `pane` (optional) | PaneId or null | The terminal. |
+| `project` (optional) | ProjectId or null | The project it was chosen in. |
+
+Result: PluginRan · Right: `plugins` · Errors: `not_found`, `plugin_refused`, `plugin_failed`
 
 ### `window.use`
 
@@ -1572,6 +1608,14 @@ A page of the project's web app, opened on this device, reached for a server on 
 | `origin` | string | |
 | `project` | ProjectId | |
 
+### `plugin.settings`
+
+For a plugin: what its settings are, by id; those with neither a value nor a default are left out. Told once it is connected, and whenever the user changes one.
+
+| Parameter | Type | |
+|---|---|---|
+| `settings` | object | |
+
 ### `workspace.changed`
 
 The workspace or the receiver's view of it changed; carries both, complete, so that they never disagree.
@@ -1810,3 +1854,18 @@ Subscribed to with `events.subscribe` · Right: `plugins`
 ### `floon.stopped`
 
 All terminals are stopped and the workspace and view are saved.
+
+## Each request to plugins
+
+### `command.run`
+
+Run a command of the plugin's, which the user chose.
+
+| Parameter | Type | |
+|---|---|---|
+| `command` | string | Its id. |
+| `file` (optional) | string or null | The file or folder. |
+| `pane` (optional) | PaneId or null | The terminal. |
+| `project` (optional) | ProjectId or null | The project it was chosen in. |
+
+Result: PluginRan
