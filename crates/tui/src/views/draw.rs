@@ -343,6 +343,8 @@ pub fn floating_card(
     buf.set_style(area, surface);
     widen(buf, area, surface.bg);
     let (title, title_x, title_style) = title;
+    // On the frame, whose color a title without one would take.
+    let title_style = Style::new().fg(Color::Reset).patch(title_style);
     card(buf, area, title, title_x, border, title_style);
 }
 
@@ -397,6 +399,18 @@ pub fn pill(buf: &mut Buffer, x: u16, y: u16, text: &str, style: Style, max_x: u
 #[must_use]
 pub fn pill_width(text: &str) -> u16 {
     text_width(text).saturating_add(2)
+}
+
+/// What stands for something by its name, three cells wide: a rounded tile
+/// of the icon font with its first letter, else the letter on a tint of
+/// `color`.
+#[must_use]
+pub fn letter_tile(name: &str, color: Color, ctx: &ViewContext<'_>) -> (String, Style) {
+    let letter = name.chars().next().map_or('?', |c| c.to_ascii_uppercase());
+    match ctx.theme.icons.tile(letter) {
+        Some(tile) => (format!(" {tile} "), Style::new().fg(color)),
+        None => (format!(" {letter} "), ctx.theme.tint(color)),
+    }
 }
 
 /// Highlights a whole row, e.g. the active or hovered entry of a list.

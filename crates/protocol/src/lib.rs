@@ -90,7 +90,7 @@ pub use plugin_ui::{
 };
 pub use plugins::{
     Plugin, PluginAbout, PluginAccess, PluginAdded, PluginCall, PluginCategory, PluginCommand,
-    PluginMenu, PluginPlace, PluginRan, PluginRequest, PluginSetting, PluginSettingKind,
+    PluginLog, PluginMenu, PluginPlace, PluginRan, PluginRequest, PluginSetting, PluginSettingKind,
     PluginSource, PluginState, PluginTarget, PluginValue, PluginViewInfo, Plugins,
 };
 pub use results::NotAllowedData;

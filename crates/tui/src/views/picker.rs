@@ -20,8 +20,8 @@ use screen::ScrollPosition;
 
 use super::{
     Align, Row, ViewContext, ago, branches, centered, dialog::Dialog, file_size, fill_rounded,
-    fill_row, floating_card, lift_text, new_tab::NewTab, placement::Offset, put, round_ends,
-    text_width, truncate,
+    fill_row, floating_card, lift_text, new_tab::NewTab, placement::Offset,
+    plugin_view::plugin_tile, put, round_ends, text_width, truncate,
 };
 use crate::{
     actions::Action,
@@ -33,6 +33,9 @@ use crate::{
 const MAX_WIDTH: u16 = 112;
 /// Most rows of the list shown at once.
 const MAX_ROWS: u16 = 14;
+/// Columns of the list of plugins' commands, and its fewest rows.
+const COMMANDS_WIDTH: u16 = 76;
+const MIN_ROWS: u16 = 5;
 /// Rows besides the list: frame, search, blank, blank, footer.
 const CHROME: u16 = 6;
 /// Columns between the frame and the content.
@@ -59,6 +62,9 @@ pub struct BranchChoice {
     pub fetching: bool,
 }
 
+/// What opens the Plugins dialog.
+const MANAGE: &str = "Manage plugins…";
+
 /// A row of a picker.
 #[derive(Debug, Clone, Copy)]
 pub enum Entry<'a> {
@@ -72,6 +78,8 @@ pub enum Entry<'a> {
     PluginCommand(&'a Plugin, &'a PluginCommand),
     /// Shows a view of a plugin's.
     PluginView(&'a Plugin, &'a PluginViewInfo),
+    /// Opens the Plugins dialog.
+    ManagePlugins,
 }
 
 impl Entry<'_> {
@@ -84,7 +92,8 @@ impl Entry<'_> {
             | Self::NewTab(_)
             | Self::NewBranch(_)
             | Self::PluginCommand(..)
-            | Self::PluginView(..) => None,
+            | Self::PluginView(..)
+            | Self::ManagePlugins => None,
             Self::Synced(_) => Some("Continue it here"),
             Self::Branch(_, branch) if branch.remote.is_some() => {
                 Some("Check out as a local branch")
@@ -105,12 +114,21 @@ pub struct Picker {
     pub selected: usize,
     /// How far it was dragged from the middle of the screen.
     pub offset: Offset,
+    /// Its columns, and most rows of the list shown at once.
+    size: (u16, u16),
 }
 
 impl Picker {
     #[must_use]
     pub fn new(of: Choice) -> Self {
-        Self { of, query: TextInput::new(""), scroll: 0, selected: 0, offset: Offset::default() }
+        Self {
+            of,
+            query: TextInput::new(""),
+            scroll: 0,
+            selected: 0,
+            offset: Offset::default(),
+            size: (MAX_WIDTH, MAX_ROWS),
+        }
     }
 
     /// The picker of a new tab of `project`.
@@ -125,10 +143,14 @@ impl Picker {
         Self::new(Choice::Branch(BranchChoice { repository, ..BranchChoice::default() }))
     }
 
-    /// The commands of the user's plugins, to run one for `at`.
+    /// The commands of the user's plugins, to run one for `at`; as large as
+    /// they need.
     #[must_use]
-    pub fn plugin_commands(at: PluginTarget) -> Self {
-        Self::new(Choice::PluginCommand(at))
+    pub fn plugin_commands(at: PluginTarget, ctx: &ViewContext<'_>) -> Self {
+        let mut picker = Self::new(Choice::PluginCommand(at));
+        let rows = u16::try_from(picker.entries(ctx).len()).unwrap_or(MAX_ROWS);
+        picker.size = (COMMANDS_WIDTH, rows.clamp(MIN_ROWS, MAX_ROWS));
+        picker
     }
 
     /// The branches it offers, if it offers branches.
@@ -162,7 +184,9 @@ impl Picker {
                 choice.branches.as_ref().map_or_else(Vec::new, |b| branch_entries(b, query))
             }
             Choice::PluginCommand(at) => {
-                plugin_views(ctx, None, query).chain(plugin_commands(ctx, at, query)).collect()
+                let manage = matches_all(MANAGE, query).then_some(Entry::ManagePlugins);
+                let views = plugin_views(ctx, None, query);
+                views.chain(plugin_commands(ctx, at, query)).chain(manage).collect()
             }
         }
     }
@@ -188,8 +212,8 @@ impl Picker {
         }
     }
 
-    /// Running the plugin's command or showing its view at `index`, if one
-    /// is there.
+    /// Running the plugin's command, showing its view or managing plugins at
+    /// `index`, if one is there.
     #[must_use]
     pub fn plugin_action(&self, index: usize, ctx: &ViewContext<'_>) -> Option<Action> {
         match (self.entries(ctx).get(index)?, &self.of) {
@@ -209,6 +233,7 @@ impl Picker {
                 let view = PluginView { plugin: plugin.id.clone(), view: info.id.clone() };
                 Some(Action::OpenPluginView { view, project })
             }
+            (Entry::ManagePlugins, _) => Some(Action::ManagePlugins),
             _ => None,
         }
     }
@@ -255,21 +280,22 @@ impl Picker {
     /// dragged.
     #[must_use]
     pub fn area(&self, screen: Rect) -> Rect {
-        self.offset.place(Self::base_area(screen), screen)
+        self.offset.place(self.base_area(screen), screen)
     }
 
     /// The picker's area on `screen` unless dragged.
     #[must_use]
-    pub fn base_area(screen: Rect) -> Rect {
-        let width = MAX_WIDTH.min(screen.width.saturating_sub(8));
-        let height = (MAX_ROWS + CHROME).min(screen.height.saturating_sub(4));
+    pub fn base_area(&self, screen: Rect) -> Rect {
+        let (width, rows) = self.size;
+        let width = width.min(screen.width.saturating_sub(8));
+        let height = (rows + CHROME).min(screen.height.saturating_sub(4));
         centered(screen, width, height)
     }
 
     /// How many rows of the list show at once.
     #[must_use]
-    pub fn rows(screen: Rect) -> usize {
-        usize::from(Self::base_area(screen).height.saturating_sub(CHROME))
+    pub fn rows(&self, screen: Rect) -> usize {
+        usize::from(self.base_area(screen).height.saturating_sub(CHROME))
     }
 
     /// Scrolls the list by `delta` rows, within its `total`; the
@@ -381,7 +407,7 @@ pub fn render(
             format!("New tab · {name}")
         }
         Choice::Branch(choice) => branches::title(choice),
-        Choice::PluginCommand(_) => "Plugins".to_owned(),
+        Choice::PluginCommand(_) => "Plugin commands".to_owned(),
     };
     let title_style = Style::new().add_modifier(Modifier::BOLD);
     let border = ctx.theme.float_border;
@@ -442,6 +468,11 @@ pub fn render(
             }
             Entry::PluginView(plugin, info) => {
                 command_row(row, plugin, &format!("Open {}", info.title), None, buf, ctx);
+            }
+            Entry::ManagePlugins => {
+                let x = row.x + 1 + COMMAND_TILE;
+                put(buf, row.x + 2, row.y, ctx.theme.icons.plugin, ctx.theme.muted, row.right());
+                put(buf, x, row.y, MANAGE, ctx.theme.secondary, row.right());
             }
             Entry::NewBranch(name) => {
                 let current = match &picker.of {
@@ -519,6 +550,12 @@ fn synced<'a>(
     })
 }
 
+/// Whether `text` has every word of `query`.
+fn matches_all(text: &str, query: &str) -> bool {
+    let text = text.to_lowercase();
+    query.split_whitespace().all(|word| text.contains(&word.to_lowercase()))
+}
+
 /// The commands of plugins that match `query`, by their title and plugin. One
 /// for files alone needs a file, which only its menu knows.
 fn plugin_commands<'a>(
@@ -527,11 +564,10 @@ fn plugin_commands<'a>(
     query: &str,
 ) -> impl Iterator<Item = Entry<'a>> + use<'a> {
     let has_file = at.file.is_some();
-    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    let query = query.to_owned();
     ctx.plugins.commands().filter_map(move |(plugin, command)| {
-        let text = format!("{} {}", command.title, plugin.about.name).to_lowercase();
         let listed = (has_file || command.menus != [PluginMenu::File])
-            && words.iter().all(|word| text.contains(word.as_str()));
+            && matches_all(&format!("{} {}", command.title, plugin.about.name), &query);
         listed.then_some(Entry::PluginCommand(plugin, command))
     })
 }
@@ -542,13 +578,12 @@ fn plugin_views<'a>(
     place: Option<PluginPlace>,
     query: &str,
 ) -> impl Iterator<Item = Entry<'a>> + use<'a> {
-    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    let query = query.to_owned();
     let plugins = ctx.plugins;
     let places = [PluginPlace::Panel, PluginPlace::Tab].into_iter();
     let places = places.filter(move |one| place.is_none_or(|place| place == *one));
     places.flat_map(move |place| plugins.views(place)).filter_map(move |(plugin, info)| {
-        let text = format!("open {} {}", info.title, plugin.about.name).to_lowercase();
-        let listed = words.iter().all(|word| text.contains(word.as_str()));
+        let listed = matches_all(&format!("Open {} {}", info.title, plugin.about.name), &query);
         listed.then_some(Entry::PluginView(plugin, info))
     })
 }
@@ -583,7 +618,10 @@ fn footer(picker: &Picker, entries: &[Entry<'_>], rows: usize) -> String {
             let branches = entries.iter().filter(|e| matches!(e, Entry::Branch(..)));
             (branches.count(), "branch", "branches")
         }
-        Choice::PluginCommand(_) => (entries.len(), "command", "commands"),
+        Choice::PluginCommand(_) => {
+            let commands = entries.iter().filter(|e| !matches!(e, Entry::ManagePlugins));
+            (commands.count(), "command", "commands")
+        }
     };
     let counted = format!("{counted} {}", if counted == 1 { one } else { many });
     match &picker.of {
@@ -685,6 +723,8 @@ fn session_row(
 
 /// Columns of a command's key ("Ctrl+Shift+T").
 const KEY_WIDTH: u16 = 12;
+/// Columns of a plugin's tile and the space after it.
+const COMMAND_TILE: u16 = 4;
 
 /// A plugin's command: its title, then its plugin and its key in columns.
 fn command_row(
@@ -695,7 +735,10 @@ fn command_row(
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
 ) {
-    let mut text = Row::new(row, row.x + 2, row.right().saturating_sub(2)).min_label(MIN_TITLE);
+    let (badge, style) = plugin_tile(plugin, ctx);
+    put(buf, row.x + 1, row.y, &badge, style, row.right());
+    let (x, right) = (row.x + 1 + COMMAND_TILE, row.right().saturating_sub(2));
+    let mut text = Row::new(row, x, right).min_label(MIN_TITLE);
     text.column(buf, KEY_WIDTH, key.unwrap_or_default(), ctx.theme.muted, Align::Right);
     let names = ctx.plugins.plugins.iter().map(|plugin| text_width(&plugin.about.name));
     text.column(buf, names.max().unwrap_or(0), &plugin.about.name, ctx.theme.muted, Align::Left);

@@ -12,8 +12,8 @@ use engine::{Due, EngineHandle, ForPlugins, PluginServer, ScreenSource};
 use notify::RecommendedWatcher;
 use protocol::{
     Answer, ErrorCode, Failure, Plugin, PluginAbout, PluginAccess, PluginAdded, PluginCall,
-    PluginContent, PluginId, PluginMark, PluginRequest, PluginSource, PluginState, PluginValue,
-    PluginView, PluginViewIn, ShownView, UiRequest,
+    PluginContent, PluginId, PluginLog, PluginMark, PluginRequest, PluginSource, PluginState,
+    PluginValue, PluginView, PluginViewIn, ShownView, UiRequest,
 };
 use tokio::{
     sync::{
@@ -29,7 +29,7 @@ use crate::{
     access::{self, covers, is_full},
     fit,
     kept::{self, Kept},
-    log::Log,
+    log::{self, Log},
     runner::{Host, Run, Says},
     sandbox,
     settings::{self, Settings, Values},
@@ -37,6 +37,9 @@ use crate::{
     watch,
     work::{Giver, Job},
 };
+
+/// How much of a plugin's log is told: some hundred lines.
+const LOG_BYTES: u64 = 32 * 1024;
 
 /// What plugins are run with.
 #[derive(Debug)]
@@ -181,6 +184,10 @@ impl Service {
             PluginRequest::Restart { plugin } => self.restart(&plugin),
             PluginRequest::Remove { plugin } => self.remove(&plugin),
             PluginRequest::Set { plugin, setting, value } => self.set(&plugin, &setting, value),
+            PluginRequest::ReadLog { plugin } => self.find(&plugin).map(|_| {
+                let text = log::end_of(&self.host.folders.log(&plugin), LOG_BYTES);
+                Answer::PluginLog(PluginLog { text })
+            }),
             // Answered once the plugin did it.
             PluginRequest::Run { plugin, command, at } => {
                 let known = |m: &Manifest| m.commands.iter().any(|known| known.id == command);
@@ -247,11 +254,13 @@ impl Service {
     async fn add(&mut self, source: PluginSource) -> Result<Answer, Failure> {
         let PluginSource::Folder(folder) = source;
         let refused = |why: String| Failure::new(ErrorCode::PluginRefused, why);
-        let folder =
-            folder.canonicalize().ok().filter(|folder| folder.is_dir()).ok_or_else(|| {
-                let why = format!("{} is not a folder", folder.display());
-                Failure::new(ErrorCode::NotAFolder, why)
-            })?;
+        // Whole, as this has a current folder of its own.
+        let whole = Some(engine::expand_home(&folder)).filter(|folder| folder.is_absolute());
+        let whole = whole.and_then(|folder| folder.canonicalize().ok());
+        let folder = whole.filter(|folder| folder.is_dir()).ok_or_else(|| {
+            let why = format!("{} is not a folder", folder.display());
+            Failure::new(ErrorCode::NotAFolder, why)
+        })?;
         let manifest = Manifest::read(&folder).map_err(refused)?;
         let id = manifest.id;
         let source = PluginSource::Folder(folder);
@@ -441,7 +450,7 @@ impl Service {
                     tracing::warn!(%err, "something of a removed plugin stays");
                 }
             }
-            let _ = std::fs::remove_file(log.with_extension("old.log"));
+            let _ = std::fs::remove_file(log::older(&log));
         });
         self.leaving.insert(id.clone(), gone);
         Ok(Answer::Done)

@@ -10,8 +10,8 @@ use ratatui::{
 };
 
 use super::{
-    Button, NEEDS_YOU, Row, ViewContext, buttons_before, fill_rounded, fill_row, panel_card, pill,
-    pill_width, put, round_ends, text_width,
+    Button, NEEDS_YOU, Row, ViewContext, buttons_before, fill_rounded, fill_row, letter_tile,
+    panel_card, pill, pill_width, put, round_ends, text_width,
 };
 use crate::{
     geometry::{PanelArea, panel_content},
@@ -342,15 +342,9 @@ fn project_row(
     text.label(buf, &project.name, Style::new().add_modifier(Modifier::BOLD));
 }
 
-/// A project's badge, three cells wide: a rounded tile of the icon font
-/// with its first letter, else the letter on a tint of its color.
+/// A project's badge: the tile of its first letter, in its color.
 pub(super) fn badge(project: &Project, ctx: &ViewContext<'_>) -> (String, Style) {
-    let color = ctx.theme.project_color(project.color);
-    let letter = project.name.chars().next().map_or('?', |c| c.to_ascii_uppercase());
-    match ctx.theme.icons.tile(letter) {
-        Some(tile) => (format!(" {tile} "), Style::new().fg(color)),
-        None => (format!(" {letter} "), ctx.theme.tint(color)),
-    }
+    letter_tile(&project.name, ctx.theme.project_color(project.color), ctx)
 }
 
 /// The sessions button's text: the icon, and how many saved sessions are

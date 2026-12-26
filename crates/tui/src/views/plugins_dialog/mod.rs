@@ -1,0 +1,972 @@
+//! The Plugins dialog: the plugins the user has on the left; on the right
+//! the one chosen, how it is, what it may do, its settings, and what can be
+//! done about it.
+//!
+//! ```text
+//! ╭─ Plugins ──────────────┬───────────────────────────────────────────╮
+//! │                        │                                           │
+//! │  P  Pull requests      │   T  Test runner  ▐ Running ▌   On ▐  ●▌  │
+//! │     ● Running          │      1.0.0 · Ada · MIT                    │
+//! │                        │                                           │
+//! │  T  Test runner        │  Runs a project's tests.                  │
+//! │     ● Running          │                                           │
+//! │                        │  Permissions ───────────────────────────  │
+//! │                        │  ✓ See your projects and tabs             │
+//! │                        │                                           │
+//! │                        │  Settings ──────────────────────────────  │
+//! │                        │  Tests  ▐ npm test                 ▌      │
+//! │  + Add a plugin        │  Restart  Log  Remove…             Close  │
+//! ╰────────────────────────┴───────────────────────────────────────────╯
+//! ```
+//!
+//! Adding and removing one are small cards over it; so is what to do while
+//! there are none. What the user changes counts at once: a switch or a
+//! choice as it is made, text with Enter or once they go on to something
+//! else.
+
+mod draw;
+
+pub use draw::render;
+
+use std::time::Instant;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use protocol::{
+    Plugin, PluginId, PluginRequest, PluginSetting, PluginSettingKind, PluginSource, PluginState,
+    Plugins,
+};
+use ratatui::layout::Rect;
+
+use super::form::Field;
+use crate::{
+    hit::{PluginsButton, PluginsHit},
+    widgets::{ListScroll, TextInput},
+};
+
+/// What has the keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Focus {
+    List,
+    Field(usize),
+    /// Takes a setting back to its default.
+    Reset(usize),
+    Button(PluginsButton),
+}
+
+/// What shows: a plugin, or a card over it.
+#[derive(Debug)]
+enum Page {
+    Details,
+    /// The end of its log, once it is here.
+    Log(Option<String>),
+    /// Whether to remove the plugin.
+    Remove,
+    /// Where the plugin to add is.
+    Add(TextInput),
+}
+
+/// A setting as it was told, and what the user makes of it.
+#[derive(Debug)]
+struct Setting {
+    told: PluginSetting,
+    field: Field,
+    /// Changed, and not told floon yet.
+    changed: bool,
+}
+
+/// What the user did in the dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PluginsOutcome {
+    None,
+    Close,
+    /// Wants this done; what comes of it shows in the dialog.
+    Ask(PluginRequest),
+    Copy(String),
+}
+
+#[derive(Debug)]
+pub struct PluginsDialog {
+    chosen: Option<PluginId>,
+    focus: Focus,
+    page: Page,
+    settings: Vec<Setting>,
+    /// What went wrong with what the user wanted.
+    error: Option<String>,
+    list: ListScroll,
+    details: ListScroll,
+    /// How many lines the details have.
+    lines: usize,
+    /// Where it was drawn.
+    area: Rect,
+    /// The scrollbar the pointer holds is the list's.
+    holds_list: bool,
+    /// When what the plugin asks for became something else: it is not
+    /// allowed by a click meant for what stood there before.
+    asks_since: Option<Instant>,
+}
+
+impl PluginsDialog {
+    #[must_use]
+    pub fn new(plugins: &Plugins) -> Self {
+        // One that waits for the user comes first.
+        let waits = plugins.plugins.iter().find(|plugin| plugin.state == PluginState::Asks);
+        let mut dialog = Self {
+            chosen: waits.or(plugins.plugins.first()).map(|plugin| plugin.id.clone()),
+            focus: Focus::List,
+            page: Page::Details,
+            settings: Vec::new(),
+            error: None,
+            list: ListScroll::default(),
+            details: ListScroll::default(),
+            lines: 0,
+            area: Rect::default(),
+            holds_list: false,
+            asks_since: None,
+        };
+        dialog.focus = dialog.home();
+        dialog.take_settings(plugins);
+        dialog
+    }
+
+    /// What has the keys at first: the list, or where there is none, how to
+    /// make a plugin.
+    fn home(&self) -> Focus {
+        if self.chosen.is_some() { Focus::List } else { Focus::Button(PluginsButton::CopyNew) }
+    }
+
+    fn plugin<'a>(&self, plugins: &'a Plugins) -> Option<&'a Plugin> {
+        let chosen = self.chosen.as_ref()?;
+        plugins.plugins.iter().find(|plugin| plugin.id == *chosen)
+    }
+
+    /// Takes how the plugins are now; `before`, how they were.
+    pub fn follow(&mut self, plugins: &Plugins, before: &Plugins) {
+        let (now, was) = (self.plugin(plugins), self.plugin(before));
+        if now.map(|plugin| &plugin.access) != was.map(|plugin| &plugin.access) {
+            self.asks_since = Some(Instant::now());
+        }
+        if now.is_none() {
+            // Removed: the one after it, else the one before.
+            let at = before.plugins.iter().position(|old| Some(&old.id) == self.chosen.as_ref());
+            let next = plugins.plugins.get(at.unwrap_or(0)).or(plugins.plugins.last());
+            let next = next.map(|plugin| plugin.id.clone());
+            if matches!(self.page, Page::Add(_)) {
+                // Behind the folder that is being typed.
+                self.chosen = next;
+                self.settings.clear();
+                self.take_settings(plugins);
+            } else {
+                self.choose(next, plugins);
+            }
+            return;
+        }
+        self.take_settings(plugins);
+        self.keep_focus(plugins);
+    }
+
+    /// Whether the plugin chosen asks for something else since a moment.
+    #[must_use]
+    pub fn asks_anew(&self, grace: std::time::Duration) -> bool {
+        self.asks_since.is_some_and(|since| since.elapsed() < grace)
+    }
+
+    /// Takes the settings as they are told now, but for those the user is
+    /// changing.
+    fn take_settings(&mut self, plugins: &Plugins) {
+        let told = self.plugin(plugins).map(|plugin| plugin.settings.as_slice());
+        let told = told.unwrap_or_default();
+        let mut before = std::mem::take(&mut self.settings);
+        self.settings = told
+            .iter()
+            .map(|told| {
+                let known = before.iter().position(|known| known.told.id == told.id);
+                match known.map(|at| before.swap_remove(at)) {
+                    Some(known) if known.changed && known.told.kind == told.kind => {
+                        Setting { told: told.clone(), ..known }
+                    }
+                    Some(known) if known.told == *told => known,
+                    _ => Setting::of(told),
+                }
+            })
+            .collect();
+    }
+
+    /// Back to the list where what had the keys is gone; turning a plugin on
+    /// and off is one place.
+    fn keep_focus(&mut self, plugins: &Plugins) {
+        self.focus = match (self.focus, self.plugin(plugins)) {
+            (Focus::Button(PluginsButton::TurnOn), Some(plugin)) if plugin.enabled => {
+                Focus::Button(PluginsButton::TurnOff)
+            }
+            (Focus::Button(PluginsButton::TurnOff), Some(plugin)) if !plugin.enabled => {
+                Focus::Button(PluginsButton::TurnOn)
+            }
+            (focus, _) => focus,
+        };
+        if !self.stops(plugins).contains(&self.focus) {
+            self.focus = self.home();
+        }
+    }
+
+    fn choose(&mut self, plugin: Option<PluginId>, plugins: &Plugins) {
+        if plugin == self.chosen && matches!(self.page, Page::Details) {
+            return;
+        }
+        self.chosen = plugin;
+        self.page = Page::Details;
+        self.focus = self.home();
+        self.error = None;
+        self.settings.clear();
+        self.details = ListScroll::default();
+        self.list.reveal();
+        self.take_settings(plugins);
+    }
+
+    /// Shows the plugin the user just added.
+    pub fn added(&mut self, plugin: PluginId, plugins: &Plugins) {
+        self.choose(Some(plugin), plugins);
+    }
+
+    /// Shows what went wrong.
+    pub fn failed(&mut self, why: String) {
+        self.error = Some(why);
+    }
+
+    /// The plugin whose log shows.
+    #[must_use]
+    pub fn log_of(&self) -> Option<&PluginId> {
+        self.chosen.as_ref().filter(|_| matches!(self.page, Page::Log(_)))
+    }
+
+    /// Shows the end of the log of `plugin`, if it still shows.
+    pub fn take_log(&mut self, plugin: &PluginId, text: String) {
+        let at_end = self.details.offset.saturating_add(self.details.page()) >= self.lines;
+        if self.chosen.as_ref() == Some(plugin)
+            && let Page::Log(log) = &mut self.page
+        {
+            // It stays at the end, unless the user looks further up.
+            if log.is_none() || at_end {
+                self.details.offset = usize::MAX;
+            }
+            *log = Some(text);
+        }
+    }
+
+    /// What can be done about the plugin that shows.
+    fn actions(&self, plugins: &Plugins) -> Vec<(PluginsButton, &'static str)> {
+        use PluginsButton as B;
+        match (&self.page, self.plugin(plugins)) {
+            (Page::Details, Some(plugin)) => {
+                let runs = plugin.enabled && plugin.state != PluginState::Asks;
+                let restart = runs.then_some((B::Restart, "Restart"));
+                restart.into_iter().chain([(B::Log, "Log"), (B::AskRemove, "Remove…")]).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// The buttons that end what shows, and whether one is the one to press
+    /// unless another has the keys.
+    fn answers(&self, plugins: &Plugins) -> Vec<(PluginsButton, &'static str, bool)> {
+        use PluginsButton as B;
+        match (&self.page, self.plugin(plugins)) {
+            (Page::Add(_), _) => vec![(B::Back, "Cancel", false), (B::AddFolder, "Add", true)],
+            (Page::Remove, Some(_)) => {
+                vec![(B::Back, "Keep", false), (B::Remove, "Remove", false)]
+            }
+            (Page::Log(_), Some(_)) => vec![(B::Back, "Back", false), (B::Close, "Close", false)],
+            (Page::Details, Some(plugin)) if plugin.state == PluginState::Asks => {
+                vec![(B::Close, "Close", false), (B::Allow, "Allow", true)]
+            }
+            _ => vec![(B::Close, "Close", false)],
+        }
+    }
+
+    /// All that can have the keys, in the order Tab goes through.
+    fn stops(&self, plugins: &Plugins) -> Vec<Focus> {
+        use PluginsButton as B;
+        let mut stops = Vec::new();
+        let details = matches!(self.page, Page::Details);
+        let plugin = self.plugin(plugins).filter(|_| details);
+        if let Some(plugin) = plugin {
+            stops.push(Focus::List);
+            stops.push(Focus::Button(if plugin.enabled { B::TurnOff } else { B::TurnOn }));
+            for (index, setting) in self.settings.iter().enumerate() {
+                stops.push(Focus::Field(index));
+                if setting.told.is_set {
+                    stops.push(Focus::Reset(index));
+                }
+            }
+        } else if details {
+            stops.extend([B::CopyNew, B::Add].map(Focus::Button));
+        }
+        let actions = self.actions(plugins).into_iter().map(|(button, _)| button);
+        let answers = self.answers(plugins).into_iter().map(|(button, ..)| button);
+        stops.extend(actions.chain(answers).map(Focus::Button));
+        if plugin.is_some() {
+            stops.push(Focus::Button(B::Add));
+        }
+        stops
+    }
+
+    fn go(&mut self, by: isize, plugins: &Plugins) {
+        let stops = self.stops(plugins);
+        let at = stops.iter().position(|stop| *stop == self.focus);
+        let next = match at {
+            Some(at) => (at.cast_signed() + by).rem_euclid(stops.len().cast_signed()),
+            None => 0,
+        };
+        self.focus = stops[next.cast_unsigned()];
+        self.details.reveal();
+    }
+
+    /// Chooses the plugin `by` further down the list.
+    fn step(&mut self, by: isize, plugins: &Plugins) {
+        let at = plugins.plugins.iter().position(|one| Some(&one.id) == self.chosen.as_ref());
+        let last = plugins.plugins.len().saturating_sub(1);
+        let next = at.unwrap_or(0).saturating_add_signed(by).min(last);
+        self.choose(plugins.plugins.get(next).map(|plugin| plugin.id.clone()), plugins);
+    }
+
+    /// Tells floon what was typed into the setting that has the keys.
+    fn commit(&mut self) -> PluginsOutcome {
+        let Focus::Field(index) = self.focus else { return PluginsOutcome::None };
+        let (Some(setting), Some(plugin)) = (self.settings.get_mut(index), &self.chosen) else {
+            return PluginsOutcome::None;
+        };
+        if !setting.changed {
+            return PluginsOutcome::None;
+        }
+        match setting.field.value() {
+            Ok(value) => {
+                setting.changed = false;
+                self.error = None;
+                if setting.told.kind == PluginSettingKind::Secret {
+                    // Not kept here; and one that was only looked at, typed
+                    // into and emptied, stays what it is.
+                    *setting = Setting::of(&setting.told);
+                    if value.is_none() {
+                        return PluginsOutcome::None;
+                    }
+                }
+                let (plugin, setting) = (plugin.clone(), setting.told.id.clone());
+                PluginsOutcome::Ask(PluginRequest::Set { plugin, setting, value })
+            }
+            Err(wrong) => {
+                self.error = Some(wrong);
+                PluginsOutcome::None
+            }
+        }
+    }
+
+    /// As [`Self::commit`], for going on to something else: whether that
+    /// can be, as nothing typed is wrong.
+    fn leave(&mut self) -> Result<Option<PluginRequest>, ()> {
+        match self.commit() {
+            PluginsOutcome::Ask(request) => Ok(Some(request)),
+            _ if self.is_changed() => Err(()),
+            _ => Ok(None),
+        }
+    }
+
+    fn is_changed(&self) -> bool {
+        matches!(self.focus, Focus::Field(index)
+            if self.settings.get(index).is_some_and(|setting| setting.changed))
+    }
+
+    /// Whether text is typed where the keys go.
+    fn types(&self) -> bool {
+        match (&self.page, self.focus) {
+            (Page::Add(_), _) => true,
+            (Page::Details, Focus::Field(index)) => {
+                self.settings.get(index).is_some_and(|setting| setting.field.is_text())
+            }
+            _ => false,
+        }
+    }
+
+    /// A key; several things may come of it, in this order.
+    pub fn key(&mut self, key: KeyEvent, plugins: &Plugins) -> Vec<PluginsOutcome> {
+        let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+        let outcome = match key.code {
+            KeyCode::Esc => return vec![self.back()],
+            KeyCode::Tab | KeyCode::BackTab => {
+                let by = if shift || key.code == KeyCode::BackTab { -1 } else { 1 };
+                return self.leaving(|dialog| {
+                    dialog.go(by, plugins);
+                    PluginsOutcome::None
+                });
+            }
+            KeyCode::Enter if matches!(self.page, Page::Add(_)) => match self.focus {
+                Focus::Button(button) => self.press(button, plugins),
+                _ => PluginsOutcome::None,
+            },
+            _ if matches!(self.page, Page::Log(_) | Page::Remove) => {
+                return vec![self.page_key(key, plugins)];
+            }
+            _ => match self.focus {
+                _ if matches!(self.page, Page::Add(_)) => self.type_into(key),
+                Focus::List => self.list_key(key, plugins),
+                Focus::Field(index) => match key.code {
+                    KeyCode::Enter => self.commit(),
+                    KeyCode::Up | KeyCode::Down => {
+                        let by = if key.code == KeyCode::Up { -1 } else { 1 };
+                        return self.leaving(|dialog| {
+                            dialog.go(by, plugins);
+                            PluginsOutcome::None
+                        });
+                    }
+                    _ => self.type_into_setting(index, key),
+                },
+                Focus::Reset(index) => match key.code {
+                    KeyCode::Enter | KeyCode::Char(' ') => self.reset(index),
+                    _ => self.button_key(key, plugins),
+                },
+                Focus::Button(button) => match key.code {
+                    KeyCode::Enter | KeyCode::Char(' ') => self.press(button, plugins),
+                    _ => self.button_key(key, plugins),
+                },
+            },
+        };
+        vec![outcome]
+    }
+
+    /// Does `then` once what was typed is told floon; nothing while that is
+    /// wrong.
+    fn leaving(&mut self, then: impl FnOnce(&mut Self) -> PluginsOutcome) -> Vec<PluginsOutcome> {
+        let Ok(typed) = self.leave() else { return Vec::new() };
+        let mut outcomes: Vec<_> = typed.map(PluginsOutcome::Ask).into_iter().collect();
+        outcomes.push(then(self));
+        outcomes
+    }
+
+    /// Esc: undoes what was typed, else goes back a page, else closes.
+    fn back(&mut self) -> PluginsOutcome {
+        self.error = None;
+        if let Focus::Field(index) = self.focus
+            && let Some(setting) = self.settings.get_mut(index).filter(|setting| setting.changed)
+        {
+            *setting = Setting::of(&setting.told);
+            return PluginsOutcome::None;
+        }
+        if matches!(self.page, Page::Details) {
+            return PluginsOutcome::Close;
+        }
+        self.page = Page::Details;
+        self.focus = self.home();
+        self.details = ListScroll::default();
+        PluginsOutcome::None
+    }
+
+    fn list_key(&mut self, key: KeyEvent, plugins: &Plugins) -> PluginsOutcome {
+        match key.code {
+            KeyCode::Up | KeyCode::Char('k') => self.step(-1, plugins),
+            KeyCode::Down | KeyCode::Char('j') => self.step(1, plugins),
+            KeyCode::Enter | KeyCode::Right => {
+                // Straight to what it waits for, or to its settings.
+                let stops = self.stops(plugins);
+                let to = [Focus::Button(PluginsButton::Allow), Focus::Field(0)];
+                match to.into_iter().find(|to| stops.contains(to)) {
+                    Some(to) => self.focus = to,
+                    None => self.go(1, plugins),
+                }
+                self.details.reveal();
+            }
+            KeyCode::Char(' ') => {
+                let on = self.plugin(plugins).is_some_and(|plugin| plugin.enabled);
+                let button = if on { PluginsButton::TurnOff } else { PluginsButton::TurnOn };
+                return self.press(button, plugins);
+            }
+            KeyCode::Delete | KeyCode::Backspace => {
+                return self.press(PluginsButton::AskRemove, plugins);
+            }
+            KeyCode::PageUp | KeyCode::PageDown => self.scroll(key.code),
+            KeyCode::Char('q') => return PluginsOutcome::Close,
+            _ => {}
+        }
+        PluginsOutcome::None
+    }
+
+    fn button_key(&mut self, key: KeyEvent, plugins: &Plugins) -> PluginsOutcome {
+        match key.code {
+            KeyCode::Left | KeyCode::Up => self.go(-1, plugins),
+            KeyCode::Right | KeyCode::Down => self.go(1, plugins),
+            KeyCode::PageUp | KeyCode::PageDown => self.scroll(key.code),
+            _ => {}
+        }
+        PluginsOutcome::None
+    }
+
+    /// Keys of the pages with nothing to fill in.
+    fn page_key(&mut self, key: KeyEvent, plugins: &Plugins) -> PluginsOutcome {
+        let log = matches!(self.page, Page::Log(_));
+        match (key.code, self.focus) {
+            (KeyCode::Up | KeyCode::Char('k'), _) if log => self.details.by(-1),
+            (KeyCode::Down | KeyCode::Char('j'), _) if log => self.details.by(1),
+            (KeyCode::PageUp | KeyCode::PageDown, _) => self.scroll(key.code),
+            (KeyCode::Home, _) => self.details.offset = 0,
+            (KeyCode::End, _) => self.details.offset = usize::MAX,
+            (KeyCode::Enter | KeyCode::Char(' '), Focus::Button(button)) => {
+                return self.press(button, plugins);
+            }
+            _ => return self.button_key(key, plugins),
+        }
+        PluginsOutcome::None
+    }
+
+    fn scroll(&mut self, key: KeyCode) {
+        let page = self.details.page().cast_signed();
+        self.details.by(if key == KeyCode::PageUp { -page } else { page });
+    }
+
+    fn type_into(&mut self, key: KeyEvent) -> PluginsOutcome {
+        if let Page::Add(folder) = &mut self.page
+            && folder.handle_key(key)
+        {
+            self.error = None;
+        }
+        PluginsOutcome::None
+    }
+
+    fn type_into_setting(&mut self, index: usize, key: KeyEvent) -> PluginsOutcome {
+        let Some(setting) = self.settings.get_mut(index) else { return PluginsOutcome::None };
+        if !setting.field.key(key) {
+            return PluginsOutcome::None;
+        }
+        self.setting_changed(index)
+    }
+
+    /// Something else is filled in: text waits until it is whole.
+    fn setting_changed(&mut self, index: usize) -> PluginsOutcome {
+        let Some(setting) = self.settings.get_mut(index) else { return PluginsOutcome::None };
+        setting.changed = true;
+        self.error = None;
+        if setting.field.is_text() { PluginsOutcome::None } else { self.commit() }
+    }
+
+    fn reset(&mut self, index: usize) -> PluginsOutcome {
+        let (Some(setting), Some(plugin)) = (self.settings.get_mut(index), &self.chosen) else {
+            return PluginsOutcome::None;
+        };
+        setting.changed = false;
+        self.focus = Focus::Field(index);
+        self.error = None;
+        let (plugin, setting) = (plugin.clone(), setting.told.id.clone());
+        PluginsOutcome::Ask(PluginRequest::Set { plugin, setting, value: None })
+    }
+
+    pub fn paste(&mut self, text: &str) {
+        if let Page::Add(folder) = &mut self.page {
+            folder.insert(text.trim());
+            self.error = None;
+        } else if let Focus::Field(index) = self.focus
+            && self.types()
+            && let Some(setting) = self.settings.get_mut(index)
+        {
+            setting.field.paste(text);
+            setting.changed = true;
+            self.error = None;
+        }
+    }
+
+    /// A click; several things may come of it, in this order.
+    pub fn click(&mut self, hit: PluginsHit, plugins: &Plugins) -> Vec<PluginsOutcome> {
+        // Within the field that is typed into nothing is left.
+        if hit == PluginsHit::Pane
+            || matches!((hit, self.focus), (PluginsHit::Field(to), Focus::Field(from)) if to == from)
+                && self.types()
+        {
+            return Vec::new();
+        }
+        self.leaving(|dialog| match hit {
+            PluginsHit::Row(index) => {
+                let plugin = plugins.plugins.get(index).map(|plugin| plugin.id.clone());
+                dialog.choose(plugin, plugins);
+                dialog.focus = Focus::List;
+                PluginsOutcome::None
+            }
+            PluginsHit::Field(index) => {
+                dialog.focus = Focus::Field(index);
+                let setting = dialog.settings.get_mut(index);
+                if setting.is_some_and(|setting| setting.field.click()) {
+                    dialog.setting_changed(index)
+                } else {
+                    PluginsOutcome::None
+                }
+            }
+            PluginsHit::Choice(index, option) => {
+                dialog.focus = Focus::Field(index);
+                let setting = dialog.settings.get_mut(index);
+                if setting.is_some_and(|setting| setting.field.choose(option)) {
+                    dialog.setting_changed(index)
+                } else {
+                    PluginsOutcome::None
+                }
+            }
+            PluginsHit::Reset(index) => dialog.reset(index),
+            PluginsHit::Button(button) => {
+                dialog.focus = Focus::Button(button);
+                dialog.press(button, plugins)
+            }
+            PluginsHit::Pane | PluginsHit::Scrollbar | PluginsHit::ListScrollbar => {
+                PluginsOutcome::None
+            }
+        })
+    }
+
+    /// A click beside it: closes the card on top, or the dialog.
+    pub fn close(&mut self) -> Vec<PluginsOutcome> {
+        self.leaving(|dialog| match dialog.page {
+            Page::Add(_) | Page::Remove => dialog.back(),
+            Page::Details | Page::Log(_) => PluginsOutcome::Close,
+        })
+    }
+
+    fn press(&mut self, button: PluginsButton, plugins: &Plugins) -> PluginsOutcome {
+        use PluginsButton as B;
+        self.error = None;
+        match button {
+            B::Close => return PluginsOutcome::Close,
+            B::Back => return self.back(),
+            B::CopyNew => return PluginsOutcome::Copy(new_command()),
+            B::Add => {
+                self.page = Page::Add(TextInput::default());
+                self.focus = Focus::Button(B::AddFolder);
+                return PluginsOutcome::None;
+            }
+            B::AddFolder => {
+                let Page::Add(folder) = &self.page else { return PluginsOutcome::None };
+                let folder = folder.value().trim();
+                if folder.is_empty() {
+                    self.error = Some("Enter the plugin's folder".into());
+                    return PluginsOutcome::None;
+                }
+                let source = PluginSource::Folder(folder.into());
+                return PluginsOutcome::Ask(PluginRequest::Add { source });
+            }
+            _ => {}
+        }
+        let Some(plugin) = self.plugin(plugins) else { return PluginsOutcome::None };
+        let id = plugin.id.clone();
+        PluginsOutcome::Ask(match button {
+            B::Allow => PluginRequest::Allow { plugin: id, access: plugin.access.clone() },
+            B::TurnOn => PluginRequest::Enable { plugin: id, enabled: true },
+            B::TurnOff => PluginRequest::Enable { plugin: id, enabled: false },
+            B::Restart => PluginRequest::Restart { plugin: id },
+            B::Remove => PluginRequest::Remove { plugin: id },
+            B::Log => {
+                self.page = Page::Log(None);
+                self.focus = Focus::Button(B::Back);
+                self.details = ListScroll::default();
+                PluginRequest::ReadLog { plugin: id }
+            }
+            B::AskRemove => {
+                self.page = Page::Remove;
+                self.focus = Focus::Button(B::Back);
+                self.details = ListScroll::default();
+                return PluginsOutcome::None;
+            }
+            B::Close | B::Back | B::CopyNew | B::Add | B::AddFolder => {
+                return PluginsOutcome::None;
+            }
+        })
+    }
+
+    /// Where it was drawn last.
+    #[must_use]
+    pub fn area(&self) -> Rect {
+        self.area
+    }
+
+    /// Scrolls the side the pointer is on.
+    pub fn wheel(&mut self, column: u16, by: isize) {
+        // The list's scrollbar is on the line between the two.
+        let list = column <= self.list.track.x;
+        if list { self.list.by(by * 3) } else { self.details.by(by * 3) }
+    }
+
+    /// Takes hold of a scrollbar: the list's, or that of the right side.
+    pub fn grab(&mut self, list: bool, row: u16, plugins: &Plugins) -> Option<u16> {
+        self.holds_list = list;
+        if list {
+            self.list.grab(row, draw::list_lines(plugins))
+        } else {
+            self.details.grab(row, self.lines)
+        }
+    }
+
+    pub fn drag(&mut self, row: u16, grab: u16, plugins: &Plugins) {
+        if self.holds_list {
+            self.list.drag(row, grab, draw::list_lines(plugins));
+        } else {
+            self.details.drag(row, grab, self.lines);
+        }
+    }
+}
+
+/// The command that makes a plugin.
+fn new_command() -> String {
+    format!("{} plugin new my-plugin", meta::APP_NAME)
+}
+
+impl Setting {
+    fn of(told: &PluginSetting) -> Self {
+        let field = Field::new(&told.title, told.kind, &told.options, told.value.as_ref());
+        Self { told: told.clone(), field, changed: false }
+    }
+
+    /// What an empty field says.
+    fn hint(&self) -> Option<&'static str> {
+        match self.told.kind {
+            PluginSettingKind::Secret if self.told.is_set => Some("Set. Type to replace it"),
+            PluginSettingKind::Text | PluginSettingKind::Secret | PluginSettingKind::Number => {
+                Some("Not set")
+            }
+            PluginSettingKind::Switch | PluginSettingKind::Choice => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use protocol::{PluginAbout, PluginAccess, PluginValue, Right};
+
+    use super::*;
+
+    fn setting(id: &str, kind: PluginSettingKind, value: Option<PluginValue>) -> PluginSetting {
+        PluginSetting {
+            id: id.into(),
+            title: id.to_uppercase(),
+            description: None,
+            kind,
+            options: vec!["low".into(), "high".into()],
+            is_set: value.is_some() || kind == PluginSettingKind::Secret,
+            value,
+        }
+    }
+
+    fn plugin(id: &str, state: PluginState) -> Plugin {
+        Plugin {
+            id: PluginId(id.into()),
+            about: PluginAbout { name: id.to_uppercase(), ..PluginAbout::default() },
+            source: PluginSource::Folder(format!("/plugins/{id}").into()),
+            access: PluginAccess { rights: vec![Right::AgentsRead], ..PluginAccess::default() },
+            full_access: false,
+            enabled: state != PluginState::Off,
+            state,
+            commands: Vec::new(),
+            settings: vec![
+                setting("host", PluginSettingKind::Text, Some(PluginValue::Text("a".into()))),
+                setting("often", PluginSettingKind::Number, None),
+                setting("loud", PluginSettingKind::Switch, None),
+                setting("token", PluginSettingKind::Secret, None),
+            ],
+            views: Vec::new(),
+            marks: Vec::new(),
+        }
+    }
+
+    fn plugins(all: Vec<Plugin>) -> Plugins {
+        Plugins { served: true, plugins: all, ..Plugins::default() }
+    }
+
+    fn asked(outcomes: Vec<PluginsOutcome>) -> Vec<PluginRequest> {
+        let asked = outcomes.into_iter().filter_map(|outcome| match outcome {
+            PluginsOutcome::Ask(request) => Some(request),
+            PluginsOutcome::None | PluginsOutcome::Close | PluginsOutcome::Copy(_) => None,
+        });
+        asked.collect()
+    }
+
+    fn set(setting: &str, value: Option<PluginValue>) -> Vec<PluginRequest> {
+        vec![PluginRequest::Set { plugin: PluginId("a".into()), setting: setting.into(), value }]
+    }
+
+    #[test]
+    fn a_change_counts_once_it_is_whole() {
+        let all = plugins(vec![plugin("a", PluginState::Running)]);
+        let mut dialog = PluginsDialog::new(&all);
+        let mut key = |code: KeyCode| asked(dialog.key(code.into(), &all));
+        key(KeyCode::Enter);
+        // Text with Enter, or by going on.
+        assert_eq!(key(KeyCode::Char('b')), []);
+        let text = |text: &str| Some(PluginValue::Text(text.into()));
+        assert_eq!(key(KeyCode::Enter), set("host", text("ab")));
+        assert_eq!(key(KeyCode::Enter), [], "told once");
+        key(KeyCode::Char('c'));
+        assert_eq!(key(KeyCode::Tab), set("host", text("abc")));
+        // Its reset, and then the number, which is not left while wrong.
+        assert_eq!(key(KeyCode::Enter), set("host", None));
+        key(KeyCode::Down);
+        key(KeyCode::Down);
+        key(KeyCode::Char('x'));
+        assert_eq!(key(KeyCode::Tab), []);
+        key(KeyCode::Backspace);
+        key(KeyCode::Char('7'));
+        assert_eq!(key(KeyCode::Tab), set("often", Some(PluginValue::Number(7))));
+        // A switch at once.
+        assert_eq!(key(KeyCode::Char(' ')), set("loud", Some(PluginValue::Switch(true))));
+        // Emptied, it is not set.
+        key(KeyCode::Up);
+        key(KeyCode::Backspace);
+        assert_eq!(key(KeyCode::Enter), set("often", None));
+    }
+
+    #[test]
+    fn a_secret_is_replaced_and_not_emptied_by_accident() {
+        let all = plugins(vec![plugin("a", PluginState::Running)]);
+        let mut dialog = PluginsDialog::new(&all);
+        dialog.click(PluginsHit::Field(3), &all);
+        let mut key = |code: KeyCode| asked(dialog.key(code.into(), &all));
+        key(KeyCode::Char('x'));
+        key(KeyCode::Backspace);
+        assert_eq!(key(KeyCode::Enter), []);
+        for told in ["one", "two"] {
+            told.chars().for_each(|c| drop(key(KeyCode::Char(c))));
+            let value = Some(PluginValue::Text(told.into()));
+            assert_eq!(key(KeyCode::Enter), set("token", value), "nothing of the one before");
+        }
+        // Taken back on purpose.
+        assert_eq!(asked(dialog.click(PluginsHit::Reset(3), &all)), set("token", None));
+    }
+
+    #[test]
+    fn esc_undoes_what_was_typed_and_then_closes() {
+        let all = plugins(vec![plugin("a", PluginState::Running)]);
+        let mut dialog = PluginsDialog::new(&all);
+        for code in [KeyCode::Enter, KeyCode::Char('b')] {
+            dialog.key(code.into(), &all);
+        }
+        assert_eq!(dialog.key(KeyCode::Esc.into(), &all), [PluginsOutcome::None]);
+        assert_eq!(asked(dialog.key(KeyCode::Enter.into(), &all)), []);
+        assert_eq!(dialog.key(KeyCode::Esc.into(), &all), [PluginsOutcome::Close]);
+        // A click beside it keeps what was typed.
+        dialog.key(KeyCode::Char('b').into(), &all);
+        assert_eq!(dialog.close().len(), 2);
+    }
+
+    #[test]
+    fn what_is_typed_stays_while_the_plugin_changes() {
+        let before = plugins(vec![plugin("a", PluginState::Running)]);
+        let mut dialog = PluginsDialog::new(&before);
+        for code in [KeyCode::Enter, KeyCode::Char('b')] {
+            dialog.key(code.into(), &before);
+        }
+        let mut other = plugin("a", PluginState::Starting);
+        other.settings[1].value = Some(PluginValue::Number(3));
+        let now = plugins(vec![other]);
+        dialog.follow(&now, &before);
+        let value = |index: usize| dialog.settings[index].field.value().unwrap();
+        assert_eq!(value(0), Some(PluginValue::Text("ab".into())));
+        assert_eq!(value(1), Some(PluginValue::Number(3)));
+        assert_eq!(dialog.focus, Focus::Field(0));
+    }
+
+    #[test]
+    fn one_that_asks_comes_first_and_is_not_allowed_by_accident() {
+        let asks = plugin("b", PluginState::Asks);
+        let before = plugins(vec![plugin("a", PluginState::Running), asks.clone()]);
+        let mut dialog = PluginsDialog::new(&before);
+        assert_eq!(dialog.chosen, Some(asks.id.clone()));
+        let grace = std::time::Duration::from_secs(5);
+        assert!(!dialog.asks_anew(grace));
+        dialog.key(KeyCode::Enter.into(), &before);
+        let allow = PluginRequest::Allow { plugin: asks.id.clone(), access: asks.access.clone() };
+        assert_eq!(asked(dialog.key(KeyCode::Enter.into(), &before)), [allow]);
+        // It wants more by now.
+        let mut more = asks;
+        more.access.rights.push(Right::Terminals);
+        let now = plugins(vec![plugin("a", PluginState::Running), more]);
+        dialog.follow(&now, &before);
+        assert!(dialog.asks_anew(grace));
+    }
+
+    #[test]
+    fn removing_asks_first_and_goes_on_with_the_next() {
+        let all = plugins(vec![plugin("a", PluginState::Off), plugin("b", PluginState::Running)]);
+        let mut dialog = PluginsDialog::new(&all);
+        assert_eq!(asked(dialog.key(KeyCode::Delete.into(), &all)), []);
+        // Enter keeps it; the other button removes it.
+        dialog.key(KeyCode::Enter.into(), &all);
+        assert!(matches!(dialog.page, Page::Details));
+        dialog.key(KeyCode::Delete.into(), &all);
+        dialog.key(KeyCode::Right.into(), &all);
+        let removes = PluginRequest::Remove { plugin: PluginId("a".into()) };
+        assert_eq!(asked(dialog.key(KeyCode::Enter.into(), &all)), [removes]);
+        let left = plugins(vec![all.plugins[1].clone()]);
+        dialog.follow(&left, &all);
+        assert_eq!(dialog.chosen, Some(PluginId("b".into())));
+        assert!(matches!(dialog.page, Page::Details));
+        dialog.follow(&plugins(Vec::new()), &left);
+        assert_eq!(dialog.chosen, None);
+        dialog.key(KeyCode::Down.into(), &plugins(Vec::new()));
+    }
+
+    #[test]
+    fn a_log_stays_at_its_end_unless_looked_through() {
+        let all = plugins(vec![plugin("a", PluginState::Running)]);
+        let mut dialog = PluginsDialog::new(&all);
+        let reads = PluginRequest::ReadLog { plugin: PluginId("a".into()) };
+        let log = PluginsHit::Button(PluginsButton::Log);
+        assert_eq!(asked(dialog.click(log, &all)), [reads]);
+        let id = PluginId("a".into());
+        let told = |dialog: &mut PluginsDialog, lines: usize| {
+            dialog.take_log(&id, "line\n".repeat(lines));
+            // Twice, with nothing drawn between.
+            dialog.take_log(&id, "line\n".repeat(lines));
+            dialog.lines = lines;
+            dialog.details.layout_lines(10, Rect::default(), lines, None)
+        };
+        assert_eq!(told(&mut dialog, 30), 20);
+        assert_eq!(told(&mut dialog, 35), 25);
+        dialog.key(KeyCode::Up.into(), &all);
+        assert_eq!(told(&mut dialog, 40), 24);
+        // One of another plugin does not show.
+        dialog.take_log(&PluginId("b".into()), "other".into());
+        assert!(matches!(&dialog.page, Page::Log(Some(text)) if text.starts_with("line")));
+    }
+
+    #[test]
+    fn without_plugins_it_says_how_to_get_one() {
+        let none = plugins(Vec::new());
+        let mut dialog = PluginsDialog::new(&none);
+        let copies = PluginsOutcome::Copy(new_command());
+        assert_eq!(dialog.key(KeyCode::Enter.into(), &none), [copies]);
+        dialog.key(KeyCode::Down.into(), &none);
+        dialog.key(KeyCode::Enter.into(), &none);
+        assert!(matches!(dialog.page, Page::Add(_)));
+        // A click beside a card closes the card alone.
+        assert_eq!(dialog.close(), [PluginsOutcome::None]);
+        assert!(matches!(dialog.page, Page::Details));
+        assert_eq!(dialog.close(), [PluginsOutcome::Close]);
+        // The one that was made meanwhile shows.
+        let all = plugins(vec![plugin("a", PluginState::Asks)]);
+        dialog.follow(&all, &none);
+        assert_eq!((dialog.focus, dialog.settings.len()), (Focus::List, 4));
+    }
+
+    #[test]
+    fn a_folder_is_added() {
+        let none = plugins(Vec::new());
+        let mut dialog = PluginsDialog::new(&none);
+        let add = PluginsHit::Button(PluginsButton::Add);
+        dialog.click(add, &none);
+        assert_eq!(asked(dialog.key(KeyCode::Enter.into(), &none)), []);
+        assert!(dialog.error.is_some());
+        dialog.paste("~/one\n");
+        // What changes meanwhile does not take the folder away.
+        dialog.follow(&none, &none);
+        let source = PluginSource::Folder("~/one".into());
+        let adds = PluginRequest::Add { source };
+        assert_eq!(asked(dialog.key(KeyCode::Enter.into(), &none)), [adds]);
+        let all = plugins(vec![plugin("a", PluginState::Asks)]);
+        dialog.follow(&all, &none);
+        dialog.added(PluginId("a".into()), &all);
+        assert!(matches!(dialog.page, Page::Details) && dialog.settings.len() == 4);
+        // Cancel is a button like the others.
+        dialog.click(add, &all);
+        dialog.key(KeyCode::Tab.into(), &all);
+        assert_eq!(asked(dialog.key(KeyCode::Enter.into(), &all)), []);
+        assert!(matches!(dialog.page, Page::Details) && dialog.error.is_none());
+    }
+}

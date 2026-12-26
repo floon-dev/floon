@@ -12,6 +12,7 @@ mod perform;
 mod phone;
 mod plugin_ui;
 mod plugins;
+mod plugins_dialog;
 mod requests;
 mod share;
 mod sync;
@@ -58,6 +59,7 @@ use crate::{
         phone::PhoneDialog,
         picker::{Choice, Picker},
         placement::Offset,
+        plugins_dialog::PluginsDialog,
         question_dialog::QuestionDialog,
         screenshots::Shelf,
         share::ShareDialog,
@@ -155,6 +157,11 @@ enum Drag {
     },
     Panel(PanelArea),
     Select,
+    /// Moving the thumb of the Plugins dialog's scrollbar, held so far below
+    /// its top.
+    PluginsScrollbar {
+        grab: u16,
+    },
     /// Moving the file browser's scrollbar thumb, held `grab` rows below
     /// its top.
     ToolScrollbar {
@@ -232,6 +239,7 @@ struct Shown {
     connection: Option<Rect>,
     question: Option<Rect>,
     phone: Option<Rect>,
+    plugins: Option<Rect>,
     share: Option<Rect>,
     join: Option<Rect>,
     /// Highest toast id drawn so far.
@@ -361,6 +369,9 @@ struct App {
     said_used: Option<Instant>,
     /// The phone dialog, when open.
     phone: Option<PhoneDialog>,
+    /// The Plugins dialog, when open, and what it waits for.
+    plugins_dialog: Option<PluginsDialog>,
+    plugins_asks: HashMap<RequestId, plugins_dialog::DialogAsk>,
     /// What the engine says of sharing: links open, who asks, who is online.
     sharing: crate::sharing::Sharing,
     /// The Share dialog of a session, when open.
@@ -464,6 +475,8 @@ impl App {
             devices: Arc::default(),
             said_used: None,
             phone: None,
+            plugins_dialog: None,
+            plugins_asks: HashMap::new(),
             sharing: crate::sharing::Sharing::default(),
             share: None,
             told_of_writing: HashSet::new(),
@@ -559,6 +572,9 @@ impl App {
                 }
                 () = tokio::time::sleep(Duration::from_secs(1)), if self.phone_counting_down() || self.share_counting_down() => {
                     needs_draw = true;
+                }
+                () = tokio::time::sleep(Duration::from_secs(1)), if self.follows_plugin_log() => {
+                    self.read_plugin_log();
                 }
                 () = tokio::time::sleep_until((drawn_at + animation::FRAME).into()),
                     if self.animations.is_running() => {
@@ -769,6 +785,8 @@ impl App {
             Answer::Database(reply) => return self.on_database_reply(request, reply),
             Answer::Disk(reply) => return self.on_disk_answer(request, Ok(reply)),
             Answer::Found(found) => return self.tools.files.search.answered_by(request, found),
+            Answer::PluginAdded(added) => return self.on_plugin_added(request, added),
+            Answer::PluginLog(log) => return self.on_plugin_log(request, log),
             Answer::PluginRan(ran) => {
                 let known = self.on_plugin_ran(request, ran.message.as_deref(), ToastKind::Info);
                 if let Some(target) = ran.show.filter(|_| known) {
@@ -780,14 +798,16 @@ impl App {
             // What they opened or changed is told as an event before; the
             // others are for apps that show agents as a chat, and within
             // floon.
-            Answer::Done
-            | Answer::Opened(_)
+            Answer::Done => {
+                self.plugins_asks.remove(&request);
+                return false;
+            }
+            Answer::Opened(_)
             | Answer::Subscribed(_)
             | Answer::Earlier(_)
             | Answer::Image(_)
             | Answer::File(_)
             | Answer::Invited(_)
-            | Answer::PluginAdded(_)
             | Answer::PluginAnswered(_)
             | Answer::Asked(_) => return false,
         }
@@ -805,6 +825,9 @@ impl App {
             return self.on_database_reply(request, reply);
         }
         if self.on_plugin_ran(request, Some(&failure.message), ToastKind::Error) {
+            return true;
+        }
+        if self.on_plugins_failure(request, &failure) {
             return true;
         }
         self.git_failed(request);
@@ -1001,6 +1024,8 @@ impl App {
         } else if let Some(question) = &mut self.question {
             question.paste(&text);
         } else if let Some(dialog) = &mut self.connection_dialog {
+            dialog.paste(&text);
+        } else if let Some(dialog) = &mut self.plugins_dialog {
             dialog.paste(&text);
         } else if let Some(tab) = self.shown_sheet() {
             tab.view.paste(&text);

@@ -10,8 +10,8 @@ use clap::Subcommand;
 use miette::{IntoDiagnostic, miette};
 use plugins::{CheckError, Folders};
 use protocol::{
-    Answer, Command, Plugin, PluginAccess, PluginId, PluginRequest, PluginSetting,
-    PluginSettingKind, PluginSource, PluginState, PluginTarget, PluginValue,
+    Answer, Command, Plugin, PluginId, PluginRequest, PluginSetting, PluginSettingKind,
+    PluginSource, PluginState, PluginTarget, PluginValue,
 };
 
 use crate::{
@@ -265,7 +265,7 @@ async fn allow(floon: &mut Running, id: &PluginId, yes: bool) -> miette::Result<
     let plugin = find(floon, &id.0)?.clone();
     println!();
     println!("  {}{} asks to:{}", ui::bold(), plugin.about.name, ui::reset());
-    for line in asks(&plugin.access) {
+    for line in plugin.access.for_people(ui::short_path) {
         println!("  · {line}");
     }
     if let Some(why) = floon.plugins.cannot_limit.as_ref().filter(|_| plugin.access.unlimited) {
@@ -287,28 +287,6 @@ async fn allow(floon: &mut Running, id: &PluginId, yes: bool) -> miette::Result<
     floon.ask(request(PluginRequest::Allow { plugin: id.clone(), access })).await?;
     ui::step("Allowed", &plugin.about.name);
     settled(floon, id).await
-}
-
-/// What `access` lets a plugin do, a line for each.
-fn asks(access: &PluginAccess) -> Vec<String> {
-    let mut asks: Vec<String> =
-        access.rights.iter().map(|right| right.for_people().to_owned()).collect();
-    if access.unlimited {
-        asks.push("Run any program, with all your files and the internet".into());
-        return asks;
-    }
-    if !access.net.is_empty() {
-        let any = access.net.iter().any(|host| host == "*");
-        let hosts = if any { "any website".to_owned() } else { access.net.join(", ") };
-        asks.push(format!("Reach {hosts}"));
-    }
-    for (what, paths) in [("Read", &access.read), ("Read and change", &access.write)] {
-        asks.extend(paths.iter().map(|path| format!("{what} {}", ui::short_path(path))));
-    }
-    if asks.is_empty() {
-        asks.push("Nothing but run".into());
-    }
-    asks
 }
 
 /// Waits until the plugin runs or will not, and says which.
@@ -470,16 +448,7 @@ fn list(floon: &Running, json: bool) -> miette::Result<()> {
         ui::skip("None", &format!("make one with `{} plugin new <folder>`", meta::APP_NAME));
     }
     for plugin in plugins {
-        let state = match &plugin.state {
-            PluginState::Off => "off",
-            PluginState::Asks => "asks for your permission",
-            PluginState::Waiting => "starts when used",
-            PluginState::Preparing => "being prepared",
-            PluginState::Starting => "starting",
-            PluginState::Running => "running",
-            PluginState::Ended => "ended",
-            PluginState::Failed { message } => message.lines().next().unwrap_or("failed"),
-        };
+        let state = plugin.state.for_people();
         let full = if plugin.full_access { "  ·  full access" } else { "" };
         let PluginSource::Folder(folder) = &plugin.source;
         let detail = format!("{}  ·  {state}{full}  ·  {}", plugin.id, ui::short_path(folder));

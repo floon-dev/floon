@@ -635,6 +635,98 @@ def page():
         f.quit()
 
 
+def dialog():
+    """The Plugins dialog: allowed, set, turned off and on, its log, added
+    and removed, with keys and with clicks."""
+    with Plugins("plugin-dialog") as f:
+        f.start()
+        f.see("project$")
+        f.click("Plugins")
+        f.see("No plugins yet")
+        # A folder that is none, and then one.
+        f.click("Add one you have")
+        f.see("The one with its plugin.toml")
+        f.type("~/no-plugin-here")
+        f.key("Enter")
+        f.see("is not a folder")
+        f.key("C-u")
+        f.type(str(f.copy("notifier")))
+        f.key("Enter")
+        # Nothing runs before it is allowed.
+        f.see("Notifier wants to")
+        f.see("Reach localhost:")
+        assert f.listed("notifier")["state"]["is"] == "asks"
+        time.sleep(0.6)
+        f.click("Allow")
+        f.see("Permissions")
+        f.is_("notifier", "running")
+        # A secret is typed hidden, told, and taken back.
+        f.click("Not set")
+        f.type("tk_hidden")
+        f.see("•••••••••")
+        f.key("Enter")
+        f.see("Set. Type to replace it")
+        f.gone("tk_hidden")
+        assert f.listed("notifier")["settings"][0]["is_set"]
+        f.click("Reset")
+        f.see("Not set")
+        assert not f.listed("notifier")["settings"][0]["is_set"]
+        # Off and on.
+        f.click(" On ", dx=1, within=(90, 150))
+        f.is_("notifier", "off")
+        f.click(" Off ", dx=1, within=(90, 150))
+        f.is_("notifier", "running")
+        # Added elsewhere, it shows here; its settings with the keys alone.
+        f.plugin("add", f.copy("test-runner"), "--yes")
+        f.see("Test runner")
+        f.click("Notifier")
+        f.key("Down")
+        f.see("After each turn")
+        f.key("Enter")
+        f.type(" -- --quick")
+        f.key("Tab")
+        kept = lambda: {one["id"]: one.get("value") for one in f.listed("test-runner")["settings"]}
+        f.until(lambda: kept()["tests"] == "npm test -- --quick", "the command kept")
+        # The switch counts at once; a number that is none is not left.
+        f.key("Space")
+        f.until(lambda: kept()["after-turns"] is True, "the switch kept")
+        f.key("Tab", "Tab")
+        f.type("x")
+        f.key("Tab")
+        f.see("Tries is a whole number")
+        f.key("BSpace", "BSpace")
+        f.type("5")
+        f.key("Tab")
+        f.until(lambda: kept()["tries"] == 5, "the number kept")
+        # Its log goes on while it shows.
+        f.click("Log")
+        f.see("[floon] Test runner 1.0.0 runs")
+        runs = f.log("test-runner").count("1.0.0 runs")
+        f.plugin("restart", "test-runner")
+        f.until(lambda: f.screen().count("1.0.0 runs") > runs, "the log going on")
+        f.key("Escape")
+        # Removed only when asked twice; its folder stays.
+        f.click("Remove…")
+        f.see("Remove Test runner?")
+        f.key("Escape")
+        f.click("Remove…")
+        f.see("Its folder stays")
+        f.key("Right", "Enter")
+        f.until(lambda: f.listed("test-runner") is None, "it is gone")
+        f.gone("Test runner")
+        assert (f.dir / "plugins/test-runner/plugin.toml").exists()
+        # From the list of commands too, and nothing typed got to the shell.
+        f.key("Escape")
+        f.gone("Permissions")
+        f.key("M-x")
+        f.see("Manage plugins…")
+        f.key("Enter")
+        f.see("Permissions")
+        f.key("Escape")
+        f.type("echo still-$((40 + 2))\n")
+        f.see("still-42")
+
+
 def service():
     """With floon as a service, a page goes on without its window, and rests
     while nobody looks."""
@@ -762,7 +854,7 @@ def agent(name):
             delete(f, made)
 
 
-SCENARIOS = [life, limits, trouble, crashes, ends, commands, settings, used, panel, page, service]
+SCENARIOS = [life, limits, trouble, crashes, ends, commands, settings, used, panel, page, dialog, service]
 AGENTS = ["claude", "codex", "opencode", "antigravity"]
 
 

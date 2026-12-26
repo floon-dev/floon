@@ -87,6 +87,7 @@ impl App {
             || self.diff.is_some()
             || self.connection_dialog.is_some()
             || self.question.is_some()
+            || self.plugins_dialog.is_some()
     }
 
     /// What the engine published last.
@@ -239,6 +240,7 @@ impl App {
         let mut tools = std::mem::take(&mut self.tools);
         let mut push = self.commits.take();
         let mut diff = self.diff.take();
+        let mut plugins_dialog = self.plugins_dialog.take();
         let mut sheets = std::mem::take(&mut self.sheets);
         // The table or console shown in place of the terminals, if one is.
         let sheet = self.snapshot().active_tab().and_then(|tab| Some((tab.id, tab.sheet()?)));
@@ -395,6 +397,10 @@ impl App {
                     cursor = views::connection_dialog::render(dialog, screen, buf, &ctx, &mut hits);
                     shown.connection = Some(dialog.area(screen));
                 }
+                if let Some(dialog) = &mut plugins_dialog {
+                    cursor = views::plugins_dialog::render(dialog, screen, buf, &ctx, &mut hits);
+                    shown.plugins = Some(dialog.area());
+                }
                 if let Some(question) = &self.question {
                     cursor = views::question_dialog::render(question, screen, buf, &ctx, &mut hits);
                     shown.question = Some(question.area(screen));
@@ -452,6 +458,7 @@ impl App {
         self.tools = tools;
         self.commits = push;
         self.diff = diff;
+        self.plugins_dialog = plugins_dialog;
         self.sheets = sheets;
         self.animations = animations;
         self.tab_strip = tab_strip;
@@ -559,6 +566,7 @@ fn animate_new(
         (Anim::Dialog, shown.diff, previous.diff),
         (Anim::Dialog, shown.connection, previous.connection),
         (Anim::Dialog, shown.question, previous.question),
+        (Anim::Dialog, shown.plugins, previous.plugins),
     ] {
         if let Some(area) = now.filter(|_| now != before) {
             animations.appear(key, area);

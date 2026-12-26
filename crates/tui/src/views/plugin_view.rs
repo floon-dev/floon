@@ -17,7 +17,8 @@
 use std::{ops::Range, sync::Arc};
 
 use crossterm::event::KeyCode;
-use protocol::{PluginAction, PluginBlock, PluginContent, PluginRow, PluginTone};
+use model::ProjectColor;
+use protocol::{Plugin, PluginAction, PluginBlock, PluginContent, PluginId, PluginRow, PluginTone};
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
@@ -25,7 +26,7 @@ use ratatui::{
 };
 
 use super::{
-    Align, Button, Row, ViewContext, fill_rounded, lift_text, list_scrollbar, put,
+    Align, Button, Row, ViewContext, fill_rounded, letter_tile, lift_text, list_scrollbar, put,
     sheet::tab_sheet, text_width, truncate, wrap,
 };
 use crate::{
@@ -468,6 +469,23 @@ pub fn tone_style(tone: PluginTone, ctx: &ViewContext<'_>) -> Style {
         PluginTone::Bad => Style::new().fg(ctx.theme.danger),
         PluginTone::Busy => Style::new().fg(ctx.theme.accent),
     }
+}
+
+/// The color a plugin has wherever it shows, by its id.
+fn plugin_color(plugin: &PluginId) -> ProjectColor {
+    // FNV-1a, so that ids that are alike still differ.
+    let hash = plugin
+        .0
+        .bytes()
+        .fold(0x811c_9dc5_u32, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193));
+    ProjectColor::ALL[(hash >> 16) as usize % ProjectColor::ALL.len()]
+}
+
+/// The tile that stands for a plugin.
+#[must_use]
+pub fn plugin_tile(plugin: &Plugin, ctx: &ViewContext<'_>) -> (String, Style) {
+    let color = ctx.theme.project_color(plugin_color(&plugin.id));
+    letter_tile(&plugin.about.name, color, ctx)
 }
 
 /// The sign that says `tone` before a row.

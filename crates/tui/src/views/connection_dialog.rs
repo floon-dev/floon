@@ -32,7 +32,7 @@ use ratatui::{
 
 use super::{
     ViewContext, buttons_ending, centered, floating_card,
-    form::{band, check, label_style, text_box},
+    form::{band, label_style, section, text_box},
     put, wrap,
 };
 use crate::{
@@ -600,12 +600,12 @@ pub fn render(
         let field = match row {
             Row::Server => {
                 let seen = if dialog.ssh { "seen from the SSH host" } else { "" };
-                heading(line, None, "Server", seen, buf, ctx);
+                section(line, None, "Server", seen, buf, ctx);
                 continue;
             }
             Row::Ssh => {
                 let checked = Some((dialog.ssh, dialog.focus == ConnectionField::Via));
-                heading(line, checked, "SSH tunnel", "", buf, ctx);
+                section(line, checked, "SSH tunnel", "", buf, ctx);
                 hits.add(line, Hit::Connection(ConnectionHit::Via(!dialog.ssh)));
                 continue;
             }
@@ -652,33 +652,6 @@ pub fn render(
     status(dialog, Rect::new(inner.x, y, inner.width, STATUS), buf, ctx);
     buttons(dialog, inner, buf, ctx, hits);
     cursor
-}
-
-/// A heading over the rows that follow, ruled to the right: with a check
-/// box, `(on, focused)`, where it turns them on and off.
-fn heading(
-    line: Rect,
-    checked: Option<(bool, bool)>,
-    text: &str,
-    detail: &str,
-    buf: &mut Buffer,
-    ctx: &ViewContext<'_>,
-) {
-    let right = line.right();
-    let mut x = line.x;
-    let mut style = ctx.theme.heading;
-    if let Some((on, focused)) = checked {
-        x = check(on, focused, (x, line.y), buf, ctx).right() + 1;
-        if focused {
-            style = Style::new().fg(ctx.theme.accent).add_modifier(Modifier::BOLD);
-        }
-    }
-    x = put(buf, x, line.y, text, style, right).right() + 1;
-    if !detail.is_empty() {
-        x = put(buf, x, line.y, detail, ctx.theme.muted, right).right() + 1;
-    }
-    let rule = "─".repeat(usize::from(right.saturating_sub(x)));
-    put(buf, x, line.y, &rule, ctx.theme.border, right);
 }
 
 /// The text field of `field`, a password as dots; returns where the cursor

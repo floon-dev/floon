@@ -47,6 +47,7 @@ plugin.set                               -              | -     -     -
 plugin.watch_views                       -              | -     -     -
 plugin.answer                            -              | -     -     -
 plugin.add                               -              | -     -     -
+plugin.read_log                          -              | -     -     -
 plugin.run                               -              | -     -     -
 plugin.act                               -              | -     -     -
 sync.continue                            -              | -     -     -

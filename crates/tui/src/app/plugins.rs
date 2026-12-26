@@ -25,7 +25,10 @@ pub(super) const IN_MENU: usize = 6;
 
 impl App {
     pub(super) fn on_plugins(&mut self, plugins: Arc<Plugins>) {
-        self.plugins = plugins;
+        let before = std::mem::replace(&mut self.plugins, plugins);
+        if let Some(dialog) = &mut self.plugins_dialog {
+            dialog.follow(&self.plugins, &before);
+        }
         // The list of commands may have shrunk.
         let (total, rows) = self.picker_size();
         if let Some(picker) = &mut self.picker {
@@ -89,6 +92,11 @@ impl App {
         }
     }
 
+    /// Opens the list of the plugins' commands, to run one for `at`.
+    pub(super) fn list_plugin_commands(&mut self, at: PluginTarget) {
+        self.picker = Some(Picker::plugin_commands(at, &self.view_context()));
+    }
+
     /// Runs the plugin's command `key` was given to, or opens the list of
     /// them; whether it was for either. Else it goes to the terminal.
     pub(super) fn on_plugin_key(&mut self, key: &KeyEvent) -> bool {
@@ -96,16 +104,8 @@ impl App {
             return false;
         }
         if self.commands_key.is_some_and(|binding| binding.matches(key)) {
-            let some = self.plugins.commands().next().is_some()
-                || self
-                    .plugins
-                    .plugins
-                    .iter()
-                    .any(|known| known.enabled && !known.views.is_empty());
-            if some {
-                self.picker = Some(Picker::plugin_commands(self.here()));
-            }
-            return some;
+            self.list_plugin_commands(self.here());
+            return true;
         }
         let chosen = self
             .plugins

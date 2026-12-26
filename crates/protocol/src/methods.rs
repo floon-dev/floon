@@ -6,7 +6,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator};
 
 use crate::{
     Answer, Branches, Earlier, ErrorCode, FileData, FileDiff, Found, History, ImageData, Invited,
-    Opened, PluginAdded, PluginAnswered, PluginRan, Subscribed,
+    Opened, PluginAdded, PluginAnswered, PluginLog, PluginRan, Subscribed,
     database::{
         DatabaseColumns, DatabaseConnections, DatabaseConsole, DatabaseCount, DatabaseEdited,
         DatabaseEdits, DatabaseRan, DatabaseRows, DatabaseSaved, DatabaseSettings, DatabaseTables,
@@ -170,6 +170,9 @@ methods! {
 
     PluginAdded => Answer::PluginAdded;
     "plugin.add" [NotAFolder, PluginRefused],
+
+    PluginLog => Answer::PluginLog;
+    "plugin.read_log" [NotFound],
 
     PluginRan => Answer::PluginRan;
     "plugin.run" [NotFound, PluginRefused, PluginFailed],

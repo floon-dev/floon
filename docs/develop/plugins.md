@@ -282,6 +282,9 @@ One without a `default` is missing until the user set it: say so, or do
 without. Ask for the settings where you need them, and they are as the user
 last set them; `floon.on("plugin.settings", …)` tells of a change.
 
+The user sets them in floon, under **Plugins**, where each shows with its
+`title` and `description`; or in a terminal:
+
 ```sh
 floon plugin set ci-status             # lists them
 floon plugin set ci-status every 10
@@ -442,7 +445,7 @@ do that, and does not do it itself.
 
 | What you see | What to do |
 |---|---|
-| "asks for your permission" | `floon plugin allow <id>` |
+| "asks for your permission" | **Plugins** in floon's bottom bar, or `floon plugin allow <id>` |
 | "This needs the right …" | Add it to `rights` |
 | "Not allowed to reach …" | Add the host to `net` |
 | A file that is there is not found | Add its folder to `read` |
@@ -453,6 +456,9 @@ do that, and does not do it itself.
 | Nothing at all happens | Is it the right event? Print it, and see the log |
 
 ## Using and sharing it
+
+**Plugins** in floon's bottom bar shows the plugins, what each may do, its
+settings and its log, and adds and removes them. In a terminal:
 
 ```sh
 floon plugin add ./ci-status       # use a folder where it is

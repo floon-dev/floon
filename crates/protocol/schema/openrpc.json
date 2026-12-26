@@ -7526,6 +7526,19 @@
         "description": "Names a plugin, as its manifest does, e.g. `ci-status`.",
         "type": "string"
       },
+      "PluginLog": {
+        "description": "The end of a plugin's log.",
+        "properties": {
+          "text": {
+            "description": "Its last lines, the newest last; without control characters.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
       "PluginMark": {
         "description": "Something said about a project, tab or terminal wherever it is listed.",
         "properties": {
@@ -7895,6 +7908,31 @@
                 "required": [
                   "plugin",
                   "setting"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "method",
+              "params"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Reads the end of what a plugin printed, and what floon had to say\nof it.",
+            "properties": {
+              "method": {
+                "const": "plugin.read_log",
+                "type": "string"
+              },
+              "params": {
+                "properties": {
+                  "plugin": {
+                    "$ref": "#/components/schemas/PluginId"
+                  }
+                },
+                "required": [
+                  "plugin"
                 ],
                 "type": "object"
               }
@@ -14211,6 +14249,32 @@
         }
       },
       "summary": "Adds a plugin.",
+      "x-right": "plugins"
+    },
+    {
+      "errors": [
+        {
+          "$ref": "#/components/errors/not_found"
+        }
+      ],
+      "name": "plugin.read_log",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "plugin",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/PluginId"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/PluginLog"
+        }
+      },
+      "summary": "Reads the end of what a plugin printed, and what floon had to say of it.",
       "x-right": "plugins"
     },
     {

@@ -19,15 +19,15 @@ use super::{App, Drag, disk::FileMenu};
 use crate::{
     actions::{self, Action, MenuEntry},
     hit::{
-        DialogButton, GitCount, Hit, Movable, PaneButton, PluginHit, PluginSpot, SheetHit,
-        ShellButton,
+        DialogButton, GitCount, Hit, Movable, PaneButton, PluginHit, PluginSpot, PluginsHit,
+        SheetHit, ShellButton,
     },
     input::{modifiers, mouse_button},
     pointer::Pointer,
     selection::Selection,
     sheets::SheetDrag,
     views::{
-        changes::Part, commits_dialog::CommitsDialog, empty::Starters, menu::Menu, picker::Picker,
+        changes::Part, commits_dialog::CommitsDialog, empty::Starters, menu::Menu,
         placement::Offset,
     },
     widgets::{ListScroll, scrollbar},
@@ -124,6 +124,12 @@ impl App {
                 }
                 return;
             }
+        }
+        if let Some(dialog) = &mut self.plugins_dialog {
+            if self.dialog.is_none() && self.question.is_none() {
+                dialog.wheel(mouse.column, delta);
+            }
+            return;
         }
         if self.picker.is_some() {
             let (total, rows) = self.picker_size();
@@ -225,6 +231,10 @@ impl App {
         }
         if self.connection_dialog.is_some() {
             self.on_connection_press(hit);
+            return false;
+        }
+        if self.plugins_dialog.is_some() {
+            self.on_plugins_dialog_press(hit, mouse.row);
             return false;
         }
         // A press beside the sheet shown closes the value it shows whole.
@@ -546,6 +556,7 @@ impl App {
             | Hit::DiffScrollbar(_)
             | Hit::Phone(_)
             | Hit::Share(_)
+            | Hit::PluginsDialog(_)
             | Hit::JoinClose
             | Hit::PairClose
             | Hit::Connection(_)
@@ -680,6 +691,10 @@ impl App {
                 self.open_phone();
                 return false;
             }
+            ShellButton::Plugins => {
+                self.open_plugins();
+                return false;
+            }
             ShellButton::Join => {
                 self.open_join();
                 return false;
@@ -746,6 +761,11 @@ impl App {
                 if let Some(viewer) = self.tools.plugins.viewer(PluginSpot::Page) {
                     let (list, total) = viewer.list();
                     list.drag(mouse.row, grab, total);
+                }
+            }
+            Some(Drag::PluginsScrollbar { grab }) => {
+                if let Some(dialog) = &mut self.plugins_dialog {
+                    dialog.drag(mouse.row, grab, &self.plugins);
                 }
             }
             Some(Drag::Move { which, from, start }) => {
@@ -986,7 +1006,7 @@ impl App {
             }
             Movable::Picker => {
                 if let Some(picker) = &mut self.picker {
-                    picker.offset = start.moved(by, Picker::base_area(screen), screen);
+                    picker.offset = start.moved(by, picker.base_area(screen), screen);
                 }
             }
         }
@@ -1029,6 +1049,7 @@ impl App {
                     | Drag::Scrollbar { .. }
                     | Drag::ToolScrollbar { .. }
                     | Drag::PageScrollbar { .. }
+                    | Drag::PluginsScrollbar { .. }
                     | Drag::DiffScrollbar { .. }
                     | Drag::Sheet(SheetDrag::Scrollbar(_) | SheetDrag::Sideways(_))
                     | Drag::CommitsScrollbar { .. }
@@ -1046,6 +1067,9 @@ impl App {
                     | Hit::ToolScrollbar
                     | Hit::DiffScrollbar(_)
                     | Hit::Plugin(_, PluginHit::Area | PluginHit::Scrollbar)
+                    | Hit::PluginsDialog(
+                        PluginsHit::Pane | PluginsHit::Scrollbar | PluginsHit::ListScrollbar,
+                    )
                     | Hit::CommitsScrollbar(_),
                 ),
             ) => Pointer::Default,

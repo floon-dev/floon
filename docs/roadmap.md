@@ -7,9 +7,9 @@ describes it.
 ## Plugins
 
 Plugins [run](develop/plugins.md), hear what happens, have commands and
-settings, and show panels, pages, marks and questions. Next, in this order ([design](design/plugins.md#to-come)):
+settings, show panels, pages, marks and questions, and are managed in the
+Plugins dialog. Next, in this order ([design](design/plugins.md#to-come)):
 
-- A Plugins dialog, with their settings.
 - Installing from a git address, with updates.
 - A public list on floon.dev, with search in floon.
 - Trees and Markdown in what plugins show, web pages, themes, and asking

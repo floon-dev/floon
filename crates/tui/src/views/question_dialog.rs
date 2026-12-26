@@ -16,7 +16,7 @@
 use std::collections::BTreeMap;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use protocol::{PluginAsks, PluginField, PluginId, PluginSettingKind, PluginValue};
+use protocol::{PluginAsks, PluginId, PluginValue};
 use ratatui::{
     buffer::Buffer,
     layout::{Margin, Position, Rect},
@@ -25,13 +25,10 @@ use ratatui::{
 
 use super::{
     ViewContext, buttons_ending, centered, floating_card,
-    form::{band, band_width, check, label_style, text_box},
-    put, text_width, wrap,
+    form::{Field, FieldAt, fields_from},
+    put, wrap,
 };
-use crate::{
-    hit::{Hit, HitMap, QuestionHit},
-    widgets::TextInput,
-};
+use crate::hit::{Hit, HitMap, QuestionHit};
 
 const WIDTH: u16 = 64;
 /// Columns between the frame and the content.
@@ -40,15 +37,6 @@ const PAD: u16 = 3;
 const MAX_LABEL: u16 = 20;
 /// Most lines of what the question says of itself.
 const MAX_TEXT: usize = 12;
-
-/// What was filled into a field.
-#[derive(Debug, Clone)]
-enum Filled {
-    Text(TextInput),
-    Switch(bool),
-    /// By its place among the options.
-    Choice(Option<usize>),
-}
 
 /// What the user did with the question.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,7 +49,7 @@ pub enum QuestionOutcome {
 #[derive(Debug, Clone)]
 pub struct QuestionDialog {
     asks: PluginAsks,
-    filled: Vec<Filled>,
+    fields: Vec<Field>,
     /// The field that has the keys.
     focus: usize,
     /// What is wrong with what was filled in.
@@ -71,8 +59,11 @@ pub struct QuestionDialog {
 impl QuestionDialog {
     #[must_use]
     pub fn new(asks: PluginAsks) -> Self {
-        let filled = asks.asked.fields.iter().map(filled).collect();
-        Self { asks, filled, focus: 0, error: None }
+        let fields = asks.asked.fields.iter();
+        let fields = fields
+            .map(|field| Field::new(&field.title, field.kind, &field.options, field.value.as_ref()))
+            .collect();
+        Self { asks, fields, focus: 0, error: None }
     }
 
     /// The question's number.
@@ -81,55 +72,25 @@ impl QuestionDialog {
         self.asks.question
     }
 
-    fn fields(&self) -> impl Iterator<Item = (&PluginField, &Filled)> {
-        self.asks.asked.fields.iter().zip(&self.filled)
-    }
-
     /// Yes, with what is filled in; one left empty is left out.
     fn confirm(&mut self) -> QuestionOutcome {
         let mut values = BTreeMap::new();
-        let mut wrong = None;
-        for (index, (field, filled)) in self.fields().enumerate() {
-            let value = match filled {
-                Filled::Switch(on) => PluginValue::Switch(*on),
-                Filled::Choice(None) => continue,
-                Filled::Choice(Some(at)) => PluginValue::Text(field.options[*at].clone()),
-                Filled::Text(input) if input.value().is_empty() => continue,
-                Filled::Text(input) if field.kind == PluginSettingKind::Number => {
-                    let Ok(number) = input.value().trim().parse() else {
-                        wrong = Some((index, format!("{} is a whole number", field.title)));
-                        break;
-                    };
-                    PluginValue::Number(number)
+        for (index, (asked, field)) in self.asks.asked.fields.iter().zip(&self.fields).enumerate() {
+            match field.value() {
+                Ok(Some(value)) => drop(values.insert(asked.id.clone(), value)),
+                Ok(None) => {}
+                Err(wrong) => {
+                    self.focus = index;
+                    self.error = Some(wrong);
+                    return QuestionOutcome::None;
                 }
-                Filled::Text(input) => PluginValue::Text(input.value().to_owned()),
-            };
-            values.insert(field.id.clone(), value);
-        }
-        if let Some((index, error)) = wrong {
-            self.focus = index;
-            self.error = Some(error);
-            return QuestionOutcome::None;
+            }
         }
         QuestionOutcome::Answer(Some(values))
     }
 
-    /// The next choice of the field that has the keys, `by` steps on.
-    fn choose_next(&mut self, by: isize) {
-        let options = self.asks.asked.fields.get(self.focus).map_or(0, |field| field.options.len());
-        match self.filled.get_mut(self.focus) {
-            Some(Filled::Switch(on)) => *on = !*on,
-            Some(Filled::Choice(chosen)) if options > 0 => {
-                let from = chosen.map_or(if by > 0 { -1 } else { 0 }, usize::cast_signed);
-                *chosen = Some((from + by).rem_euclid(options.cast_signed()).cast_unsigned());
-            }
-            _ => {}
-        }
-    }
-
     pub fn key(&mut self, key: KeyEvent) -> QuestionOutcome {
-        let last = self.filled.len().saturating_sub(1);
-        let text = matches!(self.filled.get(self.focus), Some(Filled::Text(_)));
+        let last = self.fields.len().saturating_sub(1);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
         match key.code {
             KeyCode::Esc => return QuestionOutcome::Answer(None),
@@ -142,12 +103,8 @@ impl QuestionDialog {
             }
             KeyCode::Down => self.focus = (self.focus + 1).min(last),
             KeyCode::Up => self.focus = self.focus.saturating_sub(1),
-            KeyCode::Left if !text => self.choose_next(-1),
-            KeyCode::Right | KeyCode::Char(' ') if !text => self.choose_next(1),
             _ => {
-                if let Some(Filled::Text(input)) = self.filled.get_mut(self.focus)
-                    && input.handle_key(key)
-                {
+                if self.fields.get_mut(self.focus).is_some_and(|field| field.key(key)) {
                     self.error = None;
                 }
             }
@@ -156,8 +113,7 @@ impl QuestionDialog {
     }
 
     pub fn paste(&mut self, text: &str) {
-        if let Some(Filled::Text(input)) = self.filled.get_mut(self.focus) {
-            input.insert(text.trim_end_matches(['\n', '\r']));
+        if self.fields.get_mut(self.focus).is_some_and(|field| field.paste(text)) {
             self.error = None;
         }
     }
@@ -168,15 +124,11 @@ impl QuestionDialog {
             QuestionHit::Confirm => return self.confirm(),
             QuestionHit::Field(index) => {
                 self.focus = index;
-                if !matches!(self.filled.get(index), Some(Filled::Text(_))) {
-                    self.choose_next(1);
-                }
+                self.fields.get_mut(index).map(Field::click);
             }
             QuestionHit::Choice(index, option) => {
                 self.focus = index;
-                if let Some(Filled::Choice(chosen)) = self.filled.get_mut(index) {
-                    *chosen = Some(option);
-                }
+                self.fields.get_mut(index).map(|field| field.choose(option));
             }
         }
         QuestionOutcome::None
@@ -192,36 +144,29 @@ impl QuestionDialog {
 
     /// Rows of the card: the frame, a blank row, the text, the fields after
     /// another one, what is wrong or a blank row, and the buttons.
-    fn height(&self) -> u16 {
-        let rows = self.text().len() + self.filled.len() + usize::from(!self.filled.is_empty());
-        u16::try_from(rows).unwrap_or(u16::MAX).saturating_add(5)
+    fn height(&self, spacing: u16) -> u16 {
+        let count = |len: usize| u16::try_from(len).unwrap_or(u16::MAX);
+        let fields = count(self.fields.len()).saturating_mul(spacing);
+        // The blank row after the last field is the one for what is wrong.
+        let apart = if self.fields.is_empty() { 0 } else { 2 - spacing };
+        count(self.text().len()).saturating_add(fields).saturating_add(apart + 5)
+    }
+
+    /// Rows from one field to the next: a blank one between them where the
+    /// screen has the room.
+    fn spacing(&self, screen: Rect) -> u16 {
+        if self.height(2) <= screen.height { 2 } else { 1 }
     }
 
     #[must_use]
     pub fn area(&self, screen: Rect) -> Rect {
-        centered(screen, WIDTH, self.height())
+        centered(screen, WIDTH, self.height(self.spacing(screen)))
     }
 
     /// Whether `plugin` asks it.
     #[must_use]
     pub fn is_of(&self, plugin: &PluginId) -> bool {
         self.asks.plugin == *plugin
-    }
-}
-
-/// How a field starts out: as the plugin filled it in.
-fn filled(field: &PluginField) -> Filled {
-    match (field.kind, &field.value) {
-        (PluginSettingKind::Switch, value) => {
-            Filled::Switch(matches!(value, Some(PluginValue::Switch(true))))
-        }
-        (PluginSettingKind::Choice, value) => Filled::Choice(match value {
-            Some(PluginValue::Text(text)) => field.options.iter().position(|one| one == text),
-            _ => None,
-        }),
-        (_, Some(PluginValue::Text(text))) => Filled::Text(TextInput::new(text)),
-        (_, Some(PluginValue::Number(number))) => Filled::Text(TextInput::new(&number.to_string())),
-        _ => Filled::Text(TextInput::default()),
     }
 }
 
@@ -252,42 +197,17 @@ pub fn render(
         y += 1;
     }
     let mut cursor = None;
-    let labels = dialog.fields().filter(|(_, filled)| !matches!(filled, Filled::Switch(_)));
-    let label = labels.map(|(field, _)| text_width(&field.title)).max().unwrap_or(0);
-    let field_x = inner.x + label.min(MAX_LABEL) + 2;
-    for ((index, (field, filled)), y) in dialog.fields().enumerate().zip(y + 1..bottom) {
-        let line = Rect::new(inner.x, y, inner.width, 1);
-        let focused = index == dialog.focus;
-        let hit = Hit::Question(QuestionHit::Field(index));
-        hits.add(line, hit);
-        let style = label_style(focused, ctx);
-        if let Filled::Switch(on) = filled {
-            let x = check(*on, focused, (line.x, y), buf, ctx).right() + 1;
-            put(buf, x, y, &field.title, style, right);
-            continue;
-        }
-        put(buf, line.x, y, &field.title, style, field_x - 1);
-        let rest = Rect::new(field_x, y, right.saturating_sub(field_x), 1);
-        match filled {
-            Filled::Text(input) => {
-                let secret = field.kind == PluginSettingKind::Secret;
-                cursor = text_box(input, (focused, secret), None, rest, buf, ctx).or(cursor);
-            }
-            Filled::Choice(chosen) => {
-                let names: Vec<&str> = field.options.iter().map(String::as_str).collect();
-                if band_width(&names) <= rest.width {
-                    let hit = |at| Hit::Question(QuestionHit::Choice(index, at));
-                    band(focused, (&names, *chosen, hit), rest, buf, ctx, hits);
-                } else {
-                    // No room for all: the chosen one, and the next with a
-                    // click or the arrows.
-                    let shown = chosen.and_then(|at| names.get(at)).map_or("Choose", |name| name);
-                    let only = format!("‹ {shown} ›");
-                    band(focused, (&[&only], chosen.map(|_| 0), |_| hit), rest, buf, ctx, hits);
-                }
-            }
-            Filled::Switch(_) => {}
-        }
+    let from = fields_from(dialog.fields.iter(), inner.x, MAX_LABEL);
+    let rows = (y + 1..bottom).step_by(usize::from(dialog.spacing(screen)));
+    for ((index, field), y) in dialog.fields.iter().enumerate().zip(rows) {
+        let at = FieldAt {
+            row: Rect::new(inner.x, y, inner.width, 1),
+            from,
+            focused: index == dialog.focus,
+            hit: Hit::Question(QuestionHit::Field(index)),
+            option: |option| Hit::Question(QuestionHit::Choice(index, option)),
+        };
+        cursor = field.render(&at, None, buf, ctx, hits).or(cursor);
     }
     if let Some(error) = &dialog.error {
         put(buf, inner.x, bottom, error, Style::new().fg(ctx.theme.danger), right);
@@ -306,7 +226,7 @@ pub fn render(
 
 #[cfg(test)]
 mod tests {
-    use protocol::PluginQuestion;
+    use protocol::{PluginField, PluginQuestion, PluginSettingKind};
 
     use super::*;
 

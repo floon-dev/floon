@@ -3,7 +3,7 @@
 
 use std::{
     fs::File,
-    io::{self, Write},
+    io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
 };
@@ -60,7 +60,7 @@ impl Inner {
 
     fn add(&mut self, bytes: &[u8]) {
         if self.bytes > MOST_BYTES {
-            let _ = std::fs::rename(&self.path, self.path.with_extension("old.log"));
+            let _ = std::fs::rename(&self.path, older(&self.path));
             let _ = self.open();
         }
         if let Some(file) = &mut self.file
@@ -69,6 +69,34 @@ impl Inner {
             self.bytes += bytes.len() as u64;
         }
     }
+}
+
+/// The last lines of the log at `path`, up to `most` bytes of it. Nothing
+/// where there is none yet.
+pub(crate) fn end_of(path: &Path, most: u64) -> String {
+    let (mut text, mut whole) = tail(path, most).unwrap_or((Vec::new(), true));
+    // One that just started anew goes on from the one before.
+    if whole && let Ok((mut before, all)) = tail(&older(path), most - text.len() as u64) {
+        before.append(&mut text);
+        (text, whole) = (before, all);
+    }
+    let from = if whole { None } else { text.iter().position(|byte| *byte == b'\n') };
+    String::from_utf8_lossy(&text[from.map_or(0, |at| at + 1)..]).into_owned()
+}
+
+/// The last `most` bytes of a file, and whether that is all of it.
+fn tail(path: &Path, most: u64) -> io::Result<(Vec<u8>, bool)> {
+    let mut file = File::open(path)?;
+    let from = file.metadata()?.len().saturating_sub(most);
+    file.seek(SeekFrom::Start(from))?;
+    let mut text = Vec::new();
+    file.take(most).read_to_end(&mut text)?;
+    Ok((text, from == 0))
+}
+
+/// Where the log at `path` was moved to when it had grown large.
+pub(crate) fn older(path: &Path) -> PathBuf {
+    path.with_extension("old.log")
 }
 
 #[test]
@@ -86,4 +114,8 @@ fn a_log_does_not_grow_without_end() {
     let size = |path: &Path| std::fs::metadata(path).unwrap().len();
     assert!(size(&path) < 2 * MOST_BYTES);
     assert!(size(&folder.path().join("logs/one.old.log")) < 2 * MOST_BYTES);
+    log.line(b"the last");
+    let end = end_of(&path, 1000);
+    assert_eq!(end, "the last\n", "whole lines alone");
+    assert_eq!(end_of(&folder.path().join("none.log"), 1000), "");
 }

@@ -34,6 +34,8 @@ pub enum ShellButton {
     Screenshots,
     /// Opens the phone dialog: pairing, the phones paired.
     Phone,
+    /// Opens the Plugins dialog.
+    Plugins,
     /// Joins a session someone shares, with its link.
     Join,
     Quit,
@@ -162,6 +164,8 @@ pub enum Hit {
     Phone(PhoneHit),
     /// An element of the Share dialog.
     Share(ShareHit),
+    /// A part of the Plugins dialog.
+    PluginsDialog(PluginsHit),
     /// A session shared with the user, in the sidebar: shows it.
     Visit(PaneId),
     /// A button of the session shared with the user that shows.
@@ -274,6 +278,48 @@ pub enum PluginHit {
     More(usize),
     /// A page's scrollbar; the panel's is [`Hit::ToolScrollbar`].
     Scrollbar,
+}
+
+/// A part of the Plugins dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PluginsHit {
+    /// A plugin in the list.
+    Row(usize),
+    /// One of its settings.
+    Field(usize),
+    /// An option of a setting.
+    Choice(usize, usize),
+    /// Takes a setting back to its default.
+    Reset(usize),
+    Button(PluginsButton),
+    Scrollbar,
+    /// The list's.
+    ListScrollbar,
+    /// Anywhere else in the dialog.
+    Pane,
+}
+
+/// The buttons of the Plugins dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PluginsButton {
+    /// Copies the command that makes a plugin.
+    CopyNew,
+    /// Asks for the folder of a plugin to add.
+    Add,
+    /// Adds the plugin in the folder typed.
+    AddFolder,
+    /// Allows the plugin what it asks for.
+    Allow,
+    TurnOn,
+    TurnOff,
+    Restart,
+    Log,
+    /// Asks whether to remove it.
+    AskRemove,
+    Remove,
+    /// Back to the plugin.
+    Back,
+    Close,
 }
 
 /// A part of a plugin's question.
@@ -606,6 +652,7 @@ impl Hit {
             | Self::CommitsScrollbar(_)
             | Self::PickerScrollbar
             | Self::Plugin(_, PluginHit::Scrollbar)
+            | Self::PluginsDialog(PluginsHit::Scrollbar | PluginsHit::ListScrollbar)
             | Self::Sheet(SheetHit::Scrollbar | SheetHit::ValueScrollbar | SheetHit::Sideways) => "Drag to scroll",
             Self::CloseTab(_) => "Close tab",
             Self::NewTab => "New tab",
@@ -674,6 +721,8 @@ impl Hit {
             Self::Shell(ShellButton::Shortcuts) => "Keyboard shortcuts",
             Self::Shell(ShellButton::Screenshots) => "Show or hide screenshots",
             Self::Shell(ShellButton::Phone) => "Your phones and computers",
+            Self::Shell(ShellButton::Plugins) => "Your plugins and their settings",
+            Self::PluginsDialog(PluginsHit::Reset(_)) => "Back to its default",
 
             Self::Shell(ShellButton::Join) => "Join a session shared with you",
             Self::Visiting(VisitButton::WebApp) => "Open their web app in your browser",
@@ -744,6 +793,7 @@ impl Hit {
             | Self::PluginPanel(false)
             | Self::Plugin(_, PluginHit::Area | PluginHit::Stop(_))
             | Self::Question(_)
+            | Self::PluginsDialog(_)
             | Self::SettingsField(_)
             | Self::SettingsColor(_)
             // Said by what it shows: see the app's tooltips.

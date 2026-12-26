@@ -2,7 +2,7 @@
 //! goes, and the buttons for the phone, screenshots, shortcuts and
 //! quitting.
 
-use protocol::{Managed, UpdateProgress as Progress, Updates};
+use protocol::{Managed, PluginState, PluginTone, UpdateProgress as Progress, Updates};
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
@@ -44,42 +44,47 @@ pub fn render(
     let right = buttons_before(content.right() + INSET - 1, 1) + ICON_BUTTON;
     let quit_x = right.saturating_sub(button.width());
     button.draw(buf, quit_x, area.y, ctx, hits);
-    // The shortcuts, before it.
-    let button = Button::new("Shortcuts", Hit::Shell(ShellButton::Shortcuts), ctx);
-    let shortcuts_x = quit_x.saturating_sub(button.width() + 2);
-    button.draw(buf, shortcuts_x, area.y, ctx, hits);
+    // Before it the others, each as long as there is room.
+    let accent = Style::new().fg(ctx.theme.accent);
+    let mut x = quit_x;
+    let mut before = |label: &str, note: Option<(&str, Style)>, idle: Option<Style>, button| {
+        let hit = Hit::Shell(button);
+        let whole = note.map_or(label.to_owned(), |(note, _)| format!("{label} {note}"));
+        let mut button = Button::new(&whole, hit, ctx);
+        if let Some(idle) = idle {
+            button = button.idle(idle);
+        }
+        let Some(at) = x.checked_sub(button.width() + 2) else {
+            // Nor do those that would come before it.
+            x = 0;
+            return;
+        };
+        x = at;
+        button.draw(buf, x, area.y, ctx, hits);
+        if let Some((note, style)) = note.filter(|_| !ctx.hovered(hit)) {
+            let at = x + 2 + text_width(label);
+            put(buf, at, area.y, note, style, at + text_width(note));
+        }
+    };
+    before("Shortcuts", None, None, ShellButton::Shortcuts);
     // The screenshots, lit while they show; with how many were taken
     // since they last showed.
-    let unseen = screenshots.unseen();
-    let label = if unseen > 0 { format!("Screenshots {unseen}") } else { "Screenshots".to_owned() };
-    let hit = Hit::Shell(ShellButton::Screenshots);
-    let mut button = Button::new(&label, hit, ctx);
-    if screenshots.shown() {
-        button = button.idle(Style::new().fg(ctx.theme.accent));
-    }
-    let screenshots_x = shortcuts_x.saturating_sub(button.width() + 2);
-    button.draw(buf, screenshots_x, area.y, ctx, hits);
-    if unseen > 0 && !ctx.hovered(hit) {
-        let count = unseen.to_string();
-        let x = screenshots_x + 1 + text_width("Screenshots ");
-        let style = Style::new().fg(ctx.theme.accent).add_modifier(Modifier::BOLD);
-        put(buf, x, area.y, &count, style, x + text_width(&count));
-    }
+    let unseen = screenshots.unseen().to_string();
+    let unseen = (unseen != "0").then_some((unseen.as_str(), accent.add_modifier(Modifier::BOLD)));
+    before("Screenshots", unseen, screenshots.shown().then_some(accent), ShellButton::Screenshots);
     // The devices paired, with a dot while one is connected.
-    let label = if phone_connected { "Devices ●" } else { "Devices" };
-    let hit = Hit::Shell(ShellButton::Phone);
-    let button = Button::new(label, hit, ctx);
-    let phone_x = screenshots_x.saturating_sub(button.width() + 2);
-    button.draw(buf, phone_x, area.y, ctx, hits);
-    if phone_connected && !ctx.hovered(hit) {
-        let x = phone_x + 1 + text_width("Devices ");
-        put(buf, x, area.y, "●", Style::new().fg(ctx.theme.accent), x + 1);
-    }
+    before("Devices", phone_connected.then_some(("●", accent)), None, ShellButton::Phone);
+    // The plugins, with a dot while one waits for the user or does not run.
+    let waits = ctx.plugins.plugins.iter().find_map(|plugin| match plugin.state {
+        PluginState::Asks => Some(PluginTone::Warning),
+        PluginState::Failed { .. } => Some(PluginTone::Bad),
+        _ => None,
+    });
+    let waits = waits.map(|tone| ("●", tone_style(tone, ctx)));
+    before("Plugins", waits, None, ShellButton::Plugins);
     // Joining a session someone shares.
-    let button = Button::new("Join", Hit::Shell(ShellButton::Join), ctx);
-    let join_x = phone_x.saturating_sub(button.width() + 2);
-    button.draw(buf, join_x, area.y, ctx, hits);
-    let end = join_x.saturating_sub(1);
+    before("Join", None, None, ShellButton::Join);
+    let end = x.saturating_sub(1);
 
     let logo = Style::new().fg(LOGO_COLOR);
     let mut x = put(buf, content.x, area.y, LOGO, logo, end).right() + 1;

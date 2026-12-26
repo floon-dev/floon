@@ -285,6 +285,10 @@ export interface Methods {
   "plugin.add": { params: {
     source: PluginSource;
   }; result: PluginAdded };
+  /** Reads the end of what a plugin printed, and what floon had to say of it. */
+  "plugin.read_log": { params: {
+    plugin: PluginId;
+  }; result: PluginLog };
   /** Runs a command of a plugin's; one that starts when it is used starts for it. Answered once the plugin is done with it. */
   "plugin.run": { params: {
     /** Its id. */
@@ -2864,6 +2868,12 @@ export type PluginField = {
 /** Names a plugin, as its manifest does, e.g. `ci-status`. */
 export type PluginId = string;
 
+/** The end of a plugin's log. */
+export type PluginLog = {
+  /** Its last lines, the newest last; without control characters. */
+  text: string;
+};
+
 /** Something said about a project, tab or terminal wherever it is listed. */
 export type PluginMark = {
   /** What it is about; without it, about all, and shown apart. */
@@ -2969,6 +2979,11 @@ export type PluginRequest = {
     /** Its id. */
     setting: string;
     value?: PluginValue | null;
+  };
+} | {
+  method: "plugin.read_log";
+  params: {
+    plugin: PluginId;
   };
 } | {
   method: "plugin.act";

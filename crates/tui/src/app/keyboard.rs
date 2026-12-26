@@ -13,10 +13,7 @@ use crate::{
     hit::PluginSpot,
     input,
     views::{
-        empty::Starters,
-        file_search::SearchKey,
-        picker::{Choice, Picker},
-        tab_switcher::TabSwitcher,
+        empty::Starters, file_search::SearchKey, picker::Choice, tab_switcher::TabSwitcher,
         toast::ToastKind,
     },
 };
@@ -37,6 +34,10 @@ impl App {
             return false;
         }
         if self.on_database_overlay_key(key) {
+            return false;
+        }
+        if self.plugins_dialog.is_some() {
+            self.on_plugins_dialog_key(key);
             return false;
         }
         if self.phone.is_some() {
@@ -455,7 +456,7 @@ impl App {
     pub(super) fn picker_size(&self) -> (usize, usize) {
         let Some(picker) = &self.picker else { return (0, 0) };
         let total = picker.entries(&self.view_context()).len();
-        (total, Picker::rows(self.screen))
+        (total, picker.rows(self.screen))
     }
 
     /// Carries out the picker's entry at `index`, and closes it; the

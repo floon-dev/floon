@@ -2,7 +2,10 @@
 //! rights the user allowed. What an interface asks about them, and all it
 //! shows of them.
 
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use model::{PaneId, PluginId, PluginView, ProjectId, Target};
 use serde::{Deserialize, Serialize};
@@ -51,6 +54,10 @@ pub enum PluginRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         value: Option<PluginValue>,
     },
+    /// Reads the end of what a plugin printed, and what floon had to say
+    /// of it.
+    #[serde(rename = "plugin.read_log")]
+    ReadLog { plugin: PluginId },
     /// Does something the user chose in one of a plugin's views. Answered
     /// once the plugin is done with it.
     #[serde(rename = "plugin.act")]
@@ -145,6 +152,33 @@ pub struct PluginAccess {
     /// Its program is held to none of this: it may do all the user may, as
     /// it asks to, or as this computer cannot limit it.
     pub unlimited: bool,
+}
+
+impl PluginAccess {
+    /// What it lets a plugin do, for people, a line for each; `path` says
+    /// how a path reads.
+    pub fn for_people(&self, path: impl Fn(&Path) -> String) -> Vec<String> {
+        // Who may change something may read it: said once.
+        let said = |right: &&Right| !self.rights.iter().any(|all| all.reading() == Some(**right));
+        let mut lines: Vec<String> =
+            self.rights.iter().filter(said).map(|right| right.for_people().to_owned()).collect();
+        if self.unlimited {
+            lines.push("Run any program, with all your files and the internet".into());
+            return lines;
+        }
+        if !self.net.is_empty() {
+            let any = self.net.iter().any(|host| host == "*");
+            let hosts = if any { "any website".to_owned() } else { self.net.join(", ") };
+            lines.push(format!("Reach {hosts}"));
+        }
+        for (what, paths) in [("Read", &self.read), ("Read and change", &self.write)] {
+            lines.extend(paths.iter().map(|at| format!("{what} {}", path(at))));
+        }
+        if lines.is_empty() {
+            lines.push("Nothing but run".into());
+        }
+        lines
+    }
 }
 
 /// The user's plugins, and how they are.
@@ -384,12 +418,44 @@ impl PluginState {
     pub fn is_usable(&self) -> bool {
         matches!(self, Self::Waiting | Self::Preparing | Self::Starting | Self::Running)
     }
+
+    /// How it is, for people, in a few words.
+    #[must_use]
+    pub fn for_people(&self) -> &str {
+        match self {
+            Self::Off => "off",
+            Self::Asks => "asks for your permission",
+            Self::Waiting => "starts when used",
+            Self::Preparing => "being prepared",
+            Self::Starting => "starting",
+            Self::Running => "running",
+            Self::Ended => "ended",
+            Self::Failed { message } => message.lines().next().unwrap_or("failed"),
+        }
+    }
 }
 
 /// What was added.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PluginAdded {
     pub plugin: PluginId,
+}
+
+/// The end of a plugin's log.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PluginLog {
+    /// Its last lines, the newest last; without control characters.
+    pub text: String,
+}
+
+#[test]
+fn what_a_plugin_may_do_is_said_once() {
+    let path = |path: &Path| path.display().to_string();
+    let rights = vec![Right::AgentsRead, Right::Agents, Right::GitRead];
+    let access = PluginAccess { rights, write: vec!["/tmp/a".into()], ..PluginAccess::default() };
+    let said = [Right::Agents.for_people(), Right::GitRead.for_people(), "Read and change /tmp/a"];
+    assert_eq!(access.for_people(path), said);
+    assert_eq!(PluginAccess::default().for_people(path), ["Nothing but run"]);
 }
 
 #[test]
@@ -402,6 +468,7 @@ fn requests_travel_as_json_inside_a_command() {
         PluginRequest::Enable { plugin: plugin.clone(), enabled: false },
         PluginRequest::Restart { plugin: plugin.clone() },
         PluginRequest::Remove { plugin: plugin.clone() },
+        PluginRequest::ReadLog { plugin: plugin.clone() },
         PluginRequest::Run {
             plugin: plugin.clone(),
             command: "run".into(),

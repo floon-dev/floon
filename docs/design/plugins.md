@@ -241,7 +241,7 @@ How blocks go to and fro:
 | **Tabs**, a whole page in the main area | A task board | Built |
 | **Marks** on a project, tab or agent, and in the status bar | "CI failed" | Built |
 | **Notices and questions** to the user | "Deploy to production?" | Built |
-| **Settings**, drawn by floon | A token, a channel | Built; a window for them comes with the Plugins dialog |
+| **Settings**, drawn by floon | A token, a channel | Built |
 | **More blocks:** trees, Markdown | A folder of notes | Later |
 | **Themes**, prompts | A colour theme | Later, no program |
 | **Hooks**, asked before something happens | Refuse a commit with secrets in it | Later |
@@ -254,8 +254,20 @@ How blocks go to and fro:
 
 ### The Plugins dialog
 
-As editors have it: **Installed**, with on and off, settings, rights, update,
-log and remove; and later **Discover**, with search and install.
+As editors have it: the installed plugins on the left, the chosen one on the
+right, with a switch, what it may do, its settings and its log, and buttons to
+allow, restart and remove it. Updates and **Discover**, with
+search and install, come with steps 6 and 7.
+
+- **It opens with the one that waits for the user,** and floon's bottom bar
+  marks **Plugins** while one waits or failed. What is allowed is what was
+  shown: if a plugin comes to ask for more under the user's hand, a click
+  does not count for a moment.
+- **A setting counts at once,** a text once it is whole: with Enter, or by
+  going on. There is no button to save, so nothing is forgotten.
+- **Everything in it goes through the protocol,** the end of a log too
+  (`plugin.read_log`), and how rights and states read is said in the
+  protocol crate. A desktop app has only to draw it.
 
 ### Publishing
 
@@ -301,7 +313,8 @@ with the end-to-end tests and are never listed:
    Storage is the plugin's own folder. Proof: test runner.
 3. **Showing.** Built: panels, tabs, marks, notices and questions with
    blocks; tabs with a terminal program. Proof: pull requests and task board.
-4. **The Plugins dialog:** Installed.
+4. **The Plugins dialog.** Built: the installed plugins, all that
+   `floon plugin` can do with them but making and checking one.
 5. **The guide**, and the test with the four agents. The page grows from
    step 1 on.
 6. **From a git address,** with updates.

@@ -57,6 +57,7 @@ The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrp
 | [`plugin.watch_views`](#pluginwatch_views) | Sets the plugins' views the client shows, in place of those before: it is told what they show (`plugin.view`), now and after every change. |
 | [`plugin.answer`](#pluginanswer) | Answers what a plugin asks the user; without `values`, they cancelled. |
 | [`plugin.add`](#pluginadd) | Adds a plugin. |
+| [`plugin.read_log`](#pluginread_log) | Reads the end of what a plugin printed, and what floon had to say of it. |
 | [`plugin.run`](#pluginrun) | Runs a command of a plugin's; one that starts when it is used starts for it. |
 | [`plugin.act`](#pluginact) | Does something the user chose in one of a plugin's views. |
 | [`sync.continue`](#synccontinue) | Continues `version` of the project's sessions here: brings it up to date and opens it in a new tab. |
@@ -784,6 +785,16 @@ Adds a plugin. It runs once it is allowed what it asks for.
 | `source` | PluginSource | |
 
 Result: PluginAdded · Right: `plugins` · Errors: `not_a_folder`, `plugin_refused`
+
+### `plugin.read_log`
+
+Reads the end of what a plugin printed, and what floon had to say of it.
+
+| Parameter | Type | |
+|---|---|---|
+| `plugin` | PluginId | |
+
+Result: PluginLog · Right: `plugins` · Errors: `not_found`
 
 ### `plugin.run`
 

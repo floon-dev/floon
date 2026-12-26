@@ -100,6 +100,8 @@ pub enum Action {
     },
     /// List the plugins' commands, to run one for this.
     ListPluginCommands(PluginTarget),
+    /// Opens the Plugins dialog.
+    ManagePlugins,
     /// Quit after confirmation if programs are running.
     RequestQuit,
     Quit,
@@ -143,6 +145,7 @@ impl Action {
             | Self::TrashEntry(_)
             | Self::ShowInFiles(_)
             | Self::ShowChanges(_)
+            | Self::ManagePlugins
             | Self::RequestQuit
             | Self::Quit => None,
         }
