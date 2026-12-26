@@ -13,8 +13,8 @@ Next ([design](design/plugins.md#to-come)):
 
 - A page for each listed plugin on floon.dev, and new versions that ask for no
   more listed without waiting for a person.
-- Trees and Markdown in what plugins show, web pages, themes, and asking
-  plugins before something happens, as plugins need them.
+- Markdown and a board with columns in what plugins show, web pages, themes,
+  and asking plugins before something happens, as plugins need them.
 
 ## Several interfaces at once
 

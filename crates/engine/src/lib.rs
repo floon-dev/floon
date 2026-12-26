@@ -95,7 +95,7 @@ pub use client::{Client, Connection, ScreenSource};
 
 pub use due::Due;
 pub use folders::expand_home;
-pub use git::{copy_repository, newest_commit, pushed};
+pub use git::{copy_repository, newest_commit, pushed, sign_in};
 pub use parts::{
     DeviceServer, ForPlugins, PartServer, PluginServer, ScreensInto, UpdateServer, VisitServer,
 };
@@ -614,7 +614,12 @@ impl Engine {
             Command::Database(request) => self.database(due, request),
             Command::Disk(request) => self.disk_request(due, request),
             Command::Plugin(request) => self.plugin_request(due, request),
-            Command::Ui(request) => self.ui_request(due, request),
+            Command::Ui(request) => {
+                self.of_a_plugin(due, |plugin, due| ForPlugins::Ui(plugin, request, due));
+            }
+            Command::Account(request) => {
+                self.of_a_plugin(due, |plugin, due| ForPlugins::Account(plugin, request, due));
+            }
             command if command.is_sync() => self.sync_command(due, command),
             command => {
                 let outcome = self.carry_out(due.client(), command);

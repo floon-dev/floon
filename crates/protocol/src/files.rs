@@ -71,6 +71,9 @@ pub struct GitStatus {
     /// The branch checked out, or the short commit hash when detached.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
+    /// The commit checked out, by its full hash; none before the first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
     /// No branch is checked out: `branch` is a commit.
     #[serde(default)]
     pub detached: bool,

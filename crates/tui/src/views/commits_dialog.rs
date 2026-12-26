@@ -29,6 +29,9 @@ use crate::{
     widgets::ListScroll,
 };
 
+/// The most marks of plugins beside a commit.
+const MOST_MARKS: usize = 3;
+
 /// Which list has the arrow keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Focus {
@@ -119,6 +122,8 @@ pub enum CommitsOutcome {
     Update,
     /// Show the changes of the selected commit.
     Diff,
+    /// Show more of what a plugin says of a commit: this mark.
+    Mark(usize),
 }
 
 /// Changes to show in the diff viewer: a title, the files, the one first.
@@ -322,6 +327,7 @@ impl CommitsDialog {
                 self.file = index;
                 if double { CommitsOutcome::Diff } else { CommitsOutcome::None }
             }
+            Hit::PluginMark(mark) => CommitsOutcome::Mark(mark),
             Hit::CommitsButton(CommitsButton::Push) => CommitsOutcome::Push,
             Hit::CommitsButton(CommitsButton::Close) => CommitsOutcome::Close,
             Hit::CommitsButton(CommitsButton::Update) => CommitsOutcome::Update,
@@ -546,6 +552,11 @@ fn render_commits(
     let total = dialog.rows();
     let first = dialog.commits_scroll.layout(rows.height, track, total, Some(dialog.commit));
     let lit = dialog.focus == Focus::Commits;
+    // Room for what plugins say of commits, once they say it of one here.
+    let marked = |commit: &CommitInfo| ctx.plugins.commit_marks(&commit.id).count();
+    let visible = commits.iter().skip(first.saturating_sub(lead)).take(rows.height.into());
+    let marks = visible.map(marked).max().unwrap_or(0).min(MOST_MARKS);
+    let marks = 2 * u16::try_from(marks).unwrap_or(0);
     for (y, index) in (rows.y..rows.bottom()).zip(first..total) {
         let line = Rect::new(rows.x, y, rows.width, 1);
         let hit = Hit::CommitsRow(index);
@@ -566,12 +577,14 @@ fn render_commits(
             let style = Style::new().fg(ctx.theme.accent);
             put(buf, line.x + 1, y, "↑", style, line.right());
         }
-        let mut row = Row::new(line, line.x + 11, line.right().saturating_sub(1));
+        let start = line.x + 11;
+        let mut row = Row::new(line, start + marks, line.right().saturating_sub(1));
         let when = ago(ctx.now, u64::try_from(commit.time).unwrap_or(0));
         row.detail(buf, &when, ctx.theme.muted);
         row.detail_shortened(buf, &commit.author, ctx.theme.muted, 16);
         put(buf, line.x + 3, y, commit.short_id(), ctx.theme.muted, line.right());
         row.label(buf, &commit.summary, Style::new());
+        ctx.commit_marks(&commit.id, false, start, y, start + marks, buf, hits);
     }
     lift_selected(rows, first, dialog.commit, lit, buf, ctx);
     if commits.is_empty() && rows.height > 1 {

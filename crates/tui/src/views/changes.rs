@@ -563,7 +563,7 @@ fn draw_branch(
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
-) -> Rect {
+) {
     let status = view.list.repositories.get(index).and_then(|(path, _)| view.status(path));
     let icon = put(buf, x, y, ctx.theme.icons.branch, ctx.theme.muted, right);
     let name = status.and_then(|status| status.branch.as_deref()).unwrap_or("no branch");
@@ -571,7 +571,7 @@ fn draw_branch(
     let style = if ctx.hovered(hit) { Style::new().fg(ctx.theme.accent) } else { Style::new() };
     let mut drawn = put(buf, icon.right() + 1, y, name, style.add_modifier(Modifier::BOLD), right);
     hits.add(Rect { x: icon.x, width: drawn.right().saturating_sub(icon.x), ..drawn }, hit);
-    let Some(status) = status else { return drawn };
+    let Some(status) = status else { return };
     let counts = if let Some(unpublished) = &status.unpublished {
         let text = format!("↑{}", unpublished.commits);
         vec![(GitCount::Ahead, text, Style::new().fg(ctx.theme.busy))]
@@ -598,7 +598,9 @@ fn draw_branch(
         drawn = put(buf, drawn.right() + 1, y, &text, style.add_modifier(Modifier::BOLD), right);
         hits.add(drawn, hit);
     }
-    drawn
+    if let Some(head) = &status.head {
+        ctx.commit_marks(head, true, drawn.right() + 1, y, right, buf, hits);
+    }
 }
 
 #[expect(clippy::too_many_arguments, reason = "the parts of a row")]

@@ -225,9 +225,7 @@ impl App {
         else {
             return;
         };
-        if crate::desktop::open_with_system(&address).is_err() {
-            self.toast(format!("Open {address} in your browser"), ToastKind::Info);
-        }
+        self.open_address(&address);
     }
 
     /// Input for the session that shows: to its owner's floon while the

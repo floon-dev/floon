@@ -130,6 +130,19 @@ and `net`, `read` and `write` which hosts and folders its program reaches.
 Without them it reaches its own folder and nothing else. Programs it starts
 are held to the same.
 
+**`accounts` lets it ask a host as the user**, with the sign-in git has, so
+that nobody makes tokens and no plugin keeps one (`accounts.rs`). floon makes
+the request and hands over the answer:
+
+- The plugin never gets the sign-in: it is added outside the sandbox, kept in
+  memory only, and dropped when an answer leads to another host.
+- It reads all the user can read there; the line they allow says so. A
+  token's own limits are too coarse and differ from host to host.
+- Anything but a GET or HEAD is asked of the user, with address and body as
+  floon sees them, not as the plugin tells it. That keeps such a plugin from
+  having full access.
+- Only HTTPS, and only the host named and its `api.`.
+
 **Some of what it may ask for reaches beyond any limit,** and floon shows
 such a plugin as having full access (`access::is_full`):
 
@@ -257,10 +270,10 @@ How blocks go to and fro:
 | **Commands**, in menus, by shortcut, in a command list, on the command line | "Send failed check to agent" | Built |
 | **Panels**, a tab beside Files, Git and Database | Pull requests, issues, containers | Built |
 | **Tabs**, a whole page in the main area | A task board | Built |
-| **Marks** on a project, tab or agent, and in the status bar | "CI failed" | Built |
+| **Marks** on a project, tab, agent or commit, and in the status bar | "CI failed" | Built |
 | **Notices and questions** to the user | "Deploy to production?" | Built |
 | **Settings**, drawn by floon | A token, a channel | Built |
-| **More blocks:** trees, Markdown | A folder of notes | Later |
+| **More blocks:** Markdown, a board with columns | Notes, tasks | Later |
 | **Themes**, prompts | A colour theme | Later, no program |
 | **Hooks**, asked before something happens | Refuse a commit with secrets in it | Later |
 | **Providers**, floon asks the plugin for what it does itself today | A fifth agent, another kind of database | Later |
@@ -329,7 +342,7 @@ that ask for no more are to be listed without waiting for us.
 
 Each ends with the tests, the speed compared, and a stop.
 
-Five plugins of our own prove the system. They live in `tests/plugins/`, run
+Plugins of our own prove the system. They live in `tests/plugins/`, run
 with the end-to-end tests and are never listed:
 
 | | Covers | From step |
@@ -339,6 +352,7 @@ with the end-to-end tests and are never listed:
 | **Test runner** | Commands and settings; runs a project's tests after a turn and sends the failure to the agent, without going round in circles; full access | 2 |
 | **Pull requests** | Data from GitHub's API in a panel; actions, marks, long lists, no network, a limit reached | 3 |
 | **Task board** | A whole tab, forms and questions, storage that lasts, a window closed and opened on a service; and a terminal program in a tab | 3 |
+| **Checks** | Asking a host as the user, and the user before a change; marks on commits, a tree, addresses opened | After step 7 |
 
 1. **The base.** Built: manifest, Bun, the sandbox, rights with `.read`,
    types for TypeScript, `floon plugin`. Proof: notifier and troublemaker.

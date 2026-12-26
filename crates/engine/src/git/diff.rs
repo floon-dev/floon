@@ -50,7 +50,7 @@ pub(crate) fn diff(source: &DiffSource) -> Result<FileDiff, String> {
                 }
                 return Ok(parse(&output.stdout));
             }
-            let base = if status.head.is_some() { "HEAD" } else { EMPTY_TREE };
+            let base = if status.status.head.is_some() { "HEAD" } else { EMPTY_TREE };
             let mut paths = vec![path];
             paths.extend(status.origins.get(source.path()).map(|from| relative(from)));
             git.arg(base).arg("--").args(paths).run()?

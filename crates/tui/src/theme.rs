@@ -141,6 +141,11 @@ pub struct Theme {
     /// A text field of a form, and the one being typed in.
     pub field: Style,
     pub field_focus: Style,
+    /// A switch that is off, and the knob of one that is off and on: solid
+    /// colors, as they are drawn without a character.
+    pub switch_off: Color,
+    pub knob_off: Color,
+    pub knob_on: Color,
     /// Every other row of a table, faintly shaded to follow a row by.
     pub row_stripe: Option<Style>,
     pub icons: &'static Icons,
@@ -186,6 +191,9 @@ impl Theme {
             selection: Style::new().add_modifier(Modifier::REVERSED),
             field: Style::new().add_modifier(Modifier::UNDERLINED),
             field_focus: Style::new().fg(accent).add_modifier(Modifier::UNDERLINED),
+            switch_off: Color::DarkGray,
+            knob_off: Color::Gray,
+            knob_on: Color::White,
             row_stripe: None,
             icons: &Icons::UNICODE,
             palette,
@@ -216,6 +224,9 @@ impl Theme {
             selection: Style::new().bg(palette.wash(accent_rgb, 0.35)),
             field: Style::new().fg(foreground).bg(palette.neutral(0.16)),
             field_focus: Style::new().fg(foreground).bg(palette.wash(accent_rgb, 0.22)),
+            switch_off: palette.neutral(0.24),
+            knob_off: palette.neutral(0.55),
+            knob_on: palette.neutral(0.92),
             row_stripe: Some(Style::new().bg(palette.neutral(0.04))),
             ..base
         }
@@ -329,6 +340,12 @@ impl Theme {
             Some(wash) => style.fg(color).patch(wash),
             None => style.fg(Color::Black).bg(color),
         }
+    }
+
+    /// Whether highlights are faint washes, on which other colors read too.
+    #[must_use]
+    pub fn is_washed(self) -> bool {
+        self.washed(self.accent, 0.2).is_some()
     }
 
     /// Text that reads on a solid hue, e.g. a check mark on a swatch.

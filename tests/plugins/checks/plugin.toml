@@ -1,0 +1,18 @@
+id = "checks"
+name = "Checks"
+description = "Shows the checks of the commit that is checked out, as the user sees them"
+version = "1.0.0"
+protocol = 3
+main = "main.ts"
+
+rights = ["workspace.read", "git.read"]
+accounts = ["github.com"]
+
+author = "floon"
+license = "MIT"
+categories = ["git", "services"]
+
+[[views]]
+id = "list"
+title = "Checks"
+place = "panel"

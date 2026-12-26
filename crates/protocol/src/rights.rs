@@ -48,8 +48,8 @@ pub enum Right {
     /// The user's plugins: adding, allowing and removing them, and seeing
     /// what they show.
     Plugins,
-    /// Showing something of its own, and asking the user: every plugin has
-    /// it, and no one else.
+    /// What every plugin may, and no one else: showing something of its own,
+    /// asking the user, and using the sign-ins its manifest names.
     Ui,
     /// Of [`Workspace`](Self::Workspace), seeing only.
     #[serde(rename = "workspace.read")]
@@ -401,7 +401,7 @@ impl Command {
             Self::Device(_) => Right::Devices,
             Self::Visit(_) => Right::Visits,
             Self::Plugin(_) | Self::OpenPage { .. } | Self::WatchPlugins { .. } => Right::Plugins,
-            Self::Ui(_) => Right::Ui,
+            Self::Ui(_) | Self::Account(_) => Right::Ui,
             Self::Shutdown | Self::Update(_) | Self::WindowUse { .. } => Right::Host,
             Self::InviteLink { .. } | Self::AskToJoin { .. } => Right::Relay,
         })

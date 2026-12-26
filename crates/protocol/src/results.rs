@@ -11,8 +11,9 @@ use serde::{
 };
 
 use crate::{
-    Answer, Branches, Command, DatabaseReply, DeletePlan, ErrorCode, Failure, FileDiff, FileStatus,
-    GitReply, GitRequest, History, PushPlan, Refusal, Right, SwitchPlan, UpdatePlan, edits::RowId,
+    Answer, Branches, Command, DatabaseReply, DeletePlan, Described, ErrorCode, Failure, FileDiff,
+    FileStatus, GitReply, GitRequest, History, PushPlan, Refusal, Right, SwitchPlan, UpdatePlan,
+    edits::RowId,
 };
 
 /// Defines a reply, and for each of its forms that is a result a type to
@@ -184,6 +185,7 @@ impl Answer {
                 }
                 GitReply::Branches { result: Err(message), .. }
                 | GitReply::History { result: Err(message), .. }
+                | GitReply::Described { result: Err(message), .. }
                 | GitReply::Diff { diff: Err(message), .. }
                 | GitReply::CommitFiles { files: Err(message), .. }
                 | GitReply::Failed { message, .. } => failed(ErrorCode::GitFailed, message),
@@ -239,6 +241,7 @@ impl Serialize for Answer {
             Self::PluginLog(log) => log.serialize(serializer),
             Self::PluginRan(ran) => ran.serialize(serializer),
             Self::PluginAnswered(answered) => answered.serialize(serializer),
+            Self::Fetched(fetched) => fetched.serialize(serializer),
             Self::Disk(reply) => reply.result(serializer).unwrap_or_else(|| Err(not_a_result())),
             Self::Database(DatabaseReply::Done | DatabaseReply::Removed) => {
                 serializer.serialize_map(Some(0))?.end()
@@ -253,6 +256,9 @@ impl Serialize for Answer {
                 GitReply::DeleteChecked { result: Ok(plan), .. } => plan_in(plan, serializer),
                 GitReply::Branches { result: Ok(branches), .. } => branches.serialize(serializer),
                 GitReply::History { result: Ok(history), .. } => history.serialize(serializer),
+                GitReply::Described { result: Ok(described), .. } => {
+                    described.serialize(serializer)
+                }
                 GitReply::Diff { diff: Ok(diff), .. } => diff.serialize(serializer),
                 GitReply::Done { summary, .. } => {
                     GitDone { summary: summary.clone() }.serialize(serializer)
@@ -368,6 +374,9 @@ fn git_done(request: &GitRequest, result: &str) -> serde_json::Result<GitReply> 
         GitRequest::History { .. } | GitRequest::Incoming { .. } | GitRequest::Outgoing { .. } => {
             GitReply::History { repository, result: Ok(read::<History>(result)?) }
         }
+        GitRequest::Describe { .. } => {
+            GitReply::Described { repository, result: Ok(read::<Described>(result)?) }
+        }
         GitRequest::Diff { source } => {
             GitReply::Diff { source: source.clone(), diff: Ok(read::<FileDiff>(result)?) }
         }
@@ -398,6 +407,7 @@ fn git_failed(request: &GitRequest, message: String) -> Option<GitReply> {
         GitRequest::Branches { fetch, .. } => {
             GitReply::Branches { repository, fetched: *fetch, result: Err(message) }
         }
+        GitRequest::Describe { .. } => GitReply::Described { repository, result: Err(message) },
         GitRequest::Diff { source } => {
             GitReply::Diff { source: source.clone(), diff: Err(message) }
         }

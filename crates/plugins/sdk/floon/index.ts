@@ -33,14 +33,24 @@ type Given<P> = {} extends P ? [params?: P] : [params: P];
 type Handler<E extends keyof Events> = (event: Events[E]) => unknown;
 /** What a command was chosen for. */
 export type CommandTarget = Omit<Calls["command.run"]["params"], "command">;
-/** What came of it: said to the user in one line, and where to take them, such as a tab opened for them. */
-export type Outcome = string | { message?: string; show?: Target } | void;
+/** What came of it: said to the user in one line, and where to take them, such as a tab opened for them, or a page on the web. */
+export type Outcome = string | { message?: string; show?: Target; open?: string } | void;
 /** What a command does. */
 type CommandHandler = (at: CommandTarget) => Outcome | Promise<Outcome>;
 /** These, as those that end with `.changed`, tell how things are, not what happened. */
 const STATES = ["workspace.activity", "workspace.overview", "agent.sessions"] as const;
 type State = Extract<keyof Events, `${string}.changed`> | (typeof STATES)[number];
 type Settings = Record<string, PluginValue | undefined>;
+
+/** A request made as the user. */
+export interface SignedIn {
+  /** GET if left out. */
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
+  /** What it does, for the user who is asked before a change: "Run the failed jobs again". */
+  why?: string;
+}
 
 /** What is done when the user chooses it. */
 export type Action = () => Outcome | Promise<Outcome>;
@@ -51,6 +61,12 @@ export interface Row {
   detail?: string;
   /** How it stands, shown as a sign before its title. */
   status?: PluginTone;
+  /** How deep it stands in a tree: 0 or left out at the top, 1 below a row of that. */
+  level?: number;
+  /** Whether what is in it shows, for a row with rows below it: its action has to open and close it. */
+  expanded?: boolean;
+  /** What was printed, such as the end of a log, in lines below the row. */
+  output?: string;
   /** What choosing the row does. */
   action?: Action;
   /** What else can be done with it, by what it is called: its menu. */
@@ -207,6 +223,30 @@ export const floon = {
     for (const view of open.values()) if (id === undefined || view.view === id) void draw(view);
   },
 
+  /** The projects a view is open for now: to look for news more often while somebody sees it. */
+  openFor(id: string): ProjectId[] {
+    return [...open.values()].filter(({ view }) => view === id).map(({ project }) => project);
+  },
+
+  /**
+   * As `fetch`, but signed in as the user: with the sign-in git has for the
+   * host, which the plugin never sees. For the hosts under `accounts` in
+   * plugin.toml and their `api.`, e.g. api.github.com for github.com. The
+   * answer's `signedIn` is false where git has none. Before anything but a
+   * GET or HEAD, floon asks the user, who sees your `why`.
+   */
+  async fetch(url: string | URL, init: SignedIn = {}): Promise<Response & { signedIn: boolean }> {
+    const headers = Object.fromEntries(new Headers(init.headers));
+    const { status, headers: said, body, signed_in: signedIn } = await floon.call("account.fetch", {
+      ...init,
+      url: String(url),
+      headers,
+    });
+    // Those have no body, not even an empty one.
+    const bare = [204, 205, 304].includes(status);
+    return Object.assign(new Response(bare ? null : body, { status, headers: said }), { signedIn });
+  },
+
   /**
    * Asks the user, and waits until they answer. Gives what they filled in, by
    * field, and undefined if they cancelled. Without fields: a yes or no.
@@ -243,7 +283,7 @@ interface Open {
   project: ProjectId;
   /** What it shows, as last told, with actions named by their place. */
   told?: string;
-  /** Counts what it showed: an action is named by it too, so that a click on what showed before does what it said. */
+  /** Which of all that was shown it is: an action is named by it too, so that a click on what showed before does what it said. */
   shows: number;
   actions: Map<string, Action>;
   /** Those of what it showed before. */
@@ -254,16 +294,26 @@ interface Open {
 
 const renders = new Map<string, Render>();
 const open = new Map<string, Open>();
+/** What the views did that showed before: they show the same again until they are drawn anew. */
+const closed = new Map<string, Map<string, Action>>();
+/** Counts all that was shown. */
+let shows = 0;
 const place = (view: string, project: ProjectId): string => `${view} ${project}`;
 
 /** Takes the views that show now. */
 function shown({ views }: { views: { view: string; project: ProjectId }[] }): void {
   const now = new Set(views.map(({ view, project }) => place(view, project)));
-  for (const key of open.keys()) if (!now.has(key)) open.delete(key);
+  for (const [key, { actions }] of open) {
+    if (now.has(key)) continue;
+    open.delete(key);
+    closed.set(key, actions);
+  }
   for (const { view, project } of views) {
     const key = place(view, project);
     if (open.has(key)) continue;
-    const opened = { view, project, shows: 0, actions: new Map(), before: new Map(), drawing: false, again: false };
+    const actions = closed.get(key) ?? new Map<string, Action>();
+    closed.delete(key);
+    const opened = { view, project, shows, actions, before: new Map(), drawing: false, again: false };
     open.set(key, opened);
     void draw(opened);
   }
@@ -306,7 +356,7 @@ const nameOf = (at: Open): string => `${started}.${at.shows}`;
 async function tell(at: Open, { content, actions }: { content: PluginContent; actions: Action[] }): Promise<void> {
   const told = JSON.stringify(content);
   const same = told === at.told;
-  if (!same) at.shows++;
+  if (!same) at.shows = ++shows;
   const named = new Map(actions.map((action, index) => [`${nameOf(at)}.${index}`, action]));
   if (!same) at.before = at.actions;
   at.actions = named;
@@ -403,6 +453,8 @@ async function answer(id: number, method: string, params: unknown): Promise<void
     }
     say({ id, result: typeof outcome === "string" ? { message: outcome } : (outcome ?? {}) });
   } catch (error) {
+    // The user knows that they said no.
+    if (error instanceof FloonError && error.kind === "declined") return say({ id, result: {} });
     console.error(`${method}:`, error);
     say({ id, error: { code: -32051, message: messageOf(error) } });
   }

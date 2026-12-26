@@ -5,8 +5,9 @@
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 
 use crate::{
-    Answer, Branches, Earlier, ErrorCode, FileData, FileDiff, Found, History, ImageData, Invited,
-    Opened, PluginAdded, PluginAnswered, PluginLog, PluginRan, PluginsFound, Subscribed,
+    Answer, Branches, Described, Earlier, ErrorCode, Fetched, FileData, FileDiff, Found, History,
+    ImageData, Invited, Opened, PluginAdded, PluginAnswered, PluginLog, PluginRan, PluginsFound,
+    Subscribed,
     database::{
         DatabaseColumns, DatabaseConnections, DatabaseConsole, DatabaseCount, DatabaseEdited,
         DatabaseEdits, DatabaseRan, DatabaseRows, DatabaseSaved, DatabaseSettings, DatabaseTables,
@@ -186,6 +187,9 @@ methods! {
     PluginAnswered => Answer::PluginAnswered;
     "ui.ask" [PluginRefused],
 
+    Fetched => Answer::Fetched;
+    "account.fetch" [PluginRefused, Unreachable, Declined],
+
     CheckedFolder => of_disk;
     "disk.check_folder" [NotAFolder],
     InspectedFile => of_disk;
@@ -214,6 +218,8 @@ methods! {
     "git.history" [GitFailed],
     "git.incoming" [GitFailed],
     "git.outgoing" [GitFailed],
+    Described => of_git;
+    "git.describe" [GitFailed],
     FileDiff => of_git;
     "git.diff" [GitFailed],
     CommitFiles => of_git;

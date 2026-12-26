@@ -7,6 +7,7 @@
 //! A [`Snapshot`] of what the engine published answers the questions every
 //! user interface asks, so that they all show the same.
 
+mod account;
 mod activity;
 mod agent;
 mod answer;
@@ -42,6 +43,7 @@ mod updates;
 mod visits;
 pub mod wire;
 
+pub use account::{AccountFetch, AccountRequest, Fetched};
 pub use activity::{Activity, AgentActivity, AgentState, PaneActivity, Question, QuestionPart};
 pub use agent::{AgentKind, AgentSession, AgentSessions, Launch};
 pub use answer::{
@@ -76,8 +78,8 @@ pub use files::{
     TreeRow, natural_order,
 };
 pub use git::{
-    CommitInfo, DiffLine, DiffSource, FileDiff, GitAction, GitReply, GitRequest, Hunk, LineKind,
-    Operation, PushPlan, Refusal, Unpublished, UpdatePlan, Upstream, count,
+    CommitInfo, Described, DiffLine, DiffSource, FileDiff, GitAction, GitReply, GitRequest, Hunk,
+    LineKind, Operation, PushPlan, Refusal, Remote, Unpublished, UpdatePlan, Upstream, count,
 };
 pub use grant::Grant;
 pub use methods::{Method, method};
@@ -85,8 +87,8 @@ pub use model::{PluginId, PluginPage, PluginView, SyncMode};
 pub use overview::{Overview, Summary};
 pub use plugin_ui::{
     PluginAction, PluginAnswered, PluginAsks, PluginBlock, PluginCells, PluginColumn,
-    PluginContent, PluginField, PluginMark, PluginQuestion, PluginRow, PluginTone, PluginViewIn,
-    ShownView, UiRequest,
+    PluginContent, PluginField, PluginMark, PluginMarkAt, PluginQuestion, PluginRow, PluginTone,
+    PluginViewIn, ShownView, UiRequest,
 };
 pub use plugins::{
     ListedPlugin, Plugin, PluginAbout, PluginAccess, PluginAdded, PluginCall, PluginCategory,

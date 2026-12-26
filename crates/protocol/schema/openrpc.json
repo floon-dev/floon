@@ -53,6 +53,13 @@
         },
         "message": "The database failed; the message is what it said."
       },
+      "declined": {
+        "code": -32053,
+        "data": {
+          "kind": "declined"
+        },
+        "message": "The user was asked, and said no."
+      },
       "git_failed": {
         "code": -32031,
         "data": {
@@ -188,6 +195,13 @@
           "$ref": "#/components/schemas/UnknownHostData"
         }
       },
+      "unreachable": {
+        "code": -32052,
+        "data": {
+          "kind": "unreachable"
+        },
+        "message": "A host on the web could not be reached."
+      },
       "unsupported_protocol": {
         "code": -32001,
         "data": {
@@ -219,6 +233,68 @@
             "const": "read_write",
             "description": "May change the database, where the user allowed it: a statement\nthat writes runs once, and is never run again to read its rows.",
             "type": "string"
+          }
+        ]
+      },
+      "AccountFetch": {
+        "description": "A request to make.",
+        "properties": {
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "What to say along, but for who asks: that is for floon.",
+            "type": "object"
+          },
+          "method": {
+            "description": "`GET` where it is left out.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "description": "Where, e.g. `https://api.github.com/user/repos`.",
+            "type": "string"
+          },
+          "why": {
+            "description": "What it does, for the user who is asked, e.g.\n`Run the failed jobs of CI again`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object"
+      },
+      "AccountRequest": {
+        "description": "What a plugin does with the user's sign-ins. Of plugins only.",
+        "oneOf": [
+          {
+            "description": "Makes a request to one of the hosts the plugin's manifest names\nunder `accounts`, or to its `api.`, signed in as git is there. Where\ngit has no sign-in, it is made without one. The user is asked before\nany but a `GET` or `HEAD`, however long that takes.",
+            "properties": {
+              "method": {
+                "const": "account.fetch",
+                "type": "string"
+              },
+              "params": {
+                "$ref": "#/components/schemas/AccountFetch"
+              }
+            },
+            "required": [
+              "method",
+              "params"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -2513,6 +2589,10 @@
           {
             "$ref": "#/components/schemas/UiRequest",
             "description": "For a plugin: shows something of its own, or asks the user."
+          },
+          {
+            "$ref": "#/components/schemas/AccountRequest",
+            "description": "For a plugin: does something on the web as the user."
           }
         ],
         "description": "A request to change the workspace or the view of it, or to interact\nwith a terminal."
@@ -3863,6 +3943,41 @@
         ],
         "type": "object"
       },
+      "Described": {
+        "description": "A repository in short.",
+        "properties": {
+          "branch": {
+            "description": "The branch checked out; none for a commit without one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "folder": {
+            "description": "The folder it is checked out in.",
+            "type": "string"
+          },
+          "head": {
+            "description": "The commit checked out, by its full hash; none before the first.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "remotes": {
+            "description": "The one the branch is pushed to first.",
+            "items": {
+              "$ref": "#/components/schemas/Remote"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "folder",
+          "remotes"
+        ],
+        "type": "object"
+      },
       "DeviceId": {
         "description": "Names a paired device: its public key, as text.",
         "type": "string"
@@ -4723,8 +4838,52 @@
             "const": "plugin_failed",
             "description": "The plugin did not do it; the message is what it said.",
             "type": "string"
+          },
+          {
+            "const": "unreachable",
+            "description": "A host on the web could not be reached.",
+            "type": "string"
+          },
+          {
+            "const": "declined",
+            "description": "The user was asked, and said no.",
+            "type": "string"
           }
         ]
+      },
+      "Fetched": {
+        "description": "What came back, also where the host says that it failed.",
+        "properties": {
+          "body": {
+            "description": "As text; empty without one.",
+            "type": "string"
+          },
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "By their names in lower case.",
+            "type": "object"
+          },
+          "signed_in": {
+            "description": "Whether git had a sign-in for the host.",
+            "type": "boolean"
+          },
+          "status": {
+            "description": "E.g. 200, or 404 where there is no such thing or it is hidden.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status",
+          "headers",
+          "body",
+          "signed_in"
+        ],
+        "type": "object"
       },
       "FileChange": {
         "description": "What a tool changed in a file: the parts that changed, with the lines\naround them, as git's diffs show them.",
@@ -5333,6 +5492,32 @@
             "type": "object"
           },
           {
+            "description": "What is checked out in the repository a folder is in, and where its\nremotes are.",
+            "properties": {
+              "method": {
+                "const": "git.describe",
+                "type": "string"
+              },
+              "params": {
+                "properties": {
+                  "repository": {
+                    "description": "The repository, or a folder in it.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "repository"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "method",
+              "params"
+            ],
+            "type": "object"
+          },
+          {
             "description": "The branches; with `fetch`, after fetching every remote.",
             "properties": {
               "method": {
@@ -5610,6 +5795,13 @@
             },
             "description": "By absolute path; a folder ends up here when nothing in it is\ntracked.",
             "type": "object"
+          },
+          "head": {
+            "description": "The commit checked out, by its full hash; none before the first.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "operation": {
             "anyOf": [
@@ -7088,6 +7280,14 @@
       "PluginAccess": {
         "description": "What a plugin may do, beside its own folder and what it keeps.",
         "properties": {
+          "accounts": {
+            "default": [],
+            "description": "The hosts where it may do things as the user, e.g. `github.com`, by\n`account.fetch`: with the sign-in git has there. floon asks the user\nbefore it changes something.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "net": {
             "description": "The hosts it may reach, e.g. `api.github.com` or `*.example.com`.",
             "items": {
@@ -7583,12 +7783,12 @@
         "type": "object"
       },
       "PluginMark": {
-        "description": "Something said about a project, tab or terminal wherever it is listed.",
+        "description": "Something said about a project, tab, terminal or commit wherever it is\nlisted.",
         "properties": {
           "at": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Target"
+                "$ref": "#/components/schemas/PluginMarkAt"
               },
               {
                 "type": "null"
@@ -7596,8 +7796,19 @@
             ],
             "description": "What it is about; without it, about all, and shown apart."
           },
+          "panel": {
+            "description": "The plugin's panel that says more, by its id: a click on the mark\nopens it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sign": {
+            "description": "Shows only the sign of its tone, and `text` when pointed at: it\nleaves the name of what it is about more room.",
+            "type": "boolean"
+          },
           "text": {
-            "description": "A word or two, e.g. `CI failed`.",
+            "description": "A word or two, e.g. `CI failed`. On a commit there may be room for\nthe sign of its tone only.",
             "type": "string"
           },
           "tone": {
@@ -7609,6 +7820,60 @@
           "text"
         ],
         "type": "object"
+      },
+      "PluginMarkAt": {
+        "description": "What a mark is about.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "project": {
+                "$ref": "#/components/schemas/ProjectId"
+              }
+            },
+            "required": [
+              "project"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "tab": {
+                "$ref": "#/components/schemas/TabId"
+              }
+            },
+            "required": [
+              "tab"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "pane": {
+                "$ref": "#/components/schemas/PaneId"
+              }
+            },
+            "required": [
+              "pane"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A commit of any repository, by its full hash.",
+            "properties": {
+              "commit": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "commit"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "PluginMenu": {
         "description": "A menu a plugin's command may be in.",
@@ -7706,6 +7971,13 @@
         "properties": {
           "message": {
             "description": "Said to the user, in one line; nothing where that shows by itself.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "open": {
+            "description": "An address on the web the user goes on to: the interface opens it\nin their browser.",
             "type": [
               "string",
               "null"
@@ -8178,6 +8450,27 @@
           },
           "detail": {
             "description": "More about it, less visible.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expanded": {
+            "description": "Whether the rows that belong to it are there; none for one that has\nnone. Choosing it is to show or hide them.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "level": {
+            "description": "How far below others it stands, for rows that make a tree: 1 for one\nthat belongs to the row at 0 before it.",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "output": {
+            "description": "What stands below it as it was printed, such as an error. Its first\nline stands out.",
             "type": [
               "string",
               "null"
@@ -9339,6 +9632,24 @@
           }
         ]
       },
+      "Remote": {
+        "description": "Another copy of a repository, such as the one on GitHub.",
+        "properties": {
+          "address": {
+            "description": "Where it is, as git has it but for a password in it.",
+            "type": "string"
+          },
+          "name": {
+            "description": "E.g. `origin`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "address"
+        ],
+        "type": "object"
+      },
       "Right": {
         "description": "Something a client may do, or be told of.",
         "oneOf": [
@@ -9419,7 +9730,7 @@
           },
           {
             "const": "ui",
-            "description": "Showing something of its own, and asking the user: every plugin has\nit, and no one else.",
+            "description": "What every plugin may, and no one else: showing something of its own,\nasking the user, and using the sign-ins its manifest names.",
             "type": "string"
           },
           {
@@ -12495,7 +12806,7 @@
       "name": "MIT"
     },
     "title": "floon",
-    "version": "3.2.0"
+    "version": "3.3.0"
   },
   "methods": [
     {
@@ -16626,6 +16937,83 @@
       "x-right": "host"
     },
     {
+      "description": "Makes a request to one of the hosts the plugin's manifest names under `accounts`, or to its `api.`, signed in as git is there. Where git has no sign-in, it is made without one. The user is asked before any but a `GET` or `HEAD`, however long that takes.",
+      "errors": [
+        {
+          "$ref": "#/components/errors/plugin_refused"
+        },
+        {
+          "$ref": "#/components/errors/unreachable"
+        },
+        {
+          "$ref": "#/components/errors/declined"
+        }
+      ],
+      "name": "account.fetch",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Where, e.g. `https://api.github.com/user/repos`.",
+          "name": "url",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "body",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "What to say along, but for who asks: that is for floon.",
+          "name": "headers",
+          "required": false,
+          "schema": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        {
+          "description": "`GET` where it is left out.",
+          "name": "method",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "What it does, for the user who is asked, e.g.\n`Run the failed jobs of CI again`.",
+          "name": "why",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Fetched"
+        }
+      },
+      "summary": "Makes a request to one of the hosts the plugin's manifest names under `accounts`, or to its `api.`, signed in as git is there.",
+      "x-right": "ui"
+    },
+    {
       "errors": [
         {
           "$ref": "#/components/errors/not_a_folder"
@@ -17182,6 +17570,33 @@
         }
       },
       "summary": "The commits a push would send, as of the last fetch: those of the branch checked out its upstream lacks, also while a push has to wait for an update.",
+      "x-right": "git.read"
+    },
+    {
+      "errors": [
+        {
+          "$ref": "#/components/errors/git_failed"
+        }
+      ],
+      "name": "git.describe",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "The repository, or a folder in it.",
+          "name": "repository",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Described"
+        }
+      },
+      "summary": "What is checked out in the repository a folder is in, and where its remotes are.",
       "x-right": "git.read"
     },
     {

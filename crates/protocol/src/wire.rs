@@ -20,9 +20,9 @@ use serde::{Deserialize, Serialize, Serializer, de::Error as _};
 use serde_json::{Map, Value, value::RawValue};
 
 use crate::{
-    Answer, Command, DatabaseRequest, DeviceRequest, DiskRequest, ErrorCode, Event, Failure,
-    FileOp, GitRequest, PluginCall, PluginRequest, PluginValue, RequestId, Right, ScreenUpdate,
-    ShownView, UiRequest, UpdateRequest, ViewCommand, VisitRequest, results::Asked,
+    AccountRequest, Answer, Command, DatabaseRequest, DeviceRequest, DiskRequest, ErrorCode, Event,
+    Failure, FileOp, GitRequest, PluginCall, PluginRequest, PluginValue, RequestId, Right,
+    ScreenUpdate, ShownView, UiRequest, UpdateRequest, ViewCommand, VisitRequest, results::Asked,
 };
 
 /// The version of the protocol, raised with every change a client built
@@ -33,7 +33,7 @@ pub const PROTOCOL_VERSION: u32 = 3;
 /// Raised with every addition to the protocol that keeps its version: a
 /// method, an event, an optional field, a value of an enum. Reset to 0
 /// when the version is raised. A client learns it from [`Initialized`].
-pub const PROTOCOL_REVISION: u32 = 2;
+pub const PROTOCOL_REVISION: u32 = 3;
 
 /// The method a client calls first.
 pub const INITIALIZE: &str = "initialize";
@@ -374,6 +374,7 @@ impl Command {
                 Self::Plugin(PluginRequest::deserialize(call)?)
             }
             "ui" => Self::Ui(UiRequest::deserialize(call)?),
+            "account" => Self::Account(AccountRequest::deserialize(call)?),
             _ => return Self::deserialize(call),
         })
     }

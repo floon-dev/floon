@@ -67,6 +67,12 @@ impl PluginViews {
         self.viewers.get_mut(view).map(|(_, viewer)| viewer)
     }
 
+    /// The same, to look at it only.
+    #[must_use]
+    pub fn shown(&self, spot: PluginSpot) -> Option<&PluginViewer> {
+        self.viewers.get(self.at(spot)?).map(|(_, viewer)| viewer)
+    }
+
     /// `view` shows something else now; whether it is on screen.
     pub fn show(&mut self, view: &PluginViewIn, content: Arc<PluginContent>) -> bool {
         if let Some((_, viewer)) = self.viewers.get_mut(view) {

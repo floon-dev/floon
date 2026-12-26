@@ -175,7 +175,7 @@ pub(crate) fn check_switch(
     let status = ops::read(work_tree)?;
     ops::steady(&status)?;
     let from = status.branch().map(str::to_owned);
-    let Some(head) = status.head.clone() else {
+    let Some(head) = status.status.head.clone() else {
         return Err(Stop::Failed("The repository has no commits yet; use a git tool.".into()));
     };
     let (local, create_from) = if remote {
@@ -256,7 +256,8 @@ pub(crate) fn switch(plan: &SwitchPlan) -> Result<String, Stop> {
     let work_tree = &plan.repository;
     let status = ops::read(work_tree)?;
     ops::steady(&status)?;
-    if status.branch() != plan.from.as_deref() || status.head.as_deref() != Some(&plan.head) {
+    if status.branch() != plan.from.as_deref() || status.status.head.as_deref() != Some(&plan.head)
+    {
         return Err(Refusal::Changed.into());
     }
     // Checked again, against the files as they are now.
@@ -297,7 +298,7 @@ pub(crate) fn switch(plan: &SwitchPlan) -> Result<String, Stop> {
 pub(crate) fn create_branch(work_tree: &Path, name: &str) -> Result<String, Stop> {
     let status = ops::read(work_tree)?;
     ops::steady(&status)?;
-    if status.head.is_none() {
+    if status.status.head.is_none() {
         return Err(Stop::Failed("The repository has no commits yet; use a git tool.".into()));
     }
     if let Some(problem) = protocol::branch_name_problem(name) {

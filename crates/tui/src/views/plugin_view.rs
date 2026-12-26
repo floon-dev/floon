@@ -10,8 +10,19 @@
 //!  Show more   Refresh
 //! ```
 //!
+//! Rows of a list may be a tree, each below what it is part of, with what
+//! was printed below it:
+//!
+//! ```text
+//! ▾ ✗ Faster start              3m
+//!   ▾ ✗ Tests
+//!       ✗ cargo test
+//!       ▎ assertion failed
+//!   ▸ ✓ Lint
+//! ```
+//!
 //! Rows and buttons are what the user can choose: with a click, or with the
-//! arrows and Enter. What else a row can do is its menu: a right click, or
+//! arrows and Enter; Right and Left open and close a row. What else a row can do is its menu: a right click, or
 //! Space.
 
 use std::{ops::Range, sync::Arc};
@@ -24,6 +35,7 @@ use ratatui::{
     layout::Rect,
     style::{Modifier, Style},
 };
+use unicode_width::UnicodeWidthChar;
 
 use super::{
     Align, Button, Row, ViewContext, fill_rounded, letter_tile, lift_text, list_scrollbar, put,
@@ -39,6 +51,16 @@ use crate::{
 /// sign of a row and another gap.
 const SIGN: u16 = 1;
 const TEXT: u16 = 3;
+/// Columns a row stands further in for each level of a tree, and those of
+/// the arrow before it.
+const LEVEL: u16 = 2;
+/// Where what was printed below a row starts, however deep the row stands:
+/// it needs the width.
+const OUTPUT: u16 = SIGN + LEVEL;
+/// The most lines one line of it takes.
+const MOST_BROKEN: usize = 5;
+/// Widest a detail is that always stays beside its title, such as a time.
+const SHORT_DETAIL: u16 = 8;
 /// Columns between a table's columns, and the fewest one shrinks to.
 const GAP: u16 = 2;
 const MIN_COLUMN: u16 = 6;
@@ -58,6 +80,11 @@ struct Stop {
     action: Option<String>,
     /// What else it does: its menu.
     more: Vec<PluginAction>,
+    /// How deep it stands in a tree, and whether what is in it shows.
+    level: u8,
+    expanded: Option<bool>,
+    /// Its title has no room for all of it.
+    cut: bool,
 }
 
 /// A line of the content, by what it shows. Blocks, rows and stops are by
@@ -72,17 +99,27 @@ enum Line {
         text: String,
         tone: PluginTone,
     },
-    /// A row of a list; `stacked`, its detail has the next line.
+    /// A row of a list, from the column `x` on; `stacked`, its detail has
+    /// the next line.
     Row {
         block: usize,
         row: usize,
         stop: usize,
+        x: u16,
         stacked: bool,
     },
     Detail {
         block: usize,
         row: usize,
         stop: usize,
+        x: u16,
+    },
+    /// A line of what was printed below a row.
+    Output {
+        text: String,
+        tone: PluginTone,
+        /// Whether it is of the first line printed.
+        first: bool,
     },
     Columns {
         block: usize,
@@ -188,6 +225,9 @@ impl PluginViewer {
         match key {
             KeyCode::Down => self.step(1),
             KeyCode::Up => self.step(-1),
+            KeyCode::Right | KeyCode::Left if self.on_branch() => {
+                return self.unfold(key == KeyCode::Right);
+            }
             KeyCode::Right => self.beside(1),
             KeyCode::Left => self.beside(-1),
             KeyCode::PageDown => self.jump(|line| line + page),
@@ -240,6 +280,36 @@ impl PluginViewer {
         if next != at && button(at) && button(next) {
             self.select(next);
         }
+    }
+
+    /// Whether the row selected is part of a tree.
+    fn on_branch(&self) -> bool {
+        let selected = self.selected.and_then(|stop| self.stops.get(stop));
+        selected.is_some_and(|stop| stop.expanded.is_some() || stop.level > 0)
+    }
+
+    /// Opens the row selected, or closes it; one that is not open goes to
+    /// the row it is part of.
+    fn unfold(&mut self, open: bool) -> PluginOutcome {
+        let Some(at) = self.selected.filter(|at| *at < self.stops.len()) else {
+            return PluginOutcome::None;
+        };
+        if self.stops[at].expanded == Some(!open) {
+            return self.choose(at);
+        }
+        if !open {
+            let level = self.stops[at].level;
+            if let Some(of) = (0..at).rev().find(|stop| self.stops[*stop].level < level) {
+                self.select(of);
+            }
+        }
+        PluginOutcome::None
+    }
+
+    /// The title of `stop`, if only some of it shows.
+    #[must_use]
+    pub fn cut_title(&self, stop: usize) -> Option<&str> {
+        self.stops.get(stop).filter(|stop| stop.cut).map(|stop| stop.title.as_str())
     }
 
     /// Selects the stop closest to the line `to` gives for the one selected.
@@ -349,20 +419,7 @@ impl Layout {
                 if rows.is_empty() {
                     self.text(empty.as_deref().unwrap_or("Nothing here"), PluginTone::Quiet);
                 }
-                // Details line up: below the titles of all rows as soon as
-                // one has no room for its own beside it.
-                let stacked = rows.iter().any(|row| {
-                    let detail = row.detail.as_deref().map_or(0, |detail| text_width(detail) + GAP);
-                    detail > 0 && TEXT + text_width(&row.title) + detail > self.width
-                });
-                for (at, row) in rows.iter().enumerate() {
-                    let detail = stacked && row.detail.is_some();
-                    let stop = self.stop(&row.title, row.action.as_ref(), &row.actions, detail);
-                    self.lines.push(Line::Row { block: index, row: at, stop, stacked });
-                    if detail {
-                        self.lines.push(Line::Detail { block: index, row: at, stop });
-                    }
-                }
+                self.rows(index, rows);
             }
             PluginBlock::Table { columns, rows } => {
                 let room = self.width.saturating_sub(2 * SIGN);
@@ -390,6 +447,45 @@ impl Layout {
                 self.lines.push(Line::Bar { block: index, titled: beside });
             }
             PluginBlock::Buttons { buttons } => self.buttons(buttons),
+        }
+    }
+
+    fn rows(&mut self, block: usize, rows: &[PluginRow]) {
+        // In a tree every row has room for an arrow, so that signs line up.
+        let arrow = if rows.iter().any(|row| row.expanded.is_some()) { LEVEL } else { 0 };
+        let start = |row: &PluginRow| SIGN + LEVEL * u16::from(row.level) + arrow;
+        let detail = |row: &PluginRow| row.detail.as_deref().map_or(0, text_width);
+        let needs = |row: &PluginRow, detail: u16| {
+            let gap = if detail > 0 { GAP } else { 0 };
+            title_start(start(row), row) + text_width(&row.title) + gap + detail + SIGN
+        };
+        // Details line up: long ones below their titles as soon as one has no
+        // room beside it. Short ones stay, and the title gives way.
+        let widest = rows.iter().map(detail).max().unwrap_or(0);
+        let stacked =
+            widest > SHORT_DETAIL && rows.iter().any(|row| needs(row, detail(row)) > self.width);
+        for (at, row) in rows.iter().enumerate() {
+            let x = start(row);
+            let below = stacked && detail(row) > SHORT_DETAIL;
+            let beside = if below { 0 } else { detail(row) };
+            let stop = self.stop(&row.title, row.action.as_ref(), &row.actions, below);
+            self.lines.push(Line::Row { block, row: at, stop, x, stacked: below });
+            if below {
+                self.lines.push(Line::Detail { block, row: at, stop, x });
+            }
+            if let Some(output) = &row.output {
+                let tone = row.status.unwrap_or(PluginTone::Quiet);
+                let room = usize::from(self.width.saturating_sub(OUTPUT + LEVEL + SIGN));
+                let lines = output.lines().enumerate().flat_map(|(at, line)| {
+                    broken(line, room).into_iter().map(move |text| (at == 0, text))
+                });
+                self.lines.extend(lines.map(|(first, text)| Line::Output { text, tone, first }));
+            }
+            let end = self.lines.len();
+            let stop = &mut self.stops[stop];
+            (stop.level, stop.expanded) = (row.level, row.expanded);
+            stop.cut = needs(row, beside) > self.width;
+            stop.lines.end = end;
         }
     }
 
@@ -431,9 +527,45 @@ impl Layout {
             title: title.to_owned(),
             action: action.cloned(),
             more: more.to_vec(),
+            level: 0,
+            expanded: None,
+            cut: false,
         });
         self.stops.len() - 1
     }
+}
+
+/// `line` in lines of `room` columns: as it was printed, spaces included, and
+/// broken before a word where that leaves no large gap. One that is empty
+/// stays, as it parts what is above and below.
+fn broken(line: &str, room: usize) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    for (at, symbol) in line.char_indices() {
+        let full = lines.len() == MOST_BROKEN;
+        let last = lines.last_mut().expect("there is one");
+        let width = usize::from(text_width(last)) + symbol.width().unwrap_or(0);
+        if width <= room || last.is_empty() {
+            last.push(symbol);
+        } else if full {
+            let rest = format!("{last}{}", &line[at..]);
+            *last = truncate(&rest, room);
+            break;
+        } else {
+            let word = last.rfind(' ').map_or(0, |space| space + 1);
+            let mut next = String::new();
+            if symbol != ' ' && usize::from(text_width(&last[..word])) * 2 > room {
+                next = last.split_off(word);
+            }
+            next.push(symbol);
+            lines.push(next);
+        }
+    }
+    lines
+}
+
+/// Where the title of a row starts that starts at `x`: after its sign.
+fn title_start(x: u16, row: &PluginRow) -> u16 {
+    if row.status.is_some() { x + TEXT - SIGN } else { x }
 }
 
 /// `widths` of columns made to fit `room` with the gaps between them: the
@@ -488,10 +620,11 @@ pub fn plugin_tile(id: &PluginId, name: &str, ctx: &ViewContext<'_>) -> (String,
 }
 
 /// The sign that says `tone` before a row.
-fn sign(tone: PluginTone, ctx: &ViewContext<'_>) -> &'static str {
+#[must_use]
+pub fn sign(tone: PluginTone, ctx: &ViewContext<'_>) -> &'static str {
     match tone {
         PluginTone::Plain => symbols::DOT,
-        PluginTone::Quiet => "○",
+        PluginTone::Quiet => "–",
         PluginTone::Good => "✓",
         PluginTone::Warning => "!",
         PluginTone::Bad => "✗",
@@ -596,14 +729,19 @@ fn draw_line(
         Line::Text { text, tone } => {
             put(buf, row.x + SIGN, row.y, text, tone_style(*tone, ctx), right);
         }
-        Line::Row { block, row: index, stop, stacked } => {
+        Line::Row { block, row: index, stop, x, stacked } => {
             let Some(shown) = viewer.row(*block, *index) else { return };
             let lit = highlight(viewer, *stop, row, at, buf, ctx, hits);
-            if let Some(tone) = shown.status {
-                let style = tone_style(tone, ctx);
-                put(buf, row.x + SIGN, row.y, sign(tone, ctx), style, right);
+            let x = row.x + x;
+            if let Some(expanded) = shown.expanded {
+                let icons = ctx.theme.icons;
+                let arrow = if expanded { icons.expanded } else { icons.collapsed };
+                put(buf, x.saturating_sub(LEVEL), row.y, arrow, ctx.theme.muted, right);
             }
-            let start = row.x + if shown.status.is_some() { TEXT } else { SIGN };
+            if let Some(tone) = shown.status {
+                put(buf, x, row.y, sign(tone, ctx), tone_style(tone, ctx), right);
+            }
+            let start = title_start(x, shown);
             let mut text = Row::new(row, start, right).min_label(0);
             more_button(viewer, *stop, &mut text, at, buf, ctx, hits);
             if let Some(detail) = shown.detail.as_deref().filter(|_| !stacked) {
@@ -611,16 +749,31 @@ fn draw_line(
             }
             text.label(buf, &shown.title, Style::new());
             finish(viewer, *stop, row, lit, buf, ctx);
+            // Its sign keeps its color where the highlight lets it be read.
+            if let Some(tone) = shown.status.filter(|_| lit.is_some() && ctx.theme.is_washed()) {
+                put(buf, x, row.y, sign(tone, ctx), tone_style(tone, ctx), right);
+            }
         }
-        Line::Detail { block, row: index, stop } => {
+        Line::Detail { block, row: index, stop, x } => {
             let Some(shown) = viewer.row(*block, *index) else { return };
             let lit = highlight(viewer, *stop, row, at, buf, ctx, hits);
-            let start = row.x + if shown.status.is_some() { TEXT } else { SIGN };
+            let start = title_start(row.x + x, shown);
             let detail = shown.detail.as_deref().unwrap_or_default();
             Row::new(row, start, right).label(buf, detail, ctx.theme.muted);
             if let Some(style) = lit {
                 lift_text(buf, row, style);
             }
+        }
+        Line::Output { text, tone, first } => {
+            // As in a terminal, set off by a bar that says how it went.
+            let ground = Style::new().bg(ctx.theme.terminal_color());
+            let x = row.x + OUTPUT;
+            let area = Rect { x, width: right.saturating_sub(x), ..row };
+            buf.set_style(area, ground);
+            put(buf, x, row.y, "▎", ground.patch(tone_style(*tone, ctx)), right);
+            // The first line says what it is about.
+            let style = if *first { ground } else { ground.patch(ctx.theme.muted) };
+            put(buf, x + LEVEL, row.y, text, style, right);
         }
         Line::Columns { block } => {
             if let Some(PluginBlock::Table { columns, .. }) = viewer.block(*block) {
@@ -813,11 +966,58 @@ mod tests {
 
     #[test]
     fn details_go_below_the_titles_where_one_has_no_room() {
-        let rows = || vec![row("One", Some("a")), row("A longer title", Some("detail"))];
+        let rows = || vec![row("One", Some("a")), row("A longer title", Some("a detail"))];
         assert_eq!(viewer(vec![list(rows())], 40).lines.len(), 2);
-        let narrow = viewer(vec![list(rows())], 20);
-        assert_eq!(narrow.lines.len(), 4);
-        assert_eq!(narrow.stops[1].lines, 2..4);
+        assert_eq!(viewer(vec![list(rows())], 20).lines.len(), 2, "short ones stay beside");
+        let rows = vec![row("One", Some("a")), row("A longer title", Some("some detail"))];
+        let narrow = viewer(vec![list(rows)], 20);
+        assert_eq!(narrow.lines.len(), 3, "a short one does so next to a long one");
+        assert_eq!(narrow.stops[1].lines, 1..3);
+    }
+
+    #[test]
+    fn a_title_that_is_cut_is_told_whole() {
+        let rows = vec![row("One", Some("2m")), row("A longer title", Some("12m"))];
+        let viewer = viewer(vec![list(rows)], 18);
+        assert_eq!(viewer.cut_title(0), None);
+        assert_eq!(viewer.cut_title(1), Some("A longer title"));
+    }
+
+    #[test]
+    fn what_was_printed_is_broken_where_it_is_full() {
+        assert_eq!(broken("one two", 5), ["one ", "two"]);
+        assert_eq!(broken("a/very/long/path", 9), ["a/very/lo", "ng/path"]);
+        assert_eq!(broken("a very_long_word", 9), ["a very_lo", "ng_word"]);
+        assert_eq!(broken("", 5), [""]);
+        assert_eq!(broken("日本語", 4), ["日本", "語"]);
+        let long = broken(&"x".repeat(99), 4);
+        assert_eq!((long.len(), long.last().unwrap().as_str()), (5, "xxx…"));
+    }
+
+    #[test]
+    fn a_tree_opens_and_closes_with_the_arrows() {
+        let level = |title: &str, level, expanded| PluginRow {
+            level,
+            expanded,
+            output: (level == 2).then(|| "one\n\ntwo".into()),
+            ..row(title, None)
+        };
+        let rows = vec![
+            level("Commit", 0, Some(true)),
+            level("Job", 1, Some(true)),
+            level("Step", 2, None),
+            level("Other", 0, Some(false)),
+        ];
+        let mut viewer = viewer(vec![list(rows)], 40);
+        assert_eq!(viewer.lines.len(), 7, "with three lines of output");
+        assert_eq!(viewer.stops[2].lines, 2..6);
+        viewer.key(KeyCode::End);
+        assert_eq!(viewer.key(KeyCode::Left), PluginOutcome::None);
+        assert_eq!(viewer.key(KeyCode::Right), PluginOutcome::Act("other".into()));
+        viewer.key(KeyCode::Up);
+        assert_eq!(viewer.key(KeyCode::Enter), PluginOutcome::Act("step".into()));
+        assert_eq!(viewer.key(KeyCode::Left), PluginOutcome::None, "goes to its job");
+        assert_eq!(viewer.key(KeyCode::Left), PluginOutcome::Act("job".into()));
     }
 
     #[test]

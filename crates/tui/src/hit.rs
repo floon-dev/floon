@@ -196,6 +196,9 @@ pub enum Hit {
     /// A count beside the branch of the repository at an index of the git
     /// panel's list; its hint says what it counts.
     GitCount(GitCount, usize),
+    /// What a plugin says of something: index into all marks. A click opens
+    /// the panel that says more.
+    PluginMark(usize),
     /// The branch of the repository at an index of the git panel's list:
     /// a click offers the others to switch to.
     Branch(usize),
@@ -809,6 +812,7 @@ impl Hit {
             | Self::Connection(_)
             | Self::PluginPanel(false)
             | Self::Plugin(_, PluginHit::Area | PluginHit::Stop(_))
+            | Self::PluginMark(_)
             | Self::Question(_)
             | Self::PluginsDialog(_)
             | Self::SettingsField(_)

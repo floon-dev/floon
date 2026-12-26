@@ -115,9 +115,12 @@ pub fn check(
 
 /// Columns of a [`switch`].
 const SWITCH: u16 = 5;
+/// Columns of its knob: about as wide as it is high.
+const KNOB: u16 = 2;
 
 /// A switch at `x`, its knob to the right and filled while it is on; returns
-/// where it was drawn.
+/// where it was drawn. Of backgrounds alone: a round character for the knob is
+/// wider than its cell in some fonts, and then cut off.
 pub fn switch(
     on: bool,
     focused: bool,
@@ -125,14 +128,20 @@ pub fn switch(
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
 ) -> Rect {
-    let (knob, style) = if on {
-        ("   ● ", ctx.theme.selected)
+    let theme = ctx.theme;
+    let area = Rect::new(x, y, SWITCH, 1).intersection(buf.area);
+    let (track, knob, from) = if on {
+        (theme.accent, theme.knob_on, SWITCH - KNOB)
     } else {
-        (" ●   ", field_style(focused, ctx).patch(ctx.theme.muted))
+        let focus = theme.field_focus.bg.filter(|_| focused);
+        (focus.unwrap_or(theme.switch_off), theme.knob_off, 0)
     };
-    let drawn = put(buf, x, y, knob, style, buf.area.right());
-    round_ends(buf, drawn, ctx.theme.surface_color());
-    drawn
+    for (column, position) in (0..).zip(area.positions()) {
+        let color = if (from..from + KNOB).contains(&column) { knob } else { track };
+        buf[position].reset();
+        buf[position].set_bg(color);
+    }
+    area
 }
 
 /// A switch that ends at `end`, its state in words before it; returns where

@@ -54,7 +54,9 @@ floon.on("agent.attention", async ({ pane, attention }) => {
 | `floon.command(id, handler)` | What a [command](#commands) does |
 | `await floon.settings()` | What the user [set](#settings-and-secrets) |
 | `floon.view(id, render)`, `floon.refresh(id)` | What a [panel or page](#panels-and-pages) shows; shows it anew |
+| `floon.openFor(id)` | The projects somebody has that view open for: look for news more often then |
 | `await floon.marks(marks)` | Sets the plugin's [marks](#marks), such as "2 failed" on a project |
+| `await floon.fetch(url, init)` | As `fetch`, but [signed in as the user](#as-the-user) |
 | `await floon.notify(message, tone)` | Tells the user something, in one line that goes away by itself |
 | `await floon.ask(question)` | [Asks the user](#questions), and waits for the answer |
 | `floon.data` | The plugin's own folder, to keep files in |
@@ -199,7 +201,9 @@ setInterval(() => load().then(() => floon.refresh("checks"), console.error), 60_
 - It is given `{ project }`, the project the user is in. A view is for one
   project; the same view in another is rendered apart.
 - An action is a function. It may be `async`, and returns what a
-  [command](#commands) does: nothing, a line for the user, or `{ show }`.
+  [command](#commands) does: nothing, a line for the user, or
+  `{ message, show, open }`. `open` is an address on the web, for the
+  user's browser.
   An error it throws is said to the user.
 - An error `render` throws shows in place of the view, so throw one that
   says what to do.
@@ -227,7 +231,7 @@ and `false` or `undefined` is left out, for `failed && "…"`:
 |---|---|---|
 | `heading` | What follows | `text` |
 | `text` | A paragraph | `text`, `tone` |
-| `list` | Rows to go through | `rows` of `title`, `detail`, `status`, `action`, `actions`; `empty`, said without rows |
+| `list` | Rows to go through, also as a [tree](#a-tree) | `rows` of `title`, `detail`, `status`, `action`, `actions`, `level`, `expanded`, `output`; `empty`, said without rows |
 | `table` | Rows in columns | `columns`, each a title or `{ title, number: true }`; `rows` of `cells`, `action`, `actions` |
 | `progress` | How far something is | `title`, `done` from 0 to 1; without `done`, nobody knows |
 | `buttons` | Things to do that belong to no row | `buttons`, by title |
@@ -235,6 +239,26 @@ and `false` or `undefined` is left out, for `failed && "…"`:
 A row's `action` is what Enter or a click does, `actions` its menu, by
 title. `status` and `tone` say what is meant, never a colour: `plain`,
 `quiet`, `good`, `warning`, `bad` or `busy`.
+
+#### A tree
+
+A row with `level: 1` stands below the row of level 0 before it, and so on.
+The one above says with `expanded` whether they show, and its action changes
+that; the arrow keys do it too. `output` is what was printed, such as the end
+of a log, in lines below the row. Its first line stands out: begin with what
+went wrong, and leave out what does not help.
+
+```ts
+import { floon, type Row } from "floon";
+
+let expanded = true;
+
+floon.view("checks", () => {
+  const run: Row = { title: "Tests", status: "bad", expanded, action: () => void (expanded = !expanded) };
+  const step: Row = { title: "cargo test", level: 1, status: "bad", output: "assertion failed\n  left: 1" };
+  return { type: "list", rows: expanded ? [run, step] : [run] };
+});
+```
 
 A view has room for 200 blocks and 2000 rows. Show the first ones, and a
 button for more: nobody reads 2000 rows, and each time all are sent.
@@ -245,17 +269,29 @@ as full access.
 
 ### Marks
 
-A word or two about a project, tab or terminal, shown wherever that is
-listed. One without `at` stands in the status bar:
+A word or two about a project, tab, terminal or commit, shown wherever that
+is listed. One without `at` stands in the status bar:
 
 ```ts
 await floon.marks([
-  { at: { project }, text: "2 failed", tone: "bad" },
+  { at: { project }, text: "2 failed", tone: "bad", sign: true, panel: "checks" },
+  { at: { commit }, text: "2 failed", tone: "bad", panel: "checks" },
   { text: "CI down", tone: "warning" },
 ]);
 ```
 
-Each call sets all marks in place of those before; `[]` removes them.
+Each call sets all marks in place of those before; `[]` removes them. There
+is room for 500.
+
+- A **commit** is named by its whole hash. In the history it has room for the
+  sign of its `tone` alone, and says the text when pointed at; the Git panel
+  says both for the commit that is checked out.
+- **`panel`** names a panel of the plugin that a click on the mark opens.
+- **`sign: true`** shows only the sign of the `tone`, and the text when pointed
+  at. Take it for projects and tabs, where names need the room, and mark only
+  what is worth a look: a sign on each row says nothing.
+- `git.describe` says which commit and branch a project has checked out, and
+  the addresses of its remotes.
 
 ### Questions
 
@@ -281,6 +317,34 @@ undone: `if (!(await floon.ask({ title: "Merge #12?", confirm: "Merge" }))) retu
   action: a question comes up over whatever they are doing.
 - To tell them something, use `floon.notify`: at most 5 in 10 seconds, and
   only what is worth being interrupted for.
+
+### As the user
+
+To read from a service the user is signed in to with git, such as GitHub, do
+not ask for a token. Name the host in the manifest, and floon asks it with
+the sign-in git has:
+
+```toml
+accounts = ["github.com"]
+```
+
+```ts
+import { floon } from "floon";
+
+const answer = await floon.fetch("https://api.github.com/user/repos");
+if (!answer.signedIn) console.log("Nobody is signed in: only what is public");
+const repositories = (await answer.json()) as { name: string }[];
+```
+
+- The plugin **never sees the sign-in**. It is the one from git's credential
+  helper, or else the one of `gh`.
+- It holds for the hosts under `accounts` and their `api.`, over HTTPS.
+  They need not stand in `net`.
+- **Anything but a GET or HEAD asks the user first**, each time. They see the
+  address, what is sent and your `why`:
+  `floon.fetch(url, { method: "POST", why: "Run the failed jobs again" })`.
+  If they say no, it throws, and in an action or command that is all.
+- Answers are text, up to 16 MB.
 
 ### Settings and secrets
 
@@ -390,7 +454,8 @@ start = "always"               # or "when_used", with commands or views
 
 # What it asks for. All may be left out.
 rights = ["workspace.read", "agents.read"]
-net = ["api.github.com", "*.example.com", "localhost:8080"]
+accounts = ["github.com"]
+net = ["api.example.com", "*.example.org", "localhost:8080"]
 read = ["projects", "~/notes"]
 write = ["~/notes/plugin"]
 
@@ -440,6 +505,7 @@ user sees the list.
 |---|---|
 | `rights` | Parts of floon, below |
 | `net` | Hosts, over HTTP and HTTPS. `*.example.com` is all below it, `*` any. A port other than 80 and 443 is named: `localhost:8080`. A computer in the user's own network only by its exact name |
+| `accounts` | Hosts to ask [as the user](#as-the-user), with git's sign-in: reads all the user can read there, and asks them before a change |
 | `read` | Folders and files, from `/` or `~/`. `"projects"` is the folders of all the user's projects |
 | `write` | The same, but for `"projects"`. It may read these too |
 | `access = "full"` | Everything the user can do, in place of `net`, `read` and `write` |
@@ -491,6 +557,7 @@ agent asks its user to do that, does not do it itself, and goes on once
 | "asks for your permission" | **Plugins** in floon's bottom bar, or `floon plugin allow <id>` |
 | "This needs the right …" | Add it to `rights` |
 | "Not allowed to reach …" | Add the host to `net` |
+| "… does not name the host" | Add it to `accounts`, as `github.com` for `api.github.com` |
 | A file that is there is not found | Add its folder to `read`, or `"projects"` |
 | "… is in no project" | floon finds and compares files in projects only; read others with `read` |
 | A panel stays empty | Call `floon.view` for it as the program starts |

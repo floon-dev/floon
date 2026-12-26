@@ -4,13 +4,21 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use client::ScreenSource;
 use model::Target;
-use protocol::{Snapshot, Status};
-use ratatui::{buffer::Buffer, style::Style};
+use protocol::{PluginMark, PluginTone, Snapshot, Status};
+use ratatui::{
+    buffer::Buffer,
+    layout::Rect,
+    style::{Modifier, Style},
+};
 
-use super::{Row, plugin_view::tone_style};
+use super::{
+    Row,
+    plugin_view::{sign, tone_style},
+    put, text_width,
+};
 
 use crate::{
-    hit::Hit,
+    hit::{Hit, HitMap},
     selection::Selection,
     sharing::Sharing,
     theme::{Theme, symbols},
@@ -77,10 +85,69 @@ impl ViewContext<'_> {
 
     /// Draws what plugins say about `at`, as the details of a row that
     /// have room.
-    pub fn marks(&self, at: Option<Target>, row: &mut Row, buf: &mut Buffer) {
-        for mark in self.plugins.marks(at) {
-            row.detail(buf, &mark.text, tone_style(mark.tone, self));
+    pub fn marks(&self, at: Target, row: &mut Row, buf: &mut Buffer, hits: &mut HitMap) {
+        for (index, mark) in self.plugins.marks(Some(at)) {
+            // Signs are wider than their column in some fonts, and what is
+            // drawn differently beside them, such as a row's end, cuts them.
+            let text =
+                if mark.sign { format!("{} ", sign(mark.tone, self)) } else { mark.text.clone() };
+            let Some(area) = row.detail(buf, &text, self.mark_style(index, mark)) else { continue };
+            // A sign alone is small to point at: the gap before it counts.
+            let area = if mark.sign {
+                Rect { x: area.x.saturating_sub(1), width: area.width + 1, ..area }
+            } else {
+                area
+            };
+            if mark.sign || mark.panel.is_some() {
+                hits.add(area, Hit::PluginMark(index));
+            }
         }
+    }
+
+    /// Whether the pointer is on a mark of `at`, which is part of its row.
+    #[must_use]
+    pub fn mark_hovered(&self, at: Target) -> bool {
+        self.plugins.marks(Some(at)).any(|(index, _)| self.hovered(Hit::PluginMark(index)))
+    }
+
+    /// How the mark at `index` of them all is drawn, lit under the pointer.
+    pub fn mark_style(&self, index: usize, mark: &PluginMark) -> Style {
+        let style = tone_style(mark.tone, self);
+        if self.hovered(Hit::PluginMark(index)) {
+            style.add_modifier(Modifier::BOLD)
+        } else {
+            style
+        }
+    }
+
+    /// The signs of what plugins say about `commit`, from `x` on in line
+    /// `y`: each takes clicks, and tells more when pointed at. With
+    /// `texts`, also what they say, where there is room and it is not just
+    /// that all is well. Gives where they end.
+    #[expect(clippy::too_many_arguments, reason = "where and what to draw")]
+    pub fn commit_marks(
+        &self,
+        commit: &str,
+        texts: bool,
+        mut x: u16,
+        y: u16,
+        right: u16,
+        buf: &mut Buffer,
+        hits: &mut HitMap,
+    ) -> u16 {
+        for (index, mark) in self.plugins.commit_marks(commit) {
+            if x >= right {
+                break;
+            }
+            let style = self.mark_style(index, mark);
+            let mut end = put(buf, x, y, sign(mark.tone, self), style, right).right();
+            if texts && mark.tone != PluginTone::Good && end + 1 + text_width(&mark.text) <= right {
+                end = put(buf, end + 1, y, &mark.text, style, right).right();
+            }
+            hits.add(Rect::new(x, y, end - x, 1), Hit::PluginMark(index));
+            x = end + 1;
+        }
+        x
     }
 
     /// Symbol and style showing a status at a glance; nothing for an idle

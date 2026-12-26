@@ -11,9 +11,9 @@ use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
 use client::Screens;
 use model::PaneId;
 use protocol::{
-    Answer, DeviceRequest, Devices, ErrorCode, Event, Failure, PluginContent, PluginId,
-    PluginRequest, PluginTone, PluginViewIn, Plugins, Right, ScreenUpdate, Topic, UiRequest,
-    UpdateRequest, Updates, VisitRequest, Visits,
+    AccountRequest, Answer, DeviceRequest, Devices, ErrorCode, Event, Failure, PluginContent,
+    PluginId, PluginRequest, PluginTone, PluginViewIn, Plugins, Right, ScreenUpdate, Topic,
+    UiRequest, UpdateRequest, Updates, VisitRequest, Visits,
 };
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
@@ -60,6 +60,8 @@ pub enum ForPlugins {
     Asked(PluginRequest, Due),
     /// A plugin wants to show something.
     Ui(PluginId, UiRequest, Due),
+    /// A plugin wants to do something as the user.
+    Account(PluginId, AccountRequest, Due),
     /// These views show now, in any interface.
     Shown(BTreeSet<PluginViewIn>),
     /// The folders of the projects there are now. Told first of all.
@@ -284,17 +286,19 @@ impl Engine {
         self.for_plugins(ForPlugins::Asked(request, due));
     }
 
-    /// What the plugin `client` is wants to show.
-    pub(crate) fn ui_request(&self, due: Due, request: UiRequest) {
+    /// Passes on what the client `due` to wants, made with `request`, which
+    /// only a plugin can.
+    pub(crate) fn of_a_plugin(&self, due: Due, request: impl FnOnce(PluginId, Due) -> ForPlugins) {
         match self.clients.get(due.client()).and_then(Viewer::plugin) {
-            Some(plugin) => self.for_plugins(ForPlugins::Ui(plugin.clone(), request, due)),
+            Some(plugin) => self.for_plugins(request(plugin.clone(), due)),
             None => due.fail(ErrorCode::NotAllowed, "Only a plugin can do that"),
         }
     }
 
     fn for_plugins(&self, request: ForPlugins) {
-        if let Err(ForPlugins::Asked(_, due) | ForPlugins::Ui(_, _, due)) =
-            self.plugins.pass(request)
+        if let Err(
+            ForPlugins::Asked(_, due) | ForPlugins::Ui(_, _, due) | ForPlugins::Account(_, _, due),
+        ) = self.plugins.pass(request)
         {
             due.fail(ErrorCode::NotAllowed, "This floon runs no plugins");
         }

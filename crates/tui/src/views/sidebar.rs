@@ -226,7 +226,7 @@ fn tab_row(
     let active = project_active && ctx.state.view.is_active_tab(project, tab.id);
     if active {
         fill_row(buf, row, ctx.theme.active);
-    } else if ctx.hovered(hit) {
+    } else if ctx.hovered(hit) || ctx.mark_hovered(Target::Tab(tab.id)) {
         fill_row(buf, row, ctx.theme.hover);
     }
     let status = ctx.state.tab_status(tab);
@@ -250,9 +250,9 @@ fn tab_row(
         let tint = ctx.theme.tint(ctx.theme.attention);
         pill(buf, x, row.y, NEEDS_YOU, tint, row.right());
     }
-    ctx.marks(Some(Target::Tab(tab.id)), &mut text, buf);
+    ctx.marks(Target::Tab(tab.id), &mut text, buf, hits);
     for pane in tab.panes() {
-        ctx.marks(Some(Target::Pane(pane.id)), &mut text, buf);
+        ctx.marks(Target::Pane(pane.id), &mut text, buf, hits);
     }
     if status != Status::NeedsInput
         && let Some(branch) = ctx.state.tab_branch(project, tab)
@@ -280,7 +280,8 @@ fn project_row(
     let sessions_hit = Hit::Sessions(project.id);
     let hovered = ctx.hovered(hit)
         || ctx.hovered(sessions_hit)
-        || ctx.hovered(Hit::MissingFolder(project.id));
+        || ctx.hovered(Hit::MissingFolder(project.id))
+        || ctx.mark_hovered(Target::Project(project.id));
     let active = ctx.state.view.is_active_project(ctx.state.workspace, project.id);
     // A band across the row heads the project's group of tabs; the active
     // project's is washed in its color.
@@ -307,14 +308,14 @@ fn project_row(
     put(buf, row.x + BADGE_LETTER - 1, row.y, &badge, badge_style, row.right());
     hits.add(row, hit);
 
-    // What plugins say of it at the end; then the branch; before it the sessions button, always on the
-    // active project and on hover on the others. The branch shortens to
-    // leave the button its room.
+    // What plugins say of it at the end; then the branch; before it the
+    // sessions button, always on the active project and on hover on the
+    // others. The branch shortens to leave the button its room.
     // A short name leaves the branch more room.
     let name_width = text_width(&project.name).min(Row::MIN_LABEL);
     let mut text =
         Row::new(row, row.x + NAME, row.right().saturating_sub(1)).gap(1).min_label(name_width);
-    ctx.marks(Some(Target::Project(project.id)), &mut text, buf);
+    ctx.marks(Target::Project(project.id), &mut text, buf, hits);
     // Newer elsewhere: shown on every project, lit.
     let newer = ctx.sync.versions(project.id).iter().any(|version| version.newer);
     let button = ((hovered || active || newer) && ctx.state.offers_agents(project.id))

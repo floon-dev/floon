@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use model::{PluginView, ProjectId, Target};
+use model::{PaneId, PluginView, ProjectId, TabId, Target};
 use serde::{Deserialize, Serialize};
 
 use crate::{PluginId, PluginSettingKind, PluginValue};
@@ -123,12 +123,29 @@ pub struct PluginRow {
     /// without a state.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<PluginTone>,
+    /// How far below others it stands, for rows that make a tree: 1 for one
+    /// that belongs to the row at 0 before it.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub level: u8,
+    /// Whether the rows that belong to it are there; none for one that has
+    /// none. Choosing it is to show or hide them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expanded: Option<bool>,
+    /// What stands below it as it was printed, such as an error. Its first
+    /// line stands out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
     /// What choosing the row does, by the plugin's name for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action: Option<String>,
     /// What else can be done with it: its menu.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<PluginAction>,
+}
+
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "as serde calls it")]
+fn is_zero(level: &u8) -> bool {
+    *level == 0
 }
 
 /// A row of a table.
@@ -161,16 +178,47 @@ pub struct PluginAction {
     pub action: String,
 }
 
-/// Something said about a project, tab or terminal wherever it is listed.
+/// What a mark is about.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginMarkAt {
+    Project(ProjectId),
+    Tab(TabId),
+    Pane(PaneId),
+    /// A commit of any repository, by its full hash.
+    Commit(String),
+}
+
+impl From<Target> for PluginMarkAt {
+    fn from(target: Target) -> Self {
+        match target {
+            Target::Project(project) => Self::Project(project),
+            Target::Tab(tab) => Self::Tab(tab),
+            Target::Pane(pane) => Self::Pane(pane),
+        }
+    }
+}
+
+/// Something said about a project, tab, terminal or commit wherever it is
+/// listed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PluginMark {
     /// What it is about; without it, about all, and shown apart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub at: Option<Target>,
-    /// A word or two, e.g. `CI failed`.
+    pub at: Option<PluginMarkAt>,
+    /// A word or two, e.g. `CI failed`. On a commit there may be room for
+    /// the sign of its tone only.
     pub text: String,
     #[serde(default)]
     pub tone: PluginTone,
+    /// Shows only the sign of its tone, and `text` when pointed at: it
+    /// leaves the name of what it is about more room.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sign: bool,
+    /// The plugin's panel that says more, by its id: a click on the mark
+    /// opens it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel: Option<String>,
 }
 
 /// What a plugin asks the user.

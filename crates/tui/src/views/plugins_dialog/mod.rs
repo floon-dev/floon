@@ -5,7 +5,7 @@
 //! ```text
 //! ╭─ Plugins ──────────────┬───────────────────────────────────────────╮
 //! │                        │                                           │
-//! │  P  Pull requests      │   T  Test runner  ▐ Running ▌   On ▐  ●▌  │
+//! │  P  Pull requests      │   T  Test runner  ▐ Running ▌   On ▒▒▒██  │
 //! │     ● Running          │      1.0.0 · Ada · MIT                    │
 //! │                        │                                           │
 //! │  T  Test runner        │  Runs a project's tests.                  │

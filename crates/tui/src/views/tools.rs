@@ -177,9 +177,48 @@ fn plugin_tab(
     hits.add(area, hit);
 }
 
-/// Columns the tabs take, a column apart.
-fn tabs_width(short: bool) -> u16 {
-    Tool::ALL.iter().map(|tool| text_width(tool_name(*tool, short)) + 3).sum()
+/// How the tabs make do with the room there is.
+#[derive(Clone, Copy)]
+struct TabsFit {
+    /// The short names of the tools.
+    short: bool,
+    /// Without the line between them.
+    tight: bool,
+    /// With the commits to sync behind Git.
+    counts: bool,
+}
+
+impl TabsFit {
+    /// The best that fits `room`, where `counts` and the plugins' panels take
+    /// that many columns. A plugin's tab goes before the counts: without it,
+    /// nothing leads there.
+    fn of(room: u16, counts: u16, plugins: u16) -> Self {
+        let fits = |fit: &Self| {
+            let names = Tool::ALL.iter().map(|tool| text_width(tool_name(*tool, fit.short)));
+            let apart = if fit.tight { 1 } else { 3 };
+            let counts = if fit.counts { counts } else { 0 };
+            names.map(|name| name + apart).sum::<u16>() + counts + plugins <= room
+        };
+        let roomy = Self { short: false, tight: false, counts: true };
+        let short = Self { short: true, ..roomy };
+        if plugins == 0 {
+            return if fits(&roomy) { roomy } else { short };
+        }
+        let tight = Self { tight: true, ..short };
+        let bare = Self { counts: false, ..tight };
+        [roomy, short, tight].into_iter().find(fits).unwrap_or(bare)
+    }
+}
+
+/// The commits to update with and to push, as the Git tool's branch shows
+/// them.
+fn sync_counts(changes: &changes::ChangesView, ctx: &ViewContext<'_>) -> Vec<(String, Style)> {
+    let (behind, ahead) = changes.commits_to_sync();
+    [(behind, '↓', ctx.theme.accent), (ahead, '↑', ctx.theme.busy)]
+        .into_iter()
+        .filter(|(count, ..)| *count > 0)
+        .map(|(count, arrow, color)| (format!("{arrow}{count} "), Style::new().fg(color)))
+        .collect()
 }
 
 pub fn render(
@@ -208,9 +247,16 @@ pub fn render(
     let right = content.right().saturating_sub(icons_after * super::ICON_BUTTON);
     let mut x = content.x.saturating_sub(1).max(panel.card.x + 1);
     let plugins = panels_label(ctx).map_or(0, |(title, more)| text_width(&title) + more + 3);
-    let short = x + tabs_width(false) + plugins > right + 1;
+    // Behind the Git tab, while another tool is open.
+    let counts = if active == Tool::Git { Vec::new() } else { sync_counts(&views.changes, ctx) };
+    let counted = counts.iter().map(|(text, _)| text_width(text)).sum();
+    let fit = TabsFit::of((right + 1).saturating_sub(x), counted, plugins);
     for tool in Tool::ALL {
-        let label = format!(" {} ", tool_name(tool, short).to_uppercase());
+        let name = tool_name(tool, fit.short).to_uppercase();
+        // The counts follow after a column of their own.
+        let counts = if tool == Tool::Git && fit.counts { &counts[..] } else { &[] };
+        let end = if fit.tight && counts.is_empty() { "" } else { " " };
+        let label = format!(" {name}{end}");
         if x + text_width(&label) > right {
             break;
         }
@@ -223,20 +269,14 @@ pub fn render(
             ctx.theme.heading
         };
         let mut area = put(buf, x, panel.card.y, &label, style, right);
-        // Behind the Git tab, while another tool is open: the commits to
-        // update with and to push, as the Git tool's branch shows them.
-        if tool == Tool::Git && tool != active {
-            let (behind, ahead) = views.changes.commits_to_sync();
-            let counts = [(behind, '↓', ctx.theme.accent), (ahead, '↑', ctx.theme.busy)];
-            for (count, arrow, color) in counts.into_iter().filter(|(count, ..)| *count > 0) {
-                let text = format!("{arrow}{count} ");
-                let drawn =
-                    put(buf, area.right(), panel.card.y, &text, Style::new().fg(color), right);
-                area.width = drawn.right().saturating_sub(area.x);
-            }
+        for (text, style) in counts {
+            // The next tab brings the column after it itself.
+            let text = if fit.tight { text.trim_end() } else { text };
+            let drawn = put(buf, area.right(), panel.card.y, text, *style, right);
+            area.width = drawn.right().saturating_sub(area.x);
         }
         hits.add(area, hit);
-        x = area.right() + 1;
+        x = area.right() + u16::from(!fit.tight);
     }
     plugin_tab((x, panel.card.y, right), active == Tool::Plugin, buf, ctx, hits);
     // The scrollbar lies on the card's right border, like the terminals'
@@ -298,5 +338,25 @@ pub fn render(
                 plugin_view::render(viewer, at, waits.as_deref(), buf, ctx, hits);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_plugins_tab_keeps_its_place() {
+        let fit = |room, counts, plugins| {
+            let TabsFit { short, tight, counts } = TabsFit::of(room, counts, plugins);
+            (short, tight, counts)
+        };
+        // " FILES ─ GIT ─ DATABASE ─", and "DB" in place of the last.
+        assert_eq!(fit(25, 0, 0), (false, false, true));
+        assert_eq!(fit(24, 3, 0), (true, false, true));
+        // " CI ─" behind them.
+        assert_eq!(fit(24, 0, 5), (true, false, true));
+        assert_eq!(fit(21, 3, 5), (true, true, true));
+        assert_eq!(fit(20, 3, 5), (true, true, false));
     }
 }

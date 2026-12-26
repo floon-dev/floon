@@ -17,7 +17,7 @@ use crate::{
     Result,
     animation::Anim,
     geometry::ScreenLayout,
-    hit::{GitCount, Hit, HitMap, PluginSpot, ShellButton},
+    hit::{GitCount, Hit, HitMap, PluginHit, PluginSpot, ShellButton},
     screen_guard::ScreenGuard,
     sheets::SheetView,
     views::{self, ViewContext, diff_view::DiffViewer, empty::Starters},
@@ -39,14 +39,7 @@ impl App {
         if self.drag.is_some() {
             return None;
         }
-        let hit = self.hover?;
-        let says = match hit {
-            Hit::PickerRow(index) => self.picker_hint(index).is_some(),
-            // Said by what it shows.
-            Hit::PaneButton(_, crate::hit::PaneButton::Sync) => self.hover_text().is_some(),
-            _ => hit.hint().is_some(),
-        };
-        says.then_some(())?;
+        self.hover_text()?;
         self.hover_since.map(|since| since + TOOLTIP_DELAY)
     }
 
@@ -218,6 +211,11 @@ impl App {
                     let (repository, _) = changes.list.repositories.get(index)?;
                     let status = changes.status(repository)?;
                     Some(Cow::Owned(count_hint(count, status)?))
+                }
+                Hit::PluginMark(mark) => self.mark_hint(mark).map(Cow::Owned),
+                Hit::Plugin(spot, PluginHit::Stop(stop)) => {
+                    let title = self.tools.plugins.shown(spot)?.cut_title(stop)?;
+                    Some(Cow::Owned(title.to_owned()))
                 }
                 Hit::PickerRow(index) => self.picker_hint(index).map(Cow::Borrowed),
                 _ => hit.hint().map(Cow::Borrowed),

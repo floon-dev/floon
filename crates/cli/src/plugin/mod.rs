@@ -561,6 +561,9 @@ async fn run_command(
 /// Says what came of `asked`.
 fn done(ran: &PluginRan, asked: &str) {
     ui::step("Done", ran.message.as_deref().unwrap_or(asked));
+    if let Some(address) = &ran.open {
+        ui::step("Open", address);
+    }
 }
 
 fn settings(plugin: &Plugin) {

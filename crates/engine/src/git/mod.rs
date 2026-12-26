@@ -16,6 +16,7 @@ pub(crate) mod ops;
 #[cfg(test)]
 mod ops_tests;
 mod run;
+mod sign_in;
 pub(crate) mod words;
 
 use std::{
@@ -23,10 +24,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use protocol::{FileStatus, GitStatus, Operation, Unpublished, Upstream};
+use protocol::{Described, FileStatus, GitStatus, Operation, Remote, Unpublished, Upstream};
 
 pub use copy::{copy_repository, newest_commit, pushed};
 pub(crate) use run::{Git, Network};
+pub use sign_in::sign_in;
 
 /// Branch checked out in the repository containing `dir`, or the short
 /// commit hash when detached. `None` outside of repositories.
@@ -70,6 +72,39 @@ pub(crate) fn repository(dir: &Path) -> Option<Repository> {
     })
 }
 
+/// What is checked out in the repository containing `dir`, and its remotes.
+pub(crate) fn describe(dir: &Path) -> Result<Described, String> {
+    let folder = repository(dir).ok_or("There is no git repository")?.work_tree;
+    let git = |args: &[&str]| Git::new(&folder).args(args).read();
+    let known = |args: &[&str]| git(args).ok().filter(|said| !said.is_empty());
+    let branch = known(&["symbolic-ref", "--short", "--quiet", "HEAD"]);
+    let head = known(&["rev-parse", "--verify", "--quiet", "HEAD"]);
+    let mut remotes = read_remotes(&git(&["remote", "-v"])?);
+    let first = branch.as_deref().and_then(|branch| ops::push_remote(&folder, branch));
+    remotes.sort_by_key(|remote| Some(&remote.name) != first.as_ref());
+    Ok(Described { folder, branch, head, remotes })
+}
+
+/// Reads `git remote -v`: a line for fetching and one for pushing, each
+/// `name<tab>address (what for)`.
+fn read_remotes(printed: &str) -> Vec<Remote> {
+    let read = |line: &str| {
+        let (name, address) = line.strip_suffix(" (fetch)")?.split_once('\t')?;
+        Some(Remote { name: name.to_owned(), address: without_password(address) })
+    };
+    printed.lines().filter_map(read).collect()
+}
+
+/// `address` without who signs in there, which may be a token; over ssh the
+/// name before the `@` is part of where it is.
+fn without_password(address: &str) -> String {
+    let web = address.split_once("://").filter(|(scheme, _)| scheme.starts_with("http"));
+    let Some((scheme, rest)) = web else { return address.to_owned() };
+    let host = rest.split('/').next().unwrap_or(rest);
+    let from = host.rfind('@').map_or(0, |at| at + 1);
+    format!("{scheme}://{}", &rest[from..])
+}
+
 /// What git is in the middle of in the repository whose git folder is
 /// `git_dir`, by the files it keeps meanwhile.
 pub(crate) fn operation(git_dir: &Path) -> Option<Operation> {
@@ -93,8 +128,6 @@ pub(crate) fn operation(git_dir: &Path) -> Option<Operation> {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Report {
     pub(crate) status: GitStatus,
-    /// The commit checked out; `None` before the first.
-    pub(crate) head: Option<String>,
     /// Where renamed files were before, by where they are.
     pub(crate) origins: HashMap<PathBuf, PathBuf>,
 }
@@ -130,7 +163,7 @@ pub(crate) fn status(work_tree: &Path) -> std::io::Result<Report> {
 /// For a branch that tracks none, the commits pushing it would publish:
 /// those on no branch of the remote it would go to, as the push plans.
 fn unpublished(work_tree: &Path, report: &Report) -> Option<Unpublished> {
-    if report.status.upstream.is_some() || report.head.is_none() {
+    if report.status.upstream.is_some() || report.status.head.is_none() {
         return None;
     }
     let remote = ops::push_remote(work_tree, report.branch()?)?;
@@ -229,7 +262,7 @@ fn file_status(unmerged: bool, x: u8, y: u8) -> Option<FileStatus> {
 fn read_header(header: &str, parsed: &mut Report, ahead_behind: &mut Option<(usize, usize)>) {
     let Some((key, value)) = header.trim_start_matches("# ").split_once(' ') else { return };
     match key {
-        "branch.oid" if value != "(initial)" => parsed.head = Some(value.to_owned()),
+        "branch.oid" if value != "(initial)" => parsed.status.head = Some(value.to_owned()),
         "branch.head" if value == "(detached)" => parsed.status.detached = true,
         "branch.head" => parsed.status.branch = Some(value.to_owned()),
         "branch.upstream" => {
@@ -247,7 +280,7 @@ fn read_header(header: &str, parsed: &mut Report, ahead_behind: &mut Option<(usi
     // Detached, the branch is named by its commit.
     if parsed.status.detached && parsed.status.branch.is_none() {
         parsed.status.branch =
-            parsed.head.as_ref().and_then(|head| head.get(..7)).map(str::to_owned);
+            parsed.status.head.as_ref().and_then(|head| head.get(..7)).map(str::to_owned);
     }
 }
 
@@ -310,7 +343,7 @@ mod tests {
         assert_eq!(status("/r/moved_from.rs"), Some(FileStatus::Deleted));
         assert_eq!(status("/r/edited_then_deleted.rs"), Some(FileStatus::Deleted));
         assert_eq!(parsed.status.branch.as_deref(), Some("main"));
-        assert_eq!(parsed.head.as_deref(), Some(H));
+        assert_eq!(parsed.status.head.as_deref(), Some(H));
         let upstream = parsed.status.upstream.unwrap();
         assert_eq!(
             (upstream.name.as_str(), upstream.ahead, upstream.behind),
@@ -328,8 +361,20 @@ mod tests {
 
         let output = "# branch.oid (initial)\0# branch.head main\0# branch.upstream origin/main\0";
         let parsed = parse_status(Path::new("/r"), output.as_bytes());
-        assert_eq!(parsed.head, None);
+        assert_eq!(parsed.status.head, None);
         assert!(parsed.status.upstream.unwrap().gone);
+    }
+
+    #[test]
+    fn remotes_are_told_without_a_password() {
+        let printed = "origin\thttps://ada:to@ken@github.com/ada/shop.git (fetch)\n\
+                       origin\thttps://github.com/ada/shop.git (push)\n\
+                       fork\tgit@github.com:bob/shop.git (fetch)\n\
+                       fork\tgit@github.com:bob/shop.git (push)";
+        let remotes = read_remotes(printed);
+        let told: Vec<_> = remotes.iter().map(|r| (r.name.as_str(), r.address.as_str())).collect();
+        let web = "https://github.com/ada/shop.git";
+        assert_eq!(told, [("origin", web), ("fork", "git@github.com:bob/shop.git")]);
     }
 
     #[test]
