@@ -48,7 +48,9 @@ pub fn lines(keys: &KeyConfig, plugins: &Plugins) -> Vec<String> {
         let key = keys.plugins.get(&format!("{}.{}", plugin.id, command.id))?;
         configured(key, &command.title)
     });
-    let list = plugins.commands().next().map(|_| "List the commands of plugins");
+    let some = plugins.commands().next().is_some()
+        || plugins.plugins.iter().any(|plugin| plugin.enabled && !plugin.views.is_empty());
+    let list = some.then_some("List what plugins can do");
     let list = list.and_then(|what| configured(&keys.plugin_commands, what));
     let mut lines = Vec::new();
     for (heading, group) in [

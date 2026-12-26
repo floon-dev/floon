@@ -11,13 +11,25 @@ pub use model::AgentKind;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case", tag = "type")]
 pub enum Launch {
-    /// A new session of an agent.
-    Agent { agent: AgentKind },
+    /// A new session of an agent, which starts with `prompt` if given.
+    Agent {
+        agent: AgentKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prompt: Option<String>,
+    },
     /// Continues a session of [`AgentSessions`].
     Resume { agent: AgentKind, id: String },
     /// Opens `file` in `editor`, a shell command such as `nano` or
     /// `micro -ruler false`; the pane closes when the editor quits.
     Edit { editor: String, file: PathBuf },
+    /// Runs `command` in the user's shell, e.g. `npm run dev`. With
+    /// `exec lazygit` the pane closes when that quits.
+    Run {
+        command: String,
+        /// What the pane is called; without it, by what runs.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
 }
 
 /// A session an agent saved, which can be continued.

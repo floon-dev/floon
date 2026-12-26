@@ -92,18 +92,20 @@ impl Settings {
     /// plugin changed, counts as not set.
     fn of(&self, plugin: &PluginId, setting: &PluginSetting) -> Option<&PluginValue> {
         let value = self.set.get(plugin)?.get(&setting.id)?;
-        fits(setting, value).is_ok().then_some(value)
+        fits(setting.kind, &setting.options, value).is_ok().then_some(value)
     }
 }
 
-/// Whether `setting` can be set to `value`; else why not.
-pub(crate) fn fits(setting: &PluginSetting, value: &PluginValue) -> Result<(), String> {
-    match (setting.kind, value) {
+/// Whether something of this `kind` can be `value`; else what it can be.
+pub(crate) fn fits(
+    kind: PluginSettingKind,
+    options: &[String],
+    value: &PluginValue,
+) -> Result<(), String> {
+    match (kind, value) {
         (PluginSettingKind::Switch, PluginValue::Switch(_))
         | (PluginSettingKind::Number, PluginValue::Number(_)) => Ok(()),
-        (PluginSettingKind::Choice, PluginValue::Text(text)) if setting.options.contains(text) => {
-            Ok(())
-        }
+        (PluginSettingKind::Choice, PluginValue::Text(text)) if options.contains(text) => Ok(()),
         (PluginSettingKind::Text | PluginSettingKind::Secret, PluginValue::Text(text)) => {
             if text.is_empty() || text.chars().any(char::is_control) {
                 Err("one line of text".to_owned())
@@ -115,7 +117,7 @@ pub(crate) fn fits(setting: &PluginSetting, value: &PluginValue) -> Result<(), S
         }
         (PluginSettingKind::Switch, _) => Err("on or off".to_owned()),
         (PluginSettingKind::Number, _) => Err("a whole number".to_owned()),
-        (PluginSettingKind::Choice, _) => Err(format!("one of {}", setting.options.join(", "))),
+        (PluginSettingKind::Choice, _) => Err(format!("one of {}", options.join(", "))),
         (PluginSettingKind::Text | PluginSettingKind::Secret, _) => Err("text".to_owned()),
     }
 }

@@ -2,6 +2,8 @@
 //! shown, how many fit, keeping the selected row in view, and the track
 //! of its scrollbar.
 
+use std::ops::Range;
+
 use ratatui::layout::Rect;
 use screen::ScrollPosition;
 
@@ -73,6 +75,25 @@ impl ListScroll {
     /// Scrolls by `delta` rows; the next frame keeps it in range.
     pub fn by(&mut self, delta: isize) {
         self.offset = self.offset.saturating_add_signed(delta);
+    }
+
+    /// As [`ListScroll::layout`], for a selection of several rows: all of
+    /// them come into view where there is the room, else the first.
+    pub fn layout_lines(
+        &mut self,
+        rows: u16,
+        track: Rect,
+        total: usize,
+        selected: Option<Range<usize>>,
+    ) -> usize {
+        let reveal = self.reveal;
+        let last = selected.as_ref().map(|lines| lines.end.saturating_sub(1));
+        let first = self.layout(rows, track, total, last);
+        if !reveal {
+            return first;
+        }
+        self.reveal = true;
+        self.layout(rows, track, total, selected.map(|lines| lines.start))
     }
 
     /// Lays the list out for a frame of `rows` rows with its scrollbar in

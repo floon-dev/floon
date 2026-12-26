@@ -71,8 +71,8 @@ One JSON message per line, UTF-8, both ways:
   for keys typed and the like.
 - **Parameters go by name.** Batches are not taken.
 - **floon asks plugins too:** a request from floon has an `id` of its own,
-  and is answered as any other. So far it is `command.run`; other clients
-  are asked nothing.
+  and is answered as any other. They are `command.run` and
+  `ui.act`; other clients are asked nothing.
 
 ## Errors
 

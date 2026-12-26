@@ -4,18 +4,23 @@
 
 use std::{
     io::{BufRead, BufReader, Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::Arc,
     time::Duration,
 };
 
-use engine::WireClient;
+use engine::{OfPlugin, WireClient};
 use protocol::{
-    Attention, Event, Right, Rights,
+    Attention, Event, PluginId, Right, Rights,
     wire::{Notification, ServerMessage},
 };
 use serde_json::{Value, json};
+
+/// A plugin that is to see nothing in `floons`.
+fn of_plugin<const N: usize>(floons: [PathBuf; N]) -> OfPlugin {
+    OfPlugin { id: PluginId("test".into()), projects_but: Arc::from(floons) }
+}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_program_does_and_hears_only_what_its_rights_allow() {
@@ -39,7 +44,7 @@ async fn a_program_does_and_hears_only_what_its_rights_allow() {
     });
 
     let rights = Rights::of(&[Right::Workspace, Right::Agents]);
-    let mut wire = WireClient::limited(handle, screens, rights, Arc::from([]), "1");
+    let mut wire = WireClient::plugin(handle, screens, of_plugin([]), rights, "1");
     let talk = async {
         loop {
             tokio::select! {
@@ -66,7 +71,7 @@ async fn a_program_does_and_hears_only_what_its_rights_allow() {
         "rename": {}, "watch": refused, "type": refused, "find": refused, "stop": refused,
     });
     assert_eq!(report["answers"], answers);
-    assert_eq!(report["rights"], json!(["workspace", "agents"]));
+    assert_eq!(report["rights"], json!(["workspace", "agents", "ui"]));
     // Told of all it asked for and may know, and of nothing else.
     let may = json!(["workspace.changed", "workspace.overview", "agent.sessions"]);
     assert_eq!(report["may"], may);
@@ -109,7 +114,7 @@ async fn the_client_in_the_docs_works() {
     let mut input = shown.stdin.take().unwrap();
     let mut said = BufReader::new(shown.stdout.take().unwrap()).lines();
     let mut wire =
-        WireClient::limited(handle, screens, Rights::of(&[Right::Agents]), Arc::from([]), "1");
+        WireClient::plugin(handle, screens, of_plugin([]), Rights::of(&[Right::Agents]), "1");
     let mut tell = |message: &ServerMessage| {
         writeln!(input, "{}", serde_json::to_string(message).unwrap()).unwrap();
     };
@@ -174,7 +179,7 @@ async fn a_limited_client_stays_in_the_projects() {
         engine::start(store::Saved::default(), None, &project);
 
     let rights = Rights::of(&[Right::FilesRead, Right::GitRead]);
-    let mut wire = WireClient::limited(handle, screens, rights, Arc::from([floons.clone()]), "1");
+    let mut wire = WireClient::plugin(handle, screens, of_plugin([floons.clone()]), rights, "1");
     let hello = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
         "params": {"protocol": 3, "client": {"name": "x", "version": "1"}}});
     wire.receive(hello.to_string().as_bytes());

@@ -7,8 +7,8 @@ use model::{PaneId, ProjectId, TabId};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AskId, DatabaseReply, DiskReply, Entry, Found, GitReply, InviteId, PluginAdded, PluginRan,
-    Topic,
+    AskId, DatabaseReply, DiskReply, Entry, Found, GitReply, InviteId, PluginAdded, PluginAnswered,
+    PluginRan, Topic,
 };
 
 /// The answer to a request.
@@ -31,6 +31,8 @@ pub enum Answer {
     PluginAdded(PluginAdded),
     /// What came of a plugin's command.
     PluginRan(PluginRan),
+    /// What the user answered a plugin.
+    PluginAnswered(PluginAnswered),
     /// Someone asks to join: what waits for the owner now. Within floon.
     Asked(AskId),
     Failed(Failure),

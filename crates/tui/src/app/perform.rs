@@ -113,6 +113,8 @@ impl App {
             Action::Pair(link) => self.start_pairing(link),
             Action::Share(pane) => self.open_share(pane),
             Action::RunPlugin { plugin, command, at } => self.run_plugin(plugin, command, at),
+            Action::OpenPluginView { view, project } => self.open_plugin_view(view, project),
+            Action::ActInPlugin { at, action } => self.act_in_plugin(at, action),
             Action::ListPluginCommands(at) => self.picker = Some(Picker::plugin_commands(at)),
             Action::AskToSync(pane) => self.ask_to_sync(pane),
             Action::CopySelection => self.perform_copy(),

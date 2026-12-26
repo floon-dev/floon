@@ -1,0 +1,237 @@
+//! What plugins show: panels and pages made of blocks, marks, notices and
+//! questions. A plugin says what there is to see, never how it looks: that
+//! is for each interface to decide.
+
+use std::collections::BTreeMap;
+
+use model::{PluginView, ProjectId, Target};
+use serde::{Deserialize, Serialize};
+
+use crate::{PluginId, PluginSettingKind, PluginValue};
+
+/// Something a plugin shows, for a project.
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, schemars::JsonSchema,
+)]
+pub struct PluginViewIn {
+    #[serde(flatten)]
+    pub view: PluginView,
+    pub project: ProjectId,
+}
+
+/// What a plugin asks floon to show. Of plugins only.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "method", content = "params")]
+pub enum UiRequest {
+    /// Sets what one of the plugin's views shows, in place of what it
+    /// showed. Which show now, `ui.shown` tells; for others it counts for
+    /// nothing.
+    #[serde(rename = "ui.show")]
+    Show {
+        /// Its id.
+        view: String,
+        project: ProjectId,
+        content: PluginContent,
+    },
+    /// Sets all marks of the plugin's, in place of those it had.
+    #[serde(rename = "ui.set_marks")]
+    SetMarks { marks: Vec<PluginMark> },
+    /// Tells the user something, in one line that goes away by itself.
+    #[serde(rename = "ui.notify")]
+    Notify {
+        message: String,
+        #[serde(default)]
+        tone: PluginTone,
+    },
+    /// Asks the user something. Answered once they did, however long that
+    /// takes.
+    #[serde(rename = "ui.ask")]
+    Ask(PluginQuestion),
+}
+
+/// What a view shows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginContent {
+    /// One below the other.
+    Blocks(Vec<PluginBlock>),
+    /// It has nothing to show, and why, for people.
+    Failed(String),
+}
+
+/// A part of what a view shows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case", tag = "type")]
+pub enum PluginBlock {
+    /// Names what follows.
+    Heading { text: String },
+    /// A paragraph; a new line in it starts one.
+    Text {
+        text: String,
+        #[serde(default)]
+        tone: PluginTone,
+    },
+    /// Rows the user moves through and does something with.
+    List {
+        rows: Vec<PluginRow>,
+        /// Said in place of rows where there are none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        empty: Option<String>,
+    },
+    /// Rows of cells in columns.
+    Table { columns: Vec<PluginColumn>, rows: Vec<PluginCells> },
+    /// How far something is.
+    Progress {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        /// From 0 to 1; without it, no one knows.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        done: Option<f32>,
+    },
+    /// Things to do that belong to no row, such as showing more.
+    Buttons { buttons: Vec<PluginAction> },
+}
+
+/// How something is meant; each interface has its look for it.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginTone {
+    #[default]
+    Plain,
+    /// Less important than the rest.
+    Quiet,
+    /// It went well.
+    Good,
+    /// It needs a look.
+    Warning,
+    /// It went wrong.
+    Bad,
+    /// It is under way.
+    Busy,
+}
+
+/// A row of a list.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PluginRow {
+    pub title: String,
+    /// More about it, less visible.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// How it stands, shown as a sign before its title; none for one
+    /// without a state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<PluginTone>,
+    /// What choosing the row does, by the plugin's name for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+    /// What else can be done with it: its menu.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<PluginAction>,
+}
+
+/// A row of a table.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PluginCells {
+    /// One for each column.
+    pub cells: Vec<String>,
+    /// What choosing the row does, by the plugin's name for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+    /// What else can be done with it: its menu.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<PluginAction>,
+}
+
+/// A column of a table.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PluginColumn {
+    pub title: String,
+    /// Whether its cells are numbers, which line up at their end.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub number: bool,
+}
+
+/// Something the user can do in a view.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PluginAction {
+    pub title: String,
+    /// The plugin's name for it, which it is told when the user chose it.
+    pub action: String,
+}
+
+/// Something said about a project, tab or terminal wherever it is listed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PluginMark {
+    /// What it is about; without it, about all, and shown apart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<Target>,
+    /// A word or two, e.g. `CI failed`.
+    pub text: String,
+    #[serde(default)]
+    pub tone: PluginTone,
+}
+
+/// What a plugin asks the user.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PluginQuestion {
+    /// The question, e.g. `Merge #12?`
+    pub title: String,
+    /// More about it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// What the user fills in; none for a plain yes or no.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<PluginField>,
+    /// What yes is called, e.g. `Merge`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirm: Option<String>,
+}
+
+/// Something the user fills in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PluginField {
+    /// Names it in the answer.
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub kind: PluginSettingKind,
+    /// What there is to choose from, for a choice.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<String>,
+    /// What it says before the user changed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<PluginValue>,
+}
+
+/// What the user answered.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PluginAnswered {
+    /// Whether they said yes, and did not cancel.
+    pub confirmed: bool,
+    /// What they filled in, by field; one left empty is left out.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub values: BTreeMap<String, PluginValue>,
+}
+
+/// A question that waits for the user.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PluginAsks {
+    /// Names it, for `plugin.answer`.
+    pub question: u64,
+    /// Who asks.
+    pub plugin: PluginId,
+    #[serde(flatten)]
+    pub asked: PluginQuestion,
+}
+
+/// One of a plugin's views that shows now.
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+pub struct ShownView {
+    /// Its id.
+    pub view: String,
+    pub project: ProjectId,
+}

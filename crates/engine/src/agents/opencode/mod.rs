@@ -48,6 +48,10 @@ impl Agent for OpenCode {
         "opencode"
     }
 
+    fn start_with(&self, prompt: &str) -> String {
+        format!("opencode --prompt={prompt}")
+    }
+
     fn resume(&self, id: &str) -> String {
         format!("opencode --session {id}")
     }

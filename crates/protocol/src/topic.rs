@@ -68,6 +68,8 @@ topics! {
     Updates = "update.changed": Some(Right::Host),
     /// The user's plugins.
     Plugins = "plugin.changed": Some(Right::Plugins),
+    /// A plugin tells the user something.
+    PluginNotice = "plugin.notice": Some(Right::Plugins),
     /// The changes to a table not submitted yet.
     TableEdits = "database.edits": Some(Right::Databases),
     /// The screenshots taken lately.
@@ -148,6 +150,7 @@ impl Event {
             Self::Visits { .. } => Topic::Visits,
             Self::Updates { .. } => Topic::Updates,
             Self::Plugins { .. } => Topic::Plugins,
+            Self::PluginNotice { .. } => Topic::PluginNotice,
             Self::TableEdits { .. } => Topic::TableEdits,
             Self::Screenshots { .. } => Topic::Screenshots,
             Self::Failed { .. } => Topic::Failed,
@@ -158,6 +161,7 @@ impl Event {
             | Self::GitStatus { .. }
             | Self::FilesFound { .. }
             | Self::Conversation { .. }
+            | Self::PluginView { .. }
             | Self::ShutdownComplete => return None,
         })
     }

@@ -8,8 +8,8 @@ use std::{
 };
 
 use protocol::{
-    PluginAbout, PluginAccess, PluginCategory, PluginCommand, PluginId, PluginMenu, PluginSetting,
-    PluginSettingKind, PluginValue, Right, wire::PROTOCOL_VERSION,
+    PluginAbout, PluginAccess, PluginCategory, PluginCommand, PluginId, PluginMenu, PluginPlace,
+    PluginSetting, PluginSettingKind, PluginValue, PluginViewInfo, Right, wire::PROTOCOL_VERSION,
 };
 use serde::Deserialize;
 
@@ -20,7 +20,7 @@ pub const MANIFEST: &str = "plugin.toml";
 
 /// The most pictures a plugin shows of itself.
 const MOST_IMAGES: usize = 8;
-/// The most commands, and the most settings.
+/// The most commands, settings and views.
 const MOST_ENTRIES: usize = 30;
 const ICON_BYTES: u64 = 512 * 1024;
 const IMAGE_BYTES: u64 = 5 * 1024 * 1024;
@@ -37,6 +37,7 @@ pub struct Manifest {
     pub(crate) commands: Vec<PluginCommand>,
     /// Each at its default.
     pub(crate) settings: Vec<PluginSetting>,
+    pub(crate) views: Vec<PluginViewInfo>,
 }
 
 /// When a plugin's program starts.
@@ -46,7 +47,7 @@ pub(crate) enum Starts {
     /// With floon, and it goes on running.
     #[default]
     Always,
-    /// For its commands, and it ends after them.
+    /// For its commands and views, and it ends after them.
     WhenUsed,
 }
 
@@ -97,6 +98,16 @@ struct Written {
     commands: Vec<WrittenCommand>,
     #[serde(default)]
     settings: Vec<WrittenSetting>,
+    #[serde(default)]
+    views: Vec<WrittenView>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WrittenView {
+    id: String,
+    title: String,
+    place: PluginPlace,
 }
 
 #[derive(Debug, Deserialize)]
@@ -167,8 +178,9 @@ impl Manifest {
         wrong.check_pictures(folder, written.icon.as_deref(), &written.images);
         let commands = wrong.commands(written.commands);
         let settings = wrong.settings(written.settings);
-        if written.start == Starts::WhenUsed && commands.is_empty() {
-            wrong.add("start", "only a plugin with commands is used");
+        let views = wrong.views(written.views);
+        if written.start == Starts::WhenUsed && commands.is_empty() && views.is_empty() {
+            wrong.add("start", "only a plugin with commands or views is used");
         }
         let Some(program) = program.filter(|_| wrong.0.is_empty()) else {
             return Err(wrong.0);
@@ -192,6 +204,7 @@ impl Manifest {
             starts: written.start,
             commands,
             settings,
+            views,
         })
     }
 }
@@ -254,6 +267,15 @@ impl Wrong {
         written.into_iter().map(command).collect()
     }
 
+    fn views(&mut self, written: Vec<WrittenView>) -> Vec<PluginViewInfo> {
+        self.ids("views", written.iter().map(|view| &view.id));
+        let view = |WrittenView { id, title, place }| {
+            self.line("views", Some(&title), 24);
+            PluginViewInfo { id, title, place }
+        };
+        written.into_iter().map(view).collect()
+    }
+
     fn settings(&mut self, written: Vec<WrittenSetting>) -> Vec<PluginSetting> {
         self.ids("settings", written.iter().map(|setting| &setting.id));
         let setting = |WrittenSetting { id, title, description, kind, options, default }| {
@@ -277,7 +299,7 @@ impl Wrong {
             let is_set = false;
             let setting = PluginSetting { id, title, description, kind, options, value, is_set };
             if let Some(Err(why)) =
-                setting.value.as_ref().map(|value| settings::fits(&setting, value))
+                setting.value.as_ref().map(|value| settings::fits(kind, &setting.options, value))
             {
                 self.add("settings", format!("{}: its default: {why}", setting.id));
             }

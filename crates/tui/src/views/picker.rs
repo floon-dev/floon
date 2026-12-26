@@ -6,10 +6,10 @@
 
 use std::{iter, path::PathBuf};
 
-use model::ProjectId;
+use model::{PluginView, ProjectId};
 use protocol::{
     AgentSession, Branch, BranchPlace, Branches, Command, GitRequest, Plugin, PluginCommand,
-    PluginMenu, PluginTarget, SyncedVersion,
+    PluginMenu, PluginPlace, PluginTarget, PluginViewInfo, SyncedVersion,
 };
 use ratatui::{
     buffer::Buffer,
@@ -70,6 +70,8 @@ pub enum Entry<'a> {
     /// Makes a branch: named like the search, where one is typed.
     NewBranch(&'a str),
     PluginCommand(&'a Plugin, &'a PluginCommand),
+    /// Shows a view of a plugin's.
+    PluginView(&'a Plugin, &'a PluginViewInfo),
 }
 
 impl Entry<'_> {
@@ -81,7 +83,8 @@ impl Entry<'_> {
             Self::Branch(BranchPlace::Current, _)
             | Self::NewTab(_)
             | Self::NewBranch(_)
-            | Self::PluginCommand(..) => None,
+            | Self::PluginCommand(..)
+            | Self::PluginView(..) => None,
             Self::Synced(_) => Some("Continue it here"),
             Self::Branch(_, branch) if branch.remote.is_some() => {
                 Some("Check out as a local branch")
@@ -152,12 +155,15 @@ impl Picker {
                 let synced = synced(ctx.sync.versions(*project), query).map(Entry::Synced);
                 let found = ctx.state.search(*project, query).map(NewTab::Resume);
                 let starts = starts.into_iter().map(Entry::NewTab);
-                starts.chain(synced).chain(found.map(Entry::NewTab)).collect()
+                let pages = plugin_views(ctx, Some(PluginPlace::Tab), query);
+                starts.chain(pages).chain(synced).chain(found.map(Entry::NewTab)).collect()
             }
             Choice::Branch(choice) => {
                 choice.branches.as_ref().map_or_else(Vec::new, |b| branch_entries(b, query))
             }
-            Choice::PluginCommand(at) => plugin_commands(ctx, at, query).collect(),
+            Choice::PluginCommand(at) => {
+                plugin_views(ctx, None, query).chain(plugin_commands(ctx, at, query)).collect()
+            }
         }
     }
 
@@ -182,9 +188,10 @@ impl Picker {
         }
     }
 
-    /// Running the plugin's command at `index`, if one is there.
+    /// Running the plugin's command or showing its view at `index`, if one
+    /// is there.
     #[must_use]
-    pub fn plugin_command(&self, index: usize, ctx: &ViewContext<'_>) -> Option<Action> {
+    pub fn plugin_action(&self, index: usize, ctx: &ViewContext<'_>) -> Option<Action> {
         match (self.entries(ctx).get(index)?, &self.of) {
             (Entry::PluginCommand(plugin, command), Choice::PluginCommand(at)) => {
                 Some(Action::RunPlugin {
@@ -192,6 +199,15 @@ impl Picker {
                     command: command.id.clone(),
                     at: at.clone(),
                 })
+            }
+            (Entry::PluginView(plugin, info), of) => {
+                let project = match of {
+                    Choice::NewTab(project) => Some(*project),
+                    Choice::PluginCommand(at) => at.project,
+                    Choice::Branch(_) => None,
+                };
+                let view = PluginView { plugin: plugin.id.clone(), view: info.id.clone() };
+                Some(Action::OpenPluginView { view, project })
             }
             _ => None,
         }
@@ -365,7 +381,7 @@ pub fn render(
             format!("New tab · {name}")
         }
         Choice::Branch(choice) => branches::title(choice),
-        Choice::PluginCommand(_) => "Plugin commands".to_owned(),
+        Choice::PluginCommand(_) => "Plugins".to_owned(),
     };
     let title_style = Style::new().add_modifier(Modifier::BOLD);
     let border = ctx.theme.float_border;
@@ -414,12 +430,19 @@ pub fn render(
             Entry::Synced(version) => synced_row(row, version, columns, buf, ctx),
             Entry::NewTab(entry) => {
                 let (icon, label) = entry.label(ctx.theme.icons);
-                let style = Style::new().fg(ctx.theme.accent);
-                put(buf, row.x + 2, row.y, icon, style, row.right());
-                put(buf, row.x + 5, row.y, &label, style, row.right());
+                start_row(row, icon, &label, buf, ctx);
             }
             Entry::Branch(place, branch) => branches::row(row, *place, branch, buf, ctx),
-            Entry::PluginCommand(plugin, command) => command_row(row, plugin, command, buf, ctx),
+            Entry::PluginCommand(plugin, command) => {
+                let key = ctx.plugin_keys.label_of(&plugin.id, &command.id);
+                command_row(row, plugin, &command.title, key, buf, ctx);
+            }
+            Entry::PluginView(_, info) if matches!(picker.of, Choice::NewTab(_)) => {
+                start_row(row, ctx.theme.icons.plugin, &info.title, buf, ctx);
+            }
+            Entry::PluginView(plugin, info) => {
+                command_row(row, plugin, &format!("Open {}", info.title), None, buf, ctx);
+            }
             Entry::NewBranch(name) => {
                 let current = match &picker.of {
                     Choice::Branch(choice) => choice.branches.as_ref(),
@@ -441,9 +464,24 @@ pub fn render(
         }
     }
 
-    // A scrollbar where not all rows fit.
+    list_track(picker, (entries.len(), usize::from(list.height)), screen, buf, ctx, hits);
+
+    let footer = footer(picker, &entries, usize::from(list.height));
+    put(buf, inner.x + 2, inner.bottom() - 1, &footer, ctx.theme.muted, inner.right());
+    Some(cursor)
+}
+
+/// The scrollbar, where not all `total` rows fit.
+fn list_track(
+    picker: &Picker,
+    (total, rows): (usize, usize),
+    screen: Rect,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
     let track = picker.track(screen);
-    let position = picker.position(entries.len(), usize::from(list.height));
+    let position = picker.position(total, rows);
     if let Some(thumb) = scrollbar::thumb(track.height, position) {
         let hovered = ctx.hovered(Hit::PickerScrollbar);
         let style = if hovered { ctx.theme.border_active } else { ctx.theme.border };
@@ -452,10 +490,13 @@ pub fn render(
         }
         hits.add(track, Hit::PickerScrollbar);
     }
+}
 
-    let footer = footer(picker, &entries, usize::from(list.height));
-    put(buf, inner.x + 2, inner.bottom() - 1, &footer, ctx.theme.muted, inner.right());
-    Some(cursor)
+/// What can be opened anew: its icon and its name.
+fn start_row(row: Rect, icon: &str, label: &str, buf: &mut Buffer, ctx: &ViewContext<'_>) {
+    let style = Style::new().fg(ctx.theme.accent);
+    put(buf, row.x + 2, row.y, icon, style, row.right());
+    put(buf, row.x + 5, row.y, label, style, row.right());
 }
 
 /// The versions among `versions` that match `query`, by their title,
@@ -492,6 +533,23 @@ fn plugin_commands<'a>(
         let listed = (has_file || command.menus != [PluginMenu::File])
             && words.iter().all(|word| text.contains(word.as_str()));
         listed.then_some(Entry::PluginCommand(plugin, command))
+    })
+}
+
+/// The views of plugins that match `query`: those shown in `place`, or all.
+fn plugin_views<'a>(
+    ctx: &ViewContext<'a>,
+    place: Option<PluginPlace>,
+    query: &str,
+) -> impl Iterator<Item = Entry<'a>> + use<'a> {
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    let plugins = ctx.plugins;
+    let places = [PluginPlace::Panel, PluginPlace::Tab].into_iter();
+    let places = places.filter(move |one| place.is_none_or(|place| place == *one));
+    places.flat_map(move |place| plugins.views(place)).filter_map(move |(plugin, info)| {
+        let text = format!("open {} {}", info.title, plugin.about.name).to_lowercase();
+        let listed = words.iter().all(|word| text.contains(word.as_str()));
+        listed.then_some(Entry::PluginView(plugin, info))
     })
 }
 
@@ -632,16 +690,16 @@ const KEY_WIDTH: u16 = 12;
 fn command_row(
     row: Rect,
     plugin: &Plugin,
-    command: &PluginCommand,
+    title: &str,
+    key: Option<&str>,
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
 ) {
     let mut text = Row::new(row, row.x + 2, row.right().saturating_sub(2)).min_label(MIN_TITLE);
-    let key = ctx.plugin_keys.label_of(&plugin.id, &command.id).unwrap_or_default();
-    text.column(buf, KEY_WIDTH, key, ctx.theme.muted, Align::Right);
-    let names = ctx.plugins.commands().map(|(plugin, _)| text_width(&plugin.about.name));
+    text.column(buf, KEY_WIDTH, key.unwrap_or_default(), ctx.theme.muted, Align::Right);
+    let names = ctx.plugins.plugins.iter().map(|plugin| text_width(&plugin.about.name));
     text.column(buf, names.max().unwrap_or(0), &plugin.about.name, ctx.theme.muted, Align::Left);
-    text.label(buf, &command.title, Style::new());
+    text.label(buf, title, Style::new());
 }
 
 /// A version synced elsewhere, laid out like a saved session: the sync

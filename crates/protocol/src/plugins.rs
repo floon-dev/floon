@@ -2,25 +2,12 @@
 //! rights the user allowed. What an interface asks about them, and all it
 //! shows of them.
 
-use std::path::PathBuf;
+use std::{collections::BTreeMap, path::PathBuf};
 
-use model::{PaneId, ProjectId};
+use model::{PaneId, PluginId, PluginView, ProjectId, Target};
 use serde::{Deserialize, Serialize};
 
-use crate::Right;
-
-/// Names a plugin, as its manifest does, e.g. `ci-status`.
-#[derive(
-    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, schemars::JsonSchema,
-)]
-#[serde(transparent)]
-pub struct PluginId(pub String);
-
-impl std::fmt::Display for PluginId {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
+use crate::{PluginAsks, PluginMark, PluginViewIn, Right};
 
 /// What the user does about their plugins. What comes of it shows in
 /// [`Plugins`].
@@ -64,6 +51,24 @@ pub enum PluginRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         value: Option<PluginValue>,
     },
+    /// Does something the user chose in one of a plugin's views. Answered
+    /// once the plugin is done with it.
+    #[serde(rename = "plugin.act")]
+    Act {
+        #[serde(flatten)]
+        at: PluginViewIn,
+        /// As the plugin named it.
+        action: String,
+    },
+    /// Answers what a plugin asks the user; without `values`, they
+    /// cancelled. The first answer counts.
+    #[serde(rename = "plugin.answer")]
+    Answer {
+        question: u64,
+        /// What they filled in, by field.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        values: Option<BTreeMap<String, PluginValue>>,
+    },
 }
 
 /// What a command was chosen for, as far as it was for something.
@@ -94,14 +99,27 @@ pub enum PluginCall {
         #[serde(flatten)]
         at: PluginTarget,
     },
+    /// Do what the user chose in one of the plugin's views.
+    #[serde(rename = "ui.act")]
+    Act {
+        /// Its id.
+        view: String,
+        project: ProjectId,
+        /// As the plugin named it.
+        action: String,
+    },
 }
 
-/// What came of a command.
+/// What came of a command, or of something chosen in a view.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PluginRan {
     /// Said to the user, in one line; nothing where that shows by itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// Where the user goes on, such as a tab made for them: the interface
+    /// they chose it in shows that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show: Option<Target>,
 }
 
 /// Where a plugin comes from.
@@ -140,6 +158,9 @@ pub struct Plugins {
     pub cannot_limit: Option<String>,
     /// By name.
     pub plugins: Vec<Plugin>,
+    /// What plugins ask the user, the oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub questions: Vec<PluginAsks>,
 }
 
 impl Plugins {
@@ -148,6 +169,27 @@ impl Plugins {
     pub fn commands(&self) -> impl Iterator<Item = (&Plugin, &PluginCommand)> {
         let usable = self.plugins.iter().filter(|plugin| plugin.state.is_usable());
         usable.flat_map(|plugin| plugin.commands.iter().map(move |command| (plugin, command)))
+    }
+
+    /// The views there are to show in `place`: also those of a plugin that
+    /// crashed, which says so there.
+    pub fn views(&self, place: PluginPlace) -> impl Iterator<Item = (&Plugin, &PluginViewInfo)> {
+        let on = self.plugins.iter().filter(|plugin| plugin.enabled);
+        let views = on.flat_map(|plugin| plugin.views.iter().map(move |view| (plugin, view)));
+        views.filter(move |(_, view)| view.place == place)
+    }
+
+    /// The plugin `view` is of, and what it says of it.
+    #[must_use]
+    pub fn view(&self, view: &PluginView) -> Option<(&Plugin, &PluginViewInfo)> {
+        let plugin = self.plugins.iter().find(|plugin| plugin.id == view.plugin)?;
+        Some((plugin, plugin.views.iter().find(|known| known.id == view.view)?))
+    }
+
+    /// The marks at `at`: of a project, tab or terminal, or those shown
+    /// apart.
+    pub fn marks(&self, at: Option<Target>) -> impl Iterator<Item = &PluginMark> {
+        self.plugins.iter().flat_map(|plugin| &plugin.marks).filter(move |mark| mark.at == at)
     }
 }
 
@@ -169,6 +211,32 @@ pub struct Plugin {
     pub commands: Vec<PluginCommand>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub settings: Vec<PluginSetting>,
+    /// What it can show.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub views: Vec<PluginViewInfo>,
+    /// What it says about projects, tabs and terminals.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub marks: Vec<PluginMark>,
+}
+
+/// Something a plugin can show.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PluginViewInfo {
+    /// Names it within the plugin, e.g. `pulls`.
+    pub id: String,
+    /// As the user reads it, e.g. `Pull requests`.
+    pub title: String,
+    pub place: PluginPlace,
+}
+
+/// Where a view shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginPlace {
+    /// Beside Files, Git and Database, for the project shown.
+    Panel,
+    /// In a tab of its own.
+    Tab,
 }
 
 /// Something the user may have a plugin do.
@@ -216,10 +284,13 @@ pub struct PluginSetting {
     pub is_set: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum PluginSettingKind {
     /// One line of text.
+    #[default]
     Text,
     /// Text no one is shown again, such as a token.
     Secret,
@@ -341,7 +412,16 @@ fn requests_travel_as_json_inside_a_command() {
             setting: "often".into(),
             value: Some(PluginValue::Number(3)),
         },
-        PluginRequest::Set { plugin, setting: "often".into(), value: None },
+        PluginRequest::Set { plugin: plugin.clone(), setting: "often".into(), value: None },
+        PluginRequest::Act {
+            at: PluginViewIn {
+                view: PluginView { plugin, view: "pulls".into() },
+                project: ProjectId::new(),
+            },
+            action: "3".into(),
+        },
+        PluginRequest::Answer { question: 7, values: None },
+        PluginRequest::Answer { question: 7, values: Some(BTreeMap::new()) },
     ] {
         let command = crate::Command::Plugin(request);
         let json = serde_json::to_string(&command).unwrap();

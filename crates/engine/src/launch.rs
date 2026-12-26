@@ -18,13 +18,14 @@ use crate::{ClientId, Engine, agents, commands};
 /// cannot start, or a session id not plain enough to type into a shell.
 fn command(launch: &Launch) -> Option<String> {
     match launch {
-        Launch::Agent { agent } => Some(agents::start(*agent)),
+        Launch::Agent { agent, prompt } => Some(agents::start(*agent, prompt.as_deref())),
         Launch::Resume { agent, id } => agents::resume(*agent, id),
         // A leading space keeps it out of the shell's history, where
         // shells are set up so, like Ubuntu's bash.
         Launch::Edit { editor, file } => {
             Some(format!(" exec {editor} {}", shell::quote(&file.to_string_lossy())))
         }
+        Launch::Run { command, .. } => Some(command.clone()),
     }
 }
 
@@ -32,6 +33,7 @@ fn command(launch: &Launch) -> Option<String> {
 fn pane_name(launch: &Launch) -> Option<String> {
     match launch {
         Launch::Edit { file, .. } => Some(file.file_name()?.to_string_lossy().into_owned()),
+        Launch::Run { name, .. } => name.clone(),
         Launch::Agent { .. } | Launch::Resume { .. } => None,
     }
 }
@@ -70,7 +72,7 @@ impl Engine {
                 .find(project, *agent, id)
                 .map(|session| session.cwd.clone())
                 .or(cwd),
-            Launch::Agent { .. } | Launch::Edit { .. } => cwd,
+            Launch::Agent { .. } | Launch::Edit { .. } | Launch::Run { .. } => cwd,
         };
         let added = workspace
             .add_tab(project, cwd)
@@ -143,7 +145,7 @@ mod tests {
         let edit = Launch::Edit { editor: "nano".into(), file: "/p/it's.md".into() };
         assert_eq!(command(&edit).as_deref(), Some(r" exec nano '/p/it'\''s.md'"));
         assert_eq!(pane_name(&edit).as_deref(), Some("it's.md"));
-        let agent = Launch::Agent { agent: AgentKind::ClaudeCode };
+        let agent = Launch::Agent { agent: AgentKind::ClaudeCode, prompt: None };
         assert_eq!(command(&agent).as_deref(), Some("claude"));
         assert_eq!(pane_name(&agent), None);
     }

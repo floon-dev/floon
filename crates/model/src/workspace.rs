@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Axis, Branch, Layout, Origin, PaneId, Person, PersonId, Preview, ProjectId, SessionRef, Share,
-    Split, SyncMode, TabId,
+    Axis, Branch, Layout, Origin, PaneId, Person, PersonId, PluginPage, PluginView, Preview,
+    ProjectId, SessionRef, Share, Split, SyncMode, TabId,
 };
 
 /// Whether `mode` is off: left out when saved.
@@ -180,15 +180,25 @@ impl Sheet {
     }
 }
 
-/// What a tab shows: its terminals, or a database's table or console.
+/// What a tab shows: its terminals, a database's table or console, or a
+/// plugin's page.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(untagged)]
 pub enum Body {
     Terminals { layout: Layout, panes: Vec<Pane> },
     Sheet { sheet: Sheet },
+    Page { page: PluginPage },
 }
 
-/// A group of panes arranged in a layout, or a database's table or console.
+/// What a tab shows, by kind: not every client sees each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TabKind {
+    Terminals,
+    Sheet,
+    Page,
+}
+
+/// A group of panes arranged in a layout, or what else a tab shows.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Tab {
     pub id: TabId,
@@ -205,21 +215,30 @@ impl Tab {
         Self { id: TabId::new(), name: None, body }
     }
 
-    /// Its terminals; none in a sheet's tab.
+    #[must_use]
+    pub fn kind(&self) -> TabKind {
+        match &self.body {
+            Body::Terminals { .. } => TabKind::Terminals,
+            Body::Sheet { .. } => TabKind::Sheet,
+            Body::Page { .. } => TabKind::Page,
+        }
+    }
+
+    /// Its terminals; none in a tab that shows something else.
     #[must_use]
     pub fn panes(&self) -> &[Pane] {
         match &self.body {
             Body::Terminals { panes, .. } => panes,
-            Body::Sheet { .. } => &[],
+            Body::Sheet { .. } | Body::Page { .. } => &[],
         }
     }
 
-    /// How its terminals are laid out; a sheet's tab has none.
+    /// How its terminals are laid out; other tabs have none.
     #[must_use]
     pub fn layout(&self) -> Option<&Layout> {
         match &self.body {
             Body::Terminals { layout, .. } => Some(layout),
-            Body::Sheet { .. } => None,
+            Body::Sheet { .. } | Body::Page { .. } => None,
         }
     }
 
@@ -227,8 +246,17 @@ impl Tab {
     #[must_use]
     pub fn sheet(&self) -> Option<&Sheet> {
         match &self.body {
-            Body::Terminals { .. } => None,
             Body::Sheet { sheet } => Some(sheet),
+            Body::Terminals { .. } | Body::Page { .. } => None,
+        }
+    }
+
+    /// The plugin's page it shows, if it is one's tab.
+    #[must_use]
+    pub fn page(&self) -> Option<&PluginPage> {
+        match &self.body {
+            Body::Page { page } => Some(page),
+            Body::Terminals { .. } | Body::Sheet { .. } => None,
         }
     }
 
@@ -246,7 +274,7 @@ impl Tab {
     fn pane_mut(&mut self, id: PaneId) -> Option<&mut Pane> {
         match &mut self.body {
             Body::Terminals { panes, .. } => panes.iter_mut().find(|pane| pane.id == id),
-            Body::Sheet { .. } => None,
+            Body::Sheet { .. } | Body::Page { .. } => None,
         }
     }
 
@@ -423,8 +451,17 @@ impl Workspace {
 
     /// Adds a tab that shows `sheet`, last.
     pub fn add_sheet(&mut self, project: ProjectId, sheet: Sheet) -> Result<TabId> {
+        self.add_body(project, Body::Sheet { sheet })
+    }
+
+    /// Adds a tab that shows a plugin's `page`, last.
+    pub fn add_page(&mut self, project: ProjectId, page: PluginPage) -> Result<TabId> {
+        self.add_body(project, Body::Page { page })
+    }
+
+    fn add_body(&mut self, project: ProjectId, body: Body) -> Result<TabId> {
         let project = self.project_mut(project)?;
-        let tab = Tab { id: TabId::new(), name: None, body: Body::Sheet { sheet } };
+        let tab = Tab { id: TabId::new(), name: None, body };
         let id = tab.id;
         project.tabs.push(tab);
         Ok(id)
@@ -437,34 +474,44 @@ impl Workspace {
         project.tabs.iter().find(|tab| tab.sheet().is_some_and(|s| s.same(sheet))).map(|tab| tab.id)
     }
 
-    /// Whether any tab shows a sheet.
+    /// The tab of `project` that shows the plugin's page `view`, if one does.
     #[must_use]
-    pub fn has_sheets(&self) -> bool {
-        self.projects.iter().flat_map(|project| &project.tabs).any(|tab| tab.sheet().is_some())
+    pub fn page_tab(&self, project: ProjectId, view: &PluginView) -> Option<TabId> {
+        let mut tabs = self.project(project)?.tabs.iter();
+        tabs.find(|tab| tab.page().is_some_and(|page| page.view == *view)).map(|tab| tab.id)
     }
 
-    /// The workspace without the tabs of sheets: what devices and guests
-    /// are sent, as databases are reached on this computer only.
+    /// Whether a client that `sees` tabs of some kinds sees all there are.
     #[must_use]
-    pub fn without_sheets(&self) -> Self {
+    pub fn is_seen_whole(&self, sees: impl Fn(TabKind) -> bool) -> bool {
+        self.projects.iter().flat_map(|project| &project.tabs).all(|tab| sees(tab.kind()))
+    }
+
+    /// The workspace with the tabs alone that a client `sees`.
+    #[must_use]
+    pub fn as_seen(&self, sees: impl Fn(TabKind) -> bool) -> Self {
         let mut workspace = self.clone();
         for project in &mut workspace.projects {
-            project.tabs.retain(|tab| tab.sheet().is_none());
+            project.tabs.retain(|tab| sees(tab.kind()));
         }
         workspace
     }
 
-    /// Where `index` among the tabs of `tab`'s project that are not
-    /// sheets, counted without `tab`, is among all of them: for an
-    /// interface that does not see sheets.
+    /// Where `index` among the tabs of `tab`'s project that a client
+    /// `sees`, counted without `tab`, is among all of them.
     #[must_use]
-    pub fn index_among_all(&self, tab: TabId, index: usize) -> usize {
+    pub fn index_among_all(
+        &self,
+        tab: TabId,
+        index: usize,
+        sees: impl Fn(TabKind) -> bool,
+    ) -> usize {
         let Some((project, _)) = self.find_tab(tab) else { return index };
         let others: Vec<&Tab> = project.tabs.iter().filter(|other| other.id != tab).collect();
         others
             .iter()
             .enumerate()
-            .filter(|(_, other)| other.sheet().is_none())
+            .filter(|(_, other)| sees(other.kind()))
             .nth(index)
             .map_or(others.len(), |(at, _)| at)
     }
@@ -664,6 +711,7 @@ fn default_project_name(root: &Path) -> String {
 mod tests {
     use super::*;
     use crate::AgentKind;
+    use crate::PluginId;
 
     fn workspace() -> (Workspace, ProjectId) {
         let mut ws = Workspace::default();
@@ -846,13 +894,23 @@ mod tests {
         assert_eq!(shown.sheet().map(Sheet::label), Some("shop"));
 
         // Without them, the tabs counted as those who do not see them do.
-        let seen = ws.without_sheets();
+        let page = PluginPage {
+            view: PluginView { plugin: PluginId("tasks".into()), view: "board".into() },
+            title: "Tasks".into(),
+        };
+        let board = ws.add_page(project, page.clone()).unwrap();
+        assert_eq!(ws.page_tab(project, &page.view), Some(board));
+        let json = serde_json::to_value(&ws).unwrap();
+        assert_eq!(json["projects"][0]["tabs"][3]["page"]["plugin"], "tasks");
+        assert_eq!(serde_json::from_value::<Workspace>(json).unwrap(), ws);
+        let terminals = |kind| kind == TabKind::Terminals;
+        let seen = ws.as_seen(terminals);
         let ids: Vec<TabId> = seen.projects[0].tabs.iter().map(|tab| tab.id).collect();
         assert_eq!(ids, [first, last]);
-        assert!(ws.has_sheets() && !seen.has_sheets());
-        assert_eq!(ws.index_among_all(last, 0), 0);
-        assert_eq!(ws.index_among_all(first, 1), 2, "after the last one seen");
-        assert_eq!(ws.index_among_all(first, 9), 2);
+        assert!(!ws.is_seen_whole(terminals) && seen.is_seen_whole(terminals));
+        assert_eq!(ws.index_among_all(last, 0, terminals), 0);
+        assert_eq!(ws.index_among_all(first, 1, terminals), 3, "after the last one seen");
+        assert_eq!(ws.index_among_all(first, 9, terminals), 3);
     }
 
     #[test]

@@ -8,4 +8,6 @@ published. The guide for plugins is `docs/develop/plugins.md`.
 | `notifier` | Events, a secret and one host: posts to a web address when an agent needs you |
 | `notifier-php` | The same in PHP, without floon's module |
 | `test-runner` | Commands, settings and prompts: runs a project's tests, sends an agent what failed, and stops after a few tries |
+| `pull-requests` | A panel: data from GitHub's API, a list with actions and pages, marks, a question before merging, and what goes wrong on the way |
+| `task-board` | A page of its own: forms, tasks kept in a file, a terminal program and an agent in a tab; runs only while it shows |
 | `troublemaker` | Tries what it was not allowed, and goes wrong in every way |

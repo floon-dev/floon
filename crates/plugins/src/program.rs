@@ -29,6 +29,8 @@ const END: Duration = Duration::from_secs(2);
 /// The longest line it may say. A prompt with files stays out of reach:
 /// plugins bring none.
 const MOST_LINE: usize = 4 * 1024 * 1024;
+/// A message this much longer counts for one more.
+const MANY_BYTES: usize = 8 * 1024;
 /// How many requests may wait for their answers; more are read later.
 const MOST_WAITING: usize = 64;
 /// How long after its last word one that starts when it is used ends.
@@ -45,6 +47,19 @@ pub(crate) enum End {
     Stopped,
     /// With an error, for people: a next run may go better.
     Crashed(String),
+}
+
+impl End {
+    /// How one ended that floon did not end: `by_itself`, or once it said
+    /// nothing any more.
+    fn of(by_itself: bool, code: Option<i32>) -> Self {
+        match (by_itself, code) {
+            (true, Some(0)) => Self::Done,
+            (true, Some(code)) => Self::Crashed(format!("It stopped with exit code {code}")),
+            (true, None) => Self::Crashed("It was killed".into()),
+            (false, _) => Self::Crashed("It closed its output and went on running".into()),
+        }
+    }
 }
 
 /// Speaks with the program as `client` until it ends or `stop` is dropped.
@@ -85,12 +100,15 @@ pub(crate) async fn run(
         tokio::select! {
             read = read, if client.owes() < MOST_WAITING => match read {
                 Ok(Some(message)) if is_message(message) => {
-                    pace.take();
+                    pace.take_for(message.len());
                     said_last = Instant::now();
                     client.receive(message);
                     if client.initialized() && let Some(ready) = ready.take() {
                         ready();
                         work.tell_settings(&mut client);
+                        if work.is_shown() {
+                            work.tell_shown(&mut client);
+                        }
                     }
                 }
                 Ok(Some(printed)) => {
@@ -116,9 +134,18 @@ pub(crate) async fn run(
             news = work.news(more), if client.initialized() => match news {
                 News::Jobs => work.hand_over(&mut client),
                 News::Settings => work.tell_settings(&mut client),
+                News::Shown => {
+                    // It rests a while after the last was closed.
+                    said_last = Instant::now();
+                    work.tell_shown(&mut client);
+                }
             },
             () = sleep_until(said_last + REST),
-                if starts == Starts::WhenUsed && client.initialized() && client.calls() == 0 =>
+                if starts == Starts::WhenUsed
+                    && client.initialized()
+                    && client.calls() == 0
+                    && client.owes() == 0
+                    && !work.is_shown() =>
             {
                 break Some(End::Rested);
             }
@@ -143,12 +170,7 @@ pub(crate) async fn run(
     // Its last words, unless something it started still holds on to them.
     let _ = timeout(Duration::from_millis(500), &mut printing).await;
     printing.abort();
-    let end = end.unwrap_or_else(|| match (by_itself, status.code()) {
-        (true, Some(0)) => End::Done,
-        (true, Some(code)) => End::Crashed(format!("It stopped with exit code {code}")),
-        (true, None) => End::Crashed("It was killed".into()),
-        (false, _) => End::Crashed("It closed its output and went on running".into()),
-    });
+    let end = end.unwrap_or_else(|| End::of(by_itself, status.code()));
     client.give_up_calls(match &end {
         End::Crashed(why) => why,
         End::Done | End::Rested => "It ended before it was done",
@@ -256,6 +278,13 @@ impl Pace {
 
     fn take(&mut self) {
         self.paid = self.paid.max(Instant::now()) + self.each;
+    }
+
+    /// Takes a message of so many bytes: a long one counts for several.
+    fn take_for(&mut self, bytes: usize) {
+        let more = u32::try_from(bytes / MANY_BYTES).unwrap_or(u32::MAX);
+        self.take();
+        self.paid += self.each * more;
     }
 
     /// When the next may be taken.

@@ -14,7 +14,7 @@ use std::{
 use model::PaneId;
 use protocol::{
     Answer, Command, ErrorCode, Event, Failure, FileData, Grant, PluginCall, PluginValue,
-    RequestId, Right, Rights, ScreenUpdate, Topics, VisitRequest,
+    RequestId, Right, Rights, ScreenUpdate, ShownView, Topics, VisitRequest,
     wire::{
         ClientMessage, Id, Initialize, Initialized, NotUnderstood, Notification, PROTOCOL_REVISION,
         PROTOCOL_VERSION, Program, PushAddress, ServerMessage, UnsupportedProtocolData,
@@ -27,7 +27,9 @@ use tokio::{
     time::Instant,
 };
 
-use crate::{Client, ClientOptions, Due, EngineHandle, ScreenSource, attachments, calls::Calls};
+use crate::{
+    Client, ClientOptions, Due, EngineHandle, OfPlugin, ScreenSource, attachments, calls::Calls,
+};
 
 /// How often a watched screen is sent at most: often enough to follow an
 /// agent's output, rarely enough that a busy terminal costs little.
@@ -185,20 +187,20 @@ impl WireClient {
         Self { window, ..client }
     }
 
-    /// A client of the owner's with just these `rights`, such as a plugin.
-    /// It reaches the files of projects alone, but nothing in `floons`,
-    /// floon's own folders.
+    /// The plugin `plugin`, with just these `rights`, and that to show
+    /// things of its own. It reaches the files of projects alone, but
+    /// nothing in the folders it names, floon's own.
     #[must_use]
-    pub fn limited(
+    pub fn plugin(
         handle: EngineHandle,
         screens: Arc<dyn ScreenSource>,
+        plugin: OfPlugin,
         rights: Rights,
-        floons: Arc<[PathBuf]>,
         floon: impl Into<String>,
     ) -> Self {
         let mut options = ClientOptions::device(Grant::Owner, Topics::NONE);
-        options.permit.rights = rights;
-        options.projects_but = Some(floons);
+        options.permit.rights = rights.and(Rights::of(&[Right::Ui]));
+        options.plugin = Some(plugin);
         Self::with(handle, screens, None, (options, SCREEN_EVERY), floon)
     }
 
@@ -288,6 +290,11 @@ impl WireClient {
     pub fn tell_settings(&mut self, settings: BTreeMap<String, PluginValue>) {
         let told = Notification::PluginSettings { settings };
         self.ready.push_back(ServerMessage::Notification(told));
+    }
+
+    /// Tells a plugin which of its views show.
+    pub fn tell_shown(&mut self, views: Vec<ShownView>) {
+        self.ready.push_back(ServerMessage::Notification(Notification::UiShown { views }));
     }
 
     /// How many answers it is still to be given.

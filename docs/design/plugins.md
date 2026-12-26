@@ -39,6 +39,7 @@ categories and links, stands there already and is checked from the start.
 | `runner`, `program` | One plugin kept running; one run of its program |
 | `sandbox`, `proxy` | What limits it on Linux and macOS; its way to the web |
 | `fetch`, `sdk` | Bun and TypeScript; the module `floon` with its types, generated from the protocol |
+| `work`, `showing`, `fit`, `settings` | What a program is asked to do; views that show and questions that wait; what it shows made fit to be shown; what the user set |
 | `scaffold`, `watch`, `log` | `new` and `check`; changed files; what it prints |
 
 To the engine it is a `WireClient` with the rights the user allowed, and
@@ -180,9 +181,53 @@ it started ends with it.
   it from a terminal's program.
 - **Settings are floon's to keep**, in one file only the user can read.
   Interfaces are told that a secret is set, never what it is.
-- **A `when_used` plugin rests** until one of its commands is chosen, and
-  again after 30 seconds without work. What it was asked while it crashed
+- **A `when_used` plugin rests** until one of its commands is chosen or one
+  of its views shows, and again after 30 seconds without either. What it was asked while it crashed
   fails with it, and is not tried again: it may have done half of it.
+
+## What it shows
+
+No fixed set of building blocks is enough for every idea. So there are
+three ways, and a plugin takes the one that fits:
+
+1. **Blocks.** The plugin sends data: lists with a status and actions,
+   tables, text, progress, buttons. floon draws them in its own look, in
+   every interface. Right for most plugins.
+2. **A terminal program.** A tab runs any program for terminals, one like
+   `lazygit` too. Free to draw anything; needs an interface with terminals,
+   and full access, as what runs in a terminal is beyond the sandbox.
+3. **A web page**, later: the plugin serves it, and the browser opens it,
+   the phone through the tunnel that projects' [web apps](web-apps.md) use.
+
+How blocks go to and fro:
+
+- **Only what shows is worked out and sent.** Each interface says which
+  views it shows (`plugin.watch_views`). The engine keeps the union and
+  tells the plugin (`ui.shown`), which answers with content (`ui.show`). The
+  engine keeps the last content of each view that shows, for an interface
+  that comes later, and passes it to those that show it.
+- **Content is replaced as a whole.** From a click to the screen, 2000 rows
+  take 5 ms more than 20; telling only what changed would make every plugin
+  and interface harder to write. The module says nothing where nothing
+  changed.
+- **An action is a name to floon** (`ui.act`) and a function in the module.
+  It is named by the content it stood in, so that a click on a row that just
+  moved does what the row said, or nothing.
+- **What was chosen may lead somewhere:** the answer names a project, tab or
+  terminal, and the interface it was chosen in goes there. A plugin cannot
+  move the user by itself.
+- **What is shown is made fit first** (`fit`): no control characters, which
+  could move a terminal's cursor, lines cut, and at most 200 blocks and
+  2000 rows. A message of more than 8 KB counts as several to the pace.
+- **A page is a tab of the workspace** and names plugin and view, so it is
+  there after a restart, also while its plugin is off. Clients that may not
+  show plugins, such as phones, are not sent such tabs.
+- **Questions wait in the service**, not in a window: they outlive the
+  interface they came up in, every interface has them, and the first answer
+  counts. One that just came up takes no answer for half a second, as the
+  user may have been typing.
+- **It cannot be a nuisance:** 5 notices in 10 seconds, 5 questions waiting,
+  and everything it shows names the plugin.
 
 ## To come
 
@@ -192,46 +237,20 @@ it started ends with it.
 |---|---|---|
 | **Reacts to events** | "Claude needs you" to Slack; tests after each turn | Built: events and methods |
 | **Commands**, in menus, by shortcut, in a command list, on the command line | "Send failed check to agent" | Built |
-| **Panels**, a tab beside Files, Git and Database | Pull requests, issues, containers | New |
-| **Tabs**, a whole page in the main area | A task board | New |
-| **Marks** on a project, tab or agent, and in the status bar | "CI failed" | New |
-| **Notices and questions** to the user | "Deploy to production?" | New |
+| **Panels**, a tab beside Files, Git and Database | Pull requests, issues, containers | Built |
+| **Tabs**, a whole page in the main area | A task board | Built |
+| **Marks** on a project, tab or agent, and in the status bar | "CI failed" | Built |
+| **Notices and questions** to the user | "Deploy to production?" | Built |
 | **Settings**, drawn by floon | A token, a channel | Built; a window for them comes with the Plugins dialog |
+| **More blocks:** trees, Markdown | A folder of notes | Later |
 | **Themes**, prompts | A colour theme | Later, no program |
 | **Hooks**, asked before something happens | Refuse a commit with secrets in it | Later |
 | **Providers**, floon asks the plugin for what it does itself today | A fifth agent, another kind of database | Later |
 
-#### Three ways to show something
-
-No fixed set of building blocks is enough for every idea. So there are
-three, and a plugin takes the one that fits:
-
-1. **Blocks.** The plugin sends data: lists with a status and actions,
-   trees, tables, text and Markdown, forms, progress. floon draws them in
-   its own look, in every interface, on the phone too once opened there.
-   Right for most plugins.
-2. **A terminal program.** The tab runs any program for terminals, the
-   plugin's own or one like `lazygit`. Free to draw anything; needs an
-   interface with terminals.
-3. **A web page.** The plugin serves a page. The browser opens it, and the
-   phone through the tunnel that projects'
-   [web apps](web-apps.md) use; a desktop app could show it inside. Later.
-
 ### What the protocol gains
 
-- **More that floon asks of plugins**, for a row's action, and later for
-  hooks and providers.
+- **More that floon asks of plugins**, for hooks and providers.
 - **`plugin.*`** grows by installing from an address.
-- **`ui.*`**, for plugins: setting a panel or tab, marks, notices,
-  questions.
-
-### Speed
-
-- The window never waits for a plugin: it draws what it was last told.
-- `when_used` plugins start also when their panel shows or an event they
-  named comes.
-- What a plugin sends to show is limited in size and rate; long lists are
-  read a page at a time; only the panel that shows is sent.
 
 ### The Plugins dialog
 
@@ -273,15 +292,15 @@ with the end-to-end tests and are never listed:
 | **Troublemaker** | Tries everything it was not allowed, crashes, hangs, floods floon | 1 |
 | **Test runner** | Commands and settings; runs a project's tests after a turn and sends the failure to the agent, without going round in circles; full access | 2 |
 | **Pull requests** | Data from GitHub's API in a panel; actions, marks, long lists, no network, a limit reached | 3 |
-| **Task board** | A whole tab, forms and questions, storage that lasts, two windows at once; and a terminal program in a tab | 3 |
+| **Task board** | A whole tab, forms and questions, storage that lasts, a window closed and opened on a service; and a terminal program in a tab | 3 |
 
 1. **The base.** Built: manifest, Bun, the sandbox, rights with `.read`,
    types for TypeScript, `floon plugin`. Proof: notifier and troublemaker.
 2. **Commands and settings.** Built: floon calling plugins, starting them
    only when used, menus, shortcuts, a command list, settings and secrets.
    Storage is the plugin's own folder. Proof: test runner.
-3. **Showing:** panels, tabs, marks, notices and questions with blocks; tabs
-   with a terminal program. Proof: pull requests and task board.
+3. **Showing.** Built: panels, tabs, marks, notices and questions with
+   blocks; tabs with a terminal program. Proof: pull requests and task board.
 4. **The Plugins dialog:** Installed.
 5. **The guide**, and the test with the four agents. The page grows from
    step 1 on.

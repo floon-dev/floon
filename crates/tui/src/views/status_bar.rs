@@ -10,8 +10,8 @@ use ratatui::{
 };
 
 use super::{
-    Button, ICON_BUTTON, ViewContext, buttons_before, fill_row, put, screenshots::Shelf,
-    text::text_width,
+    Button, ICON_BUTTON, ViewContext, buttons_before, fill_row, plugin_view::tone_style, put,
+    screenshots::Shelf, text::text_width,
 };
 use crate::{
     geometry::{INSET, bar_content},
@@ -105,6 +105,15 @@ pub fn render(
         Rect { x: start, width: link.right().saturating_sub(start), ..area },
         Hit::UpdateStatus,
     );
+    // What plugins say about nothing in particular.
+    x = link.right();
+    for mark in ctx.plugins.marks(None) {
+        if x + 5 + text_width(&mark.text) > end {
+            break;
+        }
+        x = put(buf, x, area.y, "  ·  ", ctx.theme.muted, end).right();
+        x = put(buf, x, area.y, &mark.text, tone_style(mark.tone, ctx), end).right();
+    }
 }
 
 /// The logo: floon's balloon, in its color.

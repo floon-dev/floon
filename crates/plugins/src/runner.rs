@@ -9,8 +9,8 @@ use std::{
     time::Duration,
 };
 
-use engine::{EngineHandle, ScreenSource, WireClient};
-use protocol::{PluginAccess, PluginState, Rights};
+use engine::{EngineHandle, OfPlugin, ScreenSource, WireClient};
+use protocol::{PluginAccess, PluginState, Rights, ShownView};
 use tokio::{
     sync::{Mutex, oneshot, watch},
     task::JoinHandle,
@@ -56,6 +56,16 @@ pub(crate) struct Plugin {
     /// What it may do.
     pub(crate) access: PluginAccess,
     pub(crate) settings: watch::Receiver<Values>,
+    pub(crate) shown: watch::Receiver<Vec<ShownView>>,
+}
+
+/// What a run tells of itself.
+pub(crate) enum Says {
+    /// How the plugin is now.
+    Is(PluginState),
+    /// It ended when it was not to, and starts again when it is used
+    /// again; why, for people.
+    Ended(String),
 }
 
 /// A plugin kept running until this is dropped.
@@ -73,10 +83,10 @@ impl Run {
         host: Host,
         plugin: Plugin,
         after: Option<JoinHandle<()>>,
-        tell: impl Fn(PluginState) + Send + Sync + 'static,
+        tell: impl Fn(Says) + Send + Sync + 'static,
     ) -> Self {
         let (keep, mut stop) = oneshot::channel();
-        let (giver, mut work) = work(plugin.settings.clone());
+        let (giver, mut work) = work(plugin.settings.clone(), plugin.shown.clone());
         let task = tokio::spawn(async move {
             if let Some(after) = after {
                 let _ = after.await;
@@ -88,7 +98,7 @@ impl Run {
                 _ => "It does not run",
             });
             if let Some(last) = last {
-                tell(last);
+                tell(Says::Is(last));
             }
         });
         Self { _stop: keep, task, giver }
@@ -108,15 +118,16 @@ async fn run(
     work: &mut Work,
     log: &Log,
     stop: &mut oneshot::Receiver<()>,
-    tell: &(impl Fn(PluginState) + Send + Sync),
+    says: &(impl Fn(Says) + Send + Sync),
 ) -> Option<PluginState> {
+    let tell = |state| says(Says::Is(state));
     let failed = |message: String| {
         log.note(&message);
         Some(PluginState::Failed { message })
     };
     let Plugin { manifest, .. } = plugin;
     let start = {
-        let prepared = prepare(host, plugin, log, tell);
+        let prepared = prepare(host, plugin, log, &tell);
         tokio::select! {
             prepared = prepared => match prepared {
                 Ok(start) => start,
@@ -152,7 +163,10 @@ async fn run(
                 if manifest.starts == Starts::Always {
                     return Some(PluginState::Ended);
                 }
-                work.refuse("It ended before it was done");
+                let why = "It ended before it was done";
+                work.refuse(why);
+                work.ended();
+                says(Says::Ended(why.to_owned()));
                 continue;
             }
             // It starts again when it is used again: whoever used it now
@@ -160,6 +174,8 @@ async fn run(
             Ok(End::Crashed(why)) if manifest.starts == Starts::WhenUsed => {
                 log.note(&why);
                 work.refuse(&why);
+                work.ended();
+                says(Says::Ended(why));
                 continue;
             }
             Ok(End::Crashed(why)) => why,
@@ -191,8 +207,9 @@ async fn run_once(
     let _proxy = proxy.transpose()?;
     let (engine, screens) = (host.engine.clone(), Arc::clone(&host.screens));
     let rights = Rights::of(&plugin.access.rights);
-    let client =
-        WireClient::limited(engine, screens, rights, Arc::clone(&host.hidden), meta::VERSION);
+    let id = plugin.manifest.id.clone();
+    let who = OfPlugin { id, projects_but: Arc::clone(&host.hidden) };
+    let client = WireClient::plugin(engine, screens, who, rights, meta::VERSION);
     program::run(started, client, (work, plugin.manifest.starts), log, stop, ready).await
 }
 

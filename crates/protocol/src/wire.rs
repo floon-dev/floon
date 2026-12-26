@@ -22,7 +22,7 @@ use serde_json::{Map, Value, value::RawValue};
 use crate::{
     Answer, Command, DatabaseRequest, DeviceRequest, DiskRequest, ErrorCode, Event, Failure,
     FileOp, GitRequest, PluginCall, PluginRequest, PluginValue, RequestId, Right, ScreenUpdate,
-    UpdateRequest, ViewCommand, VisitRequest, results::Asked,
+    ShownView, UiRequest, UpdateRequest, ViewCommand, VisitRequest, results::Asked,
 };
 
 /// The version of the protocol, raised with every change a client built
@@ -152,6 +152,11 @@ pub enum Notification {
     /// whenever the user changes one.
     #[serde(rename = "plugin.settings")]
     PluginSettings { settings: BTreeMap<String, PluginValue> },
+    /// For a plugin: which of its views show now, in any interface; it
+    /// says with `ui.show` what they show. Told whenever that changes, and
+    /// once it is connected if any does.
+    #[serde(rename = "ui.shown")]
+    UiShown { views: Vec<ShownView> },
     #[serde(untagged)]
     Event(Event),
 }
@@ -161,9 +166,11 @@ impl Notification {
     /// it is read once and an error says what is wrong with it.
     fn read(method: &str, message: &str) -> serde_json::Result<Self> {
         match method {
-            "terminal.screen" | "visit.screen" | "project.preview_refused" | "plugin.settings" => {
-                serde_json::from_str(message)
-            }
+            "terminal.screen"
+            | "visit.screen"
+            | "project.preview_refused"
+            | "plugin.settings"
+            | "ui.shown" => serde_json::from_str(message),
             _ => serde_json::from_str(message).map(Self::Event),
         }
     }
@@ -363,7 +370,10 @@ impl Command {
             "device" => Self::Device(DeviceRequest::deserialize(call)?),
             "visit" => Self::Visit(VisitRequest::deserialize(call)?),
             "update" => Self::Update(UpdateRequest::deserialize(call)?),
-            "plugin" => Self::Plugin(PluginRequest::deserialize(call)?),
+            "plugin" if !matches!(name, "open_tab" | "watch_views") => {
+                Self::Plugin(PluginRequest::deserialize(call)?)
+            }
+            "ui" => Self::Ui(UiRequest::deserialize(call)?),
             _ => return Self::deserialize(call),
         })
     }

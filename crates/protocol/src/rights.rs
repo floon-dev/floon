@@ -2,7 +2,7 @@
 //! some of them, and is whose it is: its [`Permit`]. The engine checks it
 //! for every command, whatever the client asks.
 
-use model::{PersonId, Target, Workspace};
+use model::{PersonId, TabKind, Target, Workspace};
 
 use serde::{Deserialize, Serialize};
 
@@ -45,8 +45,12 @@ pub enum Right {
     /// Telling the engine what came through the relay: links of invites,
     /// and who asks to join.
     Relay,
-    /// The user's plugins: adding, allowing and removing them.
+    /// The user's plugins: adding, allowing and removing them, and seeing
+    /// what they show.
     Plugins,
+    /// Showing something of its own, and asking the user: every plugin has
+    /// it, and no one else.
+    Ui,
     /// Of [`Workspace`](Self::Workspace), seeing only.
     #[serde(rename = "workspace.read")]
     WorkspaceRead,
@@ -68,7 +72,7 @@ pub enum Right {
 }
 
 impl Right {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::Workspace,
         Self::Terminals,
         Self::Agents,
@@ -84,6 +88,7 @@ impl Right {
         Self::Host,
         Self::Relay,
         Self::Plugins,
+        Self::Ui,
         Self::WorkspaceRead,
         Self::TerminalsRead,
         Self::AgentsRead,
@@ -124,6 +129,7 @@ impl Right {
             Self::Host => "Stop and update floon",
             Self::Relay => "Invite others",
             Self::Plugins => "Manage your plugins",
+            Self::Ui => "Show things of its own",
         }
     }
 
@@ -238,6 +244,17 @@ impl Permit {
         self.rights.has(right)
     }
 
+    /// Whether its client sees tabs that show this.
+    #[must_use]
+    pub const fn sees(self, kind: TabKind) -> bool {
+        match kind {
+            TabKind::Terminals => true,
+            // Databases are reached on this computer only.
+            TabKind::Sheet => self.has(Right::Databases),
+            TabKind::Page => self.has(Right::Plugins),
+        }
+    }
+
     /// The rights its client has, to tell it; those that come with others
     /// are left out. A guest's hold in the sessions shared with them.
     #[must_use]
@@ -313,6 +330,7 @@ impl Event {
             Self::Conversation { .. } => Some(Right::AgentsRead),
             Self::Folder { .. } | Self::FilesFound { .. } => Some(Right::FilesRead),
             Self::GitStatus { .. } => Some(Right::GitRead),
+            Self::PluginView { .. } => Some(Right::Plugins),
             // Checked when it was asked for.
             Self::Answer { .. } => None,
             event => event.topic().and_then(Topic::right),
@@ -382,7 +400,8 @@ impl Command {
             | Self::ContinueSynced { .. } => Right::Sync,
             Self::Device(_) => Right::Devices,
             Self::Visit(_) => Right::Visits,
-            Self::Plugin(_) => Right::Plugins,
+            Self::Plugin(_) | Self::OpenPage { .. } | Self::WatchPlugins { .. } => Right::Plugins,
+            Self::Ui(_) => Right::Ui,
             Self::Shutdown | Self::Update(_) | Self::WindowUse { .. } => Right::Host,
             Self::InviteLink { .. } | Self::AskToJoin { .. } => Right::Relay,
         })

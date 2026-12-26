@@ -1297,6 +1297,69 @@
             "type": "object"
           },
           {
+            "description": "Opens a tab that shows a plugin's page, or shows the one that does\nalready.",
+            "properties": {
+              "method": {
+                "const": "plugin.open_tab",
+                "type": "string"
+              },
+              "params": {
+                "description": "Names something a plugin shows: a panel or a page.",
+                "properties": {
+                  "plugin": {
+                    "$ref": "#/components/schemas/PluginId"
+                  },
+                  "project": {
+                    "$ref": "#/components/schemas/ProjectId"
+                  },
+                  "view": {
+                    "description": "Its id within the plugin.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "project",
+                  "plugin",
+                  "view"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "method",
+              "params"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Sets the plugins' views the client shows, in place of those before:\nit is told what they show (`plugin.view`), now and after every\nchange.",
+            "properties": {
+              "method": {
+                "const": "plugin.watch_views",
+                "type": "string"
+              },
+              "params": {
+                "properties": {
+                  "views": {
+                    "items": {
+                      "$ref": "#/components/schemas/PluginViewIn"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "views"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "method",
+              "params"
+            ],
+            "type": "object"
+          },
+          {
             "description": "Closes a tab with all that runs in it.",
             "properties": {
               "method": {
@@ -2446,6 +2509,10 @@
           {
             "$ref": "#/components/schemas/PluginRequest",
             "description": "Adds a plugin, allows it what it asks for, or changes one; what came\nof it shows in `plugin.changed`."
+          },
+          {
+            "$ref": "#/components/schemas/UiRequest",
+            "description": "For a plugin: shows something of its own, or asks the user."
           }
         ],
         "description": "A request to change the workspace or the view of it, or to interact\nwith a terminal."
@@ -5952,10 +6019,16 @@
         "description": "What a new tab or pane runs in its shell.",
         "oneOf": [
           {
-            "description": "A new session of an agent.",
+            "description": "A new session of an agent, which starts with `prompt` if given.",
             "properties": {
               "agent": {
                 "$ref": "#/components/schemas/AgentKind"
+              },
+              "prompt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "type": {
                 "const": "agent",
@@ -6007,6 +6080,30 @@
               "type",
               "editor",
               "file"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Runs `command` in the user's shell, e.g. `npm run dev`. With\n`exec lazygit` the pane closes when that quits.",
+            "properties": {
+              "command": {
+                "type": "string"
+              },
+              "name": {
+                "description": "What the pane is called; without it, by what runs.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": {
+                "const": "run",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "command"
             ],
             "type": "object"
           }
@@ -6875,6 +6972,13 @@
           "id": {
             "$ref": "#/components/schemas/PluginId"
           },
+          "marks": {
+            "description": "What it says about projects, tabs and terminals.",
+            "items": {
+              "$ref": "#/components/schemas/PluginMark"
+            },
+            "type": "array"
+          },
           "settings": {
             "items": {
               "$ref": "#/components/schemas/PluginSetting"
@@ -6886,6 +6990,13 @@
           },
           "state": {
             "$ref": "#/components/schemas/PluginState"
+          },
+          "views": {
+            "description": "What it can show.",
+            "items": {
+              "$ref": "#/components/schemas/PluginViewInfo"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -7012,6 +7123,23 @@
         ],
         "type": "object"
       },
+      "PluginAction": {
+        "description": "Something the user can do in a view.",
+        "properties": {
+          "action": {
+            "description": "The plugin's name for it, which it is told when the user chose it.",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "action"
+        ],
+        "type": "object"
+      },
       "PluginAdded": {
         "description": "What was added.",
         "properties": {
@@ -7023,6 +7151,216 @@
           "plugin"
         ],
         "type": "object"
+      },
+      "PluginAnswered": {
+        "description": "What the user answered.",
+        "properties": {
+          "confirmed": {
+            "description": "Whether they said yes, and did not cancel.",
+            "type": "boolean"
+          },
+          "values": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PluginValue"
+            },
+            "description": "What they filled in, by field; one left empty is left out.",
+            "type": "object"
+          }
+        },
+        "required": [
+          "confirmed"
+        ],
+        "type": "object"
+      },
+      "PluginAsks": {
+        "description": "A question that waits for the user.",
+        "properties": {
+          "confirm": {
+            "description": "What yes is called, e.g. `Merge`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fields": {
+            "description": "What the user fills in; none for a plain yes or no.",
+            "items": {
+              "$ref": "#/components/schemas/PluginField"
+            },
+            "type": "array"
+          },
+          "plugin": {
+            "$ref": "#/components/schemas/PluginId",
+            "description": "Who asks."
+          },
+          "question": {
+            "description": "Names it, for `plugin.answer`.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "text": {
+            "description": "More about it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "The question, e.g. `Merge #12?`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question",
+          "plugin",
+          "title"
+        ],
+        "type": "object"
+      },
+      "PluginBlock": {
+        "description": "A part of what a view shows.",
+        "oneOf": [
+          {
+            "description": "Names what follows.",
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "type": {
+                "const": "heading",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "text"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "A paragraph; a new line in it starts one.",
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "tone": {
+                "$ref": "#/components/schemas/PluginTone",
+                "default": "plain"
+              },
+              "type": {
+                "const": "text",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "text"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Rows the user moves through and does something with.",
+            "properties": {
+              "empty": {
+                "description": "Said in place of rows where there are none.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "rows": {
+                "items": {
+                  "$ref": "#/components/schemas/PluginRow"
+                },
+                "type": "array"
+              },
+              "type": {
+                "const": "list",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "rows"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Rows of cells in columns.",
+            "properties": {
+              "columns": {
+                "items": {
+                  "$ref": "#/components/schemas/PluginColumn"
+                },
+                "type": "array"
+              },
+              "rows": {
+                "items": {
+                  "$ref": "#/components/schemas/PluginCells"
+                },
+                "type": "array"
+              },
+              "type": {
+                "const": "table",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "columns",
+              "rows"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "How far something is.",
+            "properties": {
+              "done": {
+                "description": "From 0 to 1; without it, no one knows.",
+                "format": "float",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": {
+                "const": "progress",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Things to do that belong to no row, such as showing more.",
+            "properties": {
+              "buttons": {
+                "items": {
+                  "$ref": "#/components/schemas/PluginAction"
+                },
+                "type": "array"
+              },
+              "type": {
+                "const": "buttons",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "buttons"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "PluginCategory": {
         "description": "What a plugin is for, to find it by.",
@@ -7039,6 +7377,52 @@
           "other"
         ],
         "type": "string"
+      },
+      "PluginCells": {
+        "description": "A row of a table.",
+        "properties": {
+          "action": {
+            "description": "What choosing the row does, by the plugin's name for it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actions": {
+            "description": "What else can be done with it: its menu.",
+            "items": {
+              "$ref": "#/components/schemas/PluginAction"
+            },
+            "type": "array"
+          },
+          "cells": {
+            "description": "One for each column.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "cells"
+        ],
+        "type": "object"
+      },
+      "PluginColumn": {
+        "description": "A column of a table.",
+        "properties": {
+          "number": {
+            "description": "Whether its cells are numbers, which line up at their end.",
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object"
       },
       "PluginCommand": {
         "description": "Something the user may have a plugin do.",
@@ -7065,9 +7449,110 @@
         ],
         "type": "object"
       },
+      "PluginContent": {
+        "description": "What a view shows.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "One below the other.",
+            "properties": {
+              "blocks": {
+                "items": {
+                  "$ref": "#/components/schemas/PluginBlock"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "blocks"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "It has nothing to show, and why, for people.",
+            "properties": {
+              "failed": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "failed"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "PluginField": {
+        "description": "Something the user fills in.",
+        "properties": {
+          "id": {
+            "description": "Names it in the answer.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PluginSettingKind",
+            "default": "text"
+          },
+          "options": {
+            "description": "What there is to choose from, for a choice.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PluginValue"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What it says before the user changed it."
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "type": "object"
+      },
       "PluginId": {
         "description": "Names a plugin, as its manifest does, e.g. `ci-status`.",
         "type": "string"
+      },
+      "PluginMark": {
+        "description": "Something said about a project, tab or terminal wherever it is listed.",
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Target"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What it is about; without it, about all, and shown apart."
+          },
+          "text": {
+            "description": "A word or two, e.g. `CI failed`.",
+            "type": "string"
+          },
+          "tone": {
+            "$ref": "#/components/schemas/PluginTone",
+            "default": "plain"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
       },
       "PluginMenu": {
         "description": "A menu a plugin's command may be in.",
@@ -7089,8 +7574,79 @@
           }
         ]
       },
+      "PluginPage": {
+        "description": "A plugin's page, shown in a tab in place of terminals. Only clients that\nmay show plugins are sent such tabs.",
+        "properties": {
+          "plugin": {
+            "$ref": "#/components/schemas/PluginId"
+          },
+          "title": {
+            "description": "What the page is called, to name its tab also while the plugin does\nnot run.",
+            "type": "string"
+          },
+          "view": {
+            "description": "Its id within the plugin.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plugin",
+          "view",
+          "title"
+        ],
+        "type": "object"
+      },
+      "PluginPlace": {
+        "description": "Where a view shows.",
+        "oneOf": [
+          {
+            "const": "panel",
+            "description": "Beside Files, Git and Database, for the project shown.",
+            "type": "string"
+          },
+          {
+            "const": "tab",
+            "description": "In a tab of its own.",
+            "type": "string"
+          }
+        ]
+      },
+      "PluginQuestion": {
+        "description": "What a plugin asks the user.",
+        "properties": {
+          "confirm": {
+            "description": "What yes is called, e.g. `Merge`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fields": {
+            "description": "What the user fills in; none for a plain yes or no.",
+            "items": {
+              "$ref": "#/components/schemas/PluginField"
+            },
+            "type": "array"
+          },
+          "text": {
+            "description": "More about it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "The question, e.g. `Merge #12?`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object"
+      },
       "PluginRan": {
-        "description": "What came of a command.",
+        "description": "What came of a command, or of something chosen in a view.",
         "properties": {
           "message": {
             "description": "Said to the user, in one line; nothing where that shows by itself.",
@@ -7098,6 +7654,17 @@
               "string",
               "null"
             ]
+          },
+          "show": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Target"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the user goes on, such as a tab made for them: the interface\nthey chose it in shows that."
           }
         },
         "type": "object"
@@ -7337,8 +7904,129 @@
               "params"
             ],
             "type": "object"
+          },
+          {
+            "description": "Does something the user chose in one of a plugin's views. Answered\nonce the plugin is done with it.",
+            "properties": {
+              "method": {
+                "const": "plugin.act",
+                "type": "string"
+              },
+              "params": {
+                "description": "Something a plugin shows, for a project.",
+                "properties": {
+                  "action": {
+                    "description": "As the plugin named it.",
+                    "type": "string"
+                  },
+                  "plugin": {
+                    "$ref": "#/components/schemas/PluginId"
+                  },
+                  "project": {
+                    "$ref": "#/components/schemas/ProjectId"
+                  },
+                  "view": {
+                    "description": "Its id within the plugin.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "plugin",
+                  "view",
+                  "project",
+                  "action"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "method",
+              "params"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Answers what a plugin asks the user; without `values`, they\ncancelled. The first answer counts.",
+            "properties": {
+              "method": {
+                "const": "plugin.answer",
+                "type": "string"
+              },
+              "params": {
+                "properties": {
+                  "question": {
+                    "format": "uint64",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "values": {
+                    "additionalProperties": {
+                      "$ref": "#/components/schemas/PluginValue"
+                    },
+                    "description": "What they filled in, by field.",
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "question"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "method",
+              "params"
+            ],
+            "type": "object"
           }
         ]
+      },
+      "PluginRow": {
+        "description": "A row of a list.",
+        "properties": {
+          "action": {
+            "description": "What choosing the row does, by the plugin's name for it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actions": {
+            "description": "What else can be done with it: its menu.",
+            "items": {
+              "$ref": "#/components/schemas/PluginAction"
+            },
+            "type": "array"
+          },
+          "detail": {
+            "description": "More about it, less visible.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PluginTone"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How it stands, shown as a sign before its title; none for one\nwithout a state."
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object"
       },
       "PluginSetting": {
         "description": "Something about a plugin the user may set.",
@@ -7549,6 +8237,42 @@
           }
         ]
       },
+      "PluginTone": {
+        "description": "How something is meant; each interface has its look for it.",
+        "oneOf": [
+          {
+            "enum": [
+              "plain"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "quiet",
+            "description": "Less important than the rest.",
+            "type": "string"
+          },
+          {
+            "const": "good",
+            "description": "It went well.",
+            "type": "string"
+          },
+          {
+            "const": "warning",
+            "description": "It needs a look.",
+            "type": "string"
+          },
+          {
+            "const": "bad",
+            "description": "It went wrong.",
+            "type": "string"
+          },
+          {
+            "const": "busy",
+            "description": "It is under way.",
+            "type": "string"
+          }
+        ]
+      },
       "PluginValue": {
         "anyOf": [
           {
@@ -7564,6 +8288,66 @@
         ],
         "description": "What a setting is set to."
       },
+      "PluginView": {
+        "description": "Names something a plugin shows: a panel or a page.",
+        "properties": {
+          "plugin": {
+            "$ref": "#/components/schemas/PluginId"
+          },
+          "view": {
+            "description": "Its id within the plugin.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plugin",
+          "view"
+        ],
+        "type": "object"
+      },
+      "PluginViewIn": {
+        "description": "Something a plugin shows, for a project.",
+        "properties": {
+          "plugin": {
+            "$ref": "#/components/schemas/PluginId"
+          },
+          "project": {
+            "$ref": "#/components/schemas/ProjectId"
+          },
+          "view": {
+            "description": "Its id within the plugin.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plugin",
+          "view",
+          "project"
+        ],
+        "type": "object"
+      },
+      "PluginViewInfo": {
+        "description": "Something a plugin can show.",
+        "properties": {
+          "id": {
+            "description": "Names it within the plugin, e.g. `pulls`.",
+            "type": "string"
+          },
+          "place": {
+            "$ref": "#/components/schemas/PluginPlace"
+          },
+          "title": {
+            "description": "As the user reads it, e.g. `Pull requests`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "place"
+        ],
+        "type": "object"
+      },
       "Plugins": {
         "description": "The user's plugins, and how they are.",
         "properties": {
@@ -7578,6 +8362,13 @@
             "description": "By name.",
             "items": {
               "$ref": "#/components/schemas/Plugin"
+            },
+            "type": "array"
+          },
+          "questions": {
+            "description": "What plugins ask the user, the oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/PluginAsks"
             },
             "type": "array"
           },
@@ -8392,7 +9183,12 @@
           },
           {
             "const": "plugins",
-            "description": "The user's plugins: adding, allowing and removing them.",
+            "description": "The user's plugins: adding, allowing and removing them, and seeing\nwhat they show.",
+            "type": "string"
+          },
+          {
+            "const": "ui",
+            "description": "Showing something of its own, and asking the user: every plugin has\nit, and no one else.",
             "type": "string"
           },
           {
@@ -9179,6 +9975,23 @@
         ],
         "type": "object"
       },
+      "ShownView": {
+        "description": "One of a plugin's views that shows now.",
+        "properties": {
+          "project": {
+            "$ref": "#/components/schemas/ProjectId"
+          },
+          "view": {
+            "description": "Its id.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "view",
+          "project"
+        ],
+        "type": "object"
+      },
       "Side": {
         "description": "Screen edge a panel is docked to.",
         "enum": [
@@ -9806,9 +10619,20 @@
               "sheet"
             ],
             "type": "object"
+          },
+          {
+            "properties": {
+              "page": {
+                "$ref": "#/components/schemas/PluginPage"
+              }
+            },
+            "required": [
+              "page"
+            ],
+            "type": "object"
           }
         ],
-        "description": "A group of panes arranged in a layout, or a database's table or console.",
+        "description": "A group of panes arranged in a layout, or what else a tab shows.",
         "properties": {
           "id": {
             "$ref": "#/components/schemas/TabId"
@@ -9920,6 +10744,11 @@
             "const": "database",
             "description": "The project's databases.",
             "type": "string"
+          },
+          {
+            "const": "plugin",
+            "description": "A plugin's panel: `View.plugin_panel`.",
+            "type": "string"
           }
         ]
       },
@@ -10024,6 +10853,11 @@
             "type": "string"
           },
           {
+            "const": "plugin.notice",
+            "description": "A plugin tells the user something.",
+            "type": "string"
+          },
+          {
             "const": "database.edits",
             "description": "The changes to a table not submitted yet.",
             "type": "string"
@@ -10042,6 +10876,119 @@
             "const": "floon.problem",
             "description": "Something went wrong as floon started.",
             "type": "string"
+          }
+        ]
+      },
+      "UiRequest": {
+        "description": "What a plugin asks floon to show. Of plugins only.",
+        "oneOf": [
+          {
+            "description": "Sets what one of the plugin's views shows, in place of what it\nshowed. Which show now, `ui.shown` tells; for others it counts for\nnothing.",
+            "properties": {
+              "method": {
+                "const": "ui.show",
+                "type": "string"
+              },
+              "params": {
+                "properties": {
+                  "content": {
+                    "$ref": "#/components/schemas/PluginContent"
+                  },
+                  "project": {
+                    "$ref": "#/components/schemas/ProjectId"
+                  },
+                  "view": {
+                    "description": "Its id.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "view",
+                  "project",
+                  "content"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "method",
+              "params"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Sets all marks of the plugin's, in place of those it had.",
+            "properties": {
+              "method": {
+                "const": "ui.set_marks",
+                "type": "string"
+              },
+              "params": {
+                "properties": {
+                  "marks": {
+                    "items": {
+                      "$ref": "#/components/schemas/PluginMark"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "marks"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "method",
+              "params"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Tells the user something, in one line that goes away by itself.",
+            "properties": {
+              "method": {
+                "const": "ui.notify",
+                "type": "string"
+              },
+              "params": {
+                "properties": {
+                  "message": {
+                    "type": "string"
+                  },
+                  "tone": {
+                    "$ref": "#/components/schemas/PluginTone",
+                    "default": "plain"
+                  }
+                },
+                "required": [
+                  "message"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "method",
+              "params"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Asks the user something. Answered once they did, however long that\ntakes.",
+            "properties": {
+              "method": {
+                "const": "ui.ask",
+                "type": "string"
+              },
+              "params": {
+                "$ref": "#/components/schemas/PluginQuestion"
+              }
+            },
+            "required": [
+              "method",
+              "params"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -10598,6 +11545,17 @@
             },
             "type": "array"
           },
+          "plugin_panel": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PluginView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The plugin's panel it shows, or showed last."
+          },
           "recent_panes": {
             "additionalProperties": {
               "items": {
@@ -10863,6 +11821,37 @@
                 },
                 "required": [
                   "tool"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "method",
+              "params"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Shows a plugin's panel in the tools panel.",
+            "properties": {
+              "method": {
+                "const": "view.select_plugin_panel",
+                "type": "string"
+              },
+              "params": {
+                "description": "Names something a plugin shows: a panel or a page.",
+                "properties": {
+                  "plugin": {
+                    "$ref": "#/components/schemas/PluginId"
+                  },
+                  "view": {
+                    "description": "Its id within the plugin.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "plugin",
+                  "view"
                 ],
                 "type": "object"
               }
@@ -12912,6 +13901,460 @@
       "errors": [
         {
           "$ref": "#/components/errors/not_found"
+        }
+      ],
+      "name": "plugin.open_tab",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "plugin",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/PluginId"
+          }
+        },
+        {
+          "name": "project",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/ProjectId"
+          }
+        },
+        {
+          "description": "Its id within the plugin.",
+          "name": "view",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Opened"
+        }
+      },
+      "summary": "Opens a tab that shows a plugin's page, or shows the one that does already.",
+      "x-right": "plugins"
+    },
+    {
+      "description": "Allows a plugin what it asks for: `access`, as it was shown to the user. Refused if it asks for something else by now.",
+      "errors": [
+        {
+          "$ref": "#/components/errors/not_found"
+        },
+        {
+          "$ref": "#/components/errors/plugin_refused"
+        }
+      ],
+      "name": "plugin.allow",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "access",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/PluginAccess"
+          }
+        },
+        {
+          "name": "plugin",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/PluginId"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Done"
+        }
+      },
+      "summary": "Allows a plugin what it asks for: `access`, as it was shown to the user.",
+      "x-right": "plugins"
+    },
+    {
+      "errors": [
+        {
+          "$ref": "#/components/errors/not_found"
+        }
+      ],
+      "name": "plugin.enable",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "enabled",
+          "required": true,
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "plugin",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/PluginId"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Done"
+        }
+      },
+      "summary": "Turns a plugin on or off.",
+      "x-right": "plugins"
+    },
+    {
+      "errors": [
+        {
+          "$ref": "#/components/errors/not_found"
+        }
+      ],
+      "name": "plugin.restart",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "plugin",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/PluginId"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Done"
+        }
+      },
+      "summary": "Starts a plugin again, also one that failed.",
+      "x-right": "plugins"
+    },
+    {
+      "description": "Removes a plugin and what it kept. The folder of one used in place stays as it is.",
+      "errors": [
+        {
+          "$ref": "#/components/errors/not_found"
+        }
+      ],
+      "name": "plugin.remove",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "plugin",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/PluginId"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Done"
+        }
+      },
+      "summary": "Removes a plugin and what it kept.",
+      "x-right": "plugins"
+    },
+    {
+      "errors": [
+        {
+          "$ref": "#/components/errors/not_found"
+        },
+        {
+          "$ref": "#/components/errors/plugin_refused"
+        }
+      ],
+      "name": "plugin.set",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "plugin",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/PluginId"
+          }
+        },
+        {
+          "description": "Its id.",
+          "name": "setting",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "value",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PluginValue"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Done"
+        }
+      },
+      "summary": "Sets one of a plugin's settings; without a value, back to its default.",
+      "x-right": "plugins"
+    },
+    {
+      "errors": [],
+      "name": "plugin.watch_views",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "views",
+          "required": true,
+          "schema": {
+            "items": {
+              "$ref": "#/components/schemas/PluginViewIn"
+            },
+            "type": "array"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Done"
+        }
+      },
+      "summary": "Sets the plugins' views the client shows, in place of those before: it is told what they show (`plugin.view`), now and after every change.",
+      "x-right": "plugins"
+    },
+    {
+      "description": "Answers what a plugin asks the user; without `values`, they cancelled. The first answer counts.",
+      "errors": [
+        {
+          "$ref": "#/components/errors/not_found"
+        },
+        {
+          "$ref": "#/components/errors/plugin_refused"
+        }
+      ],
+      "name": "plugin.answer",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "question",
+          "required": true,
+          "schema": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "description": "What they filled in, by field.",
+          "name": "values",
+          "required": false,
+          "schema": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PluginValue"
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Done"
+        }
+      },
+      "summary": "Answers what a plugin asks the user; without `values`, they cancelled.",
+      "x-right": "plugins"
+    },
+    {
+      "description": "Adds a plugin. It runs once it is allowed what it asks for.",
+      "errors": [
+        {
+          "$ref": "#/components/errors/not_a_folder"
+        },
+        {
+          "$ref": "#/components/errors/plugin_refused"
+        }
+      ],
+      "name": "plugin.add",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "source",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/PluginSource"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/PluginAdded"
+        }
+      },
+      "summary": "Adds a plugin.",
+      "x-right": "plugins"
+    },
+    {
+      "description": "Runs a command of a plugin's; one that starts when it is used starts for it. Answered once the plugin is done with it.",
+      "errors": [
+        {
+          "$ref": "#/components/errors/not_found"
+        },
+        {
+          "$ref": "#/components/errors/plugin_refused"
+        },
+        {
+          "$ref": "#/components/errors/plugin_failed"
+        }
+      ],
+      "name": "plugin.run",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Its id.",
+          "name": "command",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "plugin",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/PluginId"
+          }
+        },
+        {
+          "description": "The file or folder.",
+          "name": "file",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "The terminal.",
+          "name": "pane",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaneId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "description": "The project it was chosen in.",
+          "name": "project",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/PluginRan"
+        }
+      },
+      "summary": "Runs a command of a plugin's; one that starts when it is used starts for it.",
+      "x-right": "plugins"
+    },
+    {
+      "description": "Does something the user chose in one of a plugin's views. Answered once the plugin is done with it.",
+      "errors": [
+        {
+          "$ref": "#/components/errors/not_found"
+        },
+        {
+          "$ref": "#/components/errors/plugin_refused"
+        },
+        {
+          "$ref": "#/components/errors/plugin_failed"
+        }
+      ],
+      "name": "plugin.act",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "As the plugin named it.",
+          "name": "action",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "plugin",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/PluginId"
+          }
+        },
+        {
+          "name": "project",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/ProjectId"
+          }
+        },
+        {
+          "description": "Its id within the plugin.",
+          "name": "view",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/PluginRan"
+        }
+      },
+      "summary": "Does something the user chose in one of a plugin's views.",
+      "x-right": "plugins"
+    },
+    {
+      "errors": [
+        {
+          "$ref": "#/components/errors/not_found"
         },
         {
           "$ref": "#/components/errors/cannot_start"
@@ -13381,6 +14824,36 @@
         }
       },
       "summary": "Chooses what the tools panel shows.",
+      "x-right": "workspace"
+    },
+    {
+      "errors": [],
+      "name": "view.select_plugin_panel",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "plugin",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/PluginId"
+          }
+        },
+        {
+          "description": "Its id within the plugin.",
+          "name": "view",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Done"
+        }
+      },
+      "summary": "Shows a plugin's panel in the tools panel.",
       "x-right": "workspace"
     },
     {
@@ -14604,7 +16077,7 @@
       "x-right": "host"
     },
     {
-      "description": "Allows a plugin what it asks for: `access`, as it was shown to the user. Refused if it asks for something else by now.",
+      "description": "Sets what one of the plugin's views shows, in place of what it showed. Which show now, `ui.shown` tells; for others it counts for nothing.",
       "errors": [
         {
           "$ref": "#/components/errors/not_found"
@@ -14613,158 +16086,88 @@
           "$ref": "#/components/errors/plugin_refused"
         }
       ],
-      "name": "plugin.allow",
+      "name": "ui.show",
       "paramStructure": "by-name",
       "params": [
         {
-          "name": "access",
+          "name": "content",
           "required": true,
           "schema": {
-            "$ref": "#/components/schemas/PluginAccess"
+            "$ref": "#/components/schemas/PluginContent"
           }
         },
         {
-          "name": "plugin",
+          "name": "project",
           "required": true,
           "schema": {
-            "$ref": "#/components/schemas/PluginId"
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/Done"
-        }
-      },
-      "summary": "Allows a plugin what it asks for: `access`, as it was shown to the user.",
-      "x-right": "plugins"
-    },
-    {
-      "errors": [
-        {
-          "$ref": "#/components/errors/not_found"
-        }
-      ],
-      "name": "plugin.enable",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "name": "enabled",
-          "required": true,
-          "schema": {
-            "type": "boolean"
-          }
-        },
-        {
-          "name": "plugin",
-          "required": true,
-          "schema": {
-            "$ref": "#/components/schemas/PluginId"
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/Done"
-        }
-      },
-      "summary": "Turns a plugin on or off.",
-      "x-right": "plugins"
-    },
-    {
-      "errors": [
-        {
-          "$ref": "#/components/errors/not_found"
-        }
-      ],
-      "name": "plugin.restart",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "name": "plugin",
-          "required": true,
-          "schema": {
-            "$ref": "#/components/schemas/PluginId"
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/Done"
-        }
-      },
-      "summary": "Starts a plugin again, also one that failed.",
-      "x-right": "plugins"
-    },
-    {
-      "description": "Removes a plugin and what it kept. The folder of one used in place stays as it is.",
-      "errors": [
-        {
-          "$ref": "#/components/errors/not_found"
-        }
-      ],
-      "name": "plugin.remove",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "name": "plugin",
-          "required": true,
-          "schema": {
-            "$ref": "#/components/schemas/PluginId"
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/Done"
-        }
-      },
-      "summary": "Removes a plugin and what it kept.",
-      "x-right": "plugins"
-    },
-    {
-      "errors": [
-        {
-          "$ref": "#/components/errors/not_found"
-        },
-        {
-          "$ref": "#/components/errors/plugin_refused"
-        }
-      ],
-      "name": "plugin.set",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "name": "plugin",
-          "required": true,
-          "schema": {
-            "$ref": "#/components/schemas/PluginId"
+            "$ref": "#/components/schemas/ProjectId"
           }
         },
         {
           "description": "Its id.",
-          "name": "setting",
+          "name": "view",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Done"
+        }
+      },
+      "summary": "Sets what one of the plugin's views shows, in place of what it showed.",
+      "x-right": "ui"
+    },
+    {
+      "errors": [
+        {
+          "$ref": "#/components/errors/plugin_refused"
+        }
+      ],
+      "name": "ui.set_marks",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "marks",
+          "required": true,
+          "schema": {
+            "items": {
+              "$ref": "#/components/schemas/PluginMark"
+            },
+            "type": "array"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Done"
+        }
+      },
+      "summary": "Sets all marks of the plugin's, in place of those it had.",
+      "x-right": "ui"
+    },
+    {
+      "errors": [],
+      "name": "ui.notify",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "message",
           "required": true,
           "schema": {
             "type": "string"
           }
         },
         {
-          "name": "value",
+          "name": "tone",
           "required": false,
           "schema": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/PluginValue"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/PluginTone",
+            "default": "plain"
           }
         }
       ],
@@ -14774,73 +16177,30 @@
           "$ref": "#/components/schemas/Done"
         }
       },
-      "summary": "Sets one of a plugin's settings; without a value, back to its default.",
-      "x-right": "plugins"
+      "summary": "Tells the user something, in one line that goes away by itself.",
+      "x-right": "ui"
     },
     {
-      "description": "Adds a plugin. It runs once it is allowed what it asks for.",
+      "description": "Asks the user something. Answered once they did, however long that takes.",
       "errors": [
-        {
-          "$ref": "#/components/errors/not_a_folder"
-        },
         {
           "$ref": "#/components/errors/plugin_refused"
         }
       ],
-      "name": "plugin.add",
+      "name": "ui.ask",
       "paramStructure": "by-name",
       "params": [
         {
-          "name": "source",
-          "required": true,
-          "schema": {
-            "$ref": "#/components/schemas/PluginSource"
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/PluginAdded"
-        }
-      },
-      "summary": "Adds a plugin.",
-      "x-right": "plugins"
-    },
-    {
-      "description": "Runs a command of a plugin's; one that starts when it is used starts for it. Answered once the plugin is done with it.",
-      "errors": [
-        {
-          "$ref": "#/components/errors/not_found"
-        },
-        {
-          "$ref": "#/components/errors/plugin_refused"
-        },
-        {
-          "$ref": "#/components/errors/plugin_failed"
-        }
-      ],
-      "name": "plugin.run",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "description": "Its id.",
-          "name": "command",
+          "description": "The question, e.g. `Merge #12?`",
+          "name": "title",
           "required": true,
           "schema": {
             "type": "string"
           }
         },
         {
-          "name": "plugin",
-          "required": true,
-          "schema": {
-            "$ref": "#/components/schemas/PluginId"
-          }
-        },
-        {
-          "description": "The file or folder.",
-          "name": "file",
+          "description": "What yes is called, e.g. `Merge`.",
+          "name": "confirm",
           "required": false,
           "schema": {
             "type": [
@@ -14850,32 +16210,24 @@
           }
         },
         {
-          "description": "The terminal.",
-          "name": "pane",
+          "description": "What the user fills in; none for a plain yes or no.",
+          "name": "fields",
           "required": false,
           "schema": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/PaneId"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "items": {
+              "$ref": "#/components/schemas/PluginField"
+            },
+            "type": "array"
           }
         },
         {
-          "description": "The project it was chosen in.",
-          "name": "project",
+          "description": "More about it.",
+          "name": "text",
           "required": false,
           "schema": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ProjectId"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           }
         }
@@ -14883,11 +16235,11 @@
       "result": {
         "name": "result",
         "schema": {
-          "$ref": "#/components/schemas/PluginRan"
+          "$ref": "#/components/schemas/PluginAnswered"
         }
       },
-      "summary": "Runs a command of a plugin's; one that starts when it is used starts for it.",
-      "x-right": "plugins"
+      "summary": "Asks the user something.",
+      "x-right": "ui"
     },
     {
       "errors": [],
@@ -15652,6 +17004,23 @@
       "summary": "For a plugin: what its settings are, by id; those with neither a value nor a default are left out."
     },
     {
+      "description": "For a plugin: which of its views show now, in any interface; it says with `ui.show` what they show. Told whenever that changes, and once it is connected if any does.",
+      "name": "ui.shown",
+      "params": [
+        {
+          "name": "views",
+          "required": true,
+          "schema": {
+            "items": {
+              "$ref": "#/components/schemas/ShownView"
+            },
+            "type": "array"
+          }
+        }
+      ],
+      "summary": "For a plugin: which of its views show now, in any interface; it says with `ui.show` what they show."
+    },
+    {
       "name": "workspace.changed",
       "params": [
         {
@@ -16119,6 +17488,70 @@
       "x-subscribe": true
     },
     {
+      "name": "plugin.view",
+      "params": [
+        {
+          "name": "content",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/PluginContent"
+          }
+        },
+        {
+          "name": "plugin",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/PluginId"
+          }
+        },
+        {
+          "name": "project",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/ProjectId"
+          }
+        },
+        {
+          "description": "Its id within the plugin.",
+          "name": "view",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "summary": "What a plugin's view shows; to clients that watch it, first and after every change."
+    },
+    {
+      "name": "plugin.notice",
+      "params": [
+        {
+          "name": "message",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "plugin",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/PluginId"
+          }
+        },
+        {
+          "name": "tone",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/PluginTone"
+          }
+        }
+      ],
+      "summary": "A plugin tells the user something, in one line that goes away by itself.",
+      "x-right": "plugins",
+      "x-subscribe": true
+    },
+    {
       "name": "floon.stopped",
       "params": [],
       "summary": "All terminals are stopped and the workspace and view are saved."
@@ -16185,6 +17618,41 @@
         }
       },
       "summary": "Run a command of the plugin's, which the user chose."
+    },
+    {
+      "name": "ui.act",
+      "params": [
+        {
+          "description": "As the plugin named it.",
+          "name": "action",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "project",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/ProjectId"
+          }
+        },
+        {
+          "description": "Its id.",
+          "name": "view",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/PluginRan"
+        }
+      },
+      "summary": "Do what the user chose in one of the plugin's views."
     }
   ]
 }

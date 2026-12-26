@@ -25,6 +25,9 @@ Everything is tested twice: as it is, and with
 processes, the terminal interface connected to the service's socket. Not
 `service.py` and `plugins.py`: they run floon both ways themselves.
 
+Not `plugins.py` beside `run.py`: Linux allows a user 128 file watchers at
+once, and together they need more. Plugins then miss changes of their files.
+
 `agents.py`, `notifications.py`, `phone.py` and `plugins.py --agents` use the
 user's own sign-ins and quota, with harmless prompts, and delete the
 sessions they made, only those. A provider that does not answer fails its

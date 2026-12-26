@@ -6,17 +6,22 @@
 //! are. A part holds a [`PartServer`]; the engine's end is a
 //! [`Desk`].
 
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 use client::Screens;
 use model::PaneId;
 use protocol::{
-    Answer, DeviceRequest, Devices, ErrorCode, Event, Failure, PluginRequest, Plugins, Right,
-    ScreenUpdate, Topic, UpdateRequest, Updates, VisitRequest, Visits,
+    Answer, DeviceRequest, Devices, ErrorCode, Event, Failure, PluginContent, PluginId,
+    PluginRequest, PluginTone, PluginViewIn, Plugins, Right, ScreenUpdate, Topic, UiRequest,
+    UpdateRequest, Updates, VisitRequest, Visits,
 };
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
-use crate::{Engine, EngineHandle, clients::Incoming, due::Due};
+use crate::{
+    Engine, EngineHandle,
+    clients::{Incoming, Viewer},
+    due::Due,
+};
 
 /// What reaches the engine from a part that takes `Request`s and tells its
 /// `State`.
@@ -46,7 +51,18 @@ pub type VisitServer = PartServer<VisitRequest, Visits>;
 pub type UpdateServer = PartServer<UpdateRequest, Updates>;
 /// The end of the part that runs plugins. It answers itself, as only it can
 /// tell whether a folder holds a plugin.
-pub type PluginServer = PartServer<(PluginRequest, Due), Plugins>;
+pub type PluginServer = PartServer<ForPlugins, Plugins>;
+
+/// What the part that runs plugins is asked or told.
+#[derive(Debug)]
+pub enum ForPlugins {
+    /// The user wants something of it.
+    Asked(PluginRequest, Due),
+    /// A plugin wants to show something.
+    Ui(PluginId, UiRequest, Due),
+    /// These views show now, in any interface.
+    Shown(BTreeSet<PluginViewIn>),
+}
 
 impl<Request, State: Default + PartialEq> PartServer<Request, State> {
     fn start(
@@ -74,6 +90,18 @@ impl<Request, State: Default + PartialEq> PartServer<Request, State> {
     /// Gives the answer that is `due`, after what was published before.
     pub fn answer(&self, due: Due, outcome: Result<Answer, Failure>) {
         let _ = self.engine.send(Incoming::Settled(due, outcome));
+    }
+}
+
+impl PluginServer {
+    /// Tells what a plugin's view shows, to those that show it.
+    pub fn show(&self, at: PluginViewIn, content: PluginContent) {
+        let _ = self.engine.send(Incoming::PluginContent(at, Arc::new(content)));
+    }
+
+    /// Tells the user something a plugin says.
+    pub fn notify(&self, plugin: PluginId, message: String, tone: PluginTone) {
+        let _ = self.engine.send(Incoming::PluginNotice(plugin, message, tone));
     }
 }
 
@@ -196,10 +224,24 @@ impl Engine {
         }
     }
 
-    pub(crate) fn on_plugins(&mut self, from: FromPart<(PluginRequest, Due), Plugins>) {
+    pub(crate) fn on_plugins(&mut self, from: FromPart<ForPlugins, Plugins>) {
+        let serves = matches!(from, FromPart::Serving(_));
         if let Some(plugins) = self.plugins.hear(from) {
             self.emit(&Event::Plugins { plugins });
         }
+        // Interfaces may show some already.
+        if serves {
+            self.tell_shown(self.clients.plugin_views());
+        }
+    }
+
+    /// The plugins there are, and how they are.
+    pub(crate) fn plugins_now(&self) -> &Plugins {
+        &self.plugins.state
+    }
+
+    pub(crate) fn tell_shown(&self, views: BTreeSet<PluginViewIn>) {
+        let _ = self.plugins.ask(ForPlugins::Shown(views));
     }
 
     pub(crate) fn on_visited_screen(&self, pane: PaneId) {
@@ -231,7 +273,21 @@ impl Engine {
     }
 
     pub(crate) fn plugin_request(&self, due: Due, request: PluginRequest) {
-        if let Err((_, due)) = self.plugins.pass((request, due)) {
+        self.for_plugins(ForPlugins::Asked(request, due));
+    }
+
+    /// What the plugin `client` is wants to show.
+    pub(crate) fn ui_request(&self, due: Due, request: UiRequest) {
+        match self.clients.get(due.client()).and_then(Viewer::plugin) {
+            Some(plugin) => self.for_plugins(ForPlugins::Ui(plugin.clone(), request, due)),
+            None => due.fail(ErrorCode::NotAllowed, "Only a plugin can do that"),
+        }
+    }
+
+    fn for_plugins(&self, request: ForPlugins) {
+        if let Err(ForPlugins::Asked(_, due) | ForPlugins::Ui(_, _, due)) =
+            self.plugins.pass(request)
+        {
             due.fail(ErrorCode::NotAllowed, "This floon runs no plugins");
         }
     }

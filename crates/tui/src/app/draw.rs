@@ -17,7 +17,7 @@ use crate::{
     Result,
     animation::Anim,
     geometry::ScreenLayout,
-    hit::{GitCount, Hit, HitMap, ShellButton},
+    hit::{GitCount, Hit, HitMap, PluginSpot, ShellButton},
     screen_guard::ScreenGuard,
     sheets::SheetView,
     views::{self, ViewContext, diff_view::DiffViewer, empty::Starters},
@@ -86,6 +86,7 @@ impl App {
             || self.commits.is_some()
             || self.diff.is_some()
             || self.connection_dialog.is_some()
+            || self.question.is_some()
     }
 
     /// What the engine published last.
@@ -242,6 +243,11 @@ impl App {
         // The table or console shown in place of the terminals, if one is.
         let sheet = self.snapshot().active_tab().and_then(|tab| Some((tab.id, tab.sheet()?)));
         let sheet = sheet.map(|(tab, sheet)| (tab, sheet.clone()));
+        // Or a plugin's view, and why there may be none.
+        let page = self.snapshot().active_tab().and_then(|tab| tab.page());
+        let page = page.map(|page| {
+            views::tools::waits(self.plugins.view(&page.view).map(|(plugin, _)| plugin))
+        });
         let mut shown = Shown::default();
         let previous = std::mem::take(&mut self.shown);
         // Whether the window changed its size after the layout was made:
@@ -262,7 +268,22 @@ impl App {
                 cursor = views::panes::render(&layout, buf, &ctx, &mut hits);
                 // A table or a console in place of the terminals, under
                 // the tabs; until its database is known, what it waits for.
-                let table_shown = sheet.is_some();
+                let table_shown = sheet.is_some() || page.is_some();
+                if let Some(waits) = &page {
+                    cursor = None;
+                    let focused = !tools.focused();
+                    let viewer = tools.plugins.viewer(PluginSpot::Page);
+                    let card = layout.tab_card;
+                    views::plugin_view::page(
+                        viewer,
+                        card,
+                        focused,
+                        waits.as_deref(),
+                        buf,
+                        &ctx,
+                        &mut hits,
+                    );
+                }
                 if let Some((tab, sheet)) = &sheet {
                     let card = layout.tab_card;
                     let project = ctx.state.active_project().map(|project| project.id);
@@ -373,6 +394,10 @@ impl App {
                 if let Some(dialog) = &self.connection_dialog {
                     cursor = views::connection_dialog::render(dialog, screen, buf, &ctx, &mut hits);
                     shown.connection = Some(dialog.area(screen));
+                }
+                if let Some(question) = &self.question {
+                    cursor = views::question_dialog::render(question, screen, buf, &ctx, &mut hits);
+                    shown.question = Some(question.area(screen));
                 }
                 if let Some(phone) = &self.phone {
                     let (area, typing) =
@@ -533,6 +558,7 @@ fn animate_new(
         (Anim::Dialog, shown.commits, previous.commits),
         (Anim::Dialog, shown.diff, previous.diff),
         (Anim::Dialog, shown.connection, previous.connection),
+        (Anim::Dialog, shown.question, previous.question),
     ] {
         if let Some(area) = now.filter(|_| now != before) {
             animations.appear(key, area);

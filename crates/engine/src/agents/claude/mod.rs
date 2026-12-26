@@ -42,6 +42,10 @@ impl Agent for Claude {
         "claude"
     }
 
+    fn start_with(&self, prompt: &str) -> String {
+        format!("claude -- {prompt}")
+    }
+
     fn resume(&self, id: &str) -> String {
         format!("claude --resume {id}")
     }

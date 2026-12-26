@@ -6,13 +6,14 @@ describes it.
 
 ## Plugins
 
-Plugins [run](develop/plugins.md), hear what happens, and have commands and
-settings. Next, in this order ([design](design/plugins.md#to-come)):
+Plugins [run](develop/plugins.md), hear what happens, have commands and
+settings, and show panels, pages, marks and questions. Next, in this order ([design](design/plugins.md#to-come)):
 
-- Panels, tabs, marks, notices and questions, drawn by each interface.
 - A Plugins dialog, with their settings.
 - Installing from a git address, with updates.
 - A public list on floon.dev, with search in floon.
+- Trees and Markdown in what plugins show, web pages, themes, and asking
+  plugins before something happens, as plugins need them.
 
 ## Several interfaces at once
 

@@ -96,6 +96,22 @@ switch (does) {
     }, 1);
     break;
   }
+  case "show": {
+    // As much as fits in its panel, as often as it can.
+    let count = 0;
+    floon.view("all", () => {
+      setTimeout(() => floon.refresh("all"));
+      count++;
+      const rows = Array.from({ length: 2000 }, (_, row) => ({ title: `Row ${row} of ${count}`, detail: "x".repeat(60), status: "busy" as const }));
+      return { type: "list", rows };
+    });
+    // Nor does it stop telling and asking.
+    for (let i = 0; i < 50; i++) {
+      floon.notify(`Notice ${i}`).catch(() => {});
+      floon.ask({ title: `Question ${i}?` }).catch(() => {});
+    }
+    break;
+  }
   case "long_line":
     process.stdout.write("x".repeat(5_000_000));
     break;

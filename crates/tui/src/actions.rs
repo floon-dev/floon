@@ -6,8 +6,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use model::{Axis, PaneId, ProjectId, TabId, Target};
-use protocol::{Command, EntryKind, PluginId, PluginTarget, SyncMode, ViewCommand};
+use model::{Axis, PaneId, PluginView, ProjectId, TabId, Target};
+use protocol::{Command, EntryKind, PluginId, PluginTarget, PluginViewIn, SyncMode, ViewCommand};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
@@ -88,6 +88,16 @@ pub enum Action {
         command: String,
         at: PluginTarget,
     },
+    /// Show a view of a plugin's: its panel, or its tab in the project.
+    OpenPluginView {
+        view: PluginView,
+        project: Option<ProjectId>,
+    },
+    /// Do something offered in a view of a plugin's.
+    ActInPlugin {
+        at: PluginViewIn,
+        action: String,
+    },
     /// List the plugins' commands, to run one for this.
     ListPluginCommands(PluginTarget),
     /// Quit after confirmation if programs are running.
@@ -116,6 +126,8 @@ impl Action {
             Self::RunPlugin { at, .. } | Self::ListPluginCommands(at) => {
                 at.pane.map(Target::Pane).or(at.project.map(Target::Project))
             }
+            Self::OpenPluginView { project, .. } => project.map(Target::Project),
+            Self::ActInPlugin { at, .. } => Some(Target::Project(at.project)),
             Self::CloseTab(tab) | Self::Sheet { tab, .. } => Some(Target::Tab(*tab)),
             Self::NewProject
             | Self::Pair(_)

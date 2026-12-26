@@ -5,7 +5,7 @@
 //! The answers are data, not wording: how to put them is up to each
 //! interface.
 
-use model::{PaneId, Project, ProjectId, Tab, Target, View, Workspace};
+use model::{Body, PaneId, Project, ProjectId, Tab, Target, View, Workspace};
 
 use serde::{Deserialize, Serialize};
 
@@ -191,15 +191,18 @@ impl<'a> Snapshot<'a> {
             .unwrap_or_else(|| "shell".to_owned())
     }
 
-    /// Name shown for a tab: the user's name, else its sheet's, else its
-    /// focused pane's label.
+    /// Name shown for a tab: the user's name, else its sheet's or page's,
+    /// else its focused pane's label.
     #[must_use]
     pub fn tab_label(&self, tab: &Tab) -> String {
-        tab.name.clone().unwrap_or_else(|| match (tab.sheet(), self.view.focused_in(tab)) {
-            (Some(sheet), _) => sheet.label().to_owned(),
-            (None, Some(pane)) => self.pane_label(pane),
-            (None, None) => String::new(),
-        })
+        let label = || match &tab.body {
+            Body::Sheet { sheet } => sheet.label().to_owned(),
+            Body::Page { page } => page.title.clone(),
+            Body::Terminals { .. } => {
+                self.view.focused_in(tab).map(|pane| self.pane_label(pane)).unwrap_or_default()
+            }
+        };
+        tab.name.clone().unwrap_or_else(label)
     }
 
     /// The name the user gave, which renaming starts from; derived labels

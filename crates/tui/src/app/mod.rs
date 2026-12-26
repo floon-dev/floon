@@ -10,6 +10,7 @@ mod keyboard;
 mod mouse;
 mod perform;
 mod phone;
+mod plugin_ui;
 mod plugins;
 mod requests;
 mod share;
@@ -29,7 +30,7 @@ use futures::StreamExt;
 use model::{PaneId, PanelKind, PersonId, ProjectId, TabId, View, Workspace};
 use protocol::{
     Activity, AgentSessions, Answer, Command, DatabaseReply, ErrorCode, Event, Failure, PaneInput,
-    RequestId, SyncState, UpdateProgress, UpdateRequest, Updates, WindowUse,
+    RequestId, SyncState, UpdateProgress, UpdateRequest, Updates, ViewCommand, WindowUse,
 };
 use ratatui::layout::{Position, Rect};
 use screen::{CursorShape, GridSize, MouseButton};
@@ -50,12 +51,14 @@ use crate::{
     views::{
         changes::Part,
         commits_dialog::CommitsDialog,
+        connection_dialog::ConnectionDialog,
         dialog::Dialog,
         diff_view::DiffViewer,
         menu::Menu,
         phone::PhoneDialog,
         picker::{Choice, Picker},
         placement::Offset,
+        question_dialog::QuestionDialog,
         screenshots::Shelf,
         share::ShareDialog,
         sidebar::ProjectList,
@@ -182,6 +185,10 @@ enum Drag {
         pane: DiffPane,
         grab: u16,
     },
+    /// Moving the scrollbar thumb of a plugin's tab.
+    PageScrollbar {
+        grab: u16,
+    },
     /// Moving a pane's scrollbar thumb, held `grab` rows below its top.
     Scrollbar {
         pane: PaneId,
@@ -223,6 +230,7 @@ struct Shown {
     commits: Option<Rect>,
     diff: Option<Rect>,
     connection: Option<Rect>,
+    question: Option<Rect>,
     phone: Option<Rect>,
     share: Option<Rect>,
     join: Option<Rect>,
@@ -263,8 +271,13 @@ struct App {
     plugin_keys: PluginKeys,
     /// The user's plugins, as floon last told.
     plugins: Arc<protocol::Plugins>,
-    /// Commands of plugins not done yet, each with its plugin's name.
-    plugin_runs: HashMap<RequestId, String>,
+    /// Commands of plugins not done yet, each with its plugin's name, and
+    /// the view it was chosen in.
+    plugin_runs: HashMap<RequestId, (String, Option<protocol::PluginViewIn>)>,
+    /// The question of a plugin's that shows.
+    question: Option<QuestionDialog>,
+    /// The questions answered here that floon still lists.
+    answered: HashSet<u64>,
     hide_key: Option<KeyBinding>,
     /// The screenshots to paste with a click.
     shelf: Shelf,
@@ -327,7 +340,7 @@ struct App {
     /// What the tabs of tables and consoles show.
     sheets: crate::sheets::Sheets,
     /// The dialog that adds or changes a database, when open.
-    connection_dialog: Option<crate::views::connection_dialog::ConnectionDialog>,
+    connection_dialog: Option<ConnectionDialog>,
     on_quit: OnQuit,
     /// The git operations asked for and not answered yet.
     git_asks: HashMap<protocol::RequestId, git::GitAsk>,
@@ -404,6 +417,8 @@ impl App {
             plugin_keys,
             plugins: Arc::default(),
             plugin_runs: HashMap::new(),
+            question: None,
+            answered: HashSet::new(),
             hide_key,
             shelf: Shelf::new(picker),
             theme: *theme,
@@ -502,6 +517,7 @@ impl App {
                         continue;
                     }
                 }
+                self.follow_questions();
                 self.draw(guard)?;
                 drawn_at = Instant::now();
                 needs_draw = false;
@@ -548,10 +564,7 @@ impl App {
                     if self.animations.is_running() => {
                     needs_draw = true;
                 }
-                () = tokio::time::sleep_until((drawn_at + SPINNER_FRAME).into()), if self.agent_working()
-                || self.tools.changes.is_busy()
-                || self.connection_dialog.as_ref().is_some_and(crate::views::connection_dialog::ConnectionDialog::is_busy)
-                || self.updates.busy() => {
+                () = tokio::time::sleep_until((drawn_at + SPINNER_FRAME).into()), if self.spins() => {
                     needs_draw = true;
                 }
                 () = sleep_until(tooltip_due), if tooltip_due.is_some() => {
@@ -577,6 +590,15 @@ impl App {
             return Ok(Ended::Quit);
         }
         Ok(Ended::Stopped)
+    }
+
+    /// Whether something on screen needs frames for its spinner.
+    fn spins(&self) -> bool {
+        self.agent_working()
+            || self.tools.changes.is_busy()
+            || self.tools.plugins.is_busy()
+            || self.connection_dialog.as_ref().is_some_and(ConnectionDialog::is_busy)
+            || self.updates.busy()
     }
 
     /// Closes the window: floon ends with it, or goes on.
@@ -644,8 +666,9 @@ impl App {
                 let shown = self.view.active_tab(&self.workspace).map(|tab| tab.id);
                 if shown != before {
                     self.keep_console_text(true);
-                    // A table or console shown takes the keys.
-                    if self.shown_sheet_tab().is_some() {
+                    // A table, a console or a plugin's tab shown takes the
+                    // keys.
+                    if self.shown_sheet_tab().or(self.shown_page_tab()).is_some() {
                         self.tools.focus(None);
                     }
                 }
@@ -713,6 +736,10 @@ impl App {
             Event::Sync { sync } => self.on_sync(sync),
             Event::Devices { devices } => self.on_devices(devices),
             Event::Plugins { plugins } => self.on_plugins(plugins),
+            Event::PluginView { at, content } => return self.on_plugin_view(&at, content),
+            Event::PluginNotice { plugin, message, tone } => {
+                self.on_plugin_notice(&plugin, &message, tone);
+            }
             Event::Visits { visits } => self.on_visits(visits),
             Event::Joined { ask, person } => {
                 self.on_joined(ask, person);
@@ -743,7 +770,11 @@ impl App {
             Answer::Disk(reply) => return self.on_disk_answer(request, Ok(reply)),
             Answer::Found(found) => return self.tools.files.search.answered_by(request, found),
             Answer::PluginRan(ran) => {
-                return self.on_plugin_ran(request, ran.message.as_deref(), ToastKind::Info);
+                let known = self.on_plugin_ran(request, ran.message.as_deref(), ToastKind::Info);
+                if let Some(target) = ran.show.filter(|_| known) {
+                    self.engine.send(ViewCommand::to(target).into());
+                }
+                return known;
             }
             Answer::Failed(failure) => return self.on_failure(request, failure),
             // What they opened or changed is told as an event before; the
@@ -757,6 +788,7 @@ impl App {
             | Answer::File(_)
             | Answer::Invited(_)
             | Answer::PluginAdded(_)
+            | Answer::PluginAnswered(_)
             | Answer::Asked(_) => return false,
         }
         true
@@ -857,6 +889,7 @@ impl App {
         self.tools.changes.rebuild(&self.tools.files.changes);
         self.send_file_query();
         self.refresh_database();
+        self.follow_plugin_views();
     }
 
     /// Asks the engine for the matches of the file search, if it has a new
@@ -965,6 +998,8 @@ impl App {
                 settings.paste(&text);
                 dialog.error = None;
             }
+        } else if let Some(question) = &mut self.question {
+            question.paste(&text);
         } else if let Some(dialog) = &mut self.connection_dialog {
             dialog.paste(&text);
         } else if let Some(tab) = self.shown_sheet() {

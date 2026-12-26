@@ -447,6 +447,8 @@ pub struct Icons {
     pub table: &'static str,
     pub view: &'static str,
     pub key: &'static str,
+    /// A plugin's tab.
+    pub plugin: &'static str,
     /// Marks a table's filter, and its order.
     pub filter: &'static str,
     /// Runs a statement; a query console; what may only be read.
@@ -493,6 +495,7 @@ impl Icons {
         table: "▦",
         view: "◇",
         key: "⚷",
+        plugin: "❖",
         filter: "▿",
         run: "▶",
         console: "⌨",
@@ -533,6 +536,7 @@ impl Icons {
         table: "\u{f525}",          // oct-table
         view: "\u{f441}",           // oct-eye
         key: "\u{f43d}",            // oct-key
+        plugin: "\u{f492}",         // oct-plug
         filter: "\u{f4d7}",         // oct-filter
         run: "\u{f500}",            // oct-play
         console: "\u{f44f}",        // oct-code
@@ -605,6 +609,7 @@ mod tests {
             table,
             view,
             key,
+            plugin,
             filter,
             run,
             console,
@@ -642,6 +647,7 @@ mod tests {
             table,
             view,
             key,
+            plugin,
             filter,
             run,
             console,

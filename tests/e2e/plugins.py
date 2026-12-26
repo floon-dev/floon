@@ -136,12 +136,13 @@ def life():
         f.see("project$", window="second")
         f.quit("second")
         f.is_("early", "running")
-        # The guide's own example is right.
+        # The guide's own programs are right.
         guide = f.plugin("docs")
         assert "](../" not in guide and "agent.prompt" in f.plugin("docs", "--reference")
-        (f.project / "early/main.ts").write_text(re.search("```ts\n(.*?)```", guide, re.S)[1])
-        assert "Right" in f.plugin("check", "early")
-        for plugin in ("notifier", "notifier-php", "test-runner", "troublemaker"):
+        for example in re.findall("```ts\n(import .*?)```", guide, re.S):
+            (f.project / "early/main.ts").write_text(example)
+            assert "Right" in f.plugin("check", "early"), example
+        for plugin in ("notifier", "notifier-php", "test-runner", "troublemaker", "pull-requests", "task-board"):
             assert "Right" in f.plugin("check", f.copy(plugin))
 
 
@@ -156,7 +157,7 @@ def limits():
         assert not (f.data / "plugins/data/troublemaker/escaped").exists()
         for allowed in ("data", "web", "own"):
             assert came.pop(allowed) == "ok", (allowed, came, f.log("troublemaker"))
-        assert came.pop("told") == ["workspace.changed"] and came.pop("rights") == ["workspace.read", "files.read", "git.read"]
+        assert came.pop("told") == ["workspace.changed"] and came.pop("rights") == ["ui", "workspace.read", "files.read", "git.read"]
         for name in ("prompt", "rename", "plugins", "stop", "screens",
                      "folder_outside", "find_outside", "file_outside", "own_repository"):
             assert came.pop(name) == "not_allowed", (name, came)
@@ -197,6 +198,23 @@ def trouble():
         quick("flood")
         logs = f.state / "logs/plugins"
         assert sum(log.stat().st_size for log in logs.iterdir()) < 3 << 20
+        # A panel that shows 2000 other rows whenever it can, and asks all
+        # the while: five questions are left, answered one by one.
+        goes("show")
+        f.is_("troublemaker", "running")
+        for n in range(5):
+            f.see(f"Question {n}?")
+            time.sleep(0.6)
+            f.key("Escape")
+            f.gone(f"Question {n}?")
+        assert "Question" not in f.screen()
+        f.click("▾", within=(115, 150))
+        f.see("Row 0 of")
+        f.click("project$")
+        quick("show")
+        f.click("FILES")
+        f.gone("Row 0 of")
+        f.click("project$")
         goes("hang")
         f.is_("troublemaker", "running")
         quick("hang")
@@ -280,7 +298,7 @@ def commands():
         f.gone(passed, 15)
         # The list, by a search.
         f.key("M-x")
-        f.see("Plugin commands", "Test runner")
+        f.see("Search commands", "Test runner")
         f.type("tests runner")
         f.see("Run the tests")
         f.key("Enter")
@@ -307,7 +325,7 @@ def commands():
         f.plugin("add", many, "--yes")
         f.click("project$", button=2)
         f.click("More commands…")
-        f.see("Plugin commands")
+        f.see("Search commands")
         f.type("command 8")
         f.gone("Command 7")
         f.key("Enter")
@@ -403,6 +421,263 @@ def used():
         assert "for nothing" in f.plugin("run", "helper", "say")
 
 
+class GitHub(HTTPServer):
+    """As much of GitHub as the pull requests need."""
+
+    class Answers(BaseHTTPRequestHandler):
+        def do_GET(self):
+            github, path, _, query = self.server, *self.path.partition("?")
+            github.asked.append(self.path)
+            if github.limited:
+                return self.answer({"message": "API rate limit exceeded"}, 403, {"x-ratelimit-remaining": "0"})
+            if path == "/repos/me/shop/pulls":
+                asked = dict(part.split("=") for part in query.split("&"))
+                size, page = int(asked["per_page"]), int(asked["page"])
+                return self.answer(github.pulls[size * (page - 1):size * page])
+            if sha := re.fullmatch("/repos/me/shop/commits/(.*)/check-runs", path):
+                return self.answer({"check_runs": github.checks.get(sha[1], [])})
+            self.answer({"message": "Not Found"}, 404)
+
+        def do_PUT(self):
+            number = int(self.path.split("/")[-2])
+            if self.headers["Authorization"] != "Bearer gh_test":
+                return self.answer({"message": "Requires authentication"}, 401)
+            self.server.pulls = [pull for pull in self.server.pulls if pull["number"] != number]
+            self.answer({"merged": True})
+
+        def answer(self, said, status=200, headers=None):
+            body = json.dumps(said).encode()
+            self.send_response(status)
+            for name, value in {"Content-Length": len(body), **(headers or {})}.items():
+                self.send_header(name, str(value))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_):
+            pass
+
+    def handle_error(self, *_):
+        """A plugin that ends does not wait for answers."""
+
+    def __init__(self):
+        super().__init__(("127.0.0.1", 0), self.Answers)
+        pull = lambda number, title: {"number": number, "title": title, "draft": False, "user": {"login": "ada"},
+                                      "head": {"sha": f"sha{number}"}}
+        self.pulls = [pull(50 - n, f"Change {50 - n}") for n in range(45)]
+        self.pulls[0]["title"], self.pulls[1]["title"] = "Fix the login", "Start faster"
+        run = lambda name, status, conclusion=None: {"name": name, "status": status, "conclusion": conclusion}
+        self.checks = {"sha50": [run("tests", "completed", "failure"), run("lint", "completed", "success")],
+                       "sha49": [run("tests", "completed", "success"), run("build", "in_progress")]}
+        self.asked, self.limited = [], False
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+
+def panel():
+    """A panel beside floon's own: what it shows, choosing in it with keys
+    and the mouse, marks, questions, and what goes wrong with it."""
+    github = GitHub()
+    with Plugins("plugin-panel") as f:
+        f.start()
+        f.see("project$")
+        folder = f.copy("pull-requests")
+        for file in (folder / "plugin.toml", folder / "main.ts"):
+            text = file.read_text().replace("https://api.github.com", f"http://127.0.0.1:{github.server_port}")
+            file.write_text(text.replace("api.github.com", f"127.0.0.1:{github.server_port}"))
+        f.plugin("add", folder, "--yes")
+        assert not f.listed("pull-requests")["full_access"]
+        # Beside Files there is room for its sign only.
+        f.click("▾", within=(115, 150))
+        f.see("Shows the pull requests")
+        assert not github.asked, "nothing is fetched before it is chosen"
+        f.click("Choose one")
+        f.see("Which repository?", "On GitHub, as owner/name.")
+        f.type("me/shop")
+        time.sleep(0.6)
+        f.key("Enter")
+        f.see("ME/SHOP", "✗ Fix the", "Start faster", "#50 ada")
+        # On the project, and apart.
+        f.see("1 failed", "20 pulls")
+        # Only what shows is fetched, page by page.
+        f.click("ME/SHOP")
+        f.key("End")
+        f.see("Show more")
+        f.key("Left", "Left", "Enter")
+        f.see("40 pulls")
+        # The keys go through the rows, and Enter unfolds one.
+        f.key("Home", "Enter")
+        f.key("End")
+        f.see("CHECKS OF #50", "tests", "failure", "success")
+        f.key("Home", "Enter")
+        f.key("End")
+        f.gone("CHECKS OF #50")
+        # A menu, and a question; what fails is said.
+        f.key("Home", "Space")
+        f.see("Merge…")
+        f.key("Enter")
+        f.see("Merge #50?")
+        # One that just came up takes no answer yet.
+        time.sleep(0.6)
+        f.click("Cancel")
+        f.gone("Merge #50?")
+        f.click("Fix the", button=2)
+        f.click("Merge…")
+        f.see("Merge #50?")
+        time.sleep(0.6)
+        f.click("Cancel", dx=10)
+        f.see("Pull requests: Requires authentication")
+        f.plugin("set", "pull-requests", "token", input="gh_test\n")
+        f.gone("Requires authentication", 15)
+        f.click("Fix the", button=2)
+        f.click("Merge…")
+        f.see("Merge #50?")
+        time.sleep(0.6)
+        f.key("Enter")
+        f.see("#50 is merged")
+        f.gone("Fix the")
+        f.gone("1 failed")
+        # Esc gives the keys back to the terminal.
+        f.click("ME/SHOP")
+        f.key("Escape")
+        f.run("echo typed-$((1+1))")
+        f.see("typed-2")
+        # It says what went wrong, and goes on once it can.
+        github.limited = True
+        f.click("ME/SHOP")
+        f.key("End")
+        f.click("Refresh")
+        f.see("limit is reached")
+        # Hidden, it asks for nothing; another tool comes back at once.
+        f.click("FILES")
+        f.gone("limit is reached")
+        github.limited = False
+        asked = len(github.asked)
+        f.click("▾", within=(115, 150))
+        f.see("limit is reached")
+        f.plugin("restart", "pull-requests")
+        f.see("ME/SHOP")
+        assert len(github.asked) > asked
+        # Turned off, its panel and marks are gone, and Files shows.
+        f.plugin("disable", "pull-requests")
+        f.gone("PULLS")
+        f.see("Search files")
+        f.gone("20 pulls")
+        f.plugin("enable", "pull-requests")
+        f.see("PULLS", "ME/SHOP", "20 pulls")
+        # Once it stays off, that is said where it showed.
+        (folder / "main.ts").write_text("import 'floon'; process.exit(3);")
+        f.see("does not run", timeout=40)
+        f.quit()
+
+
+def page():
+    """A tab of a plugin's: opened from menus, with forms, kept over a
+    restart, shown in two windows at once."""
+    with Plugins("plugin-page") as f:
+        f.start()
+        f.see("project$")
+        f.plugin("add", f.copy("task-board"), "--yes")
+        # It starts once it is used.
+        f.is_("task-board", "waiting")
+        f.key("M-x")
+        f.type("open tasks")
+        f.see("Open Tasks")
+        f.key("Enter")
+        f.see("TO DO (0)", "New task")
+        f.is_("task-board", "running")
+        f.key("Down", "Enter")
+        f.see("New task", "Lane", "Hours")
+        time.sleep(0.6)
+        f.type("Write the guide")
+        f.key("Tab", "Right", "Tab", "End", "BSpace")
+        f.type("x")
+        f.key("Enter")
+        f.see("Hours is a whole number")
+        f.key("BSpace")
+        f.type("3")
+        f.key("Tab", "Space", "Enter")
+        f.see("DOING (1)", "! Write the guide", "3 h")
+        # Its command, for the project of the terminal.
+        f.click("1 tasks", within=(0, 40), button=2)
+        f.click("Add a task…")
+        f.see("New task", "Lane")
+        time.sleep(0.6)
+        f.type("Ship it")
+        f.key("Enter")
+        f.see("TO DO (1)", "Ship it", "2 tasks")
+        # A row's menu moves it.
+        f.click("Ship it", button=2)
+        f.click("Move to Doing")
+        f.see("DOING (2)", "TO DO (0)")
+        # Cancelled, nothing changes.
+        f.click("Ship it")
+        f.see("Change the task")
+        time.sleep(0.6)
+        f.key("Escape")
+        f.gone("Change the task")
+        # A terminal beside it, from its menu, and back.
+        f.click("Ship it", button=2)
+        f.click("Write notes")
+        f.gone("DOING (2)")
+        f.see("notes-3", "Notes 2")
+        f.run("to the shop")
+        f.until(lambda: (f.project / "notes-2.md").exists() and "shop" in (f.project / "notes-2.md").read_text(), "noted")
+        f.key("C-c")
+        f.gone("Notes 2")
+        f.click("Tasks", within=(40, 200))
+        f.see("DOING (2)")
+        # It is there after a restart, with its tasks.
+        f.quit()
+        f.start()
+        f.see("DOING (2)", "Ship it", timeout=20)
+        # The tab closes as others do.
+        f.key("M-w")
+        f.gone("DOING (2)")
+        f.quit()
+
+
+def service():
+    """With floon as a service, a page goes on without its window, and rests
+    while nobody looks."""
+    with Plugins("plugin-service") as f:
+        f.serve()
+        folder = f.copy("task-board")
+        f.plugin("add", folder, "--yes")
+
+        def open_window():
+            f.start()
+            f.see("1 project")
+            # It is told of the plugins right after what is on screen.
+            time.sleep(0.5)
+
+        open_window()
+        f.key("M-x")
+        f.type("open tasks")
+        f.see("Open Tasks")
+        f.key("Enter")
+        f.click("New task")
+        f.see("Hours")
+        time.sleep(0.6)
+        f.type("Kept")
+        f.key("Enter")
+        f.see("TO DO (1)", "Kept")
+        # A question outlives the window it was asked in.
+        f.click("New task")
+        f.see("Hours")
+        f.kill()
+        open_window()
+        f.see("Hours")
+        time.sleep(0.6)
+        f.type("Asked before")
+        f.key("Enter")
+        f.see("TO DO (2)", "Asked before")
+        f.quit()
+        f.is_("task-board", "waiting", timeout=45)
+        assert not ours(folder)
+        open_window()
+        f.see("TO DO (2)", "Kept")
+        f.quit()
+
+
 class Ntfy(HTTPServer):
     """Takes what the notifiers post."""
 
@@ -437,7 +712,7 @@ def notifiers(f, ntfy):
 
 
 def agent(name):
-    from agents import delete, prompt, sessions, start_agent
+    from agents import answered, delete, prompt, sessions, start_agent
     ntfy = Ntfy()
     with Plugins(f"plugin-{name}", real_home=True) as f:
         f.start()
@@ -461,13 +736,33 @@ def agent(name):
             time.sleep(10)
             log = f.log("test-runner")
             assert log.count("Sent to the agent") == 2 and log.count("Not sent again") == 1, log
+            f.plugin("disable", "test-runner")
+            # A new one starts with a task of the board's.
+            f.plugin("add", f.copy("task-board"), "--yes")
+            f.key("M-x")
+            f.type("open tasks")
+            f.see("Open Tasks")
+            f.key("Enter")
+            f.click("New task")
+            f.see("Hours")
+            time.sleep(0.6)
+            f.type("Reply with just the word it's-ping, no tools.")
+            f.key("Enter")
+            f.click("Reply with just", button=2)
+            f.click("Give to an agent")
+            f.see("Which agent?")
+            time.sleep(0.6)
+            f.click({"claude": "claude_code", "opencode": "open_code"}.get(name, name))
+            f.key("Enter")
+            f.gone("Which agent?")
+            f.until(lambda: answered(f, "it's-ping"), "the task answered", 90)
         finally:
             made = sessions(f)
             f.kill()
             delete(f, made)
 
 
-SCENARIOS = [life, limits, trouble, crashes, ends, commands, settings, used]
+SCENARIOS = [life, limits, trouble, crashes, ends, commands, settings, used, panel, page, service]
 AGENTS = ["claude", "codex", "opencode", "antigravity"]
 
 

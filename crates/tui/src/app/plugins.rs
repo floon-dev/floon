@@ -18,10 +18,10 @@ use crate::{
 };
 
 /// How long what a plugin says shows: it may come as a surprise.
-const SAID_FOR: Duration = Duration::from_secs(6);
+pub(super) const SAID_FOR: Duration = Duration::from_secs(6);
 
 /// The plugins' commands a menu has room for; the list has all.
-const IN_MENU: usize = 6;
+pub(super) const IN_MENU: usize = 6;
 
 impl App {
     pub(super) fn on_plugins(&mut self, plugins: Arc<Plugins>) {
@@ -31,6 +31,12 @@ impl App {
         if let Some(picker) = &mut self.picker {
             picker.clamp(total, rows);
         }
+        self.follow_plugin_views();
+    }
+
+    pub(super) fn plugin_name(&self, plugin: &PluginId) -> String {
+        let known = self.plugins.plugins.iter().find(|known| known.id == *plugin);
+        known.map_or_else(|| plugin.to_string(), |known| known.about.name.clone())
     }
 
     /// The plugins' entries of a menu, to put below floon's own.
@@ -90,7 +96,12 @@ impl App {
             return false;
         }
         if self.commands_key.is_some_and(|binding| binding.matches(key)) {
-            let some = self.plugins.commands().next().is_some();
+            let some = self.plugins.commands().next().is_some()
+                || self
+                    .plugins
+                    .plugins
+                    .iter()
+                    .any(|known| known.enabled && !known.views.is_empty());
             if some {
                 self.picker = Some(Picker::plugin_commands(self.here()));
             }
@@ -107,21 +118,24 @@ impl App {
     }
 
     pub(super) fn run_plugin(&mut self, plugin: PluginId, command: String, at: PluginTarget) {
-        let known = self.plugins.plugins.iter().find(|known| known.id == plugin);
-        let name = known.map_or_else(|| plugin.to_string(), |known| known.about.name.clone());
+        let name = self.plugin_name(&plugin);
         let run = PluginRequest::Run { plugin, command, at };
         let request = self.engine.send(Command::Plugin(run));
-        self.plugin_runs.insert(request, name);
+        self.plugin_runs.insert(request, (name, None));
     }
 
-    /// Says what came of a plugin's command; whether `request` was one.
+    /// Says what came of a plugin's command, or of what was chosen in a
+    /// view; whether `request` was one.
     pub(super) fn on_plugin_ran(
         &mut self,
         request: RequestId,
         said: Option<&str>,
         kind: ToastKind,
     ) -> bool {
-        let Some(name) = self.plugin_runs.remove(&request) else { return false };
+        let Some((name, view)) = self.plugin_runs.remove(&request) else { return false };
+        if let Some(view) = view {
+            self.tools.plugins.acted(&view);
+        }
         if let Some(said) = said {
             self.toasts.push(Toast::new(format!("{name}: {said}"), kind).lasting(SAID_FOR));
         }

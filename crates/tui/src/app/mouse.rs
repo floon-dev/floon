@@ -18,7 +18,10 @@ use screen::{MouseAction, MouseButton, MouseInput, Scroll};
 use super::{App, Drag, disk::FileMenu};
 use crate::{
     actions::{self, Action, MenuEntry},
-    hit::{DialogButton, GitCount, Hit, Movable, PaneButton, SheetHit, ShellButton},
+    hit::{
+        DialogButton, GitCount, Hit, Movable, PaneButton, PluginHit, PluginSpot, SheetHit,
+        ShellButton,
+    },
     input::{modifiers, mouse_button},
     pointer::Pointer,
     selection::Selection,
@@ -141,6 +144,10 @@ impl App {
             self.project_list.scroll(delta);
         } else if self.layout.panel(PanelKind::Tools).is_some_and(|p| p.card.contains(at)) {
             self.tool_list().0.by(delta * 3);
+        } else if let Some(Hit::Plugin(spot, _)) = hit {
+            if let Some(viewer) = self.tools.plugins.viewer(spot) {
+                viewer.list().0.by(delta * 3);
+            }
         } else if let Some(Hit::PaneBody(pane)) = hit
             && let Some((x, y)) = self.pane_cell(pane, mouse)
         {
@@ -211,6 +218,10 @@ impl App {
                 }
                 _ => false,
             };
+        }
+        if self.question.is_some() {
+            self.on_question_press(hit);
+            return false;
         }
         if self.connection_dialog.is_some() {
             self.on_connection_press(hit);
@@ -473,6 +484,15 @@ impl App {
                 self.tools.focus(Some(tool));
                 Action::Command(ViewCommand::SelectTool { tool }.into())
             }
+            Hit::PluginPanel(several) => {
+                self.press_plugin_panels(several);
+                return false;
+            }
+            Hit::Plugin(spot, part) => {
+                let at = Position::new(mouse.column, mouse.row);
+                self.on_plugin_view_press(spot, part, at);
+                return false;
+            }
             Hit::ResetFolders => Action::Command(ViewCommand::ResetFolders.into()),
             Hit::Branch(index) => {
                 self.open_branches(index);
@@ -528,7 +548,8 @@ impl App {
             | Hit::Share(_)
             | Hit::JoinClose
             | Hit::PairClose
-            | Hit::Connection(_) => {
+            | Hit::Connection(_)
+            | Hit::Question(_) => {
                 return false;
             }
         };
@@ -571,6 +592,8 @@ impl App {
                 | Hit::ToolScrollbar
                 | Hit::ResetFolders
                 | Hit::Database(_)
+                | Hit::Plugin(PluginSpot::Panel, _)
+                | Hit::PluginPanel(_)
                 | Hit::Tool(_)
         );
         if !in_tools {
@@ -718,6 +741,12 @@ impl App {
             Some(Drag::ToolScrollbar { grab }) => {
                 let (list, total) = self.tool_list();
                 list.drag(mouse.row, grab, total);
+            }
+            Some(Drag::PageScrollbar { grab }) => {
+                if let Some(viewer) = self.tools.plugins.viewer(PluginSpot::Page) {
+                    let (list, total) = viewer.list();
+                    list.drag(mouse.row, grab, total);
+                }
             }
             Some(Drag::Move { which, from, start }) => {
                 let by = (
@@ -912,7 +941,8 @@ impl App {
     /// The list the tools panel shows, how it is scrolled and how many
     /// rows it has.
     pub(super) fn tool_list(&mut self) -> (&mut ListScroll, usize) {
-        self.tools.list(self.view.tool())
+        let tool = self.shown_tool();
+        self.tools.list(tool)
     }
 
     /// Scrolls so the thumb's top lies `grab` rows above `row`.
@@ -998,6 +1028,7 @@ impl App {
                     | Drag::Project { moved: false, .. }
                     | Drag::Scrollbar { .. }
                     | Drag::ToolScrollbar { .. }
+                    | Drag::PageScrollbar { .. }
                     | Drag::DiffScrollbar { .. }
                     | Drag::Sheet(SheetDrag::Scrollbar(_) | SheetDrag::Sideways(_))
                     | Drag::CommitsScrollbar { .. }
@@ -1014,6 +1045,7 @@ impl App {
                     | Hit::Scrollbar(_)
                     | Hit::ToolScrollbar
                     | Hit::DiffScrollbar(_)
+                    | Hit::Plugin(_, PluginHit::Area | PluginHit::Scrollbar)
                     | Hit::CommitsScrollbar(_),
                 ),
             ) => Pointer::Default,
@@ -1134,6 +1166,14 @@ impl App {
                 let Some(entries) = self.database_menu(index) else { return };
                 entries
             }
+            Hit::Plugin(spot, PluginHit::Stop(stop) | PluginHit::More(stop)) => {
+                self.tools.focus((spot == PluginSpot::Panel).then_some(Tool::Plugin));
+                let entries = self.plugin_row_menu(spot, stop);
+                if entries.is_empty() {
+                    return;
+                }
+                entries
+            }
             // Below the entries: new ones go into the first folder.
             Hit::FileTree => {
                 self.tools.focus(Some(Tool::Files));
@@ -1148,6 +1188,7 @@ impl App {
     fn project_menu(&self, project: ProjectId) -> Vec<MenuEntry> {
         let at = PluginTarget { project: Some(project), ..PluginTarget::default() };
         let mut entries = actions::project_menu(project);
+        entries.extend(self.plugin_page_entries(project));
         entries.extend(self.plugin_entries(PluginMenu::Project, &at));
         entries
     }

@@ -239,6 +239,73 @@ export interface Methods {
     project: ProjectId;
     transaction: number;
   }; result: Done };
+  /** Opens a tab that shows a plugin's page, or shows the one that does already. */
+  "plugin.open_tab": { params: {
+    plugin: PluginId;
+    project: ProjectId;
+    /** Its id within the plugin. */
+    view: string;
+  }; result: Opened };
+  /** Allows a plugin what it asks for: `access`, as it was shown to the user. Refused if it asks for something else by now. */
+  "plugin.allow": { params: {
+    access: PluginAccess;
+    plugin: PluginId;
+  }; result: Done };
+  /** Turns a plugin on or off. */
+  "plugin.enable": { params: {
+    enabled: boolean;
+    plugin: PluginId;
+  }; result: Done };
+  /** Starts a plugin again, also one that failed. */
+  "plugin.restart": { params: {
+    plugin: PluginId;
+  }; result: Done };
+  /** Removes a plugin and what it kept. The folder of one used in place stays as it is. */
+  "plugin.remove": { params: {
+    plugin: PluginId;
+  }; result: Done };
+  /** Sets one of a plugin's settings; without a value, back to its default. */
+  "plugin.set": { params: {
+    plugin: PluginId;
+    /** Its id. */
+    setting: string;
+    value?: PluginValue | null;
+  }; result: Done };
+  /** Sets the plugins' views the client shows, in place of those before: it is told what they show (`plugin.view`), now and after every change. */
+  "plugin.watch_views": { params: {
+    views: Array<PluginViewIn>;
+  }; result: Done };
+  /** Answers what a plugin asks the user; without `values`, they cancelled. The first answer counts. */
+  "plugin.answer": { params: {
+    question: number;
+    /** What they filled in, by field. */
+    values?: Record<string, PluginValue> | null;
+  }; result: Done };
+  /** Adds a plugin. It runs once it is allowed what it asks for. */
+  "plugin.add": { params: {
+    source: PluginSource;
+  }; result: PluginAdded };
+  /** Runs a command of a plugin's; one that starts when it is used starts for it. Answered once the plugin is done with it. */
+  "plugin.run": { params: {
+    /** Its id. */
+    command: string;
+    /** The file or folder. */
+    file?: string | null;
+    /** The terminal. */
+    pane?: PaneId | null;
+    plugin: PluginId;
+    /** The project it was chosen in. */
+    project?: ProjectId | null;
+  }; result: PluginRan };
+  /** Does something the user chose in one of a plugin's views. Answered once the plugin is done with it. */
+  "plugin.act": { params: {
+    /** As the plugin named it. */
+    action: string;
+    plugin: PluginId;
+    project: ProjectId;
+    /** Its id within the plugin. */
+    view: string;
+  }; result: PluginRan };
   /** Continues `version` of the project's sessions here: brings it up to date and opens it in a new tab. */
   "sync.continue": { params: {
     project: ProjectId;
@@ -312,6 +379,12 @@ export interface Methods {
   /** Chooses what the tools panel shows. */
   "view.select_tool": { params: {
     tool: Tool;
+  }; result: Done };
+  /** Shows a plugin's panel in the tools panel. */
+  "view.select_plugin_panel": { params: {
+    plugin: PluginId;
+    /** Its id within the plugin. */
+    view: string;
   }; result: Done };
   /** Shows, hides or resizes a panel. */
   "view.update_panel": { params: {
@@ -518,47 +591,33 @@ export interface Methods {
   }; result: Done };
   /** Looks for a new version, and installs it. Nothing while floon looks for one already. */
   "update.check": { params: {}; result: Done };
-  /** Allows a plugin what it asks for: `access`, as it was shown to the user. Refused if it asks for something else by now. */
-  "plugin.allow": { params: {
-    access: PluginAccess;
-    plugin: PluginId;
-  }; result: Done };
-  /** Turns a plugin on or off. */
-  "plugin.enable": { params: {
-    enabled: boolean;
-    plugin: PluginId;
-  }; result: Done };
-  /** Starts a plugin again, also one that failed. */
-  "plugin.restart": { params: {
-    plugin: PluginId;
-  }; result: Done };
-  /** Removes a plugin and what it kept. The folder of one used in place stays as it is. */
-  "plugin.remove": { params: {
-    plugin: PluginId;
-  }; result: Done };
-  /** Sets one of a plugin's settings; without a value, back to its default. */
-  "plugin.set": { params: {
-    plugin: PluginId;
+  /** Sets what one of the plugin's views shows, in place of what it showed. Which show now, `ui.shown` tells; for others it counts for nothing. */
+  "ui.show": { params: {
+    content: PluginContent;
+    project: ProjectId;
     /** Its id. */
-    setting: string;
-    value?: PluginValue | null;
+    view: string;
   }; result: Done };
-  /** Adds a plugin. It runs once it is allowed what it asks for. */
-  "plugin.add": { params: {
-    source: PluginSource;
-  }; result: PluginAdded };
-  /** Runs a command of a plugin's; one that starts when it is used starts for it. Answered once the plugin is done with it. */
-  "plugin.run": { params: {
-    /** Its id. */
-    command: string;
-    /** The file or folder. */
-    file?: string | null;
-    /** The terminal. */
-    pane?: PaneId | null;
-    plugin: PluginId;
-    /** The project it was chosen in. */
-    project?: ProjectId | null;
-  }; result: PluginRan };
+  /** Sets all marks of the plugin's, in place of those it had. */
+  "ui.set_marks": { params: {
+    marks: Array<PluginMark>;
+  }; result: Done };
+  /** Tells the user something, in one line that goes away by itself. */
+  "ui.notify": { params: {
+    message: string;
+    tone?: PluginTone;
+  }; result: Done };
+  /** Asks the user something. Answered once they did, however long that takes. */
+  "ui.ask": { params: {
+    /** What yes is called, e.g. `Merge`. */
+    confirm?: string | null;
+    /** What the user fills in; none for a plain yes or no. */
+    fields?: Array<PluginField>;
+    /** More about it. */
+    text?: string | null;
+    /** The question, e.g. `Merge #12?` */
+    title: string;
+  }; result: PluginAnswered };
   /** How the user is at the sender's window. */
   "window.use": { params: {
     change: WindowUse;
@@ -677,6 +736,10 @@ export interface Events {
   "plugin.settings": {
     settings: Record<string, PluginValue>;
   };
+  /** For a plugin: which of its views show now, in any interface; it says with `ui.show` what they show. Told whenever that changes, and once it is connected if any does. */
+  "ui.shown": {
+    views: Array<ShownView>;
+  };
   /** The workspace or the receiver's view of it changed; carries both, complete, so that they never disagree. */
   "workspace.changed": {
     view: View;
@@ -783,6 +846,20 @@ export interface Events {
   "plugin.changed": {
     plugins: Plugins;
   };
+  /** What a plugin's view shows; to clients that watch it, first and after every change. */
+  "plugin.view": {
+    content: PluginContent;
+    plugin: PluginId;
+    project: ProjectId;
+    /** Its id within the plugin. */
+    view: string;
+  };
+  /** A plugin tells the user something, in one line that goes away by itself. */
+  "plugin.notice": {
+    message: string;
+    plugin: PluginId;
+    tone: PluginTone;
+  };
   /** All terminals are stopped and the workspace and view are saved. */
   "floon.stopped": {};
 }
@@ -799,6 +876,14 @@ export interface Calls {
     pane?: PaneId | null;
     /** The project it was chosen in. */
     project?: ProjectId | null;
+  }; result: PluginRan };
+  /** Do what the user chose in one of the plugin's views. */
+  "ui.act": { params: {
+    /** As the plugin named it. */
+    action: string;
+    project: ProjectId;
+    /** Its id. */
+    view: string;
   }; result: PluginRan };
 }
 
@@ -823,6 +908,7 @@ export const TOPICS: readonly Topic[] = [
   "visit.changed",
   "update.changed",
   "plugin.changed",
+  "plugin.notice",
 ];
 
 /** Whether a statement may change the database. */
@@ -1141,6 +1227,20 @@ export type Command = {
     sheet: Sheet;
   };
 } | {
+  method: "plugin.open_tab";
+  /** Names something a plugin shows: a panel or a page. */
+  params: {
+    plugin: PluginId;
+    project: ProjectId;
+    /** Its id within the plugin. */
+    view: string;
+  };
+} | {
+  method: "plugin.watch_views";
+  params: {
+    views: Array<PluginViewIn>;
+  };
+} | {
   method: "tab.close";
   params: {
     tab: TabId;
@@ -1379,7 +1479,7 @@ export type Command = {
   };
 } | {
   method: "floon.stop";
-} | ViewCommand | FileOp | GitRequest | DatabaseRequest | DiskRequest | DeviceRequest | VisitRequest | UpdateRequest | PluginRequest;
+} | ViewCommand | FileOp | GitRequest | DatabaseRequest | DiskRequest | DeviceRequest | VisitRequest | UpdateRequest | PluginRequest | UiRequest;
 
 /** The files commits changed. */
 export type CommitFiles = {
@@ -2328,6 +2428,7 @@ export type KeyInput = {
 /** What a new tab or pane runs in its shell. */
 export type Launch = {
   agent: AgentKind;
+  prompt?: string | null;
   type: "agent";
 } | {
   agent: AgentKind;
@@ -2337,6 +2438,11 @@ export type Launch = {
   editor: string;
   file: string;
   type: "edit";
+} | {
+  command: string;
+  /** What the pane is called; without it, by what runs. */
+  name?: string | null;
+  type: "run";
 };
 
 /** A layout tree: either a single pane or a split into two sub-layouts. */
@@ -2597,9 +2703,13 @@ export type Plugin = {
    */
   full_access: boolean;
   id: PluginId;
+  /** What it says about projects, tabs and terminals. */
+  marks?: Array<PluginMark>;
   settings?: Array<PluginSetting>;
   source: PluginSource;
   state: PluginState;
+  /** What it can show. */
+  views?: Array<PluginViewInfo>;
 };
 
 /** What a plugin says of itself, for a list or a page about it. */
@@ -2639,13 +2749,88 @@ export type PluginAccess = {
   write: Array<string>;
 };
 
+/** Something the user can do in a view. */
+export type PluginAction = {
+  /** The plugin's name for it, which it is told when the user chose it. */
+  action: string;
+  title: string;
+};
+
 /** What was added. */
 export type PluginAdded = {
   plugin: PluginId;
 };
 
+/** What the user answered. */
+export type PluginAnswered = {
+  /** Whether they said yes, and did not cancel. */
+  confirmed: boolean;
+  /** What they filled in, by field; one left empty is left out. */
+  values?: Record<string, PluginValue>;
+};
+
+/** A question that waits for the user. */
+export type PluginAsks = {
+  /** What yes is called, e.g. `Merge`. */
+  confirm?: string | null;
+  /** What the user fills in; none for a plain yes or no. */
+  fields?: Array<PluginField>;
+  /** Who asks. */
+  plugin: PluginId;
+  /** Names it, for `plugin.answer`. */
+  question: number;
+  /** More about it. */
+  text?: string | null;
+  /** The question, e.g. `Merge #12?` */
+  title: string;
+};
+
+/** A part of what a view shows. */
+export type PluginBlock = {
+  text: string;
+  type: "heading";
+} | {
+  text: string;
+  tone?: PluginTone;
+  type: "text";
+} | {
+  /** Said in place of rows where there are none. */
+  empty?: string | null;
+  rows: Array<PluginRow>;
+  type: "list";
+} | {
+  columns: Array<PluginColumn>;
+  rows: Array<PluginCells>;
+  type: "table";
+} | {
+  /** From 0 to 1; without it, no one knows. */
+  done?: number | null;
+  title?: string | null;
+  type: "progress";
+} | {
+  buttons: Array<PluginAction>;
+  type: "buttons";
+};
+
 /** What a plugin is for, to find it by. */
 export type PluginCategory = "agents" | "appearance" | "databases" | "files" | "git" | "notifications" | "productivity" | "services" | "testing" | "other";
+
+/** A row of a table. */
+export type PluginCells = {
+  /** What choosing the row does, by the plugin's name for it. */
+  action?: string | null;
+  /** What else can be done with it: its menu. */
+  actions?: Array<PluginAction>;
+  /** One for each column. */
+  cells: Array<string>;
+};
+
+/** A column of a table. */
+export type PluginColumn = {
+  /** Whether its cells are numbers, which line up at their end. */
+  number?: boolean;
+  title: string;
+};
 
 /** Something the user may have a plugin do. */
 export type PluginCommand = {
@@ -2657,16 +2842,79 @@ export type PluginCommand = {
   title: string;
 };
 
+/** What a view shows. */
+export type PluginContent = {
+  blocks: Array<PluginBlock>;
+} | {
+  failed: string;
+};
+
+/** Something the user fills in. */
+export type PluginField = {
+  /** Names it in the answer. */
+  id: string;
+  kind?: PluginSettingKind;
+  /** What there is to choose from, for a choice. */
+  options?: Array<string>;
+  title: string;
+  /** What it says before the user changed it. */
+  value?: PluginValue | null;
+};
+
 /** Names a plugin, as its manifest does, e.g. `ci-status`. */
 export type PluginId = string;
+
+/** Something said about a project, tab or terminal wherever it is listed. */
+export type PluginMark = {
+  /** What it is about; without it, about all, and shown apart. */
+  at?: Target | null;
+  /** A word or two, e.g. `CI failed`. */
+  text: string;
+  tone?: PluginTone;
+};
 
 /** A menu a plugin's command may be in. */
 export type PluginMenu = "project" | "terminal" | "file";
 
-/** What came of a command. */
+/**
+ * A plugin's page, shown in a tab in place of terminals. Only clients that
+ * may show plugins are sent such tabs.
+ */
+export type PluginPage = {
+  plugin: PluginId;
+  /**
+   * What the page is called, to name its tab also while the plugin does
+   * not run.
+   */
+  title: string;
+  /** Its id within the plugin. */
+  view: string;
+};
+
+/** Where a view shows. */
+export type PluginPlace = "panel" | "tab";
+
+/** What a plugin asks the user. */
+export type PluginQuestion = {
+  /** What yes is called, e.g. `Merge`. */
+  confirm?: string | null;
+  /** What the user fills in; none for a plain yes or no. */
+  fields?: Array<PluginField>;
+  /** More about it. */
+  text?: string | null;
+  /** The question, e.g. `Merge #12?` */
+  title: string;
+};
+
+/** What came of a command, or of something chosen in a view. */
 export type PluginRan = {
   /** Said to the user, in one line; nothing where that shows by itself. */
   message?: string | null;
+  /**
+   * Where the user goes on, such as a tab made for them: the interface
+   * they chose it in shows that.
+   */
+  show?: Target | null;
 };
 
 /**
@@ -2722,6 +2970,40 @@ export type PluginRequest = {
     setting: string;
     value?: PluginValue | null;
   };
+} | {
+  method: "plugin.act";
+  /** Something a plugin shows, for a project. */
+  params: {
+    /** As the plugin named it. */
+    action: string;
+    plugin: PluginId;
+    project: ProjectId;
+    /** Its id within the plugin. */
+    view: string;
+  };
+} | {
+  method: "plugin.answer";
+  params: {
+    question: number;
+    /** What they filled in, by field. */
+    values?: Record<string, PluginValue> | null;
+  };
+};
+
+/** A row of a list. */
+export type PluginRow = {
+  /** What choosing the row does, by the plugin's name for it. */
+  action?: string | null;
+  /** What else can be done with it: its menu. */
+  actions?: Array<PluginAction>;
+  /** More about it, less visible. */
+  detail?: string | null;
+  /**
+   * How it stands, shown as a sign before its title; none for one
+   * without a state.
+   */
+  status?: PluginTone | null;
+  title: string;
 };
 
 /** Something about a plugin the user may set. */
@@ -2770,8 +3052,35 @@ export type PluginState = {
   message: string;
 };
 
+/** How something is meant; each interface has its look for it. */
+export type PluginTone = "plain" | "quiet" | "good" | "warning" | "bad" | "busy";
+
 /** What a setting is set to. */
 export type PluginValue = boolean | number | string;
+
+/** Names something a plugin shows: a panel or a page. */
+export type PluginView = {
+  plugin: PluginId;
+  /** Its id within the plugin. */
+  view: string;
+};
+
+/** Something a plugin shows, for a project. */
+export type PluginViewIn = {
+  plugin: PluginId;
+  project: ProjectId;
+  /** Its id within the plugin. */
+  view: string;
+};
+
+/** Something a plugin can show. */
+export type PluginViewInfo = {
+  /** Names it within the plugin, e.g. `pulls`. */
+  id: string;
+  place: PluginPlace;
+  /** As the user reads it, e.g. `Pull requests`. */
+  title: string;
+};
 
 /** The user's plugins, and how they are. */
 export type Plugins = {
@@ -2779,6 +3088,8 @@ export type Plugins = {
   cannot_limit?: string | null;
   /** By name. */
   plugins: Array<Plugin>;
+  /** What plugins ask the user, the oldest first. */
+  questions?: Array<PluginAsks>;
   /**
    * Whether this floon runs plugins: of several windows on a computer,
    * only the first does. Without, the rest is empty.
@@ -3010,7 +3321,7 @@ export type Refusal = {
 export type RelayState = "connecting" | "connected" | "off";
 
 /** Something a client may do, or be told of. */
-export type Right = "workspace" | "terminals" | "agents" | "files" | "disk" | "git" | "screenshots" | "sharing" | "databases" | "sync" | "devices" | "visits" | "host" | "relay" | "plugins" | "workspace.read" | "terminals.read" | "agents.read" | "files.read" | "git.read" | "databases.read";
+export type Right = "workspace" | "terminals" | "agents" | "files" | "disk" | "git" | "screenshots" | "sharing" | "databases" | "sync" | "devices" | "visits" | "host" | "relay" | "plugins" | "ui" | "workspace.read" | "terminals.read" | "agents.read" | "files.read" | "git.read" | "databases.read";
 
 /** A change to a table's rows. */
 export type RowChange = {
@@ -3244,6 +3555,13 @@ export type Sheet = {
   table?: string | null;
 };
 
+/** One of a plugin's views that shows now. */
+export type ShownView = {
+  project: ProjectId;
+  /** Its id. */
+  view: string;
+};
+
 /** Screen edge a panel is docked to. */
 export type Side = "left" | "right" | "top" | "bottom";
 
@@ -3428,7 +3746,7 @@ export type SystemTime = {
   secs_since_epoch: number;
 };
 
-/** A group of panes arranged in a layout, or a database's table or console. */
+/** A group of panes arranged in a layout, or what else a tab shows. */
 export type Tab = {
   id: TabId;
   name?: string | null;
@@ -3437,6 +3755,8 @@ export type Tab = {
   panes: Array<Pane>;
 } | {
   sheet: Sheet;
+} | {
+  page: PluginPage;
 });
 
 /** Identifies a tab. */
@@ -3466,13 +3786,38 @@ export type Target = {
 };
 
 /** What the tools panel shows. */
-export type Tool = "files" | "git" | "database";
+export type Tool = "files" | "git" | "database" | "plugin";
 
 /** How a tool call went. */
 export type ToolState = "done" | "failed" | "running" | "denied";
 
 /** An event a client subscribes to, by its method's name. */
-export type Topic = "workspace.changed" | "workspace.activity" | "workspace.overview" | "agent.attention" | "agent.sessions" | "git.busy" | "sharing.changed" | "sharing.joined" | "sharing.shared" | "sharing.unshared" | "sync.changed" | "device.changed" | "visit.changed" | "update.changed" | "plugin.changed" | "database.edits" | "screenshot.changed" | "floon.failed" | "floon.problem";
+export type Topic = "workspace.changed" | "workspace.activity" | "workspace.overview" | "agent.attention" | "agent.sessions" | "git.busy" | "sharing.changed" | "sharing.joined" | "sharing.shared" | "sharing.unshared" | "sync.changed" | "device.changed" | "visit.changed" | "update.changed" | "plugin.changed" | "plugin.notice" | "database.edits" | "screenshot.changed" | "floon.failed" | "floon.problem";
+
+/** What a plugin asks floon to show. Of plugins only. */
+export type UiRequest = {
+  method: "ui.show";
+  params: {
+    content: PluginContent;
+    project: ProjectId;
+    /** Its id. */
+    view: string;
+  };
+} | {
+  method: "ui.set_marks";
+  params: {
+    marks: Array<PluginMark>;
+  };
+} | {
+  method: "ui.notify";
+  params: {
+    message: string;
+    tone?: PluginTone;
+  };
+} | {
+  method: "ui.ask";
+  params: PluginQuestion;
+};
 
 /** More of `ErrorCode.UnknownHost`. */
 export type UnknownHostData = {
@@ -3639,6 +3984,8 @@ export type View = {
   /** Whether the projects marked `Project.hideable` are hidden. */
   hiding?: boolean;
   panels?: Array<Panel>;
+  /** The plugin's panel it shows, or showed last. */
+  plugin_panel?: PluginView | null;
   /**
    * The panes of each tab in the order they last had the focus, the
    * latest last: closing the focused pane gives it back to the one
@@ -3706,6 +4053,14 @@ export type ViewCommand = {
   method: "view.select_tool";
   params: {
     tool: Tool;
+  };
+} | {
+  method: "view.select_plugin_panel";
+  /** Names something a plugin shows: a panel or a page. */
+  params: {
+    plugin: PluginId;
+    /** Its id within the plugin. */
+    view: string;
   };
 } | {
   method: "view.set_folder_expanded";

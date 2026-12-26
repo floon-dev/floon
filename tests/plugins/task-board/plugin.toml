@@ -1,0 +1,23 @@
+id = "task-board"
+name = "Task board"
+description = "Keeps a project's tasks, and hands them to agents"
+version = "1.0.0"
+protocol = 3
+main = "main.ts"
+start = "when_used"
+
+rights = ["workspace", "agents.read"]
+
+author = "floon"
+license = "MIT"
+categories = ["productivity", "agents"]
+
+[[views]]
+id = "board"
+title = "Tasks"
+place = "tab"
+
+[[commands]]
+id = "add"
+title = "Add a task…"
+menus = ["project", "terminal"]

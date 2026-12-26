@@ -1,15 +1,12 @@
 # Making a plugin
 
-A plugin adds something to floon: it hears what agents do, and does
-something about it. It is a folder with a `plugin.toml` and a program in
+A plugin adds something to floon: a panel, a page, a command, or something
+done whenever an agent needs you. It is a folder with a `plugin.toml` and a program in
 TypeScript, which floon runs. Nothing has to be built, installed or
 published.
 
 This page is enough to make one, for people and for coding agents. It is
 the guide for the version of floon that prints it (`floon plugin docs`).
-
-Plugins cannot show panels or tabs of their own yet: see the
-[roadmap](../roadmap.md#plugins).
 
 ## Start
 
@@ -48,10 +45,14 @@ floon.on("agent.attention", async ({ pane, attention }) => {
 | | |
 |---|---|
 | `floon.on(event, handler)` | Calls `handler` from now on. For events that say how things are, such as `workspace.changed`, at once with how they are now |
-| `await floon.now(event)` | How things are right now, for `workspace.changed`, `workspace.overview`, `workspace.activity` and the other events ending in `.changed` |
+| `await floon.now(event)` | How things are right now, for `workspace.changed`, `workspace.overview`, `workspace.activity`, `agent.sessions` and the other events ending in `.changed` |
 | `floon.call(method, params)` | Has floon do something, or asks it. Gives the result, or throws a `FloonError` |
 | `floon.command(id, handler)` | What a [command](#commands) does |
 | `await floon.settings()` | What the user [set](#settings-and-secrets) |
+| `floon.view(id, render)`, `floon.refresh(id)` | What a [panel or page](#panels-and-pages) shows; shows it anew |
+| `await floon.marks(marks)` | Sets the plugin's [marks](#marks), such as "2 failed" on a project |
+| `await floon.notify(message, tone)` | Tells the user something, in one line that goes away by itself |
+| `await floon.ask(question)` | [Asks the user](#questions), and waits for the answer |
 | `floon.data` | The plugin's own folder, to keep files in |
 | `floon.rights()` | What it may do in floon |
 | `floon.version()` | floon's version |
@@ -74,7 +75,9 @@ Good to start from:
 | To do | Use | Right |
 |---|---|---|
 | Prompt an agent | `agent.prompt` | `agents` |
+| Start an agent with something to do | `tab.create` with `launch: { type: "agent", agent: "codex", prompt }`; which are installed says `agent.sessions` | `workspace` |
 | Open a tab or project | `tab.create`, `project.create` | `workspace` |
+| Run a terminal program in a tab | `tab.create` with `launch: { type: "run", command: "exec lazygit" }` | `workspace` |
 
 ### Commands
 
@@ -105,6 +108,9 @@ floon.command("run", async ({ project, pane, file }) => {
 - The text it returns shows to the user, in one line, and so does the
   message of an error it throws. Return nothing where there is nothing to
   say. It may take as long as it needs; floon does not wait.
+- To take the user somewhere, such as to a tab you made for them, return
+  `{ show: { tab } }`, or `{ pane }` or `{ project }` in it; `message` may
+  stand beside `show`. Nothing else moves what the user looks at.
 - **A key is the user's choice.** Say in the `README.md` which would fit; it
   goes to `config.toml` (`floon config path`):
 
@@ -113,9 +119,133 @@ floon.command("run", async ({ project, pane, file }) => {
 "ci-status.run" = "alt+t"
 ```
 
-A plugin that only has commands need not run all the time. With
-`start = "when_used"` in the manifest it starts when one is chosen, and ends
-once it had nothing to do for 30 seconds. It hears no events in between.
+A plugin with nothing but commands, panels and pages need not run all the
+time. With `start = "when_used"` in the manifest it starts when a command is
+chosen or a view shows, and ends once it had nothing to do for 30 seconds.
+It hears no events in between; its marks stay until floon ends.
+
+### Panels and pages
+
+A plugin says **what there is to see, and floon draws it**, in the window
+today and in other interfaces later. Name each view in the manifest:
+
+```toml
+[[views]]
+id = "checks"
+title = "Checks"               # up to 24 characters
+place = "panel"                # beside Files, Git and DB; or "tab", a whole page
+```
+
+and say in the program what it shows:
+
+```ts
+import { floon } from "floon";
+
+interface Check { name: string; ok: boolean; url: string }
+let checks: Check[] = [];
+
+async function load(): Promise<void> {
+  const answer = await fetch("https://api.example.com/checks");
+  if (!answer.ok) throw new Error(`The server says ${answer.status}`);
+  checks = (await answer.json()) as Check[];
+}
+
+floon.view("checks", async () => {
+  if (checks.length === 0) await load();
+  return [
+    { type: "heading", text: "Last run" },
+    {
+      type: "list",
+      empty: "No checks yet",
+      rows: checks.map((check) => ({
+        title: check.name,
+        detail: check.ok ? "passed" : "failed",
+        status: check.ok ? "good" : "bad",
+        action: () => `${check.name} is at ${check.url}`,
+        actions: { "Forget it": () => void (checks = checks.filter((other) => other !== check)) },
+      })),
+    },
+    { type: "buttons", buttons: { Refresh: load } },
+  ];
+});
+
+setInterval(() => floon.refresh("checks"), 60_000);
+```
+
+- **`render` is called when the user opens the view, after each of its
+  actions, and by `floon.refresh`** — never for a view nobody sees. Keep
+  what you know in variables, change them, and it is drawn anew.
+- It is given `{ project }`, the project the user is in. A view is for one
+  project; the same view in another is rendered apart.
+- An action is a function. It may be `async`, and returns what a
+  [command](#commands) does: nothing, a line for the user, or `{ show }`.
+  An error it throws is said to the user.
+- An error `render` throws shows in place of the view, so throw one that
+  says what to do.
+- The user finds panels in the tools panel, and pages in a project's menu,
+  behind the `+` of the tabs and in the list (Alt+X).
+
+What a view can show, one below the other. A plain string is a paragraph,
+and `false` or `undefined` is left out, for `failed && "…"`:
+
+| `type` | Shows | |
+|---|---|---|
+| `heading` | What follows | `text` |
+| `text` | A paragraph | `text`, `tone` |
+| `list` | Rows to go through | `rows` of `title`, `detail`, `status`, `action`, `actions`; `empty`, said without rows |
+| `table` | Rows in columns | `columns`, each a title or `{ title, number: true }`; `rows` of `cells`, `action`, `actions` |
+| `progress` | How far something is | `title`, `done` from 0 to 1; without `done`, nobody knows |
+| `buttons` | Things to do that belong to no row | `buttons`, by title |
+
+A row's `action` is what Enter or a click does, `actions` its menu, by
+title. `status` and `tone` say what is meant, never a colour: `plain`,
+`quiet`, `good`, `warning`, `bad` or `busy`.
+
+A view has room for 200 blocks and 2000 rows. Show the first ones, and a
+button for more: nobody reads 2000 rows, and each time all are sent.
+
+For something blocks cannot show, run a terminal program in a tab:
+`tab.create` with `launch`. That needs the right `workspace`, which counts
+as full access.
+
+### Marks
+
+A word or two about a project, tab or terminal, shown wherever that is
+listed. One without `at` stands in the status bar:
+
+```ts
+await floon.marks([
+  { at: { project }, text: "2 failed", tone: "bad" },
+  { text: "CI down", tone: "warning" },
+]);
+```
+
+Each call sets all marks in place of those before; `[]` removes them.
+
+### Questions
+
+```ts
+const filled = await floon.ask<{ title?: string; lane: string }>({
+  title: "New task",
+  fields: [
+    { id: "title", title: "Title" },
+    { id: "lane", title: "Lane", kind: "choice", options: ["To do", "Done"], value: "To do" },
+  ],
+  confirm: "Add",
+});
+if (!filled) return;           // cancelled
+```
+
+Without `fields` it is a yes or no, for before something that cannot be
+undone: `if (!(await floon.ask({ title: "Merge #12?", confirm: "Merge" }))) return;`
+
+- The kinds of fields are those of [settings](#settings-and-secrets); what
+  you need again, such as a token, belongs there. A field left empty is
+  missing from the answer.
+- **Ask only right after the user did something**, in a command or an
+  action: a question comes up over whatever they are doing.
+- To tell them something, use `floon.notify`: at most 5 in 10 seconds, and
+  only what is worth being interrupted for.
 
 ### Settings and secrets
 
@@ -164,13 +294,15 @@ in a file of the plugin.
 ### Errors
 
 ```ts
-import { floon, FloonError } from "floon";
+import { floon, FloonError, type PaneId } from "floon";
 
-try {
-  await floon.call("agent.interrupt", { pane });
-} catch (error) {
-  if (error instanceof FloonError && error.kind === "no_agent") return;
-  throw error;
+export async function interrupt(pane: PaneId): Promise<void> {
+  try {
+    await floon.call("agent.interrupt", { pane });
+  } catch (error) {
+    if (error instanceof FloonError && error.kind === "no_agent") return;
+    throw error;
+  }
 }
 ```
 
@@ -216,7 +348,7 @@ description = "Tells you when a check fails"
 version = "1.0.0"
 protocol = 3
 main = "main.ts"
-start = "always"               # or "when_used", with commands only
+start = "always"               # or "when_used", with commands or views
 
 # What it asks for. All may be left out.
 rights = ["workspace.read", "agents.read"]
@@ -238,6 +370,11 @@ images = ["images/one.png", "images/two.png"]
 id = "run"
 title = "Check now"
 menus = ["project"]            # or "terminal", "file"; may be left out
+
+[[views]]
+id = "checks"
+title = "Checks"
+place = "panel"                # or "tab"
 
 [[settings]]
 id = "branch"
@@ -310,6 +447,7 @@ do that, and does not do it itself.
 | "Not allowed to reach …" | Add the host to `net` |
 | A file that is there is not found | Add its folder to `read` |
 | "… is in no project" | floon finds and compares files in projects only; read others with `read` |
+| A panel stays empty | Call `floon.view` for it as the program starts |
 | "The plugin does not say what … does" | Call `floon.command` for it as the program starts |
 | "did not initialize" | `main.ts` has to import `floon` |
 | Nothing at all happens | Is it the right event? Print it, and see the log |

@@ -41,9 +41,9 @@ impl Calls {
             ran.map_err(|err| format!("Its answer cannot be read: {err}"))
         });
         due.settle(match outcome {
-            Ok(PluginRan { message }) => {
+            Ok(PluginRan { message, show }) => {
                 let message = message.map(|said| one_line(&said)).filter(|said| !said.is_empty());
-                Ok(Answer::PluginRan(PluginRan { message }))
+                Ok(Answer::PluginRan(PluginRan { message, show }))
             }
             Err(why) => Err(Failure::new(ErrorCode::PluginFailed, one_line(&why))),
         });

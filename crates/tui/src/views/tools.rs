@@ -1,7 +1,8 @@
 //! The tools panel: a card whose top border holds a tab per tool, and the
-//! active tool inside it: Files, Git and Database.
+//! active tool inside it: Files, Git, Database, or a plugin's panel.
 
-use model::{PanelKind, Tool};
+use model::{PanelKind, PluginView, Tool, View};
+use protocol::{Plugin, PluginPlace, PluginState, Plugins};
 use ratatui::{
     buffer::Buffer,
     layout::{Position, Rect},
@@ -9,12 +10,14 @@ use ratatui::{
 };
 
 use super::{
-    Button, ViewContext, buttons_before, card, changes, database, files, panel_title, put,
-    text_width,
+    Button, ViewContext, buttons_before, card, changes, database, files, panel_title,
+    plugin_view::{self, PluginArea},
+    put, text_width, truncate,
 };
 use crate::{
     geometry::{PanelArea, panel_content},
-    hit::{DatabaseHit, GitButton, Hit, HitMap},
+    hit::{DatabaseHit, GitButton, Hit, HitMap, PluginSpot},
+    plugin_views::PluginViews,
     widgets::ListScroll,
 };
 
@@ -24,13 +27,15 @@ pub struct ToolViews {
     pub files: files::FileBrowser,
     pub changes: changes::ChangesView,
     pub database: database::DatabaseView,
+    /// Those of plugins, also the one shown in a tab.
+    pub plugins: PluginViews,
 }
 
 impl ToolViews {
     /// Whether a tool has the keys instead of the terminal.
     #[must_use]
     pub fn focused(&self) -> bool {
-        self.files.focused || self.changes.focused || self.database.focused
+        self.files.focused || self.changes.focused || self.database.focused || self.plugins.focused
     }
 
     /// Gives the keys to `tool`, or back to the terminal.
@@ -38,6 +43,7 @@ impl ToolViews {
         self.files.focused = tool == Some(Tool::Files);
         self.changes.focused = tool == Some(Tool::Git);
         self.database.focused = tool == Some(Tool::Database);
+        self.plugins.focused = tool == Some(Tool::Plugin);
         if !self.changes.focused {
             self.changes.part = changes::Part::List;
         }
@@ -58,6 +64,10 @@ impl ToolViews {
                 let rows = self.database.len();
                 (&mut self.database.scroll, rows)
             }
+            Tool::Plugin => match self.plugins.viewer(PluginSpot::Panel) {
+                Some(viewer) => viewer.list(),
+                None => (&mut self.changes.scroll, 0),
+            },
         }
     }
 
@@ -83,7 +93,88 @@ pub fn tool_name(tool: Tool, short: bool) -> &'static str {
         Tool::Git => "Git",
         Tool::Database if short => "DB",
         Tool::Database => "Database",
+        Tool::Plugin => "Plugins",
     }
+}
+
+/// The tool the panel shows: a plugin's panel only while there is that one.
+#[must_use]
+pub fn shown_tool(view: &View, plugins: &Plugins) -> Tool {
+    match view.tool() {
+        Tool::Plugin if plugin_panel(view, plugins).is_none() => Tool::Files,
+        tool => tool,
+    }
+}
+
+/// The plugin's panel that shows, or showed last.
+fn plugin_panel<'a>(view: &View, plugins: &'a Plugins) -> Option<(&'a Plugin, &'a str)> {
+    let PluginView { plugin, view: id } = view.plugin_panel()?;
+    let mut panels = plugins.views(PluginPlace::Panel);
+    panels
+        .find(|(known, info)| known.id == *plugin && info.id == *id)
+        .map(|(plugin, info)| (plugin, info.title.as_str()))
+}
+
+/// Why a view of `plugin` has nothing to show, where that is up to how the
+/// plugin is.
+#[must_use]
+pub fn waits(plugin: Option<&Plugin>) -> Option<String> {
+    let Some(plugin) = plugin else { return Some("The plugin is not there any more.".into()) };
+    let (name, app) = (&plugin.about.name, meta::APP_NAME);
+    match &plugin.state {
+        PluginState::Off => Some(format!("{name} is turned off.")),
+        PluginState::Asks => Some(format!(
+            "{name} asks for your permission: run `{app} plugin allow {}`.",
+            plugin.id
+        )),
+        PluginState::Preparing => Some(format!("Getting what {name} needs to run…")),
+        PluginState::Ended => Some(format!("{name} ended.")),
+        PluginState::Failed { message } => Some(format!("{name} does not run: {message}")),
+        PluginState::Waiting | PluginState::Starting | PluginState::Running => None,
+    }
+}
+
+/// What the tab of the plugins' panels says, and the columns of the sign
+/// after it where there are several; none without a panel.
+fn panels_label(ctx: &ViewContext<'_>) -> Option<(String, u16)> {
+    let mut panels = ctx.plugins.views(PluginPlace::Panel);
+    let (_, first) = panels.next()?;
+    let title = plugin_panel(ctx.state.view, ctx.plugins).map_or(&*first.title, |(_, title)| title);
+    let sign = text_width(ctx.theme.icons.expanded) + 1;
+    Some((title.to_uppercase(), if panels.next().is_some() { sign } else { 0 }))
+}
+
+/// The tab of the plugins' panels behind the tools': the one that shows or
+/// showed last, with a sign where there are others. Without the room for its
+/// title, only the sign.
+fn plugin_tab(
+    (x, y, right): (u16, u16, u16),
+    active: bool,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
+    let Some((whole, more)) = panels_label(ctx) else { return };
+    let hit = Hit::PluginPanel(more > 0);
+    let style = if active {
+        panel_title(ctx)
+    } else if ctx.hovered(hit) {
+        ctx.theme.heading.patch(ctx.theme.secondary)
+    } else {
+        ctx.theme.heading
+    };
+    let room = usize::from(right.saturating_sub(x + 2 + more));
+    let more = if more > 0 { format!("{} ", ctx.theme.icons.expanded) } else { String::new() };
+    // Cut short only where it names what shows.
+    let label = if usize::from(text_width(&whole)) <= room {
+        format!(" {whole} {more}")
+    } else if active && room >= 4 {
+        format!(" {} {more}", truncate(&whole, room))
+    } else {
+        format!(" {} ", ctx.theme.icons.expanded)
+    };
+    let area = put(buf, x, y, &label, style, right);
+    hits.add(area, hit);
 }
 
 /// Columns the tabs take, a column apart.
@@ -98,7 +189,7 @@ pub fn render(
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
 ) {
-    let active = ctx.state.view.tool();
+    let active = shown_tool(ctx.state.view, ctx.plugins);
     let content = panel_content(panel.card);
     card(buf, panel.card, "", content.x, ctx.theme.border, ctx.theme.heading);
     // The tabs, on the top border where other cards have their title: the
@@ -111,11 +202,13 @@ pub fn render(
     let icons_after = match active {
         Tool::Git if history => 3,
         Tool::Database => 3,
+        Tool::Plugin => 1,
         _ => 2,
     };
     let right = content.right().saturating_sub(icons_after * super::ICON_BUTTON);
     let mut x = content.x.saturating_sub(1).max(panel.card.x + 1);
-    let short = x + tabs_width(false) > right + 1;
+    let plugins = panels_label(ctx).map_or(0, |(title, more)| text_width(&title) + more + 3);
+    let short = x + tabs_width(false) + plugins > right + 1;
     for tool in Tool::ALL {
         let label = format!(" {} ", tool_name(tool, short).to_uppercase());
         if x + text_width(&label) > right {
@@ -145,6 +238,7 @@ pub fn render(
         hits.add(area, hit);
         x = area.right() + 1;
     }
+    plugin_tab((x, panel.card.y, right), active == Tool::Plugin, buf, ctx, hits);
     // The scrollbar lies on the card's right border, like the terminals'
     // one beside them.
     let track = Rect { x: panel.card.right().saturating_sub(1), width: 1, ..panel.inner };
@@ -194,6 +288,15 @@ pub fn render(
                 refresh.draw(buf, buttons_before(before_hide, 2), panel.card.y, ctx, hits);
             }
             database::render(&mut views.database, panel.inner, track, buf, ctx, hits);
+        }
+        Tool::Plugin => {
+            let waits = waits(plugin_panel(ctx.state.view, ctx.plugins).map(|(plugin, _)| plugin));
+            let focused = views.plugins.focused;
+            if let Some(viewer) = views.plugins.viewer(PluginSpot::Panel) {
+                let (spot, area) = (PluginSpot::Panel, panel.inner);
+                let at = PluginArea { spot, area, track, focused };
+                plugin_view::render(viewer, at, waits.as_deref(), buf, ctx, hits);
+            }
         }
     }
 }

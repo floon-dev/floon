@@ -11,6 +11,7 @@
 
 mod access;
 mod fetch;
+mod fit;
 mod kept;
 mod log;
 mod manifest;
@@ -22,6 +23,7 @@ mod scaffold;
 mod sdk;
 mod service;
 mod settings;
+mod showing;
 mod watch;
 mod work;
 

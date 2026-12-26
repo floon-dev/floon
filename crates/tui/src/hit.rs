@@ -245,6 +245,45 @@ pub enum Hit {
     Sheet(SheetHit),
     /// In the dialog that adds or changes a database.
     Connection(ConnectionHit),
+    /// In what a plugin shows.
+    Plugin(PluginSpot, PluginHit),
+    /// The plugin's panel, behind the tools; `true` where there are several
+    /// to choose from.
+    PluginPanel(bool),
+    /// In a plugin's question.
+    Question(QuestionHit),
+}
+
+/// Where a plugin's view shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PluginSpot {
+    /// In the tools panel.
+    Panel,
+    /// In a tab of its own.
+    Page,
+}
+
+/// A part of what a plugin shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PluginHit {
+    /// Below its rows, and between them.
+    Area,
+    /// A row or a button, among all there are to choose.
+    Stop(usize),
+    /// The button of a row's menu.
+    More(usize),
+    /// A page's scrollbar; the panel's is [`Hit::ToolScrollbar`].
+    Scrollbar,
+}
+
+/// A part of a plugin's question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum QuestionHit {
+    Field(usize),
+    /// An option of a field.
+    Choice(usize, usize),
+    Cancel,
+    Confirm,
 }
 
 /// A part of the Database tool.
@@ -566,6 +605,7 @@ impl Hit {
             | Self::DiffScrollbar(_)
             | Self::CommitsScrollbar(_)
             | Self::PickerScrollbar
+            | Self::Plugin(_, PluginHit::Scrollbar)
             | Self::Sheet(SheetHit::Scrollbar | SheetHit::ValueScrollbar | SheetHit::Sideways) => "Drag to scroll",
             Self::CloseTab(_) => "Close tab",
             Self::NewTab => "New tab",
@@ -574,6 +614,8 @@ impl Hit {
             Self::ExpandProjects(false) => "Collapse all projects",
             Self::ShowHidden => "Show hidden projects",
             Self::Database(DatabaseHit::Add) => "Add a database",
+            Self::PluginPanel(true) => "Panels of plugins",
+            Self::Plugin(_, PluginHit::More(_)) => "More · Space",
             Self::Database(DatabaseHit::Refresh) | Self::Sheet(SheetHit::Reload) => "Read again",
             Self::Sheet(SheetHit::Header(_)) => "Sort by this column",
             Self::Sheet(SheetHit::Run) => "Run the statement at the cursor (Alt+Enter)",
@@ -699,6 +741,9 @@ impl Hit {
             )
             // Labelled where they are.
             | Self::Connection(_)
+            | Self::PluginPanel(false)
+            | Self::Plugin(_, PluginHit::Area | PluginHit::Stop(_))
+            | Self::Question(_)
             | Self::SettingsField(_)
             | Self::SettingsColor(_)
             // Said by what it shows: see the app's tooltips.

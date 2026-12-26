@@ -8,11 +8,12 @@ use std::{
     sync::Arc,
 };
 
-use engine::{Due, EngineHandle, PluginServer, ScreenSource};
+use engine::{Due, EngineHandle, ForPlugins, PluginServer, ScreenSource};
 use notify::RecommendedWatcher;
 use protocol::{
     Answer, ErrorCode, Failure, Plugin, PluginAbout, PluginAccess, PluginAdded, PluginCall,
-    PluginId, PluginRequest, PluginSource, PluginState, PluginValue,
+    PluginContent, PluginId, PluginMark, PluginRequest, PluginSource, PluginState, PluginValue,
+    PluginView, PluginViewIn, ShownView, UiRequest,
 };
 use tokio::{
     sync::{
@@ -26,10 +27,13 @@ use tokio::{
 use crate::{
     Folders, Manifest,
     access::{self, covers, is_full},
+    fit,
     kept::{self, Kept},
-    runner::{Host, Run},
+    log::Log,
+    runner::{Host, Run, Says},
     sandbox,
     settings::{self, Settings, Values},
+    showing::{Notices, Showing},
     watch,
     work::{Giver, Job},
 };
@@ -77,6 +81,7 @@ pub fn start(
         server: engine.serve_plugins(),
         plugins: Vec::new(),
         settings,
+        showing: Showing::default(),
         leaving: HashMap::new(),
         limits: Limits::Unknown,
         runs: 0,
@@ -92,8 +97,8 @@ pub fn start(
 
 /// What the plugins' own tasks tell.
 enum Told {
-    /// How the plugin of this run is.
-    State(PluginId, u64, PluginState),
+    /// What the run with this number says of the plugin.
+    Run(PluginId, u64, Says),
     /// Its files changed.
     Changed(PluginId),
 }
@@ -107,6 +112,10 @@ struct Entry {
     state: PluginState,
     /// What its settings are, for the program that runs.
     settings: Sender<Values>,
+    /// Which of its views show, for the same.
+    shown: Sender<Vec<ShownView>>,
+    marks: Vec<PluginMark>,
+    notices: Notices,
     /// Its run, by its number.
     run: Option<(u64, Run)>,
     /// Watches for as long as it is kept.
@@ -127,6 +136,7 @@ struct Service {
     server: PluginServer,
     plugins: Vec<Entry>,
     settings: Settings,
+    showing: Showing,
     /// Runs that were stopped, and may not have ended yet.
     leaving: HashMap<PluginId, JoinHandle<()>>,
     limits: Limits,
@@ -147,7 +157,14 @@ impl Service {
         loop {
             tokio::select! {
                 request = self.server.next() => match request {
-                    Some((request, due)) => self.request(request, due).await,
+                    Some(ForPlugins::Asked(request, due)) => self.request(request, due).await,
+                    Some(ForPlugins::Ui(plugin, request, due)) => {
+                        self.ui(&plugin, request, due);
+                    }
+                    Some(ForPlugins::Shown(views)) => {
+                        self.showing.set_views(views);
+                        (0..self.plugins.len()).for_each(|at| self.tell_shown(at));
+                    }
                     // floon stops, and its plugins with it.
                     None => return,
                 },
@@ -166,13 +183,21 @@ impl Service {
             PluginRequest::Set { plugin, setting, value } => self.set(&plugin, &setting, value),
             // Answered once the plugin did it.
             PluginRequest::Run { plugin, command, at } => {
-                match self.runs_command(&plugin, &command) {
-                    Ok(giver) => {
-                        giver.give(Job { call: PluginCall::RunCommand { command, at }, due });
-                    }
-                    Err(failure) => due.settle(Err(failure)),
-                }
-                return;
+                let known = |m: &Manifest| m.commands.iter().any(|known| known.id == command);
+                let giver = self.giver(&plugin, known, &format!("command {command}"));
+                return give(giver, PluginCall::RunCommand { command, at }, due);
+            }
+            PluginRequest::Act { at: PluginViewIn { view, project }, action } => {
+                let PluginView { plugin, view } = view;
+                let known = |m: &Manifest| m.views.iter().any(|known| known.id == view);
+                let giver = self.giver(&plugin, known, &format!("view {view}"));
+                return give(giver, PluginCall::Act { view, project, action }, due);
+            }
+            PluginRequest::Answer { question, values } => {
+                self.showing.answer(question, values).map(|(asked, answer)| {
+                    self.server.answer(asked, Ok(answer));
+                    Answer::Done
+                })
             }
         };
         // How things are is told before the answer.
@@ -182,14 +207,32 @@ impl Service {
 
     fn hear(&mut self, told: Told) {
         match told {
-            Told::State(id, run, state) => {
+            Told::Run(id, run, says) => {
                 let entry = self.plugins.iter_mut().find(|entry| entry.kept.id == id);
                 // One that was stopped may have had something left to say.
-                if let Some(entry) =
-                    entry.filter(|e| e.run.as_ref().is_some_and(|(r, _)| *r == run))
-                {
-                    entry.state = state;
-                    self.publish();
+                let Some(entry) = entry.filter(|e| e.run.as_ref().is_some_and(|(r, _)| *r == run))
+                else {
+                    return;
+                };
+                match says {
+                    Says::Is(state) => {
+                        // Who asked is gone, or does not run yet.
+                        if state != PluginState::Running {
+                            self.showing.drop_questions(&id);
+                        }
+                        if matches!(state, PluginState::Failed { .. }) {
+                            entry.marks.clear();
+                        }
+                        entry.state = state;
+                        self.publish();
+                    }
+                    Says::Ended(why) => {
+                        for ShownView { view, project } in self.showing.views_of(&id) {
+                            let view = PluginView { plugin: id.clone(), view };
+                            let failed = PluginContent::Failed(why.clone());
+                            self.server.show(PluginViewIn { view, project }, failed);
+                        }
+                    }
                 }
             }
             Told::Changed(id) => {
@@ -261,8 +304,59 @@ impl Service {
         Ok(Answer::Done)
     }
 
-    /// Where to have `plugin` do its `command`, if that can be.
-    fn runs_command(&self, id: &PluginId, command: &str) -> Result<Giver, Failure> {
+    /// Does what a plugin wants to show or ask.
+    fn ui(&mut self, id: &PluginId, request: UiRequest, due: Due) {
+        // One that was stopped may have had something left to say.
+        let at = match self.find(id) {
+            Ok(at) if self.plugins[at].run.is_some() => at,
+            _ => return due.fail(ErrorCode::PluginRefused, "It does not run"),
+        };
+        let refused = |why: String| Failure::new(ErrorCode::PluginRefused, why);
+        let entry = &mut self.plugins[at];
+        let outcome = match request {
+            UiRequest::Show { view, project, content } => {
+                let mut views = entry.manifest.iter().flat_map(|manifest| &manifest.views);
+                if views.all(|known| known.id != view) {
+                    let why = format!("There is no view {view} in plugin.toml");
+                    Err(Failure::new(ErrorCode::NotFound, why))
+                } else {
+                    fit::content(content).map_err(refused).map(|content| {
+                        let view = PluginView { plugin: id.clone(), view };
+                        self.server.show(PluginViewIn { view, project }, content);
+                    })
+                }
+            }
+            UiRequest::SetMarks { marks } => {
+                fit::marks(marks).map_err(refused).map(|marks| entry.marks = marks)
+            }
+            UiRequest::Notify { message, tone } => {
+                if entry.notices.may() {
+                    self.server.notify(id.clone(), fit::message(message), tone);
+                    Ok(())
+                } else {
+                    Err(refused("Too many notices in a short time".to_owned()))
+                }
+            }
+            UiRequest::Ask(question) => match fit::question(question) {
+                Ok(question) => {
+                    self.showing.ask(id, question, due);
+                    return self.publish();
+                }
+                Err(why) => Err(refused(why)),
+            },
+        };
+        self.publish();
+        self.server.answer(due, outcome.map(|()| Answer::Done));
+    }
+
+    /// Where to have a plugin do something it has, `known` by its manifest,
+    /// if that can be.
+    fn giver(
+        &self,
+        id: &PluginId,
+        known: impl Fn(&Manifest) -> bool,
+        what: &str,
+    ) -> Result<Giver, Failure> {
         let entry = &self.plugins[self.find(id)?];
         let name = &entry.about.name;
         let refused =
@@ -272,9 +366,8 @@ impl Service {
             (PluginState::Asks, _) => refused("waits for you to allow what it asks for"),
             (PluginState::Failed { message }, _) => refused(&format!("does not run: {message}")),
             (state, Some((_, run))) if state.is_usable() => {
-                let commands = entry.manifest.iter().flat_map(|manifest| &manifest.commands);
-                if commands.into_iter().all(|known| known.id != command) {
-                    let why = format!("{name} has no command {command}");
+                if !entry.manifest.as_ref().is_ok_and(known) {
+                    let why = format!("{name} has no {what}");
                     return Err(Failure::new(ErrorCode::NotFound, why));
                 }
                 Ok(run.giver.clone())
@@ -296,7 +389,9 @@ impl Service {
             let why = format!("{} has no setting {setting}", self.plugins[at].about.name);
             Failure::new(ErrorCode::NotFound, why)
         })?;
-        if let Some(Err(why)) = value.as_ref().map(|value| settings::fits(known, value)) {
+        if let Some(Err(why)) =
+            value.as_ref().map(|value| settings::fits(known.kind, &known.options, value))
+        {
             let why = format!("{} is set to {why}", known.title);
             return Err(Failure::new(ErrorCode::PluginRefused, why));
         }
@@ -313,6 +408,17 @@ impl Service {
         entry.settings.send_if_modified(|told| {
             let changed = *told != values;
             *told = values;
+            changed
+        });
+    }
+
+    /// Has a plugin's program told which of its views show, if that changed.
+    fn tell_shown(&self, at: usize) {
+        let entry = &self.plugins[at];
+        let views = self.showing.views_of(&entry.kept.id);
+        entry.shown.send_if_modified(|told| {
+            let changed = *told != views;
+            *told = views;
             changed
         });
     }
@@ -366,6 +472,9 @@ impl Service {
             manifest: Err(String::new()),
             state: PluginState::Starting,
             settings: Sender::default(),
+            shown: Sender::default(),
+            marks: Vec::new(),
+            notices: Notices::default(),
             run: None,
             watcher: None,
         };
@@ -396,9 +505,17 @@ impl Service {
         // Anew too: its folders may be others.
         let (say, id) = (self.say.clone(), entry.kept.id.clone());
         let changed = move || drop(say.send(Told::Changed(id.clone())));
-        entry.watcher = watch::watch(folder, changed)
-            .inspect_err(|err| tracing::warn!(%err, "changes of a plugin go unseen"))
-            .ok();
+        // First without: the system allows a user only so many.
+        entry.watcher = None;
+        match watch::watch(folder, changed) {
+            Ok(watcher) => entry.watcher = Some(watcher),
+            Err(err) => {
+                let (app, id) = (meta::APP_NAME, &entry.kept.id);
+                Log::at(&self.host.folders.log(id)).note(&format!(
+                    "Changes of its files go unseen: {err}. After one, run `{app} plugin restart {id}`"
+                ));
+            }
+        }
     }
 
     /// What a plugin asks for, on this computer.
@@ -412,6 +529,7 @@ impl Service {
     fn start(&mut self, at: usize) {
         self.stop(at);
         self.tell_settings(at);
+        self.tell_shown(at);
         let access = self.asks_for(at);
         let entry = &mut self.plugins[at];
         entry.state = match (&entry.manifest, access) {
@@ -424,11 +542,12 @@ impl Service {
                         folder: folder.clone(),
                         access,
                         settings: entry.settings.subscribe(),
+                        shown: entry.shown.subscribe(),
                     };
                     self.runs += 1;
                     let (say, id, number) = (self.say.clone(), entry.kept.id.clone(), self.runs);
                     let after = self.leaving.remove(&id);
-                    let tell = move |state| drop(say.send(Told::State(id.clone(), number, state)));
+                    let tell = move |says| drop(say.send(Told::Run(id.clone(), number, says)));
                     entry.run = Some((number, Run::start(self.host.clone(), plugin, after, tell)));
                     PluginState::Starting
                 } else {
@@ -442,6 +561,8 @@ impl Service {
 
     fn stop(&mut self, at: usize) {
         let entry = &mut self.plugins[at];
+        self.showing.drop_questions(&entry.kept.id);
+        entry.marks.clear();
         if let Some((_, run)) = entry.run.take() {
             self.leaving.insert(entry.kept.id.clone(), run.stop());
         }
@@ -464,6 +585,7 @@ impl Service {
                 Limits::Unknown | Limits::Can => None,
             },
             plugins,
+            questions: self.showing.questions(),
         });
     }
 
@@ -483,7 +605,17 @@ impl Service {
             settings: manifest
                 .map(|manifest| self.settings.told(&entry.kept.id, &manifest.settings))
                 .unwrap_or_default(),
+            views: manifest.map(|manifest| manifest.views.clone()).unwrap_or_default(),
+            marks: entry.marks.clone(),
         }
+    }
+}
+
+/// Has a plugin do `call` where it can, else says why not.
+fn give(giver: Result<Giver, Failure>, call: PluginCall, due: Due) {
+    match giver {
+        Ok(giver) => giver.give(Job { call, due }),
+        Err(failure) => due.settle(Err(failure)),
     }
 }
 
