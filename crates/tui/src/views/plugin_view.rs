@@ -43,7 +43,6 @@ use super::{
 };
 use crate::{
     hit::{Hit, HitMap, PluginHit, PluginSpot},
-    theme::symbols,
     widgets::ListScroll,
 };
 
@@ -623,13 +622,18 @@ pub fn plugin_tile(id: &PluginId, name: &str, ctx: &ViewContext<'_>) -> (String,
 #[must_use]
 pub fn sign(tone: PluginTone, ctx: &ViewContext<'_>) -> &'static str {
     match tone {
-        PluginTone::Plain => symbols::DOT,
+        PluginTone::Plain => "·",
         PluginTone::Quiet => "–",
         PluginTone::Good => "✓",
         PluginTone::Warning => "!",
         PluginTone::Bad => "✗",
         PluginTone::Busy => ctx.spinner,
     }
+}
+
+/// The color of a row's sign: a plain one stays in the background.
+fn sign_style(tone: PluginTone, ctx: &ViewContext<'_>) -> Style {
+    if tone == PluginTone::Plain { ctx.theme.muted } else { tone_style(tone, ctx) }
 }
 
 /// Where a view is drawn.
@@ -739,7 +743,7 @@ fn draw_line(
                 put(buf, x.saturating_sub(LEVEL), row.y, arrow, ctx.theme.muted, right);
             }
             if let Some(tone) = shown.status {
-                put(buf, x, row.y, sign(tone, ctx), tone_style(tone, ctx), right);
+                put(buf, x, row.y, sign(tone, ctx), sign_style(tone, ctx), right);
             }
             let start = title_start(x, shown);
             let mut text = Row::new(row, start, right).min_label(0);
@@ -751,7 +755,7 @@ fn draw_line(
             finish(viewer, *stop, row, lit, buf, ctx);
             // Its sign keeps its color where the highlight lets it be read.
             if let Some(tone) = shown.status.filter(|_| lit.is_some() && ctx.theme.is_washed()) {
-                put(buf, x, row.y, sign(tone, ctx), tone_style(tone, ctx), right);
+                put(buf, x, row.y, sign(tone, ctx), sign_style(tone, ctx), right);
             }
         }
         Line::Detail { block, row: index, stop, x } => {

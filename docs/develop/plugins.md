@@ -238,7 +238,8 @@ and `false` or `undefined` is left out, for `failed && "…"`:
 
 A row's `action` is what Enter or a click does, `actions` its menu, by
 title. `status` and `tone` say what is meant, never a colour: `plain`,
-`quiet`, `good`, `warning`, `bad` or `busy`.
+`quiet`, `good`, `warning`, `bad` or `busy`. As a `status`, `plain` is for what
+has not begun, `quiet` for what was left out or stopped.
 
 #### A tree
 
