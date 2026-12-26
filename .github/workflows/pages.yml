@@ -19,7 +19,8 @@ permissions:
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  # A look at the list waits: it must not stop a push from going online.
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 jobs:
   look:
