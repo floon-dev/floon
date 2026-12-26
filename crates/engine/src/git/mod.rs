@@ -25,7 +25,7 @@ use std::{
 
 use protocol::{FileStatus, GitStatus, Operation, Unpublished, Upstream};
 
-pub use copy::{copy_repository, newest_commit};
+pub use copy::{copy_repository, newest_commit, pushed};
 pub(crate) use run::{Git, Network};
 
 /// Branch checked out in the repository containing `dir`, or the short

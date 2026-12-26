@@ -19,11 +19,16 @@
 //! ╰────────────────────────┴───────────────────────────────────────────╯
 //! ```
 //!
+//! On its other side, Discover, the list on the left is what a search of the
+//! public list finds, and the right says the same of a plugin found, with a
+//! button that installs it.
+//!
 //! Adding and removing one are small cards over it; so is what to do while
 //! there are none. What the user changes counts at once: a switch or a
 //! choice as it is made, text with Enter or once they go on to something
 //! else.
 
+mod discover;
 mod draw;
 
 pub use draw::render;
@@ -33,10 +38,11 @@ use std::time::Instant;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use protocol::{
     Plugin, PluginId, PluginRequest, PluginSetting, PluginSettingKind, PluginSource, PluginState,
-    Plugins,
+    Plugins, PluginsFound,
 };
 use ratatui::layout::Rect;
 
+use self::discover::Discover;
 use super::form::Field;
 use crate::{
     hit::{PluginsButton, PluginsHit},
@@ -47,10 +53,22 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Focus {
     List,
+    /// What is searched in the public list, which goes through what was
+    /// found too.
+    Search,
     Field(usize),
     /// Takes a setting back to its default.
     Reset(usize),
     Button(PluginsButton),
+}
+
+/// Which plugins the list has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Side {
+    /// The user's.
+    Installed,
+    /// Those of the public list.
+    Discover,
 }
 
 /// What shows: a plugin, or a card over it.
@@ -86,6 +104,8 @@ pub enum PluginsOutcome {
 
 #[derive(Debug)]
 pub struct PluginsDialog {
+    side: Side,
+    discover: Discover,
     chosen: Option<PluginId>,
     focus: Focus,
     page: Page,
@@ -113,6 +133,8 @@ impl PluginsDialog {
         // One that waits for the user comes first.
         let waits = plugins.plugins.iter().find(|plugin| plugin.state == PluginState::Asks);
         let mut dialog = Self {
+            side: Side::Installed,
+            discover: Discover::default(),
             chosen: waits.or(plugins.plugins.first()).map(|plugin| plugin.id.clone()),
             focus: Focus::List,
             page: Page::Details,
@@ -134,7 +156,23 @@ impl PluginsDialog {
     /// What has the keys at first: the list, or where there is none, how to
     /// make a plugin.
     fn home(&self) -> Focus {
-        if self.chosen.is_some() { Focus::List } else { Focus::Button(PluginsButton::CopyNew) }
+        match self.side {
+            Side::Discover => Focus::Search,
+            Side::Installed if self.chosen.is_some() => Focus::List,
+            Side::Installed => Focus::Button(PluginsButton::Discover),
+        }
+    }
+
+    /// Shows the other side.
+    fn turn_to(&mut self, side: Side) -> PluginsOutcome {
+        self.side = side;
+        self.page = Page::Details;
+        self.focus = self.home();
+        self.details = ListScroll::default();
+        match side {
+            Side::Installed => PluginsOutcome::None,
+            Side::Discover => PluginsOutcome::Ask(self.discover.ask()),
+        }
     }
 
     fn plugin<'a>(&self, plugins: &'a Plugins) -> Option<&'a Plugin> {
@@ -142,8 +180,28 @@ impl PluginsDialog {
         plugins.plugins.iter().find(|plugin| plugin.id == *chosen)
     }
 
-    /// Takes how the plugins are now; `before`, how they were.
-    pub fn follow(&mut self, plugins: &Plugins, before: &Plugins) {
+    /// Takes how the plugins are now; `before`, how they were. Searches
+    /// again where the public list is another one.
+    pub fn follow(&mut self, plugins: &Plugins, before: &Plugins) -> Option<PluginRequest> {
+        self.follow_installed(plugins, before);
+        let searches = self.side == Side::Discover && self.discover.found.is_some();
+        (searches && plugins.list != before.list).then(|| self.discover.ask())
+    }
+
+    /// Takes what was found for `text`.
+    pub fn take_found(&mut self, text: &str, found: PluginsFound) {
+        if self.discover.take(text, found) {
+            self.details = ListScroll::default();
+            self.asks_since = Some(Instant::now());
+        }
+    }
+
+    /// Takes why a search found nothing.
+    pub fn search_failed(&mut self, why: String) {
+        self.discover.failed = Some(why);
+    }
+
+    fn follow_installed(&mut self, plugins: &Plugins, before: &Plugins) {
         let (now, was) = (self.plugin(plugins), self.plugin(before));
         if now.map(|plugin| &plugin.access) != was.map(|plugin| &plugin.access) {
             self.asks_since = Some(Instant::now());
@@ -153,8 +211,8 @@ impl PluginsDialog {
             let at = before.plugins.iter().position(|old| Some(&old.id) == self.chosen.as_ref());
             let next = plugins.plugins.get(at.unwrap_or(0)).or(plugins.plugins.last());
             let next = next.map(|plugin| plugin.id.clone());
-            if matches!(self.page, Page::Add(_)) {
-                // Behind the folder that is being typed.
+            if matches!(self.page, Page::Add(_)) || self.side == Side::Discover {
+                // Behind what is being typed.
                 self.chosen = next;
                 self.settings.clear();
                 self.take_settings(plugins);
@@ -228,6 +286,12 @@ impl PluginsDialog {
     /// Shows the plugin the user just added.
     pub fn added(&mut self, plugin: PluginId, plugins: &Plugins) {
         self.waits = None;
+        self.show_installed(plugin, plugins);
+    }
+
+    fn show_installed(&mut self, plugin: PluginId, plugins: &Plugins) {
+        // Also one that was chosen before is shown from its start.
+        (self.side, self.chosen) = (Side::Installed, None);
         self.choose(Some(plugin), plugins);
     }
 
@@ -266,6 +330,7 @@ impl PluginsDialog {
     fn actions(&self, plugins: &Plugins) -> Vec<(PluginsButton, &'static str)> {
         use PluginsButton as B;
         match (&self.page, self.plugin(plugins)) {
+            _ if self.side == Side::Discover => Vec::new(),
             (Page::Details, Some(plugin)) => {
                 let runs = plugin.enabled && plugin.state != PluginState::Asks;
                 let restart = runs.then_some((B::Restart, "Restart"));
@@ -281,6 +346,17 @@ impl PluginsDialog {
         use PluginsButton as B;
         match (&self.page, self.plugin(plugins)) {
             (Page::Add(_), _) => vec![(B::Back, "Cancel", false), (B::AddTyped, "Add", true)],
+            _ if self.side == Side::Discover => {
+                let own = match self.discover.plugin() {
+                    _ if self.discover.failed.is_some() => Some((B::TryAgain, "Try again", true)),
+                    Some(found) if has(plugins, &found.id) => {
+                        Some((B::ShowInstalled, "Show", false))
+                    }
+                    Some(_) => Some((B::Install, "Install", true)),
+                    None => self.discover.found.is_some().then_some((B::CopyNew, "Copy", true)),
+                };
+                [(B::Close, "Close", false)].into_iter().chain(own).collect()
+            }
             (Page::Remove, Some(_)) => {
                 vec![(B::Back, "Keep", false), (B::Remove, "Remove", false)]
             }
@@ -300,8 +376,11 @@ impl PluginsDialog {
         use PluginsButton as B;
         let mut stops = Vec::new();
         let details = matches!(self.page, Page::Details);
-        let plugin = self.plugin(plugins).filter(|_| details);
-        if let Some(plugin) = plugin {
+        let discovers = details && self.side == Side::Discover;
+        let plugin = self.plugin(plugins).filter(|_| details && !discovers);
+        if discovers {
+            stops.push(Focus::Search);
+        } else if let Some(plugin) = plugin {
             stops.push(Focus::List);
             stops.push(Focus::Button(if plugin.enabled { B::TurnOff } else { B::TurnOn }));
             for (index, setting) in self.settings.iter().enumerate() {
@@ -311,13 +390,13 @@ impl PluginsDialog {
                 }
             }
         } else if details {
-            stops.extend([B::CopyNew, B::Add].map(Focus::Button));
+            stops.extend([B::Discover, B::CopyNew, B::Add].map(Focus::Button));
         }
         let actions = self.actions(plugins).into_iter().map(|(button, _)| button);
         let answers = self.answers(plugins).into_iter().map(|(button, ..)| button);
         stops.extend(actions.chain(answers).map(Focus::Button));
-        if plugin.is_some() {
-            stops.push(Focus::Button(B::Add));
+        if plugin.is_some() || discovers {
+            stops.extend([B::Add, B::Installed, B::Discover].map(Focus::Button));
         }
         stops
     }
@@ -390,7 +469,7 @@ impl PluginsDialog {
     /// Whether text is typed where the keys go.
     fn types(&self) -> bool {
         match (&self.page, self.focus) {
-            (Page::Add(_), _) => true,
+            (Page::Add(_), _) | (Page::Details, Focus::Search) => true,
             (Page::Details, Focus::Field(index)) => {
                 self.settings.get(index).is_some_and(|setting| setting.field.is_text())
             }
@@ -420,6 +499,7 @@ impl PluginsDialog {
             _ => match self.focus {
                 _ if matches!(self.page, Page::Add(_)) => self.type_into(key),
                 Focus::List => self.list_key(key, plugins),
+                Focus::Search => self.search_key(key, plugins),
                 Focus::Field(index) => match key.code {
                     KeyCode::Enter => self.commit(),
                     KeyCode::Up | KeyCode::Down => {
@@ -463,11 +543,54 @@ impl PluginsDialog {
             return PluginsOutcome::None;
         }
         if matches!(self.page, Page::Details) {
+            if self.side == Side::Discover {
+                if !self.discover.search.value().is_empty() {
+                    return self.search_for("");
+                }
+                if self.chosen.is_none() {
+                    // To what it was opened from.
+                    return self.turn_to(Side::Installed);
+                }
+            }
             return PluginsOutcome::Close;
         }
         self.page = Page::Details;
         self.focus = self.home();
         self.details = ListScroll::default();
+        PluginsOutcome::None
+    }
+
+    /// Searches the public list for `text`.
+    fn search_for(&mut self, text: &str) -> PluginsOutcome {
+        self.discover.search = TextInput::new(text);
+        self.focus = Focus::Search;
+        PluginsOutcome::Ask(self.discover.ask())
+    }
+
+    fn search_key(&mut self, key: KeyEvent, plugins: &Plugins) -> PluginsOutcome {
+        match key.code {
+            KeyCode::Up | KeyCode::Down => {
+                if self.discover.step(if key.code == KeyCode::Up { -1 } else { 1 }) {
+                    self.details = ListScroll::default();
+                }
+            }
+            KeyCode::PageUp | KeyCode::PageDown => self.scroll(key.code),
+            // To the button first: what it may do is agreed to with it.
+            KeyCode::Enter => {
+                let own = self.answers(plugins).pop().map(|(button, ..)| button);
+                if let Some(button) = own.filter(|button| *button != PluginsButton::Close) {
+                    self.focus = Focus::Button(button);
+                }
+            }
+            _ => {
+                let before = self.discover.search.value().to_owned();
+                self.discover.search.handle_key(key);
+                if self.discover.search.value() != before {
+                    self.error = None;
+                    return PluginsOutcome::Ask(self.discover.ask());
+                }
+            }
+        }
         PluginsOutcome::None
     }
 
@@ -495,6 +618,7 @@ impl PluginsDialog {
                 return self.press(PluginsButton::AskRemove, plugins);
             }
             KeyCode::PageUp | KeyCode::PageDown => self.scroll(key.code),
+            KeyCode::Char('/') => return self.turn_to(Side::Discover),
             KeyCode::Char('q') => return PluginsOutcome::Close,
             _ => {}
         }
@@ -569,10 +693,13 @@ impl PluginsDialog {
         PluginsOutcome::Ask(PluginRequest::Set { plugin, setting, value: None })
     }
 
-    pub fn paste(&mut self, text: &str) {
+    pub fn paste(&mut self, text: &str) -> Vec<PluginsOutcome> {
         if let Page::Add(folder) = &mut self.page {
             folder.insert(text.trim());
             self.error = None;
+        } else if self.focus == Focus::Search {
+            self.discover.search.insert(text.trim());
+            return vec![PluginsOutcome::Ask(self.discover.ask())];
         } else if let Focus::Field(index) = self.focus
             && self.types()
             && let Some(setting) = self.settings.get_mut(index)
@@ -581,6 +708,7 @@ impl PluginsDialog {
             setting.changed = true;
             self.error = None;
         }
+        Vec::new()
     }
 
     /// A click; several things may come of it, in this order.
@@ -593,6 +721,25 @@ impl PluginsDialog {
             return Vec::new();
         }
         self.leaving(|dialog| match hit {
+            PluginsHit::Row(index) if dialog.side == Side::Discover => {
+                if dialog.discover.choose(index) {
+                    dialog.details = ListScroll::default();
+                }
+                dialog.focus = Focus::Search;
+                PluginsOutcome::None
+            }
+            PluginsHit::Search => {
+                dialog.focus = Focus::Search;
+                PluginsOutcome::None
+            }
+            PluginsHit::Category(index) => {
+                let plugin = dialog.discover.plugin();
+                let category = plugin.and_then(|plugin| plugin.about.categories.get(index));
+                match category.map(|category| category.for_people()) {
+                    Some(category) => dialog.search_for(category),
+                    None => PluginsOutcome::None,
+                }
+            }
             PluginsHit::Row(index) => {
                 let plugin = plugins.plugins.get(index).map(|plugin| plugin.id.clone());
                 dialog.choose(plugin, plugins);
@@ -640,13 +787,31 @@ impl PluginsDialog {
         use PluginsButton as B;
         self.error = None;
         // One after the other.
-        if self.waits.is_some() && matches!(button, B::AddTyped | B::Update) {
+        if self.waits.is_some() && matches!(button, B::AddTyped | B::Update | B::Install) {
             return PluginsOutcome::None;
         }
         match button {
             B::Close => return PluginsOutcome::Close,
             B::Back => return self.back(),
             B::CopyNew => return PluginsOutcome::Copy(new_command()),
+            B::Installed => return self.turn_to(Side::Installed),
+            B::Discover => return self.turn_to(Side::Discover),
+            B::TryAgain => {
+                self.focus = Focus::Search;
+                return PluginsOutcome::Ask(self.discover.ask());
+            }
+            B::Install => {
+                let Some(install) = self.discover.install() else { return PluginsOutcome::None };
+                self.waits = Some("Installing…");
+                return PluginsOutcome::Ask(install);
+            }
+            B::ShowInstalled => {
+                let found = self.discover.plugin().map(|plugin| plugin.id.clone());
+                if let Some(plugin) = found {
+                    self.show_installed(plugin, plugins);
+                }
+                return PluginsOutcome::None;
+            }
             B::Add => {
                 self.page = Page::Add(TextInput::default());
                 self.focus = Focus::Button(B::AddTyped);
@@ -659,10 +824,10 @@ impl PluginsDialog {
                     return PluginsOutcome::None;
                 }
                 let source = PluginSource::typed(typed.value());
-                if matches!(source, PluginSource::Repository(_)) {
+                if source.is_fetched() {
                     self.waits = Some("Fetching…");
                 }
-                return PluginsOutcome::Ask(PluginRequest::Add { source });
+                return PluginsOutcome::Ask(PluginRequest::Add { source, allow: None });
             }
             _ => {}
         }
@@ -690,9 +855,16 @@ impl PluginsDialog {
                 self.details = ListScroll::default();
                 return PluginsOutcome::None;
             }
-            B::Close | B::Back | B::CopyNew | B::Add | B::AddTyped => {
-                return PluginsOutcome::None;
-            }
+            B::Close
+            | B::Back
+            | B::CopyNew
+            | B::Add
+            | B::AddTyped
+            | B::Installed
+            | B::Discover
+            | B::Install
+            | B::ShowInstalled
+            | B::TryAgain => return PluginsOutcome::None,
         })
     }
 
@@ -705,15 +877,43 @@ impl PluginsDialog {
     /// Scrolls the side the pointer is on.
     pub fn wheel(&mut self, column: u16, by: isize) {
         // The list's scrollbar is on the line between the two.
-        let list = column <= self.list.track.x;
-        if list { self.list.by(by * 3) } else { self.details.by(by * 3) }
+        let list = self.shown_list();
+        if column <= list.track.x { list.by(by * 3) } else { self.details.by(by * 3) }
+    }
+
+    /// Where the list on the left is scrolled to.
+    fn shown_list(&mut self) -> &mut ListScroll {
+        match self.side {
+            Side::Installed => &mut self.list,
+            Side::Discover => &mut self.discover.list,
+        }
+    }
+
+    /// Where the one that shows is in the list on the left.
+    fn chosen_at(&self, plugins: &Plugins) -> Option<usize> {
+        match self.side {
+            Side::Installed => {
+                let mut all = plugins.plugins.iter();
+                all.position(|plugin| Some(&plugin.id) == self.chosen.as_ref())
+            }
+            Side::Discover => self.discover.at(),
+        }
+    }
+
+    /// Rows of the list on the left.
+    fn list_lines(&self, plugins: &Plugins) -> usize {
+        draw::list_lines(match self.side {
+            Side::Installed => plugins.plugins.len(),
+            Side::Discover => self.discover.plugins().len(),
+        })
     }
 
     /// Takes hold of a scrollbar: the list's, or that of the right side.
     pub fn grab(&mut self, list: bool, row: u16, plugins: &Plugins) -> Option<u16> {
         self.holds_list = list;
         if list {
-            self.list.grab(row, draw::list_lines(plugins))
+            let lines = self.list_lines(plugins);
+            self.shown_list().grab(row, lines)
         } else {
             self.details.grab(row, self.lines)
         }
@@ -721,11 +921,17 @@ impl PluginsDialog {
 
     pub fn drag(&mut self, row: u16, grab: u16, plugins: &Plugins) {
         if self.holds_list {
-            self.list.drag(row, grab, draw::list_lines(plugins));
+            let lines = self.list_lines(plugins);
+            self.shown_list().drag(row, grab, lines);
         } else {
             self.details.drag(row, grab, self.lines);
         }
     }
+}
+
+/// Whether the user has the plugin `id`.
+fn has(plugins: &Plugins, id: &PluginId) -> bool {
+    plugins.plugins.iter().any(|plugin| plugin.id == *id)
 }
 
 /// The command that makes a plugin.
@@ -955,6 +1161,7 @@ mod tests {
     fn without_plugins_it_says_how_to_get_one() {
         let none = plugins(Vec::new());
         let mut dialog = PluginsDialog::new(&none);
+        dialog.key(KeyCode::Down.into(), &none);
         let copies = PluginsOutcome::Copy(new_command());
         assert_eq!(dialog.key(KeyCode::Enter.into(), &none), [copies]);
         dialog.key(KeyCode::Down.into(), &none);
@@ -997,7 +1204,7 @@ mod tests {
         // What changes meanwhile does not take the folder away.
         dialog.follow(&none, &none);
         let source = PluginSource::Folder("~/one".into());
-        let adds = PluginRequest::Add { source };
+        let adds = PluginRequest::Add { source, allow: None };
         assert_eq!(asked(dialog.key(KeyCode::Enter.into(), &none)), [adds]);
         let all = plugins(vec![plugin("a", PluginState::Asks)]);
         dialog.follow(&all, &none);
@@ -1006,8 +1213,10 @@ mod tests {
         // One from elsewhere takes a while, and is asked for once.
         dialog.click(add, &all);
         dialog.paste("github.com/me/two");
-        let adds =
-            [PluginRequest::Add { source: PluginSource::typed("https://github.com/me/two") }];
+        let adds = [PluginRequest::Add {
+            source: PluginSource::typed("https://github.com/me/two"),
+            allow: None,
+        }];
         assert_eq!(asked(dialog.key(KeyCode::Enter.into(), &all)), adds);
         assert_eq!(asked(dialog.key(KeyCode::Enter.into(), &all)), []);
         dialog.failed("No connection".into());
@@ -1019,5 +1228,80 @@ mod tests {
         dialog.key(KeyCode::Tab.into(), &all);
         assert_eq!(asked(dialog.key(KeyCode::Enter.into(), &all)), []);
         assert!(matches!(dialog.page, Page::Details) && dialog.error.is_none());
+    }
+
+    fn found(ids: &[&str]) -> PluginsFound {
+        let plugin = |id: &&str| {
+            let of = plugin(id, PluginState::Running);
+            protocol::PluginFound {
+                id: of.id,
+                repository: format!("https://github.com/a/{id}"),
+                about: PluginAbout { categories: vec![protocol::PluginCategory::Git], ..of.about },
+                access: of.access,
+                full_access: false,
+            }
+        };
+        PluginsFound { plugins: ids.iter().map(plugin).collect(), total: ids.len() }
+    }
+
+    fn search(text: &str) -> PluginRequest {
+        PluginRequest::Search { text: text.into() }
+    }
+
+    #[test]
+    fn what_is_found_is_installed_with_what_was_shown() {
+        let none = plugins(Vec::new());
+        let mut dialog = PluginsDialog::new(&none);
+        // The first of the ways to begin.
+        assert_eq!(asked(dialog.key(KeyCode::Enter.into(), &none)), [search("")]);
+        dialog.take_found("", found(&["a", "b", "c"]));
+        assert_eq!(asked(dialog.key(KeyCode::Char('b').into(), &none)), [search("b")]);
+        // Too late, as something else is typed by now.
+        dialog.take_found("", found(&["a"]));
+        assert_eq!(dialog.discover.plugins().len(), 3);
+        dialog.take_found("b", found(&["b", "c"]));
+        dialog.key(KeyCode::Down.into(), &none);
+        // The button is reached before it is pressed.
+        assert_eq!(asked(dialog.key(KeyCode::Enter.into(), &none)), []);
+        let shown = found(&["c"]).plugins.remove(0);
+        let source = PluginSource::Listed(shown.id.clone());
+        let install = PluginRequest::Add { source, allow: Some(shown.access) };
+        assert_eq!(asked(dialog.key(KeyCode::Enter.into(), &none)), [install]);
+        assert_eq!(asked(dialog.key(KeyCode::Enter.into(), &none)), [], "once");
+        // Then it shows among the user's.
+        let now = plugins(vec![plugin("c", PluginState::Starting)]);
+        dialog.follow(&now, &none);
+        dialog.added(shown.id.clone(), &now);
+        assert_eq!((dialog.side, dialog.chosen.clone()), (Side::Installed, Some(shown.id)));
+    }
+
+    #[test]
+    fn one_the_user_has_is_shown_and_not_installed_again() {
+        let all = plugins(vec![plugin("a", PluginState::Running), plugin("b", PluginState::Off)]);
+        let mut dialog = PluginsDialog::new(&all);
+        assert_eq!(asked(dialog.key(KeyCode::Char('/').into(), &all)), [search("")]);
+        dialog.take_found("", found(&["b", "c"]));
+        dialog.key(KeyCode::Enter.into(), &all);
+        assert_eq!(asked(dialog.key(KeyCode::Enter.into(), &all)), []);
+        assert_eq!((dialog.side, dialog.chosen), (Side::Installed, Some(PluginId("b".into()))));
+    }
+
+    #[test]
+    fn a_category_finds_others_and_esc_goes_back_step_by_step() {
+        let none = plugins(Vec::new());
+        let mut dialog = PluginsDialog::new(&none);
+        dialog.click(PluginsHit::Button(PluginsButton::Discover), &none);
+        dialog.take_found("", found(&["a"]));
+        let git = protocol::PluginCategory::Git.for_people();
+        assert_eq!(asked(dialog.click(PluginsHit::Category(0), &none)), [search(git)]);
+        assert_eq!(asked(dialog.key(KeyCode::Esc.into(), &none)), [search("")]);
+        assert_eq!(dialog.key(KeyCode::Esc.into(), &none), [PluginsOutcome::None]);
+        assert_eq!(dialog.side, Side::Installed);
+        assert_eq!(dialog.key(KeyCode::Esc.into(), &none), [PluginsOutcome::Close]);
+        // Another list is searched again, only while it shows.
+        let newer = Plugins { list: Some("b".into()), ..none.clone() };
+        assert_eq!(dialog.follow(&newer, &none), None);
+        dialog.click(PluginsHit::Button(PluginsButton::Discover), &none);
+        assert_eq!(dialog.follow(&newer, &none), Some(search("")));
     }
 }

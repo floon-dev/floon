@@ -786,6 +786,7 @@ impl App {
             Answer::Disk(reply) => return self.on_disk_answer(request, Ok(reply)),
             Answer::Found(found) => return self.tools.files.search.answered_by(request, found),
             Answer::PluginAdded(added) => return self.on_plugin_added(request, added),
+            Answer::PluginsFound(found) => return self.on_plugins_found(request, found),
             Answer::PluginLog(log) => return self.on_plugin_log(request, log),
             Answer::PluginRan(ran) => {
                 let known = self.on_plugin_ran(request, ran.message.as_deref(), ToastKind::Info);
@@ -1026,7 +1027,8 @@ impl App {
         } else if let Some(dialog) = &mut self.connection_dialog {
             dialog.paste(&text);
         } else if let Some(dialog) = &mut self.plugins_dialog {
-            dialog.paste(&text);
+            let outcomes = dialog.paste(&text);
+            self.do_in_plugins(outcomes);
         } else if let Some(tab) = self.shown_sheet() {
             tab.view.paste(&text);
             self.keep_console_text(false);

@@ -49,6 +49,7 @@ plugin.set                               -              | -     -     -
 plugin.watch_views                       -              | -     -     -
 plugin.answer                            -              | -     -     -
 plugin.add                               -              | -     -     -
+plugin.search                            -              | -     -     -
 plugin.read_log                          -              | -     -     -
 plugin.run                               -              | -     -     -
 plugin.act                               -              | -     -     -

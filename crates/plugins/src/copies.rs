@@ -16,6 +16,12 @@ pub(crate) struct Copy {
     pub(crate) manifest: Manifest,
 }
 
+impl Copy {
+    pub(crate) fn folder(&self) -> &Path {
+        self.folder.path()
+    }
+}
+
 /// Whether git may be asked for `from`; why not, for people.
 pub(crate) fn check(from: &PluginRepository) -> Result<(), String> {
     let PluginRepository { address, version } = from;
@@ -64,25 +70,33 @@ pub(crate) fn fetch(folders: &Folders, from: &PluginRepository) -> Result<Copy, 
 /// What git's `why` means to someone who typed `from`.
 fn not_reached(from: &PluginRepository, why: &str) -> String {
     let PluginRepository { address, version } = from;
-    let says = |all: &[&str]| all.iter().any(|one| why.contains(one));
+    let no_version = ["couldn't find remote ref", "not our ref"].iter().any(|no| why.contains(no));
     match version {
-        Some(version) if says(&["couldn't find remote ref", "not our ref"]) => {
-            format!("{address} has no version {version}")
-        }
-        // Hosts do not tell which of the two it is.
-        _ if says(&[
-            "could not read Username",
-            "Authentication failed",
-            "not found",
-            "does not appear to be a git repository",
-            "does not exist",
-            "Permission denied",
-        ]) =>
-        {
+        Some(version) if no_version => format!("{address} has no version {version}"),
+        _ if is_missing(why) => {
             format!("There is no repository at {address}, or git may not read it")
         }
-        _ => format!("{address} cannot be fetched: {}", why.trim_start_matches("fatal: ")),
+        _ => format!("{address} cannot be fetched: {}", plain(why)),
     }
+}
+
+/// Whether git's `why` says that there is no such repository, or that it
+/// may not be read: hosts do not tell which of the two.
+pub(crate) fn is_missing(why: &str) -> bool {
+    const SAYS: [&str; 6] = [
+        "could not read Username",
+        "Authentication failed",
+        "not found",
+        "does not appear to be a git repository",
+        "does not exist",
+        "Permission denied",
+    ];
+    SAYS.iter().any(|says| why.contains(says))
+}
+
+/// Git's `why` as people say it.
+pub(crate) fn plain(why: &str) -> &str {
+    why.trim_start_matches("fatal: ")
 }
 
 /// What there is at `from`, where that is not of one of the commits
@@ -134,7 +148,7 @@ pub(crate) fn clear(folders: &Folders) {
 const OLD: &str = "old";
 
 /// A folder beside the copies, so that one can be moved to the other.
-fn temporary(folders: &Folders) -> io::Result<TempDir> {
+pub(crate) fn temporary(folders: &Folders) -> io::Result<TempDir> {
     let within: &Path = &folders.fetching();
     std::fs::create_dir_all(within)?;
     tempfile::tempdir_in(within)

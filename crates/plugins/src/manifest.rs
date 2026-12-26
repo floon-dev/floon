@@ -8,8 +8,9 @@ use std::{
 };
 
 use protocol::{
-    PluginAbout, PluginAccess, PluginCategory, PluginCommand, PluginId, PluginMenu, PluginPlace,
-    PluginSetting, PluginSettingKind, PluginValue, PluginViewInfo, Right, wire::PROTOCOL_VERSION,
+    ListedPlugin, PluginAbout, PluginAccess, PluginCategory, PluginCommand, PluginId, PluginMenu,
+    PluginPlace, PluginSetting, PluginSettingKind, PluginValue, PluginViewInfo, Right,
+    wire::PROTOCOL_VERSION,
 };
 use serde::Deserialize;
 
@@ -158,19 +159,28 @@ impl Manifest {
         let written: Written = toml::from_str(text)
             .map_err(|err| format!("{MANIFEST}: {}", err.to_string().trim()))?;
         let mut wrong = Wrong::default();
-        wrong.check_texts(&written);
+        let about = PluginAbout {
+            name: written.name,
+            description: written.description,
+            version: written.version,
+            author: written.author,
+            license: written.license,
+            homepage: written.homepage,
+            repository: written.repository,
+            categories: written.categories,
+            icon: written.icon,
+            images: written.images,
+        };
+        wrong.texts(&written.id, &about);
+        if written.protocol != PROTOCOL_VERSION {
+            let why = format!("this floon speaks version {PROTOCOL_VERSION}");
+            wrong.add("protocol", why);
+        }
         let program = wrong.program(folder, written.main, written.run);
         let paths = |wrong: &mut Wrong, key, paths: Vec<String>| -> Vec<PathBuf> {
             paths.iter().filter_map(|path| wrong.path(key, path, home)).collect()
         };
-        for right in written.rights.iter().filter(|right| !access::may_ask_for(**right)) {
-            wrong.add("rights", format!("plugins may not have `{}`", right.name()));
-        }
-        for host in &written.net {
-            if let Err(why) = host.parse::<Host>() {
-                wrong.add("net", why);
-            }
-        }
+        wrong.reach(&written.rights, &written.net);
         let (projects, read): (Vec<_>, _) =
             written.read.into_iter().partition(|path| path == PROJECTS);
         let access = PluginAccess {
@@ -181,7 +191,7 @@ impl Manifest {
             write: paths(&mut wrong, "write", written.write),
             unlimited: matches!(written.access, Some(Access::Full)),
         };
-        wrong.check_pictures(folder, written.icon.as_deref(), &written.images);
+        wrong.check_pictures(folder, about.icon.as_deref(), &about.images);
         let commands = wrong.commands(written.commands);
         let settings = wrong.settings(written.settings);
         let views = wrong.views(written.views);
@@ -193,18 +203,7 @@ impl Manifest {
         };
         Ok(Self {
             id: PluginId(written.id),
-            about: PluginAbout {
-                name: written.name,
-                description: written.description,
-                version: written.version,
-                author: written.author,
-                license: written.license,
-                homepage: written.homepage,
-                repository: written.repository,
-                categories: written.categories,
-                icon: written.icon,
-                images: written.images,
-            },
+            about,
             access,
             program,
             starts: written.start,
@@ -213,6 +212,21 @@ impl Manifest {
             views,
         })
     }
+}
+
+/// Checks what a list says of a plugin as its manifest is checked, as far as
+/// it shows to people or is acted on.
+pub(crate) fn check_listed(plugin: &ListedPlugin) -> Result<(), String> {
+    let ListedPlugin { id, about, access, .. } = plugin;
+    let mut wrong = Wrong::default();
+    wrong.texts(&id.0, about);
+    wrong.reach(&access.rights, &access.net);
+    for (key, paths) in [("read", &access.read), ("write", &access.write)] {
+        for path in paths {
+            wrong.path(key, &path.to_string_lossy(), Some(Path::new("/")));
+        }
+    }
+    if wrong.0.is_empty() { Ok(()) } else { Err(wrong.0) }
 }
 
 /// What is wrong with a manifest, a line for each.
@@ -314,28 +328,37 @@ impl Wrong {
         written.into_iter().map(setting).collect()
     }
 
-    fn check_texts(&mut self, written: &Written) {
-        self.id("id", &written.id);
-        self.line("name", Some(&written.name), 40);
-        self.line("description", Some(&written.description), 160);
-        self.line("author", written.author.as_ref(), 80);
-        self.line("license", written.license.as_ref(), 80);
-        if semver::Version::parse(&written.version).is_err() {
+    /// Checks what a plugin says of itself.
+    fn texts(&mut self, id: &str, about: &PluginAbout) {
+        self.id("id", id);
+        self.line("name", Some(&about.name), 40);
+        self.line("description", Some(&about.description), 160);
+        self.line("author", about.author.as_ref(), 80);
+        self.line("license", about.license.as_ref(), 80);
+        if semver::Version::parse(&about.version).is_err() {
             self.add("version", "three numbers, such as 1.0.0");
         }
-        if written.protocol != PROTOCOL_VERSION {
-            let why = format!("this floon speaks version {PROTOCOL_VERSION}");
-            self.add("protocol", why);
-        }
-        for (key, link) in [("homepage", &written.homepage), ("repository", &written.repository)] {
+        for (key, link) in [("homepage", &about.homepage), ("repository", &about.repository)] {
             let is_web =
                 |link: &String| url::Url::parse(link).is_ok_and(|url| url.scheme() == "https");
             if link.as_ref().is_some_and(|link| !is_web(link)) {
                 self.add(key, "an address with https://");
             }
         }
-        if written.categories.len() > 3 {
+        if about.categories.len() > 3 {
             self.add("categories", "at most 3");
+        }
+    }
+
+    /// Checks what it wants to do in floon and which hosts it wants to reach.
+    fn reach(&mut self, rights: &[Right], net: &[String]) {
+        for right in rights.iter().filter(|right| !access::may_ask_for(**right)) {
+            self.add("rights", format!("plugins may not have `{}`", right.name()));
+        }
+        for host in net {
+            if let Err(why) = host.parse::<Host>() {
+                self.add("net", why);
+            }
         }
     }
 

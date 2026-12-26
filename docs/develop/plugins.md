@@ -394,7 +394,7 @@ net = ["api.github.com", "*.example.com", "localhost:8080"]
 read = ["projects", "~/notes"]
 write = ["~/notes/plugin"]
 
-# For others, once it is published. All may be left out.
+# For others, once it is published, which needs `author` and `license`.
 author = "Your name"
 license = "MIT"
 homepage = "https://example.com"
@@ -501,10 +501,14 @@ agent asks its user to do that, does not do it itself, and goes on once
 ## Using and sharing it
 
 **Plugins** in floon's bottom bar shows the plugins, what each may do, its
-settings and its log, and adds, updates and removes them. In a terminal:
+settings and its log, and adds, updates and removes them. **Discover** there
+searches the plugins others published, and installs one with a click. In a
+terminal:
 
 ```sh
-floon plugin add github.com/you/ci-status  # floon keeps a copy of it
+floon plugin search github         # in the plugin list; without a word, all
+floon plugin add ci-status         # from there, by its id
+floon plugin add github.com/you/ci-status  # from a repository; floon keeps a copy
 floon plugin add ./ci-status       # uses a folder where it is
 floon plugin update                # all that have a newer version; or name one
 floon plugin list
@@ -530,8 +534,35 @@ lets in.
 - **Try it as others get it:** `floon plugin remove ci-status`, then add it by
   its address. In a copy, links lead nowhere and nothing is built.
 
-A public list and a search in floon are [planned](../roadmap.md#plugins); the
-manifest is ready for them.
+## Publishing it
+
+Listed plugins are found under **Discover** and with `floon plugin search`.
+The code stays in your repository; the list,
+[floon-dev/plugins](https://github.com/floon-dev/plugins), has one small file
+for each plugin, which floon writes.
+
+1. **Say what it is** in `plugin.toml`: `author` and `license` are needed. A
+   good `description` is one sentence on what it does for the user. Add
+   `categories`, and `icon`, `images` and a `README.md` for its page.
+2. **Push it** to a public repository, over https, with `plugin.toml` at the
+   top.
+3. **Publish it** from its folder:
+
+```sh
+floon plugin check                 # is it right?
+floon plugin publish --print       # what would be listed; sends nothing
+floon plugin publish               # asks, and opens the pull request
+```
+
+It checks the plugin, fetches it as others would, and opens the pull request
+through GitHub's program `gh`, as you. Without `gh` it gives you a link that
+does the same in the browser. A coding agent runs it too, and stops before
+anything is sent: **the user has to agree**, then `floon plugin publish --yes`.
+
+- **For a new version,** raise `version`, push, and publish again. Users get
+  exactly the commit that is listed, never what you pushed since.
+- **What it asks for is listed too,** and shown before it is installed. If the
+  plugin asks for more than that, it is not started before the user allows it.
 
 ## Other languages
 

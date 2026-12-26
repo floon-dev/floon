@@ -89,10 +89,10 @@ pub use plugin_ui::{
     ShownView, UiRequest,
 };
 pub use plugins::{
-    Plugin, PluginAbout, PluginAccess, PluginAdded, PluginCall, PluginCategory, PluginCommand,
-    PluginLog, PluginMenu, PluginPlace, PluginRan, PluginRepository, PluginRequest, PluginSetting,
-    PluginSettingKind, PluginSource, PluginState, PluginTarget, PluginValue, PluginViewInfo,
-    Plugins,
+    ListedPlugin, Plugin, PluginAbout, PluginAccess, PluginAdded, PluginCall, PluginCategory,
+    PluginCommand, PluginFound, PluginLog, PluginMenu, PluginPlace, PluginRan, PluginRepository,
+    PluginRequest, PluginSetting, PluginSettingKind, PluginSource, PluginState, PluginTarget,
+    PluginValue, PluginViewInfo, Plugins, PluginsFound,
 };
 pub use results::NotAllowedData;
 pub use rights::{Permit, Right, Rights};

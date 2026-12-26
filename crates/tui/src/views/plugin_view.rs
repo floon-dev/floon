@@ -18,7 +18,7 @@ use std::{ops::Range, sync::Arc};
 
 use crossterm::event::KeyCode;
 use model::ProjectColor;
-use protocol::{Plugin, PluginAction, PluginBlock, PluginContent, PluginId, PluginRow, PluginTone};
+use protocol::{PluginAction, PluginBlock, PluginContent, PluginId, PluginRow, PluginTone};
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
@@ -483,9 +483,8 @@ fn plugin_color(plugin: &PluginId) -> ProjectColor {
 
 /// The tile that stands for a plugin.
 #[must_use]
-pub fn plugin_tile(plugin: &Plugin, ctx: &ViewContext<'_>) -> (String, Style) {
-    let color = ctx.theme.project_color(plugin_color(&plugin.id));
-    letter_tile(&plugin.about.name, color, ctx)
+pub fn plugin_tile(id: &PluginId, name: &str, ctx: &ViewContext<'_>) -> (String, Style) {
+    letter_tile(name, ctx.theme.project_color(plugin_color(id)), ctx)
 }
 
 /// The sign that says `tone` before a row.

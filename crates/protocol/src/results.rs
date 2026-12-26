@@ -235,6 +235,7 @@ impl Serialize for Answer {
             Self::File(file) => file.serialize(serializer),
             Self::Invited(invited) => invited.serialize(serializer),
             Self::PluginAdded(added) => added.serialize(serializer),
+            Self::PluginsFound(found) => found.serialize(serializer),
             Self::PluginLog(log) => log.serialize(serializer),
             Self::PluginRan(ran) => ran.serialize(serializer),
             Self::PluginAnswered(answered) => answered.serialize(serializer),

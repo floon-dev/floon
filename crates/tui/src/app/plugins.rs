@@ -26,8 +26,10 @@ pub(super) const IN_MENU: usize = 6;
 impl App {
     pub(super) fn on_plugins(&mut self, plugins: Arc<Plugins>) {
         let before = std::mem::replace(&mut self.plugins, plugins);
-        if let Some(dialog) = &mut self.plugins_dialog {
-            dialog.follow(&self.plugins, &before);
+        if let Some(dialog) = &mut self.plugins_dialog
+            && let Some(request) = dialog.follow(&self.plugins, &before)
+        {
+            self.ask_plugins(request);
         }
         // The list of commands may have shrunk.
         let (total, rows) = self.picker_size();

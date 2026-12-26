@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AskId, DatabaseReply, DiskReply, Entry, Found, GitReply, InviteId, PluginAdded, PluginAnswered,
-    PluginLog, PluginRan, Topic,
+    PluginLog, PluginRan, PluginsFound, Topic,
 };
 
 /// The answer to a request.
@@ -29,6 +29,8 @@ pub enum Answer {
     File(FileData),
     Invited(Invited),
     PluginAdded(PluginAdded),
+    /// What a search of the public list of plugins found.
+    PluginsFound(PluginsFound),
     /// The end of a plugin's log.
     PluginLog(PluginLog),
     /// What came of a plugin's command.

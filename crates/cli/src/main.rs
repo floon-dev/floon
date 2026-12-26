@@ -136,7 +136,7 @@ fn main() -> miette::Result<()> {
         Some(CliCommand::Service { action }) => background::run(&paths, action),
         Some(CliCommand::Device { action }) => device::run(&paths, action),
         Some(CliCommand::Project { action }) => project::run(&paths, action),
-        Some(CliCommand::Plugin { action }) => plugin::run(&paths, action),
+        Some(CliCommand::Plugin { action }) => plugin::run(&paths, &config_path, action),
         Some(CliCommand::Config { action: ConfigAction::Path }) => {
             println!("{}", config_path.display());
             Ok(())

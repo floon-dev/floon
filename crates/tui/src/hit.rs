@@ -292,6 +292,10 @@ pub enum PluginsHit {
     /// Takes a setting back to its default.
     Reset(usize),
     Button(PluginsButton),
+    /// What is searched in the public list.
+    Search,
+    /// A category of the plugin that shows: finds others of it.
+    Category(usize),
     Scrollbar,
     /// The list's.
     ListScrollbar,
@@ -302,6 +306,16 @@ pub enum PluginsHit {
 /// The buttons of the Plugins dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PluginsButton {
+    /// Shows the plugins the user has.
+    Installed,
+    /// Shows the public list, to search it.
+    Discover,
+    /// Adds the plugin found, allowed what it says it does.
+    Install,
+    /// Shows the plugin found among those the user has.
+    ShowInstalled,
+    /// Searches again, after that failed.
+    TryAgain,
     /// Copies the command that makes a plugin.
     CopyNew,
     /// Asks where the plugin to add is.
@@ -725,6 +739,7 @@ impl Hit {
             Self::Shell(ShellButton::Phone) => "Your phones and computers",
             Self::Shell(ShellButton::Plugins) => "Your plugins and their settings",
             Self::PluginsDialog(PluginsHit::Reset(_)) => "Back to its default",
+            Self::PluginsDialog(PluginsHit::Category(_)) => "Find others of this kind",
 
             Self::Shell(ShellButton::Join) => "Join a session shared with you",
             Self::Visiting(VisitButton::WebApp) => "Open their web app in your browser",

@@ -735,7 +735,7 @@ fn command_row(
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
 ) {
-    let (badge, style) = plugin_tile(plugin, ctx);
+    let (badge, style) = plugin_tile(&plugin.id, &plugin.about.name, ctx);
     put(buf, row.x + 1, row.y, &badge, style, row.right());
     let (x, right) = (row.x + 1 + COMMAND_TILE, row.right().saturating_sub(2));
     let mut text = Row::new(row, x, right).min_label(MIN_TITLE);

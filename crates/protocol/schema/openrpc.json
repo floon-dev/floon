@@ -7534,6 +7534,37 @@
         ],
         "type": "object"
       },
+      "PluginFound": {
+        "description": "A plugin a search found.",
+        "properties": {
+          "about": {
+            "$ref": "#/components/schemas/PluginAbout"
+          },
+          "access": {
+            "$ref": "#/components/schemas/PluginAccess",
+            "description": "What it asks for on this computer."
+          },
+          "full_access": {
+            "description": "As in `Plugin.full_access`.",
+            "type": "boolean"
+          },
+          "id": {
+            "$ref": "#/components/schemas/PluginId"
+          },
+          "repository": {
+            "description": "The address of the git repository its code is in.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "repository",
+          "about",
+          "access",
+          "full_access"
+        ],
+        "type": "object"
+      },
       "PluginId": {
         "description": "Names a plugin, as its manifest does, e.g. `ci-status`.",
         "type": "string"
@@ -7718,6 +7749,31 @@
         "description": "What the user does about their plugins. What comes of it shows in\n`Plugins`.",
         "oneOf": [
           {
+            "description": "Searches the public list of plugins. Without text, finds all. Where\nthe list changed since, `Plugins.list` does, and a search finds\nwhat is new.",
+            "properties": {
+              "method": {
+                "const": "plugin.search",
+                "type": "string"
+              },
+              "params": {
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "text"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "method",
+              "params"
+            ],
+            "type": "object"
+          },
+          {
             "description": "Adds a plugin. It runs once it is allowed what it asks for.",
             "properties": {
               "method": {
@@ -7726,6 +7782,17 @@
               },
               "params": {
                 "properties": {
+                  "allow": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/PluginAccess"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "What the user was shown that it asks for, and agreed to: it is\nallowed right away, unless it asks for more."
+                  },
                   "source": {
                     "$ref": "#/components/schemas/PluginSource"
                   }
@@ -7826,7 +7893,7 @@
             "type": "object"
           },
           {
-            "description": "Fetches the newest version of a plugin that comes from a git\nrepository, and has it run instead. Where it asks for more than it\nwas allowed, it waits for the user.",
+            "description": "Fetches the newest version of a plugin that floon keeps a copy of,\nand has it run instead. Where it asks for more than it\nwas allowed, it waits for the user.",
             "properties": {
               "method": {
                 "const": "plugin.update",
@@ -8244,6 +8311,19 @@
               "repository"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The public list has a plugin of this id. floon keeps a copy of it, of\nthe version that is listed.",
+            "properties": {
+              "listed": {
+                "$ref": "#/components/schemas/PluginId"
+              }
+            },
+            "required": [
+              "listed"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -8479,6 +8559,13 @@
               "null"
             ]
           },
+          "list": {
+            "description": "Names the state of the public list that floon knows, once it does:\nwhere it is another one, a search may find something else.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "plugins": {
             "description": "By name.",
             "items": {
@@ -8501,6 +8588,29 @@
         "required": [
           "served",
           "plugins"
+        ],
+        "type": "object"
+      },
+      "PluginsFound": {
+        "description": "What a search of the public list found.",
+        "properties": {
+          "plugins": {
+            "description": "The best first; at most a hundred.",
+            "items": {
+              "$ref": "#/components/schemas/PluginFound"
+            },
+            "type": "array"
+          },
+          "total": {
+            "description": "How many there are in all.",
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "plugins",
+          "total"
         ],
         "type": "object"
       },
@@ -14156,7 +14266,7 @@
       "x-right": "plugins"
     },
     {
-      "description": "Fetches the newest version of a plugin that comes from a git repository, and has it run instead. Where it asks for more than it was allowed, it waits for the user.",
+      "description": "Fetches the newest version of a plugin that floon keeps a copy of, and has it run instead. Where it asks for more than it was allowed, it waits for the user.",
       "errors": [
         {
           "$ref": "#/components/errors/not_found"
@@ -14182,7 +14292,7 @@
           "$ref": "#/components/schemas/Done"
         }
       },
-      "summary": "Fetches the newest version of a plugin that comes from a git repository, and has it run instead.",
+      "summary": "Fetches the newest version of a plugin that floon keeps a copy of, and has it run instead.",
       "x-right": "plugins"
     },
     {
@@ -14372,6 +14482,21 @@
           "schema": {
             "$ref": "#/components/schemas/PluginSource"
           }
+        },
+        {
+          "description": "What the user was shown that it asks for, and agreed to: it is\nallowed right away, unless it asks for more.",
+          "name": "allow",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PluginAccess"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
         }
       ],
       "result": {
@@ -14381,6 +14506,33 @@
         }
       },
       "summary": "Adds a plugin.",
+      "x-right": "plugins"
+    },
+    {
+      "description": "Searches the public list of plugins. Without text, finds all. Where the list changed since, `Plugins.list` does, and a search finds what is new.",
+      "errors": [
+        {
+          "$ref": "#/components/errors/plugin_refused"
+        }
+      ],
+      "name": "plugin.search",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "text",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/PluginsFound"
+        }
+      },
+      "summary": "Searches the public list of plugins.",
       "x-right": "plugins"
     },
     {

@@ -273,8 +273,9 @@ How blocks go to and fro:
 
 As editors have it: the installed plugins on the left, the chosen one on the
 right, with a switch, what it may do, its settings and its log, and buttons to
-allow, restart and remove it. Updates and **Discover**, with
-search and install, come with steps 6 and 7.
+allow, restart, update and remove it. **Discover**, its other side, has what a
+search of the public list finds in the same places, with a button to install
+it.
 
 - **It opens with the one that waits for the user,** and floon's bottom bar
   marks **Plugins** while one waits or failed. What is allowed is what was
@@ -282,6 +283,11 @@ search and install, come with steps 6 and 7.
   does not count for a moment.
 - **A setting counts at once,** a text once it is whole: with Enter, or by
   going on. There is no button to save, so nothing is forgotten.
+- **Installing is one agreement.** Discover shows what a plugin asks for beside
+  the button, and floon sends that along (`allow` of `plugin.add`). It starts at
+  once if it asks for no more than that; else it waits, as any other does.
+- **The search has the keys at first,** and the arrows go through what was found
+  meanwhile. Enter goes to the button, and only the next one presses it.
 - **Everything in it goes through the protocol,** the end of a log too
   (`plugin.read_log`), and how rights and states read is said in the
   protocol crate. A desktop app has only to draw it.
@@ -289,24 +295,35 @@ search and install, come with steps 6 and 7.
 ### Publishing
 
 The code stays in its author's repository. The list is a repository of
-ours, `floon-dev/plugins`, with one small file for each plugin: its
-repository, and for each version the exact commit and a checksum. From it
-come the page on floon.dev and an `index.json` that floon searches. No
-server to run, and nothing in a plugin changes when it is listed.
+ours, `floon-dev/plugins`, with one small file for each plugin,
+`plugins/<id>.json`: its repository, the commit that is listed, and what its
+manifest says of it and asks for. The page on floon.dev is made from the same
+files. No server to run, and nothing in a plugin changes when it is listed.
+
+- **floon fetches the list with git and keeps it,** and the service searches
+  that copy: at once, without a network, and without telling anyone what is
+  searched. It looks for a newer list behind a search, every ten minutes at
+  most, and with the daily look for updates.
+- **The commit is the checksum.** It names exactly what was looked at, and floon
+  installs that, whatever the author does since. An update is offered when the
+  list names another commit.
+- **An entry holds nothing the plugin does not say itself.** `floon plugin check
+  <file>` compares the two, so nobody lists a plugin as asking for less than it
+  does. floon compares again when it installs.
+- **Another list,** a company's own for example, is one line in `config.toml`:
+  `list` under `[plugins]`.
 
 `floon plugin publish` checks the plugin and opens the pull request, so an
-agent can do it too. The checks run there by themselves, **for every
-version**: manifest, start in the sandbox, rights compared with the version
-before, known bad patterns. A new version that passes and wants no more
-rights is listed without waiting for us. A new plugin, and one that wants
-more, is looked at by a person.
+agent can do it too, once the user agreed. The entry is checked there by
+itself, **for every version**. A person looks at each for now; new versions
+that ask for no more are to be listed without waiting for us.
 
 | | Where the code is | How it gets listed | Learned |
 |---|---|---|---|
 | Omarchy | Author's repository | A form on GitHub, checks, a maintainer's yes; the site reads one `catalog.json` | Nearly ours. But it installs the author's newest state, not the one that was checked. floon installs the exact commit |
 | Obsidian | Author's repository, files from its releases | Until May 2026 a pull request to one list, since then a site of its own with automatic checks | People could not keep up: 2,300 waited, and updates were never checked. So checks are automatic from the first day |
 | Raycast | All in Raycast's repository | One command opens a pull request | The one command. All code in one place means maintaining it |
-| Claude Code | Anywhere | Anyone may host a list, a `marketplace.json` | More lists than ours, a company's own for example, are possible later |
+| Claude Code | Anywhere | Anyone may host a list, a `marketplace.json` | A list is only an address, so a company can have its own |
 
 ### Steps
 
@@ -336,7 +353,8 @@ with the end-to-end tests and are never listed:
    docs <name>`) and shows what was made (`floon plugin show`). Proof: the
    four agents each made a plugin from it alone (`tests/e2e/guide.py`).
 6. **From a git address,** with updates. Built.
-7. **The list:** repository, website, Discover.
+7. **The list.** Built: the search, Discover, `floon plugin publish` and the
+   check of an entry. Its page on floon.dev is still to come.
 
 Hooks, providers, web pages, themes and plugins on the phone come after, as
 they are needed.

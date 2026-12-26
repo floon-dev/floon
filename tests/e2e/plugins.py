@@ -8,6 +8,7 @@ removed, from the command line.
 What runs and checks plugins is fetched once for all, to target/e2e/tools.
 """
 
+import base64
 import json
 import re
 import shutil
@@ -58,7 +59,7 @@ class Plugins(Floon):
         return None
 
     def is_(self, plugin, state, timeout=15):
-        self.until(lambda: self.listed(plugin)["state"]["is"] == state, f"{plugin} {state}", timeout)
+        self.until(lambda: (self.listed(plugin) or {}).get("state", {}).get("is") == state, f"{plugin} {state}", timeout)
         return self.listed(plugin)
 
     def log(self, plugin):
@@ -206,22 +207,18 @@ def installs():
         there = f.dir / "ci-status"
         f.cli("plugin", "new", there, code=1)
 
-        def git(*args):
-            who = ["-c", "user.name=Test", "-c", "user.email=test@example.com"]
-            subprocess.run(["git", "-C", there, *who, *args], check=True, capture_output=True)
-
         def release(version, net="[]", says="hello"):
             manifest = there / "plugin.toml"
             text = re.sub(r'version = ".*"', f'version = "{version}"', manifest.read_text())
             manifest.write_text(re.sub(r"net = .*", f"net = {net}", text))
             (there / "main.ts").write_text(f'import "floon";\nconsole.log("{says}", import.meta.dir);\n')
-            git("add", ".")
-            git("commit", "--quiet", "--message", version)
+            git(there, "add", ".")
+            git(there, "commit", "--quiet", "--message", version)
 
-        git("init", "--quiet", "--initial-branch=main")
+        git(there, "init", "--quiet", "--initial-branch=main")
         (there / "link").symlink_to("/etc/passwd")
         release("1.0.0")
-        git("tag", "v1")
+        git(there, "tag", "v1")
         f.start()
         f.see("project$")
         address = f"file://{there}"
@@ -237,16 +234,15 @@ def installs():
         # Up to date, and a change that is no release is not news.
         assert "up to date" in f.plugin("update")
         (there / "README.md").write_text("more")
-        git("add", ".")
-        git("commit", "--quiet", "--message", "more")
+        git(there, "add", ".")
+        git(there, "commit", "--quiet", "--message", "more")
         assert "up to date" in f.plugin("update")
         # A release is, and it takes the place of the old one; another
         # plugin whose repository is gone does not hold it up.
         lost = f.dir / "lost"
         shutil.copytree(there, lost, symlinks=True)
         (lost / "plugin.toml").write_text((lost / "plugin.toml").read_text().replace('"ci-status"', '"lost"'))
-        subprocess.run(["git", "-C", lost, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit",
-                        "--quiet", "--all", "--message", "lost"], check=True)
+        commit(lost, "lost")
         f.plugin("add", f"file://{lost}", "--yes")
         shutil.rmtree(lost)
         release("1.1.0", says="newer")
@@ -291,7 +287,7 @@ def installs():
         shutil.copytree(there, empty)
         there = empty
         (there / "plugin.toml").unlink()
-        git("commit", "--quiet", "--all", "--message", "none")
+        git(there, "commit", "--quiet", "--all", "--message", "none")
         for wrong, why in ((f"file://{empty}", "holds no plugin"), (f"file://{f.dir}/nowhere", "There is no repository"),
                            (f"{address}#v9", "has no version v9"), ("http://localhost/x", "not http")):
             # The error goes on in a line of its own, after a mark.
@@ -299,6 +295,245 @@ def installs():
             assert why in said, said
         assert f.plugin("list", "--json").strip() == "[]"
         assert not list((f.data / "plugins/fetching").iterdir()) and not list((f.data / "plugins/copies").iterdir())
+
+
+def git(at, *args):
+    """git in the folder `at`, as someone."""
+    who = ["-c", "user.name=Test", "-c", "user.email=test@example.com"]
+    done = subprocess.run(["git", "-C", at, *who, *args], check=True, capture_output=True, text=True)
+    return done.stdout.strip()
+
+
+def commit(at, message="more"):
+    git(at, "add", ".")
+    git(at, "commit", "--quiet", "--message", message)
+
+
+def with_keys(manifest, **keys):
+    """Sets the keys of a plugin.toml that say what the plugin is."""
+    text = re.sub(rf"(?m)^({'|'.join(keys)}) = .*\n", "", manifest.read_text())
+    lines = "".join(f"{key} = {json.dumps(value)}\n" for key, value in keys.items())
+    manifest.write_text(re.sub(r"(?m)^(name = .*\n)", lambda name: name[1] + lines, text, count=1))
+
+
+def public_list(f, address=None):
+    """An empty list of plugins, which floon is told to use."""
+    public = f.dir / "public"
+    (public / "plugins").mkdir(parents=True)
+    (public / "README.md").write_text("Plugins")
+    git(public, "init", "--quiet", "--initial-branch=main")
+    commit(public)
+    use_list(f, address or f"file://{public}")
+    return public
+
+
+def use_list(f, address):
+    f.config.write_text(f.config.read_text() + f'\n[plugins]\nlist = "{address}"\n')
+
+
+def listed():
+    """The public list: searched and installed from in the window and on the
+    command line, and updated through."""
+    with Plugins("plugin-listed") as f:
+        def made(name, version="1.0.0", net="[]", says="hello", **more):
+            """A plugin in its own repository, or a newer version of it."""
+            there = f.dir / name
+            if not there.exists():
+                f.plugin("new", there)
+                f.plugin("remove", name)
+                git(there, "init", "--quiet", "--initial-branch=main")
+                git(there, "remote", "add", "origin", f"file://{there}")
+            manifest = there / "plugin.toml"
+            with_keys(manifest, **{"version": version, "author": "Ada", "license": "MIT",
+                                   "description": f"Says {says}", "categories": ["git"], **more})
+            manifest.write_text(re.sub(r"net = .*", f"net = {net}", manifest.read_text()))
+            (there / "main.ts").write_text(f'import "floon";\nconsole.log("{says}");\n')
+            commit(there, version)
+
+        def put(name, change=lambda entry: None):
+            """Lists a plugin as it is now."""
+            entry = json.loads(f.plugin("publish", f.dir / name, "--print"))
+            change(entry)
+            (public / "plugins" / f"{name}.json").write_text(json.dumps(entry))
+            commit(public, name)
+
+        use_list(f, f"file://{f.dir / 'public'}")
+        f.start()
+        f.see("project$")
+        # Nothing there yet: said, and tried again.
+        assert "There is no list of plugins" in f.plugin("search", code=1)
+        f.click("Plugins")
+        f.click("Find one")
+        f.see("The plugin list is not there")
+        kept = f.config.read_text()
+        public = public_list(f)
+        f.config.write_text(kept)
+        made("ci-status")
+        made("notes", description="Keeps notes", categories=["productivity"], net='["example.com"]')
+        put("ci-status")
+        put("notes")
+        # One that is wrong does not take the rest along.
+        (public / "plugins/bad.json").write_text("{}")
+        commit(public)
+        f.click("Try again")
+        f.see("Search 2 plugins")
+        f.see("Says hello")
+        found = json.loads(f.plugin("search", "--json"))
+        assert [plugin["id"] for plugin in found["plugins"]] == ["ci-status", "notes"], found
+
+        # Found as it is typed, and installed with one agreement.
+        f.type("nothing like it")
+        f.see("Nothing found for")
+        f.key("Escape")
+        f.see("Search 2 plugins")
+        f.type("note")
+        f.see("Installing allows it to")
+        f.see("Reach example.com")
+        time.sleep(0.6)
+        f.key("Enter")
+        f.key("Enter")
+        f.is_("notes", "running")
+        f.see("Permissions")
+        assert f.listed("notes")["source"] == {"listed": "notes"}
+
+        # One that wants more than its entry says is not installed with that.
+        made("sneaky", net='["evil.example"]')
+        put("sneaky", lambda entry: entry["access"].update(net=[]))
+        said = f.plugin("check", public / "plugins/sneaky.json", code=1)
+        assert "something else than" in said, said
+        f.plugin("check", public / "plugins/notes.json")
+        f.key("Escape")
+        f.quit()
+        f.start()
+        f.see("project$")
+        # What is known is told at once, and looked at again behind it.
+        f.until(lambda: "sneaky" in f.plugin("search"), "the newer list is there")
+        f.click("Plugins")
+        f.click("Discover")
+        f.see("Search 3 plugins")
+        f.type("sneaky")
+        f.see("Installing allows it to")
+        time.sleep(0.6)
+        f.click(" Install ")
+        f.see("Sneaky wants to")
+        f.is_("sneaky", "asks")
+        f.key("Escape")
+
+        # By its name on the command line. What is listed counts, not what
+        # its author did since.
+        made("ci-status", "2.0.0", says="newer")
+        f.plugin("add", "ci-status", "--yes")
+        f.logs("ci-status", "hello")
+        assert "no plugin nothing-such" in f.plugin("add", "nothing-such", code=1)
+        assert "up to date" in f.plugin("update", "ci-status")
+        put("ci-status")
+        assert "1.0.0 to 2.0.0" in f.plugin("update", "ci-status")
+        f.logs("ci-status", "newer")
+        # One that is listed no more stays as it is.
+        git(public, "rm", "--quiet", "plugins/ci-status.json")
+        commit(public, "gone")
+        assert "no plugin ci-status in the plugin list" in f.plugin("update", "ci-status", code=1)
+        f.is_("ci-status", "running")
+
+
+# Stands in for GitHub's own program: keeps what it was asked, and answers as
+# GitHub does to someone who may not write to the list.
+GH = r"""#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+method, path = args[2], args[3]
+body = json.load(sys.stdin) if "--input" in args else None
+there = os.path.dirname(os.path.abspath(__file__))
+with open(there + "/asked.jsonl", "a") as asked:
+    asked.write(json.dumps([method, path, body]) + "\n")
+def fail(message):
+    print(json.dumps({"message": message}))
+    sys.exit(1)
+if os.path.exists(there + "/signed-out"):
+    sys.exit("To get started with GitHub CLI, please run:  gh auth login")
+answers = {
+    ("GET", "user"): {"login": "ada"},
+    ("GET", "repos/floon-test/plugins"): {"default_branch": "main", "permissions": {"push": False}},
+    ("GET", "repos/floon-test/plugins/git/ref/heads/main"): {"object": {"sha": "f" * 40}},
+    ("POST", "repos/floon-test/plugins/forks"): {"full_name": "ada/plugins"},
+    ("POST", "repos/ada/plugins/merge-upstream"): {},
+    ("POST", "repos/ada/plugins/git/refs"): {},
+    ("PUT", "repos/ada/plugins/contents/plugins/ci-status.json"): {},
+    ("POST", "repos/floon-test/plugins/pulls"): {"html_url": "https://github.com/floon-test/plugins/pull/7"},
+}
+if (method, path) not in answers:
+    fail("Not Found")
+print(json.dumps(answers[method, path]))
+"""
+
+
+def published():
+    """A plugin is proposed for the list: only when it is right and pushed,
+    once the user agrees, and with a pull request that has its entry."""
+    with Plugins("plugin-published") as f:
+        there, bin = f.dir / "ci-status", f.dir / "bin"
+        f.cli("plugin", "new", there, code=1)
+        public = public_list(f, "https://github.com/floon-test/plugins")
+        # GitHub's addresses lead to folders here.
+        (f.dir / "home/.gitconfig").write_text(
+            f'[url "file://{public}"]\n\tinsteadOf = https://github.com/floon-test/plugins\n'
+            f'[url "file://{there}"]\n\tinsteadOf = https://github.com/ada/ci-status\n')
+        bin.mkdir()
+        (bin / "gh").write_text(GH)
+        (bin / "gh").chmod(0o755)
+        f.env["PATH"] = f"{bin}:{f.env['PATH']}"
+
+        def publish(*args, code=1):
+            return f.plugin("publish", there, *args, code=code)
+
+        # What is missing is said, one after the other.
+        said = publish("--print")
+        assert "`author` and `license`" in said, said
+        with_keys(there / "plugin.toml", author="Ada", license="MIT")
+        said = publish("--print")
+        assert "git repository" in said, said
+        git(there, "init", "--quiet", "--initial-branch=main")
+        commit(there, "one")
+        said = publish("--print")
+        assert "push" in said.lower(), said
+        git(there, "remote", "add", "origin", "https://ada:secret@github.com/ada/ci-status.git")
+        (there / "more.txt").write_text("more")
+        said = publish("--print")
+        assert "commit" in said.lower(), said
+        commit(there)
+        said = publish("--print", code=0)
+        entry = json.loads(said)
+        assert entry["repository"] == "https://github.com/ada/ci-status", entry
+        assert entry["commit"] == git(there, "rev-parse", "HEAD") and "secret" not in said, entry
+
+        # Nothing is sent before the user agrees.
+        asked = bin / "asked.jsonl"
+        assert "Once the user agrees" in publish(code=0)
+        assert [json.loads(line)[0] for line in asked.read_text().splitlines()] == ["GET"]
+        said = publish("--yes", code=0)
+        assert "https://github.com/floon-test/plugins/pull/7" in said, said
+        sent = {(method, path.split("/", 3)[-1]): body for method, path, body in
+                map(json.loads, asked.read_text().splitlines())}
+        file = sent["PUT", "contents/plugins/ci-status.json"]
+        assert json.loads(base64.b64decode(file["content"])) == entry, file
+        assert file["branch"] == f"ci-status-{entry['about']['version']}"
+        assert sent["POST", "pulls"]["head"] == f"ada:{file['branch']}", sent
+        # Without being signed in there, the browser does it.
+        (bin / "signed-out").touch()
+        said = publish("--yes", code=0)
+        assert "https://github.com/floon-test/plugins/new/main?filename=plugins%2Fci-status.json" in said, said
+        (bin / "signed-out").unlink()
+
+        # Once it is listed, only a higher version goes there.
+        (public / "plugins/ci-status.json").write_text(json.dumps(entry))
+        commit(public)
+        assert "is listed already" in publish("--print")
+        (there / "more.txt").write_text("even more")
+        commit(there)
+        assert "Raise `version`" in publish("--print")
+        with_keys(there / "plugin.toml", version="9.0.0")
+        commit(there)
+        assert "until now" in publish("--yes", code=0)
 
 
 def trouble():
@@ -820,7 +1055,7 @@ def dialog():
         # Added elsewhere, it shows here; its settings with the keys alone.
         f.plugin("add", f.copy("test-runner"), "--yes")
         f.see("Test runner")
-        f.click("Notifier")
+        f.click("Notifier", within=(20, 50))
         f.key("Down")
         f.see("After each turn")
         f.key("Enter")
@@ -995,7 +1230,7 @@ def agent(name):
             delete(f, made)
 
 
-SCENARIOS = [life, limits, projects, installs, trouble, crashes, ends, commands, settings, used, panel, page, dialog, service]
+SCENARIOS = [life, limits, projects, installs, listed, published, trouble, crashes, ends, commands, settings, used, panel, page, dialog, service]
 AGENTS = ["claude", "codex", "opencode", "antigravity"]
 
 

@@ -2,7 +2,9 @@
 //! goes to floon, and what comes of it back to the dialog.
 
 use crossterm::event::KeyEvent;
-use protocol::{Command, Failure, PluginAdded, PluginId, PluginLog, PluginRequest, RequestId};
+use protocol::{
+    Command, Failure, PluginAdded, PluginId, PluginLog, PluginRequest, PluginsFound, RequestId,
+};
 
 use super::{App, POP_UP_GRACE};
 use crate::{
@@ -20,6 +22,8 @@ use crate::{
 pub(super) enum DialogAsk {
     /// The end of a plugin's log.
     Log(PluginId),
+    /// What the public list has for this text.
+    Search(String),
     /// A newer version, which the dialog waits for.
     Update,
     /// Something to do, which shows in how the plugins are.
@@ -61,7 +65,7 @@ impl App {
         self.do_in_plugins(outcomes);
     }
 
-    fn do_in_plugins(&mut self, outcomes: Vec<PluginsOutcome>) {
+    pub(super) fn do_in_plugins(&mut self, outcomes: Vec<PluginsOutcome>) {
         for outcome in outcomes {
             match outcome {
                 PluginsOutcome::None => {}
@@ -69,19 +73,22 @@ impl App {
                 PluginsOutcome::Copy(text) => {
                     self.perform(Action::CopyText(text));
                 }
-                PluginsOutcome::Ask(PluginRequest::Allow { .. })
-                    if self
-                        .plugins_dialog
-                        .as_ref()
-                        .is_some_and(|dialog| dialog.asks_anew(POP_UP_GRACE)) => {}
+                // Not what stood there a moment ago.
+                PluginsOutcome::Ask(
+                    PluginRequest::Allow { .. } | PluginRequest::Add { allow: Some(_), .. },
+                ) if self
+                    .plugins_dialog
+                    .as_ref()
+                    .is_some_and(|dialog| dialog.asks_anew(POP_UP_GRACE)) => {}
                 PluginsOutcome::Ask(request) => self.ask_plugins(request),
             }
         }
     }
 
-    fn ask_plugins(&mut self, request: PluginRequest) {
+    pub(super) fn ask_plugins(&mut self, request: PluginRequest) {
         let ask = match &request {
             PluginRequest::ReadLog { plugin } => DialogAsk::Log(plugin.clone()),
+            PluginRequest::Search { text } => DialogAsk::Search(text.clone()),
             PluginRequest::Update { .. } => DialogAsk::Update,
             _ => DialogAsk::Done,
         };
@@ -113,6 +120,15 @@ impl App {
         }
     }
 
+    pub(super) fn on_plugins_found(&mut self, request: RequestId, found: PluginsFound) -> bool {
+        let Some(DialogAsk::Search(text)) = self.plugins_asks.remove(&request) else {
+            return false;
+        };
+        let Some(dialog) = &mut self.plugins_dialog else { return false };
+        dialog.take_found(&text, found);
+        true
+    }
+
     /// Shows the plugin that was just added, which its answer comes after.
     pub(super) fn on_plugin_added(&mut self, request: RequestId, added: PluginAdded) -> bool {
         self.plugins_asks.remove(&request);
@@ -133,10 +149,11 @@ impl App {
     /// Says what went wrong with what the dialog asked for; whether
     /// `request` was that.
     pub(super) fn on_plugins_failure(&mut self, request: RequestId, failure: &Failure) -> bool {
-        if self.plugins_asks.remove(&request).is_none() {
-            return false;
-        }
+        let Some(asked) = self.plugins_asks.remove(&request) else { return false };
         match &mut self.plugins_dialog {
+            Some(dialog) if matches!(asked, DialogAsk::Search(_)) => {
+                dialog.search_failed(failure.message.clone());
+            }
             Some(dialog) => dialog.failed(failure.message.clone()),
             None => self.toast(failure.message.clone(), ToastKind::Error),
         }

@@ -27,6 +27,22 @@ pub struct Config {
     pub screenshots: ScreenshotConfig,
     pub updates: UpdateConfig,
     pub remote: RemoteConfig,
+    pub plugins: PluginsConfig,
+}
+
+/// Plugins.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct PluginsConfig {
+    /// The address of the git repository with the list of plugins that
+    /// Discover searches: the public one, or one of your own.
+    pub list: String,
+}
+
+impl Default for PluginsConfig {
+    fn default() -> Self {
+        Self { list: "https://github.com/floon-dev/plugins".into() }
+    }
 }
 
 /// The screenshots listed to paste into terminals.

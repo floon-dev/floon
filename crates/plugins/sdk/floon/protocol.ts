@@ -432,7 +432,7 @@ export interface Methods {
     plugin: PluginId;
   }; result: Done };
   /**
-   * Fetches the newest version of a plugin that comes from a git repository, and has it run instead. Where it asks for more than it was allowed, it waits for the user.
+   * Fetches the newest version of a plugin that floon keeps a copy of, and has it run instead. Where it asks for more than it was allowed, it waits for the user.
    * Needs the right `plugins`.
    * Fails with `not_found`, `plugin_refused`.
    */
@@ -487,8 +487,21 @@ export interface Methods {
    * Fails with `not_a_folder`, `plugin_refused`.
    */
   "plugin.add": { params: {
+    /**
+     * What the user was shown that it asks for, and agreed to: it is
+     * allowed right away, unless it asks for more.
+     */
+    allow?: PluginAccess | null;
     source: PluginSource;
   }; result: PluginAdded };
+  /**
+   * Searches the public list of plugins. Without text, finds all. Where the list changed since, `Plugins.list` does, and a search finds what is new.
+   * Needs the right `plugins`.
+   * Fails with `plugin_refused`.
+   */
+  "plugin.search": { params: {
+    text: string;
+  }; result: PluginsFound };
   /**
    * Reads the end of what a plugin printed, and what floon had to say of it.
    * Needs the right `plugins`.
@@ -3458,6 +3471,18 @@ export type PluginField = {
   value?: PluginValue | null;
 };
 
+/** A plugin a search found. */
+export type PluginFound = {
+  about: PluginAbout;
+  /** What it asks for on this computer. */
+  access: PluginAccess;
+  /** As in `Plugin.full_access`. */
+  full_access: boolean;
+  id: PluginId;
+  /** The address of the git repository its code is in. */
+  repository: string;
+};
+
 /** Names a plugin, as its manifest does, e.g. `ci-status`. */
 export type PluginId = string;
 
@@ -3536,8 +3561,18 @@ export type PluginRepository = {
  * `Plugins`.
  */
 export type PluginRequest = {
+  method: "plugin.search";
+  params: {
+    text: string;
+  };
+} | {
   method: "plugin.add";
   params: {
+    /**
+     * What the user was shown that it asks for, and agreed to: it is
+     * allowed right away, unless it asks for more.
+     */
+    allow?: PluginAccess | null;
     source: PluginSource;
   };
 } | {
@@ -3658,6 +3693,8 @@ export type PluginSource = {
   folder: string;
 } | {
   repository: PluginRepository;
+} | {
+  listed: PluginId;
 };
 
 /** How a plugin is. */
@@ -3714,6 +3751,11 @@ export type PluginViewInfo = {
 export type Plugins = {
   /** Why this computer cannot limit what a plugin's program does. */
   cannot_limit?: string | null;
+  /**
+   * Names the state of the public list that floon knows, once it does:
+   * where it is another one, a search may find something else.
+   */
+  list?: string | null;
   /** By name. */
   plugins: Array<Plugin>;
   /** What plugins ask the user, the oldest first. */
@@ -3723,6 +3765,14 @@ export type Plugins = {
    * only the first does. Without, the rest is empty.
    */
   served: boolean;
+};
+
+/** What a search of the public list found. */
+export type PluginsFound = {
+  /** The best first; at most a hundred. */
+  plugins: Array<PluginFound>;
+  /** How many there are in all. */
+  total: number;
 };
 
 /** Who is connected, of the people sessions are shared with. */

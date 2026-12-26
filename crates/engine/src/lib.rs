@@ -95,7 +95,7 @@ pub use client::{Client, Connection, ScreenSource};
 
 pub use due::Due;
 pub use folders::expand_home;
-pub use git::{copy_repository, newest_commit};
+pub use git::{copy_repository, newest_commit, pushed};
 pub use parts::{
     DeviceServer, ForPlugins, PartServer, PluginServer, ScreensInto, UpdateServer, VisitServer,
 };

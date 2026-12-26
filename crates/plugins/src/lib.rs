@@ -14,11 +14,13 @@ mod copies;
 mod fetch;
 mod fit;
 mod kept;
+mod list;
 mod log;
 mod lookup;
 mod manifest;
 mod program;
 mod proxy;
+mod publish;
 mod runner;
 mod sandbox;
 mod scaffold;
@@ -31,8 +33,10 @@ mod work;
 
 use std::path::{Path, PathBuf};
 
+pub use list::ENTRIES;
 pub use lookup::{lookup, similar};
 pub use manifest::{MANIFEST, Manifest};
+pub use publish::{Publishing, check_entry, prepare};
 pub use sandbox::run_helper;
 pub use scaffold::{CheckError, Made, ScaffoldError, check, scaffold};
 pub use service::{Options, Plugins, start};
@@ -78,6 +82,11 @@ impl Folders {
     /// floon's copy of `plugin`, if it comes from a repository.
     fn copy_of(&self, plugin: &protocol::PluginId) -> PathBuf {
         self.data.join("copies").join(&plugin.0)
+    }
+
+    /// The public list, in a folder named after its commit.
+    fn public_list(&self) -> PathBuf {
+        self.data.join("list")
     }
 
     /// Copies on their way in or out.

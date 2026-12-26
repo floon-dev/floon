@@ -1,20 +1,22 @@
 //! The part of floon that has the user's plugins: carries out what
 //! interfaces ask about them, keeps them running, and tells how they are.
 
+mod fetched;
+
 use std::{
     collections::{BTreeSet, HashMap},
     io,
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use engine::{Due, EngineHandle, ForPlugins, PluginServer, ScreenSource};
 use notify::RecommendedWatcher;
 use protocol::{
     Answer, ErrorCode, Failure, Plugin, PluginAbout, PluginAccess, PluginAdded, PluginCall,
-    PluginContent, PluginId, PluginLog, PluginMark, PluginRepository, PluginRequest, PluginSource,
-    PluginState, PluginValue, PluginView, PluginViewIn, ShownView, UiRequest,
+    PluginContent, PluginId, PluginLog, PluginMark, PluginRequest, PluginSource, PluginState,
+    PluginValue, PluginView, PluginViewIn, ShownView, UiRequest,
 };
 use tokio::{
     sync::{
@@ -26,12 +28,15 @@ use tokio::{
     time::MissedTickBehavior,
 };
 
+use fetched::{Fetching, ForList, Listing, Looked};
+
 use crate::{
     Folders, Manifest,
     access::{self, covers, is_full},
     copies::{self, Copy},
     fit,
     kept::{self, Kept},
+    list::List,
     log::{self, Log},
     runner::{Host, Run, Says},
     sandbox,
@@ -58,6 +63,8 @@ pub struct Options {
     pub helper: PathBuf,
     /// Whether to look for newer versions of plugins by itself.
     pub look_for_updates: bool,
+    /// The address of the public list of plugins.
+    pub list: String,
 }
 
 /// Runs the user's plugins until dropped.
@@ -89,8 +96,13 @@ pub fn start(
         helper: options.helper,
         fetching: Arc::new(Mutex::new(())),
     };
+    let list = List::load(&host.folders, &options.list);
     let mut service = Service {
         host,
+        list,
+        list_from: options.list,
+        list_looked: None,
+        waiting: Vec::new(),
         server: engine.serve_plugins(),
         plugins: Vec::new(),
         settings,
@@ -118,18 +130,10 @@ enum Told {
     /// What was to be fetched is here, or why not.
     Fetched(Fetching, Box<Result<Copy, String>>, Due),
     /// Which newer plugins there are, and who asked, if someone did.
-    Looked(Vec<(PluginId, Looked)>, Option<Due>),
+    Looked { found: Vec<(PluginId, Looked)>, list: Option<Listing>, due: Option<Due> },
+    /// What the public list is now.
+    List(Listing),
 }
-
-/// What is fetched from a repository.
-enum Fetching {
-    New(PluginRepository),
-    Update(PluginId),
-}
-
-/// What is at a plugin's repository, if that is news: the commit and its
-/// version.
-type Looked = Result<Option<(String, String)>, String>;
 
 /// A plugin the user added.
 struct Entry {
@@ -167,6 +171,13 @@ struct Service {
     plugins: Vec<Entry>,
     settings: Settings,
     showing: Showing,
+    /// The public list, once it was fetched, and where it is.
+    list: Option<List>,
+    list_from: String,
+    /// When floon last began to look whether it is another one.
+    list_looked: Option<Instant>,
+    /// What waits for the list as it is now.
+    waiting: Vec<(ForList, Due)>,
     /// The projects that plugins may read; none before they were told.
     projects: Option<BTreeSet<PathBuf>>,
     /// Runs that were stopped, and may not have ended yet.
@@ -227,18 +238,19 @@ impl Service {
 
     async fn request(&mut self, request: PluginRequest, due: Due) {
         let outcome = match request {
-            PluginRequest::Add { source: PluginSource::Folder(folder) } => self.add(&folder).await,
-            // Answered once it is here.
-            PluginRequest::Add { source: PluginSource::Repository(from) } => {
-                match copies::check(&from) {
-                    Ok(()) => return self.fetch(Fetching::New(from.clone()), from, due),
-                    Err(why) => Err(refused(why)),
-                }
+            PluginRequest::Search { text } => return self.search(text, due).await,
+            PluginRequest::Add { source: PluginSource::Folder(folder), allow } => {
+                self.add(&folder, allow.as_ref()).await
             }
-            PluginRequest::Update { plugin } => match self.repository_of(&plugin) {
-                Ok(from) => return self.fetch(Fetching::Update(plugin), from, due),
-                Err(failure) => Err(failure),
-            },
+            PluginRequest::Add { source: PluginSource::Listed(id), allow } => {
+                return self.add_listed(id, allow, due);
+            }
+            // Answered once it is here.
+            PluginRequest::Add { source, allow } => {
+                let from = self.repository_at(&source);
+                return self.fetch_from(from, Fetching::New(source, allow), due);
+            }
+            PluginRequest::Update { plugin } => return self.update(plugin, due),
             PluginRequest::LookForUpdates => return self.look_for_updates(Some(due)),
             PluginRequest::Allow { plugin, access } => self.allow(&plugin, access),
             PluginRequest::Enable { plugin, enabled } => self.enable(&plugin, enabled),
@@ -283,8 +295,13 @@ impl Service {
                 self.publish();
                 self.server.answer(due, outcome);
             }
-            Told::Looked(found, due) => {
-                let mut outcome = Ok(Answer::Done);
+            Told::List(listing) => {
+                if let Err(why) = self.take_list(listing) {
+                    tracing::info!(%why, "no look for another list");
+                }
+            }
+            Told::Looked { found, list, due } => {
+                let mut outcome = list.map_or(Ok(()), |list| self.take_list(list));
                 for (id, looked) in found {
                     // It may have been removed by now.
                     let Ok(at) = self.find(&id) else { continue };
@@ -293,13 +310,13 @@ impl Service {
                         Ok(None) => {}
                         Err(why) => {
                             tracing::info!(plugin = %id, %why, "no look for a newer version");
-                            outcome = Err(refused(why));
+                            outcome = Err(why);
                         }
                     }
                 }
                 self.publish();
                 if let Some(due) = due {
-                    self.server.answer(due, outcome);
+                    self.server.answer(due, outcome.map(|()| Answer::Done).map_err(refused));
                 }
             }
             Told::Run(id, run, says) => {
@@ -339,122 +356,6 @@ impl Service {
         }
     }
 
-    /// Fetches what is at `from`, without holding up anything else.
-    fn fetch(&self, what: Fetching, from: PluginRepository, due: Due) {
-        let (folders, say) = (self.host.folders.clone(), self.say.clone());
-        tokio::task::spawn_blocking(move || {
-            let copy = Box::new(copies::fetch(&folders, &from));
-            drop(say.send(Told::Fetched(what, copy, due)));
-        });
-    }
-
-    fn repository_of(&self, id: &PluginId) -> Result<PluginRepository, Failure> {
-        let entry = &self.plugins[self.find(id)?];
-        match &entry.kept.source {
-            PluginSource::Repository(from) => Ok(from.clone()),
-            PluginSource::Folder(_) => Err(refused(format!(
-                "{} is used from its folder, where its changes count at once",
-                entry.about.name
-            ))),
-        }
-    }
-
-    /// Has a plugin that was fetched run from now on, once it is allowed
-    /// what it asks for.
-    async fn take_copy(&mut self, what: Fetching, copy: Copy) -> Result<Answer, Failure> {
-        let id = copy.manifest.id.clone();
-        let (from, answer) = match what {
-            Fetching::Update(old) if id != old => {
-                let why = format!("Its id is {id} now, not {old}: remove {old}, and add it again");
-                return Err(refused(why));
-            }
-            Fetching::Update(_) => (None, Answer::Done),
-            Fetching::New(from) => {
-                let added = PluginAdded { plugin: id.clone() };
-                (Some(PluginSource::Repository(from)), Answer::PluginAdded(added))
-            }
-        };
-        match (self.find(&id), from) {
-            (Ok(at), from) => {
-                if let Some(from) = from {
-                    self.is_same(at, &from)?;
-                }
-                // Its author may have taken the newer one back.
-                self.plugins[at].newer = None;
-                if self.plugins[at].kept.commit.as_ref() != Some(&copy.commit) {
-                    self.stop(at);
-                    self.put_copy(&copy, |service, commit| {
-                        service.plugins[at].kept.commit = Some(commit);
-                        service.read(at);
-                        at
-                    })?;
-                }
-            }
-            (Err(_), Some(source)) => {
-                self.look_whether_limited().await;
-                self.put_copy(&copy, |service, commit| {
-                    let commit = Some(commit);
-                    service.take_in(Kept { id, source, commit, enabled: true, allowed: None });
-                    service.plugins.len() - 1
-                })?;
-            }
-            // Removed while it was fetched.
-            (Err(gone), None) => return Err(gone),
-        }
-        Ok(answer)
-    }
-
-    /// Puts `copy` in its place, has it `taken` in with its commit, and
-    /// starts it.
-    fn put_copy(
-        &mut self,
-        copy: &Copy,
-        taken: impl FnOnce(&mut Self, String) -> usize,
-    ) -> Result<(), Failure> {
-        let id = &copy.manifest.id;
-        let put = copies::put(&self.host.folders, copy);
-        let ended = self.leaving.remove(id);
-        let old = match put {
-            Ok(old) => old,
-            Err(err) => {
-                self.leaving.extend(ended.map(|ended| (id.clone(), ended)));
-                if let Ok(at) = self.find(id) {
-                    self.start(at);
-                }
-                return Err(unsaved(&err));
-            }
-        };
-        let gone = tokio::spawn(async move {
-            if let Some(ended) = ended {
-                let _ = ended.await;
-            }
-            drop(old);
-        });
-        self.leaving.insert(id.clone(), gone);
-        let at = taken(self, copy.commit.clone());
-        self.start(at);
-        self.save()
-    }
-
-    /// Finds out which plugins there are newer versions of.
-    fn look_for_updates(&self, due: Option<Due>) {
-        let of = |entry: &Entry| {
-            let PluginSource::Repository(from) = &entry.kept.source else { return None };
-            let seen = entry.newer.iter().map(|(commit, _)| commit.clone());
-            let known: Vec<String> = entry.kept.commit.iter().cloned().chain(seen).collect();
-            Some((entry.kept.id.clone(), from.clone(), known))
-        };
-        let from: Vec<_> = self.plugins.iter().filter_map(of).collect();
-        let (folders, say) = (self.host.folders.clone(), self.say.clone());
-        tokio::task::spawn_blocking(move || {
-            let look = |(id, from, known): (_, PluginRepository, Vec<String>)| {
-                (id, copies::newer(&folders, &from, &known))
-            };
-            let found = from.into_iter().map(look).collect();
-            drop(say.send(Told::Looked(found, due)));
-        });
-    }
-
     /// Whether the plugin at `at` is the one from `source`, and not another
     /// of the same id.
     fn is_same(&self, at: usize, source: &PluginSource) -> Result<(), Failure> {
@@ -466,7 +367,20 @@ impl Service {
         Err(refused(format!("There is a plugin {} already, from {other}", kept.id)))
     }
 
-    async fn add(&mut self, folder: &Path) -> Result<Answer, Failure> {
+    /// Allows the plugin at `at`, which was just taken in, what it asks for
+    /// if the user agreed to that; returns `at`.
+    fn agreed(&mut self, at: usize, to: Option<&PluginAccess>) -> usize {
+        let asked = self.asks_for(at);
+        self.plugins[at].kept.allowed =
+            asked.filter(|asked| to.is_some_and(|agreed| covers(agreed, asked)));
+        at
+    }
+
+    async fn add(
+        &mut self,
+        folder: &Path,
+        allow: Option<&PluginAccess>,
+    ) -> Result<Answer, Failure> {
         // Whole, as this has a current folder of its own.
         let whole = Some(engine::expand_home(folder)).filter(|folder| folder.is_absolute());
         let whole = whole.and_then(|folder| folder.canonicalize().ok());
@@ -485,7 +399,8 @@ impl Service {
         self.look_whether_limited().await;
         let commit = None;
         self.take_in(Kept { id: id.clone(), source, commit, enabled: true, allowed: None });
-        self.start(self.plugins.len() - 1);
+        let at = self.agreed(self.plugins.len() - 1, allow);
+        self.start(at);
         self.save()?;
         Ok(Answer::PluginAdded(PluginAdded { plugin: id }))
     }
@@ -724,7 +639,7 @@ impl Service {
             entry.about = manifest.about.clone();
         }
         // Nobody works on a copy.
-        if matches!(entry.kept.source, PluginSource::Repository(_)) {
+        if entry.kept.source.is_fetched() {
             return;
         }
         // Anew too: its folders may be others.
@@ -748,15 +663,21 @@ impl Service {
         let kept = &self.plugins[at].kept;
         match &kept.source {
             PluginSource::Folder(folder) => folder.clone(),
-            PluginSource::Repository(_) => self.host.folders.copy_of(&kept.id),
+            PluginSource::Repository(_) | PluginSource::Listed(_) => {
+                self.host.folders.copy_of(&kept.id)
+            }
         }
     }
 
     /// What a plugin asks for, on this computer.
     fn asks_for(&self, at: usize) -> Option<PluginAccess> {
         let asked = &self.plugins[at].manifest.as_ref().ok()?.access;
+        Some(self.on_this_computer(asked))
+    }
+
+    fn on_this_computer(&self, asked: &PluginAccess) -> PluginAccess {
         let unlimited = asked.unlimited || matches!(self.limits, Limits::Cannot(_));
-        Some(PluginAccess { unlimited, ..asked.clone() })
+        PluginAccess { unlimited, ..asked.clone() }
     }
 
     /// Stops a plugin, and starts it if it is on and may run.
@@ -775,7 +696,7 @@ impl Service {
                     let plugin = crate::runner::Plugin {
                         manifest: manifest.clone(),
                         folder,
-                        is_copy: matches!(entry.kept.source, PluginSource::Repository(_)),
+                        is_copy: entry.kept.source.is_fetched(),
                         access,
                         projects: projects.cloned().unwrap_or_default(),
                         settings: entry.settings.subscribe(),
@@ -822,6 +743,7 @@ impl Service {
                 Limits::Unknown | Limits::Can => None,
             },
             plugins,
+            list: self.list.as_ref().map(|list| list.commit.clone()),
             questions: self.showing.questions(),
         });
     }
@@ -830,16 +752,20 @@ impl Service {
         let entry = &self.plugins[at];
         let access = self.asks_for(at).unwrap_or_default();
         let manifest = entry.manifest.as_ref().ok();
+        // Of one that is listed, the version that is.
+        let listed = match &entry.kept.source {
+            PluginSource::Listed(id) => self.list.as_ref().and_then(|list| list.find(id)),
+            _ => None,
+        };
+        let listed = listed.filter(|listed| entry.kept.commit.as_ref() != Some(&listed.commit));
+        let newer = entry.newer.as_ref().map(|(_, version)| version);
+        let newer = newer.or(listed.map(|listed| &listed.about.version));
         Plugin {
             id: entry.kept.id.clone(),
             about: entry.about.clone(),
             source: entry.kept.source.clone(),
             // A change without a new version is not for users.
-            update: entry
-                .newer
-                .as_ref()
-                .map(|(_, version)| version.clone())
-                .filter(|version| *version != entry.about.version),
+            update: newer.filter(|version| **version != entry.about.version).cloned(),
             full_access: is_full(&access, home),
             access,
             enabled: entry.kept.enabled,

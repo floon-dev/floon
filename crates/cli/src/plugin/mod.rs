@@ -1,5 +1,6 @@
 //! `floon plugin`: the user's plugins, and what those who make one need.
 
+mod publish;
 mod show;
 
 use std::{
@@ -9,6 +10,7 @@ use std::{
 };
 
 use clap::Subcommand;
+use config::Config;
 use miette::{IntoDiagnostic, miette};
 use plugins::{CheckError, Folders, Manifest, lookup, similar};
 use protocol::{
@@ -33,11 +35,19 @@ pub enum Action {
         /// The folder to make, named after the plugin, e.g. ci-status.
         folder: PathBuf,
     },
-    /// Add a plugin: from a git repository, or a folder it is used in.
+    /// Search the plugin list; without words, list all of it.
+    Search {
+        words: Vec<String>,
+        /// As JSON, for scripts.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Add a plugin: from the plugin list, a git repository, or a folder it
+    /// is used in.
     Add {
-        /// An address, e.g. github.com/you/ci-status, with #v1.2.0 after it
-        /// for a tag, branch or commit; or a folder, whose changes take
-        /// effect at once.
+        /// The id it is listed as; an address, e.g.
+        /// github.com/you/ci-status, with #v1.2.0 after it for a tag, branch
+        /// or commit; or a folder, whose changes take effect at once.
         #[arg(default_value = ".")]
         from: String,
         /// Allow what it asks for, without a question.
@@ -73,7 +83,7 @@ pub enum Action {
         /// Its id or name.
         plugin: String,
     },
-    /// Update a plugin that came from a git repository; without one, all.
+    /// Update a plugin that floon fetched; without one, all.
     Update {
         /// Its id or name.
         plugin: Option<String>,
@@ -146,9 +156,22 @@ pub enum Action {
     },
     /// Check a plugin's manifest and types.
     Check {
-        /// The plugin's folder.
+        /// The plugin's folder; or its file in the plugin list, which is
+        /// checked against the plugin it names.
         #[arg(default_value = ".")]
         folder: PathBuf,
+    },
+    /// Propose a plugin for the plugin list, or a new version of it.
+    Publish {
+        /// The plugin's folder, the top of its git repository.
+        #[arg(default_value = ".")]
+        folder: PathBuf,
+        /// Open the pull request without a question.
+        #[arg(long)]
+        yes: bool,
+        /// Print its file for the list instead.
+        #[arg(long, conflicts_with = "yes")]
+        print: bool,
     },
     /// Print the guide on making plugins.
     Docs {
@@ -161,107 +184,118 @@ pub enum Action {
     },
 }
 
-pub fn run(paths: &meta::Paths, action: Action) -> miette::Result<()> {
+pub fn run(paths: &meta::Paths, config_path: &Path, action: Action) -> miette::Result<()> {
     let folders = Folders::of(paths);
+    let public_list =
+        || Ok::<_, miette::Report>(Config::load(config_path).into_diagnostic()?.plugins.list);
     match action {
         Action::Docs { names, reference } => return docs(&names, reference),
-        Action::Check { folder } => return check(&folders, &folder),
+        Action::Check { folder } => return check(&folders, &public_list()?, &folder),
+        Action::Publish { folder, yes, print } => {
+            let list = public_list()?;
+            let publishing = publish::publish(&folders, &list, &folder, yes, print);
+            return window::runtime()?.block_on(publishing);
+        }
         Action::Log { plugin, follow } => return log(&folders, &plugin, follow),
         _ => {}
     }
-    window::runtime()?.block_on(async {
-        // Made first: that works without a running floon.
-        let made = match &action {
-            Action::New { folder } => Some(plugins::scaffold(&folders, folder).into_diagnostic()?),
-            _ => None,
-        };
-        if let Some(made) = &made {
-            ui::step("Made", &ui::short_path(&made.folder));
-        }
-        let mut floon = Running::connect(paths).await.map_err(|err| match &made {
-            Some(made) => miette!(
-                help = format!(
-                    "Start it, then run `{} plugin add {}`.",
-                    meta::APP_NAME,
-                    made.folder.display()
-                ),
-                "It is not turned on: {err}"
+    window::runtime()?.block_on(ask_floon(paths, &folders, action))
+}
+
+/// Does what needs a running floon.
+async fn ask_floon(paths: &meta::Paths, folders: &Folders, action: Action) -> miette::Result<()> {
+    // Made first: that works without a running floon.
+    let made = match &action {
+        Action::New { folder } => Some(plugins::scaffold(folders, folder).into_diagnostic()?),
+        _ => None,
+    };
+    if let Some(made) = &made {
+        ui::step("Made", &ui::short_path(&made.folder));
+    }
+    let mut floon = Running::connect(paths).await.map_err(|err| match &made {
+        Some(made) => miette!(
+            help = format!(
+                "Start it, then run `{} plugin add {}`.",
+                meta::APP_NAME,
+                made.folder.display()
             ),
-            None => err,
-        })?;
-        if !floon.plugins.served {
-            return Err(miette!(
-                "Plugins cannot run: see the log in {}",
-                paths.log_dir().display()
-            ));
+            "It is not turned on: {err}"
+        ),
+        None => err,
+    })?;
+    if !floon.plugins.served {
+        return Err(miette!("Plugins cannot run: see the log in {}", paths.log_dir().display()));
+    }
+    match action {
+        Action::New { folder } => new(&mut floon, &folder).await,
+        Action::Search { words, json } => search(&mut floon, &words.join(" "), json).await,
+        Action::Add { from, yes } => add(&mut floon, source(&from)?, yes).await,
+        Action::Update { plugin, yes } => update(&mut floon, plugin.as_deref(), yes).await,
+        Action::List { json } => list(&floon, json),
+        Action::Allow { plugin, yes } => {
+            let Plugin { id, about, state, .. } = find(&floon, &plugin)?.clone();
+            if state == PluginState::Asks {
+                return allow(&mut floon, &id, yes).await;
+            }
+            ui::skip(&about.name, "is allowed all it asks for");
+            Ok(())
         }
-        match action {
-            Action::New { folder } => new(&mut floon, &folder).await,
-            Action::Add { from, yes } => add(&mut floon, source(&from)?, yes).await,
-            Action::Update { plugin, yes } => update(&mut floon, plugin.as_deref(), yes).await,
-            Action::List { json } => list(&floon, json),
-            Action::Allow { plugin, yes } => {
-                let Plugin { id, about, state, .. } = find(&floon, &plugin)?.clone();
-                if state == PluginState::Asks {
-                    return allow(&mut floon, &id, yes).await;
-                }
-                ui::skip(&about.name, "is allowed all it asks for");
-                Ok(())
-            }
-            Action::Enable { plugin } => {
-                let plugin = find(&floon, &plugin)?.id.clone();
-                floon
-                    .ask(request(PluginRequest::Enable { plugin: plugin.clone(), enabled: true }))
-                    .await?;
-                settled(&mut floon, &plugin).await
-            }
-            Action::Disable { plugin } => {
-                let Plugin { id, about, .. } = find(&floon, &plugin)?.clone();
-                floon.ask(request(PluginRequest::Enable { plugin: id, enabled: false })).await?;
-                ui::step("Turned off", &about.name);
-                Ok(())
-            }
-            Action::Restart { plugin } => {
-                let plugin = find(&floon, &plugin)?.id.clone();
-                floon.ask(request(PluginRequest::Restart { plugin: plugin.clone() })).await?;
-                settled(&mut floon, &plugin).await
-            }
-            Action::Remove { plugin } => {
-                let Plugin { id, about, .. } = find(&floon, &plugin)?.clone();
-                floon.ask(request(PluginRequest::Remove { plugin: id })).await?;
-                ui::step("Removed", &about.name);
-                Ok(())
-            }
-            Action::Run { plugin, command, project, file, answer } => {
-                let plugin = find(&floon, &plugin)?.clone();
-                let Some(command) = command else {
-                    commands(&plugin);
-                    return Ok(());
-                };
-                let at = target(&floon, project.as_deref(), file.as_deref())?;
-                run_command(&mut floon, plugin.id, command, at, answer.into_iter()).await
-            }
-            Action::Show { plugin, view, project, choose, answer, json } => {
-                let plugin = find(&floon, &plugin)?.clone();
-                let Some(view) = view else {
-                    show::list(&plugin);
-                    return Ok(());
-                };
-                let project = shown_for(&floon, project.as_deref())?;
-                let chosen = show::Chosen { titles: &choose, answers: answer.into_iter() };
-                show::show(&mut floon, &plugin, view, project, chosen, json).await
-            }
-            Action::Set { plugin, setting, value, unset } => {
-                let plugin = find(&floon, &plugin)?.clone();
-                let Some(setting) = setting else {
-                    settings(&plugin);
-                    return Ok(());
-                };
-                set(&mut floon, &plugin, &setting, value, unset).await
-            }
-            Action::Log { .. } | Action::Check { .. } | Action::Docs { .. } => Ok(()),
+        Action::Enable { plugin } => {
+            let plugin = find(&floon, &plugin)?.id.clone();
+            floon
+                .ask(request(PluginRequest::Enable { plugin: plugin.clone(), enabled: true }))
+                .await?;
+            settled(&mut floon, &plugin).await
         }
-    })
+        Action::Disable { plugin } => {
+            let Plugin { id, about, .. } = find(&floon, &plugin)?.clone();
+            floon.ask(request(PluginRequest::Enable { plugin: id, enabled: false })).await?;
+            ui::step("Turned off", &about.name);
+            Ok(())
+        }
+        Action::Restart { plugin } => {
+            let plugin = find(&floon, &plugin)?.id.clone();
+            floon.ask(request(PluginRequest::Restart { plugin: plugin.clone() })).await?;
+            settled(&mut floon, &plugin).await
+        }
+        Action::Remove { plugin } => {
+            let Plugin { id, about, .. } = find(&floon, &plugin)?.clone();
+            floon.ask(request(PluginRequest::Remove { plugin: id })).await?;
+            ui::step("Removed", &about.name);
+            Ok(())
+        }
+        Action::Run { plugin, command, project, file, answer } => {
+            let plugin = find(&floon, &plugin)?.clone();
+            let Some(command) = command else {
+                commands(&plugin);
+                return Ok(());
+            };
+            let at = target(&floon, project.as_deref(), file.as_deref())?;
+            run_command(&mut floon, plugin.id, command, at, answer.into_iter()).await
+        }
+        Action::Show { plugin, view, project, choose, answer, json } => {
+            let plugin = find(&floon, &plugin)?.clone();
+            let Some(view) = view else {
+                show::list(&plugin);
+                return Ok(());
+            };
+            let project = shown_for(&floon, project.as_deref())?;
+            let chosen = show::Chosen { titles: &choose, answers: answer.into_iter() };
+            show::show(&mut floon, &plugin, view, project, chosen, json).await
+        }
+        Action::Set { plugin, setting, value, unset } => {
+            let plugin = find(&floon, &plugin)?.clone();
+            let Some(setting) = setting else {
+                settings(&plugin);
+                return Ok(());
+            };
+            set(&mut floon, &plugin, &setting, value, unset).await
+        }
+        Action::Log { .. }
+        | Action::Check { .. }
+        | Action::Publish { .. }
+        | Action::Docs { .. } => Ok(()),
+    }
 }
 
 fn request(request: PluginRequest) -> Command {
@@ -293,12 +327,10 @@ fn is_in(plugin: &Plugin, folder: &Path) -> bool {
 }
 
 /// Where the plugin named `from` is: a folder that is there comes before an
-/// address that reads the same.
+/// address or an id that reads the same.
 fn source(from: &str) -> miette::Result<PluginSource> {
     match PluginSource::typed(from) {
-        PluginSource::Repository(address) if !Path::new(from).is_dir() => {
-            Ok(PluginSource::Repository(address))
-        }
+        source if source.is_fetched() && !Path::new(from).is_dir() => Ok(source),
         _ => source_in(Path::new(from)),
     }
 }
@@ -309,12 +341,44 @@ fn source_in(folder: &Path) -> miette::Result<PluginSource> {
     whole.map(PluginSource::Folder).map_err(|_| miette!("{} is not a folder", folder.display()))
 }
 
+async fn search(floon: &mut Running, text: &str, json: bool) -> miette::Result<()> {
+    let search = PluginRequest::Search { text: text.to_owned() };
+    let Answer::PluginsFound(found) = floon.ask_patiently(request(search)).await? else {
+        return Err(miette!("The plugin list was not searched"));
+    };
+    if json {
+        return ui::json(&found);
+    }
+    println!();
+    for plugin in &found.plugins {
+        let has = floon.plugins.plugins.iter().any(|has| has.id == plugin.id);
+        let about = &plugin.about;
+        let by = about.author.as_ref().map(|author| format!("  ·  {author}")).unwrap_or_default();
+        let added = if has { "  ·  added" } else { "" };
+        ui::entry(has, &about.name, &format!("{}  ·  {}{by}{added}", plugin.id, about.version));
+        println!("    {}", about.description);
+    }
+    match (found.total, found.plugins.len()) {
+        (0, _) if text.trim().is_empty() => ui::note("  The plugin list is empty."),
+        (0, _) => ui::note(&format!("  Nothing found for {text}.")),
+        (total, shown) if total > shown => ui::note(&format!("  And {} more.", total - shown)),
+        _ => {}
+    }
+    println!();
+    Ok(())
+}
+
 async fn add(floon: &mut Running, source: PluginSource, yes: bool) -> miette::Result<()> {
-    if matches!(source, PluginSource::Repository(_)) {
-        ui::skip("Fetching", &source.for_people(ui::short_path));
+    if source.is_fetched() {
+        let of = match &source {
+            PluginSource::Listed(id) => id.to_string(),
+            other => other.for_people(ui::short_path),
+        };
+        ui::skip("Fetching", &of);
     }
     // git may ask the user for a password first.
-    let added = floon.ask_patiently(request(PluginRequest::Add { source })).await?;
+    let add = PluginRequest::Add { source, allow: None };
+    let added = floon.ask_patiently(request(add)).await?;
     let Answer::PluginAdded(added) = added else {
         return Err(miette!("The plugin was not added"));
     };
@@ -598,12 +662,18 @@ fn docs(names: &[String], reference: bool) -> miette::Result<()> {
     print((found.join("\n\n") + "\n").as_bytes())
 }
 
-fn check(folders: &Folders, folder: &Path) -> miette::Result<()> {
-    let folder = &checked_folder(folder)?;
+fn check(folders: &Folders, list: &str, named: &Path) -> miette::Result<()> {
     let fetching = || ui::skip("Fetching", "TypeScript, for this first check");
-    match plugins::check(folders, folder, fetching) {
-        Ok(manifest) => {
-            ui::step("Right", &format!("{} {}", manifest.about.name, manifest.about.version));
+    let is_entry = named.extension().is_some_and(|kind| kind == "json") && named.is_file();
+    let checked = if is_entry {
+        plugins::check_entry(folders, list, named, fetching).map(|entry| entry.about)
+    } else {
+        let folder = checked_folder(named)?;
+        plugins::check(folders, &folder, fetching).map(|manifest| manifest.about)
+    };
+    match checked {
+        Ok(about) => {
+            ui::step("Right", &format!("{} {}", about.name, about.version));
             Ok(())
         }
         Err(CheckError::Wrong(wrong)) => {

@@ -70,6 +70,26 @@ pub fn copy_repository(
     Ok(commit)
 }
 
+/// Where the repository whose top is `folder` is pushed to, and its commit,
+/// if there is nothing in it that is not committed.
+pub fn pushed(folder: &Path) -> Result<(String, String), String> {
+    let git = |args: &[&str]| Git::new(folder).args(args).read();
+    let top = git(&["rev-parse", "--show-toplevel"])
+        .map_err(|_| "It is in no git repository".to_owned())?;
+    if Path::new(&top).canonicalize().ok() != folder.canonicalize().ok() {
+        return Err(format!("It has to be at the top of its git repository, which is {top}"));
+    }
+    if !git(&["status", "--porcelain"])?.is_empty() {
+        return Err("Commit your changes first".to_owned());
+    }
+    let commit =
+        git(&["rev-parse", "--verify", "HEAD"]).map_err(|_| "Nothing is committed".to_owned())?;
+    let remotes = git(&["remote"])?;
+    let origin = remotes.lines().find(|name| *name == "origin").or(remotes.lines().next());
+    let remote = origin.ok_or("Push it to a host such as GitHub first: it has no remote")?;
+    Ok((git(&["remote", "get-url", remote])?, commit))
+}
+
 /// Whether `version` names a commit in full.
 fn is_commit(version: &str) -> bool {
     version.len() == 40 && version.bytes().all(|byte| byte.is_ascii_hexdigit())

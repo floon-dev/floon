@@ -52,13 +52,14 @@ The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrp
 | [`plugin.allow`](#pluginallow) | Allows a plugin what it asks for: `access`, as it was shown to the user. |
 | [`plugin.enable`](#pluginenable) | Turns a plugin on or off. |
 | [`plugin.restart`](#pluginrestart) | Starts a plugin again, also one that failed. |
-| [`plugin.update`](#pluginupdate) | Fetches the newest version of a plugin that comes from a git repository, and has it run instead. |
+| [`plugin.update`](#pluginupdate) | Fetches the newest version of a plugin that floon keeps a copy of, and has it run instead. |
 | [`plugin.look_for_updates`](#pluginlook_for_updates) | Looks whether there are newer versions of the plugins now, as floon does by itself once a day. |
 | [`plugin.remove`](#pluginremove) | Removes a plugin and what it kept. |
 | [`plugin.set`](#pluginset) | Sets one of a plugin's settings; without a value, back to its default. |
 | [`plugin.watch_views`](#pluginwatch_views) | Sets the plugins' views the client shows, in place of those before: it is told what they show (`plugin.view`), now and after every change. |
 | [`plugin.answer`](#pluginanswer) | Answers what a plugin asks the user; without `values`, they cancelled. |
 | [`plugin.add`](#pluginadd) | Adds a plugin. |
+| [`plugin.search`](#pluginsearch) | Searches the public list of plugins. |
 | [`plugin.read_log`](#pluginread_log) | Reads the end of what a plugin printed, and what floon had to say of it. |
 | [`plugin.run`](#pluginrun) | Runs a command of a plugin's; one that starts when it is used starts for it. |
 | [`plugin.act`](#pluginact) | Does something the user chose in one of a plugin's views. |
@@ -737,7 +738,7 @@ Result: `{}` · Right: `plugins` · Errors: `not_found`
 
 ### `plugin.update`
 
-Fetches the newest version of a plugin that comes from a git repository, and has it run instead. Where it asks for more than it was allowed, it waits for the user.
+Fetches the newest version of a plugin that floon keeps a copy of, and has it run instead. Where it asks for more than it was allowed, it waits for the user.
 
 | Parameter | Type | |
 |---|---|---|
@@ -801,8 +802,19 @@ Adds a plugin. It runs once it is allowed what it asks for.
 | Parameter | Type | |
 |---|---|---|
 | `source` | PluginSource | |
+| `allow` (optional) | PluginAccess or null | What the user was shown that it asks for, and agreed to: it is allowed right away, unless it asks for more. |
 
 Result: PluginAdded · Right: `plugins` · Errors: `not_a_folder`, `plugin_refused`
+
+### `plugin.search`
+
+Searches the public list of plugins. Without text, finds all. Where the list changed since, `Plugins.list` does, and a search finds what is new.
+
+| Parameter | Type | |
+|---|---|---|
+| `text` | string | |
+
+Result: PluginsFound · Right: `plugins` · Errors: `plugin_refused`
 
 ### `plugin.read_log`
 

@@ -17,9 +17,20 @@ use crate::{PluginAsks, PluginMark, PluginViewIn, Right};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "method", content = "params")]
 pub enum PluginRequest {
+    /// Searches the public list of plugins. Without text, finds all. Where
+    /// the list changed since, [`Plugins::list`] does, and a search finds
+    /// what is new.
+    #[serde(rename = "plugin.search")]
+    Search { text: String },
     /// Adds a plugin. It runs once it is allowed what it asks for.
     #[serde(rename = "plugin.add")]
-    Add { source: PluginSource },
+    Add {
+        source: PluginSource,
+        /// What the user was shown that it asks for, and agreed to: it is
+        /// allowed right away, unless it asks for more.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        allow: Option<PluginAccess>,
+    },
     /// Allows a plugin what it asks for: `access`, as it was shown to the
     /// user. Refused if it asks for something else by now.
     #[serde(rename = "plugin.allow")]
@@ -30,8 +41,8 @@ pub enum PluginRequest {
     /// Starts a plugin again, also one that failed.
     #[serde(rename = "plugin.restart")]
     Restart { plugin: PluginId },
-    /// Fetches the newest version of a plugin that comes from a git
-    /// repository, and has it run instead. Where it asks for more than it
+    /// Fetches the newest version of a plugin that floon keeps a copy of,
+    /// and has it run instead. Where it asks for more than it
     /// was allowed, it waits for the user.
     #[serde(rename = "plugin.update")]
     Update { plugin: PluginId },
@@ -147,6 +158,9 @@ pub enum PluginSource {
     Folder(PathBuf),
     /// A git repository with the plugin in it. floon keeps a copy of it.
     Repository(PluginRepository),
+    /// The public list has a plugin of this id. floon keeps a copy of it, of
+    /// the version that is listed.
+    Listed(PluginId),
 }
 
 /// Where a plugin's code is for others.
@@ -161,8 +175,9 @@ pub struct PluginRepository {
 }
 
 impl PluginSource {
-    /// What someone typed: a folder, or the address of a repository, with
-    /// `#` and a version after it or not. `https://` may be left out.
+    /// What someone typed: a folder, the id of a plugin in the public list,
+    /// or the address of a repository, with `#` and a version after it or
+    /// not. `https://` may be left out.
     #[must_use]
     pub fn typed(text: &str) -> Self {
         let text = text.trim();
@@ -188,13 +203,24 @@ impl PluginSource {
         if host.is_some_and(is_host) {
             return repository(format!("https://{}", address.trim_end_matches('/')));
         }
+        let is_id = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+        if !text.is_empty() && text.chars().all(is_id) {
+            return Self::Listed(PluginId(text.to_owned()));
+        }
         Self::Folder(text.into())
+    }
+
+    /// Whether floon fetches it and keeps a copy, which can be updated.
+    #[must_use]
+    pub fn is_fetched(&self) -> bool {
+        !matches!(self, Self::Folder(_))
     }
 
     /// As people read it; `path` says how a path reads.
     pub fn for_people(&self, path: impl Fn(&Path) -> String) -> String {
         match self {
             Self::Folder(folder) => path(folder),
+            Self::Listed(_) => "the plugin list".to_owned(),
             Self::Repository(PluginRepository { address, version }) => {
                 let address = address.strip_prefix("https://").unwrap_or(address);
                 match version {
@@ -209,9 +235,11 @@ impl PluginSource {
 #[test]
 fn a_plugin_is_named_by_its_folder_or_its_address() {
     let path = |path: &Path| path.display().to_string();
-    for folder in ["~/Code/one", "/srv/one", "./one", "../one", "one", "one/two", ".one/two"] {
+    for folder in ["~/Code/one", "/srv/one", "./one", "../one", ".", "one/two", ".one/two"] {
         assert_eq!(PluginSource::typed(folder), PluginSource::Folder(folder.into()), "{folder}");
     }
+    let listed = PluginSource::Listed(PluginId("ci-status".into()));
+    assert_eq!(PluginSource::typed(" ci-status "), listed);
     for (typed, address, version, read) in [
         ("github.com/me/one", "https://github.com/me/one", None, "github.com/me/one"),
         (" https://a.b/c#v1 ", "https://a.b/c", Some("v1"), "a.b/c#v1"),
@@ -286,6 +314,10 @@ pub struct Plugins {
     pub cannot_limit: Option<String>,
     /// By name.
     pub plugins: Vec<Plugin>,
+    /// Names the state of the public list that floon knows, once it does:
+    /// where it is another one, a search may find something else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list: Option<String>,
     /// What plugins ask the user, the oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub questions: Vec<PluginAsks>,
@@ -486,6 +518,61 @@ pub enum PluginCategory {
     Other,
 }
 
+impl PluginCategory {
+    /// As people read it.
+    #[must_use]
+    pub const fn for_people(self) -> &'static str {
+        match self {
+            Self::Agents => "Agents",
+            Self::Appearance => "Appearance",
+            Self::Databases => "Databases",
+            Self::Files => "Files",
+            Self::Git => "Git",
+            Self::Notifications => "Notifications",
+            Self::Productivity => "Productivity",
+            Self::Services => "Services",
+            Self::Testing => "Testing",
+            Self::Other => "Other",
+        }
+    }
+}
+
+/// A plugin of the public list, as its file there says.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ListedPlugin {
+    pub id: PluginId,
+    /// The address of the git repository its code is in.
+    pub repository: String,
+    /// The commit that is listed, which is what floon installs.
+    pub commit: String,
+    pub about: PluginAbout,
+    /// What it asks for.
+    pub access: PluginAccess,
+}
+
+/// A plugin a search found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PluginFound {
+    pub id: PluginId,
+    /// The address of the git repository its code is in.
+    pub repository: String,
+    pub about: PluginAbout,
+    /// What it asks for on this computer.
+    pub access: PluginAccess,
+    /// As in [`Plugin::full_access`].
+    pub full_access: bool,
+}
+
+/// What a search of the public list found.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PluginsFound {
+    /// The best first; at most a hundred.
+    pub plugins: Vec<PluginFound>,
+    /// How many there are in all.
+    pub total: usize,
+}
+
 /// How a plugin is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case", tag = "is")]
@@ -566,12 +653,12 @@ fn requests_travel_as_json_inside_a_command() {
     let plugin = PluginId("ci-status".into());
     let access = PluginAccess { rights: vec![Right::AgentsRead], ..PluginAccess::default() };
     for request in [
-        PluginRequest::Add { source: PluginSource::Folder("/tmp/ci".into()) },
+        PluginRequest::Add { source: PluginSource::Folder("/tmp/ci".into()), allow: None },
         PluginRequest::Allow { plugin: plugin.clone(), access },
         PluginRequest::Enable { plugin: plugin.clone(), enabled: false },
         PluginRequest::Restart { plugin: plugin.clone() },
         PluginRequest::Remove { plugin: plugin.clone() },
-        PluginRequest::Add { source: PluginSource::typed("https://a.b/c#v1") },
+        PluginRequest::Add { source: PluginSource::typed("https://a.b/c#v1"), allow: None },
         PluginRequest::Update { plugin: plugin.clone() },
         PluginRequest::LookForUpdates,
         PluginRequest::ReadLog { plugin: plugin.clone() },

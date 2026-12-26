@@ -7,10 +7,12 @@ describes it.
 ## Plugins
 
 Plugins [run](develop/plugins.md), hear what happens, have commands and
-settings, show panels, pages, marks and questions, come from a folder or a
-git address, and are managed in the Plugins dialog. Next, in this order ([design](design/plugins.md#to-come)):
+settings, show panels, pages, marks and questions, come from a folder, a git
+address or the public list, and are found and managed in the Plugins dialog.
+Next ([design](design/plugins.md#to-come)):
 
-- A public list on floon.dev, with search in floon.
+- A page for each listed plugin on floon.dev, and new versions that ask for no
+  more listed without waiting for a person.
 - Trees and Markdown in what plugins show, web pages, themes, and asking
   plugins before something happens, as plugins need them.
 

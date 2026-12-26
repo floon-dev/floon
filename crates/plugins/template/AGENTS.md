@@ -15,3 +15,5 @@ changes. Read the guide before you change anything: `floon plugin docs`.
 - More in `rights`, `net`, `read` or `write` of `plugin.toml` only works once
   the user allowed it. Tell them to run `floon plugin allow {id}`; do not
   allow it yourself.
+- To share it, see "Publishing it" in the guide. Before you publish, ask the
+  user: it is public, and in their name.

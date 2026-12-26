@@ -86,14 +86,18 @@ pub fn start(paths: &meta::Paths, claim: &Claim, options: Options) -> Service {
     // others' sessions, with one key for this computer, and runs plugins,
     // each once.
     if claim.is_first() {
-        service.remote =
-            start_remote(options.config.remote.relay, folder.remote, &folder.identity, &service)
-                .map_err(|err| service.engine.tell_problem(err))
-                .ok();
+        service.remote = start_remote(
+            options.config.remote.relay.clone(),
+            folder.remote,
+            &folder.identity,
+            &service,
+        )
+        .map_err(|err| service.engine.tell_problem(err))
+        .ok();
         service.guest = start_guest(folder.guest, folder.identity, &service)
             .map_err(|err| service.engine.tell_problem(err))
             .ok();
-        service.plugins = start_plugins(paths, options.config.updates.check, &service)
+        service.plugins = start_plugins(paths, &options.config, &service)
             .map_err(|err| service.engine.tell_problem(err))
             .ok();
     }
@@ -154,7 +158,7 @@ fn start_guest(folder: PathBuf, identity: PathBuf, service: &Service) -> Result<
 
 fn start_plugins(
     paths: &meta::Paths,
-    look_for_updates: bool,
+    config: &config::Config,
     service: &Service,
 ) -> Result<Plugins, String> {
     let options = plugins::Options {
@@ -163,7 +167,8 @@ fn start_plugins(
             .map(Path::to_owned)
             .into(),
         helper: update::executable().map_err(|err| format!("Plugins cannot run: {err}"))?,
-        look_for_updates,
+        look_for_updates: config.updates.check,
+        list: config.plugins.list.clone(),
     };
     plugins::start(options, &service.engine, service.interface.screens.clone())
         .map_err(|err| format!("Plugins cannot run: {err}"))
