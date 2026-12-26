@@ -717,19 +717,27 @@ impl Service {
             return sessions;
         }
         for &pane in &leaving {
-            if !sessions.iter().any(|session| session.pane == pane) {
-                self.keep_leaving(key, pane, false);
-                continue;
-            }
+            let shared = sessions.iter().any(|session| session.pane == pane);
             if let Some(live) = self.live.get_mut(&key)
                 && live.told_left.insert(pane)
+                && shared
             {
                 live.sender.send(Command::Leave { pane });
+            }
+            if !shared {
+                self.keep_leaving(key, pane, false);
             }
         }
         Arc::new(
             sessions.iter().filter(|session| !leaving.contains(&session.pane)).cloned().collect(),
         )
+    }
+
+    /// Whether the guest left what `key` shared while it was away, though it
+    /// may have heard of it by now.
+    fn left_all(&self, key: Key) -> bool {
+        let told = self.live.get(&key).is_some_and(|live| !live.told_left.is_empty());
+        told || !self.joined.leaving(key).is_empty()
     }
 
     fn keep_leaving(&mut self, key: Key, pane: PaneId, left: bool) {
@@ -787,13 +795,12 @@ impl Service {
             served: true,
             me: self.joined.me().map(str::to_owned),
             // One whose every session was left while it was away is gone
-            // for the guest, while its floon is still to hear of it.
+            // for the guest, while its floon is still to hear of it, and
+            // to let the guest go.
             floons: self
                 .floons
                 .iter()
-                .filter(|(key, floon)| {
-                    !floon.sessions.is_empty() || self.joined.leaving(*key).is_empty()
-                })
+                .filter(|(key, floon)| !floon.sessions.is_empty() || !self.left_all(*key))
                 .map(|(_, floon)| floon.clone())
                 .collect(),
             joining: self.joining.as_ref().map(|(joining, _)| joining.clone()),
