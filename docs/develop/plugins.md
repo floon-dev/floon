@@ -488,7 +488,8 @@ options = ["main", "current"]
 default = "main"
 ```
 
-- **`icon`:** an SVG or PNG, square, up to 512 KB.
+- **`icon`:** an SVG or PNG, square, up to 512 KB:
+  [how to draw it](#its-icon-and-pictures).
 - **`images`:** up to 8, as PNG, JPEG, WebP or GIF, up to 5 MB each; the
   first stands for the plugin.
 - **`categories`:** up to 3 of `agents`, `appearance`, `databases`, `files`,
@@ -610,7 +611,8 @@ for each plugin, which floon writes.
 
 1. **Say what it is** in `plugin.toml`: `author` and `license` are needed. A
    good `description` is one sentence on what it does for the user. Add
-   `categories`, and `icon`, `images` and a `README.md` for its page.
+   `categories`, and an [icon and pictures](#its-icon-and-pictures) and a
+   `README.md` for its page.
 2. **Push it** to a public repository, over https, with `plugin.toml` at the
    top.
 3. **Publish it** from its folder:
@@ -630,6 +632,52 @@ anything is sent: **the user has to agree**, then `floon plugin publish --yes`.
   exactly the commit that is listed, never what you pushed since.
 - **What it asks for is listed too,** and shown before it is installed. If the
   plugin asks for more than that, it is not started before the user allows it.
+
+### Its icon and pictures
+
+The website puts every icon on the same white, rounded tile, with a shadow.
+**Draw only the symbol**; the tile makes it fit in with the others.
+
+```svg
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M13 18v9a8 8 0 0 0 8 8h4" stroke="#A9C8FF" stroke-width="4.5"/>
+  <circle cx="13" cy="12" r="7" fill="#2F7DF6"/>
+  <circle cx="34" cy="34" r="10" fill="#1FA971"/>
+  <path d="m29.500 34.500 3 3 6-6.500" stroke="#fff" stroke-width="3.500"/>
+</svg>
+```
+
+- **An SVG with `viewBox="0 0 48 48"`** and no background: no box, no frame,
+  no shadow. The symbol fills it but for about 5 on each side.
+- **One idea,** of two to five simple shapes: what the plugin is about, not
+  how it works. No letters, no words, no picture of a window.
+- **Bold and round:** lines 3.5 to 5 wide, with round ends and corners. It has
+  to be clear at 24 pixels.
+- **One strong colour,** a light tint of it, and at most one or two more.
+  All of them have to show on white. Flat, or a soft gradient.
+- **Shapes and their attributes only.** Text, `<style>`, filters, scripts and
+  embedded pictures are left out on the website.
+- **Your own drawing.** Not floon's balloon, and another product's logo only
+  if its owner allows that.
+
+Colours that go well together, strong and light: blue `#2F7DF6` `#A9C8FF`,
+violet `#7C5CFF` `#A893FF`, green `#1FA971` `#8FDDB9`, coral `#FF7A5C`
+`#FFD9CC`, amber `#FFB84D` `#FFF0C9`, and `#2A2D35` for what is dark.
+
+**Pictures** show the plugin at work, in floon:
+
+- **The first one stands for the plugin:** the whole window, wider than high
+  (about 16:9), at least 1600 pixels wide. A second one can show its panel
+  from close by.
+- **Real use, with invented content:** some rows, one of them selected. No
+  empty lists, no errors but those the plugin is about, and no names, paths or
+  tokens of anyone.
+- **Only the window's content:** no desktop, frame, shadow, arrows or slogans.
+  Text has to be sharp and large enough to read.
+- **No animation:** the website shows a GIF's first picture.
+
+**Look at the icon** before you publish it, on white, at 24 and at 160 pixels.
+An agent draws it as a PNG and looks at that.
 
 ## Other languages
 
