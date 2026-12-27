@@ -4,7 +4,7 @@
 //! creates is shown; what goes away is replaced by its neighbour when the
 //! engine hands the change to [`View::follow`].
 
-use model::{PaneId, ProjectId, TabId, View, Workspace};
+use model::{PaneId, PanelTab, ProjectId, TabId, View, Workspace};
 use protocol::{Command, ViewCommand};
 
 /// What a command opened, or showed.
@@ -144,15 +144,27 @@ fn apply_view(
             Ok(())
         }
         ViewCommand::SelectTool { tool } => {
-            view.select_tool(tool);
+            if let Some(tab) = PanelTab::OWN.into_iter().find(|tab| tab.tool() == Some(tool)) {
+                view.show_tab(tab);
+            } else if let Some(panel) = view.plugin_panel().cloned() {
+                view.show_tab(PanelTab::Plugin(panel));
+            }
             Ok(())
         }
         ViewCommand::SelectPluginPanel { panel } => {
-            view.select_plugin_panel(panel);
+            view.show_tab(PanelTab::Plugin(panel));
             Ok(())
         }
-        ViewCommand::KeepToolTab { tab, kept } => {
-            view.keep_tool_tab(tab, kept);
+        ViewCommand::ShowPanelTab { tab } => {
+            view.show_tab(tab);
+            Ok(())
+        }
+        ViewCommand::KeepPanelTab { tab, kept } => {
+            view.keep_tab(tab, kept);
+            Ok(())
+        }
+        ViewCommand::MovePanelTab { tab, panel, index } => {
+            view.move_tab(tab, panel, index);
             Ok(())
         }
         ViewCommand::UsePlugin { used } => {

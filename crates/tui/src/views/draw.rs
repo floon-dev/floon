@@ -280,7 +280,7 @@ pub fn centered(screen: Rect, width: u16, height: u16) -> Rect {
     )
 }
 
-/// The scrollbar of a list of `total` rows, e.g. in the tools panel, on
+/// The scrollbar of a list of `total` rows, e.g. in a sidebar, on
 /// its track while the list does not fit; `hit` grabs it.
 pub fn list_scrollbar(
     list: &ListScroll,
@@ -362,13 +362,6 @@ pub fn widen(buf: &mut Buffer, card: Rect, background: Option<Color>) {
             cell.modifier = Modifier::empty();
         }
     }
-}
-
-/// Draws the frame of a side panel with its heading on the top border,
-/// lined up with the panel's content.
-pub fn panel_card(buf: &mut Buffer, area: Rect, title: &str, ctx: &ViewContext<'_>) -> Rect {
-    let content = crate::geometry::panel_content(area);
-    card(buf, area, &title.to_uppercase(), content.x, ctx.theme.border, panel_title(ctx))
 }
 
 /// Style of a side panel's title, and of its active tab.

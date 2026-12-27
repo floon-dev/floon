@@ -130,13 +130,13 @@ pub struct KeyConfig {
     pub focus_right: String,
     pub focus_up: String,
     pub focus_down: String,
-    /// Shows or hides the left panel, e.g. `"ctrl+shift+left"`. Empty disables
+    /// Shows or hides the left sidebar, e.g. `"ctrl+shift+left"`. Empty disables
     /// the shortcut.
     pub toggle_left: String,
-    /// Shows or hides the right panel, e.g. `"ctrl+shift+right"`. Empty disables
+    /// Shows or hides the right sidebar, e.g. `"ctrl+shift+right"`. Empty disables
     /// the shortcut.
     pub toggle_right: String,
-    /// Hides both side panels, or shows them if both are hidden, e.g.
+    /// Hides both sidebars, or shows them if both are hidden, e.g.
     /// `"ctrl+shift+up"`. Empty disables the shortcut.
     pub toggle_sides: String,
     /// Hides the projects marked "Hide with shortcut" in their settings, or

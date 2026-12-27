@@ -90,7 +90,8 @@ impl App {
             Action::ActInPlugin { at, action } => self.act_in_plugin(at, action),
             Action::ManagePlugins => self.open_plugins(),
             Action::ListPlugins(at) => self.list_plugins(at),
-            Action::ListPanels => self.list_panels(),
+            Action::ListPanels(panel) => self.list_panels(panel),
+            Action::ArrangeTab(command) => self.arrange_tab(command),
             _ => {}
         }
     }

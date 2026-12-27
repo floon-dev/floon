@@ -31,9 +31,9 @@ pub fn lines(keys: &KeyConfig, plugins: &Plugins) -> Vec<String> {
         configured(&keys.switch_tab, "Switch to the previous tab"),
     ];
     let window = [
-        configured(&keys.toggle_left, "Show or hide the projects panel"),
-        configured(&keys.toggle_right, "Show or hide the files and git panel"),
-        configured(&keys.toggle_sides, "Show or hide both side panels"),
+        configured(&keys.toggle_left, "Show or hide the left sidebar"),
+        configured(&keys.toggle_right, "Show or hide the right sidebar"),
+        configured(&keys.toggle_sides, "Show or hide both sidebars"),
         configured(&keys.hide_projects, "Hide or show the projects marked to hide"),
         configured(&keys.screenshots, "Show or hide screenshots to paste"),
         configured(&keys.phone, "Pair a phone or computer, or see those paired"),
@@ -102,7 +102,7 @@ mod tests {
         let keys = KeyConfig { toggle_sides: String::new(), ..KeyConfig::default() };
         let lines = lines(&keys, &Plugins::default());
         assert_eq!(lines[..2], ["TERMINALS AND TABS", "Alt+N\tOpen a new tab"]);
-        assert!(!lines.iter().any(|line| line.contains("both side panels")));
+        assert!(!lines.iter().any(|line| line.contains("both sidebars")));
         assert!(lines.contains(&"Ctrl+Q\tQuit floon".to_owned()));
     }
 

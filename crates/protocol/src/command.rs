@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 
 use model::{
-    Axis, Branch, Origin, PaneId, PanelKind, PersonId, PluginUse, PluginView, Preview,
-    ProjectColor, ProjectId, Sheet, TabId, Target, Tool, ToolTab,
+    Axis, Branch, Origin, PaneId, PanelKind, PanelTab, PersonId, PluginUse, PluginView, Preview,
+    ProjectColor, ProjectId, Sheet, TabId, Target, Tool,
 };
 use screen::{GridSize, KeyInput, MouseInput, Scroll};
 use serde::{Deserialize, Serialize};
@@ -390,22 +390,29 @@ pub enum ViewCommand {
     /// Expands or collapses every project.
     #[serde(rename = "view.set_all_expanded")]
     SetAllExpanded { expanded: bool },
-    /// Shows, hides or resizes a panel.
+    /// Shows, hides or resizes a sidebar.
     #[serde(rename = "view.update_panel")]
     UpdatePanel { kind: PanelKind, visible: Option<bool>, size: Option<u16> },
-    /// Chooses what the tools panel shows.
+    /// Shows a tool in the sidebar that has its tab.
     #[serde(rename = "view.select_tool")]
     SelectTool { tool: Tool },
-    /// Shows a plugin's panel in the tools panel.
+    /// Shows a plugin's panel in the sidebar that has its tab.
     #[serde(rename = "view.select_plugin_panel")]
     SelectPluginPanel {
         #[serde(flatten)]
         panel: PluginView,
     },
-    /// Keeps a tab for something in the tools panel, or removes its tab. It
-    /// can still be shown then, and has a tab as long as it shows.
-    #[serde(rename = "view.keep_tool_tab")]
-    KeepToolTab { tab: ToolTab, kept: bool },
+    /// Shows a tab of a sidebar, and that sidebar.
+    #[serde(rename = "view.show_panel_tab")]
+    ShowPanelTab { tab: PanelTab },
+    /// Keeps a tab for something in a sidebar, or removes its tab. It can
+    /// still be shown then, and has a tab as long as it shows.
+    #[serde(rename = "view.keep_panel_tab")]
+    KeepPanelTab { tab: PanelTab, kept: bool },
+    /// Moves a tab to a sidebar, to `index` among the others there, and
+    /// keeps it.
+    #[serde(rename = "view.move_panel_tab")]
+    MovePanelTab { tab: PanelTab, panel: PanelKind, index: usize },
     /// Remembers what the user opened or ran of a plugin, to offer it first.
     #[serde(rename = "view.use_plugin")]
     UsePlugin { used: PluginUse },
@@ -639,7 +646,9 @@ impl ViewCommand {
             | Self::UpdatePanel { .. }
             | Self::SelectTool { .. }
             | Self::SelectPluginPanel { .. }
-            | Self::KeepToolTab { .. }
+            | Self::ShowPanelTab { .. }
+            | Self::KeepPanelTab { .. }
+            | Self::MovePanelTab { .. }
             | Self::UsePlugin { .. }
             | Self::SetFolderExpanded { .. }
             | Self::ResetFolders

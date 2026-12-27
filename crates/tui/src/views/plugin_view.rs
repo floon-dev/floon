@@ -1,4 +1,4 @@
-//! What a plugin shows, in the tools panel or in a tab of its own: the
+//! What a plugin shows, in a sidebar or in a tab of its own: the
 //! blocks it is made of, laid out below each other for the width there is.
 //!
 //! ```text
@@ -889,7 +889,7 @@ impl PluginArea {
     /// The color of the ground it is on.
     pub(super) fn outside(&self, ctx: &ViewContext<'_>) -> Color {
         match self.spot {
-            PluginSpot::Panel => ctx.theme.bar_color(),
+            PluginSpot::Panel(_) => ctx.theme.bar_color(),
             PluginSpot::Page => ctx.theme.background().unwrap_or_default(),
         }
     }
@@ -955,10 +955,7 @@ pub fn render(
         cursor = draw_line(viewer, line, row, at, buf, ctx, hits).or(cursor);
     }
     viewer.cursor = cursor;
-    let scrollbar = match spot {
-        PluginSpot::Panel => Hit::ToolScrollbar,
-        PluginSpot::Page => Hit::Plugin(spot, PluginHit::Scrollbar),
-    };
+    let scrollbar = Hit::Plugin(spot, PluginHit::Scrollbar);
     list_scrollbar(&viewer.scroll, viewer.lines.len(), scrollbar, buf, ctx, hits);
 }
 

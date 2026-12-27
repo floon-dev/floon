@@ -47,6 +47,7 @@ pub mod shortcuts;
 pub mod sidebar;
 pub mod status_bar;
 pub mod sync;
+pub mod tab_drag;
 pub mod tab_switcher;
 pub mod table_view;
 pub mod text;
@@ -62,7 +63,7 @@ pub use context::{ViewContext, unix_now};
 pub use draw::{
     Align, Button, ICON_BUTTON, Row, buttons_before, buttons_ending, card, centered,
     dialog_buttons, fill_rounded, fill_row, floating_card, letter_tile, lift_text, list_scrollbar,
-    panel_card, panel_title, pill, pill_width, put, round_ends, slot, widen,
+    panel_title, pill, pill_width, put, round_ends, slot, widen,
 };
 /// Text of the pills and headings for agents asking the user something.
 pub const NEEDS_YOU: &str = "Needs you";

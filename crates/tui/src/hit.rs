@@ -3,7 +3,7 @@
 //! Views register the areas they draw; mouse events are resolved against
 //! the map of the last frame. Later registrations lie on top.
 
-use model::{PaneId, PanelKind, ProjectId, TabId};
+use model::{PaneId, PanelKind, ProjectId, TabId, Tool};
 use ratatui::layout::{Position, Rect};
 
 /// Buttons in a pane header.
@@ -146,6 +146,8 @@ pub enum Hit {
     PickerRow(usize),
     /// Gives the panel of a row a tab, or takes it.
     PanelTab(usize),
+    /// Moves the tab of a row to the other sidebar.
+    PanelSide(usize),
     /// The way from the list of what plugins do to the Plugins dialog.
     ManagePlugins,
     /// The picker's scrollbar.
@@ -239,8 +241,8 @@ pub enum Hit {
     GroupChanges(bool),
     /// Folds every folder of the file browser.
     ResetFolders,
-    /// The file browser's scrollbar.
-    ToolScrollbar,
+    /// The scrollbar of a tool's list.
+    ToolScrollbar(Tool),
     /// Index into the screenshots.
     Screenshot(usize),
     /// Shows older (`true`) or newer screenshots, when not all fit.
@@ -255,19 +257,19 @@ pub enum Hit {
     Connection(ConnectionHit),
     /// In what a plugin shows.
     Plugin(PluginSpot, PluginHit),
-    /// A tab of the tools panel, by its place.
-    ToolTab(usize),
-    /// The list of all the tools panel can show, behind its tabs.
-    Panels,
+    /// A tab of a sidebar, by its place.
+    ToolTab(PanelKind, usize),
+    /// The list of all the sidebars can show, behind the tabs of one.
+    Panels(PanelKind),
     /// In a plugin's question.
     Question(QuestionHit),
 }
 
 /// Where a plugin's view shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PluginSpot {
-    /// In the tools panel.
-    Panel,
+    /// In a sidebar.
+    Panel(PanelKind),
     /// In a tab of its own.
     Page,
 }
@@ -283,7 +285,7 @@ pub enum PluginHit {
     More(usize),
     /// A point of a chart: the block it is in, and its place there.
     Point(usize, usize),
-    /// A page's scrollbar; the panel's is [`Hit::ToolScrollbar`].
+    /// Its scrollbar.
     Scrollbar,
 }
 
@@ -678,13 +680,14 @@ impl Hit {
             | Self::DiffSplit
             | Self::Sheet(SheetHit::Split) => "Drag to resize",
             Self::Scrollbar(_)
-            | Self::ToolScrollbar
+            | Self::ToolScrollbar(_)
             | Self::DiffScrollbar(_)
             | Self::CommitsScrollbar(_)
             | Self::PickerScrollbar
             | Self::Plugin(_, PluginHit::Scrollbar)
             | Self::PluginsDialog(PluginsHit::Scrollbar | PluginsHit::ListScrollbar)
             | Self::Sheet(SheetHit::Scrollbar | SheetHit::ValueScrollbar | SheetHit::Sideways) => "Drag to scroll",
+            Self::ToolTab(..) => "Drag to move it · right-click for more",
             Self::CloseTab(_) => "Close tab",
             Self::NewTab => "New tab",
             Self::NewProject => "New project",
@@ -692,7 +695,7 @@ impl Hit {
             Self::ExpandProjects(false) => "Collapse all projects",
             Self::ShowHidden => "Show hidden projects",
             Self::Database(DatabaseHit::Add) => "Add a database",
-            Self::Panels => "Choose your tabs",
+            Self::Panels(_) => "Choose your tabs",
             Self::ManagePlugins => "Settings, updates, and new plugins",
             Self::Plugin(_, PluginHit::More(_)) => "More · Space",
             Self::Database(DatabaseHit::Refresh) | Self::Sheet(SheetHit::Reload) => "Read again",
@@ -721,7 +724,7 @@ impl Hit {
             Self::Project(_) => "The project's folder",
             Self::MissingFolder(_) => "The project's folder is gone: choose where it is now",
             Self::Inbox(_) => "Go to this terminal",
-            Self::Shell(ShellButton::TogglePanel(_)) => "Show or hide the panel",
+            Self::Shell(ShellButton::TogglePanel(_)) => "Show or hide the sidebar",
             Self::Shell(ShellButton::Quit) => "Quit",
             Self::ChangeCheck(_) => "Include in commit",
             // The app names the commits and the branch.
@@ -781,6 +784,7 @@ impl Hit {
             | Self::MenuItem(_)
             | Self::PickerRow(_)
             | Self::PanelTab(_)
+            | Self::PanelSide(_)
             | Self::SwitcherRow(_)
             | Self::Starter(_)
             | Self::FileTree
@@ -821,7 +825,6 @@ impl Hit {
             )
             // Labelled where they are.
             | Self::Connection(_)
-            | Self::ToolTab(_)
             | Self::Plugin(_, PluginHit::Area | PluginHit::Stop(_) | PluginHit::Point(..))
             | Self::PluginMark(_)
             | Self::Question(_)

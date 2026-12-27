@@ -28,7 +28,7 @@ use client::{Client, Connection, Interface, ScreenSource};
 use config::Config;
 use crossterm::event::{Event as InputEvent, EventStream, MouseEvent, MouseEventKind};
 use futures::StreamExt;
-use model::{PaneId, PanelKind, PersonId, ProjectId, TabId, View, Workspace};
+use model::{PaneId, PanelKind, PanelTab, PersonId, ProjectId, TabId, Tool, View, Workspace};
 use protocol::{
     Activity, AgentSessions, Answer, Command, DatabaseReply, ErrorCode, Event, Failure, PaneInput,
     RequestId, SyncState, UpdateProgress, UpdateRequest, Updates, ViewCommand, WindowUse,
@@ -42,7 +42,7 @@ use crate::{
     animation::{self, Animations},
     clipboard::Clipboard,
     geometry::{Divider, PanelArea, ScreenLayout},
-    hit::{CommitsList, DiffPane, Hit, HitMap, Movable},
+    hit::{CommitsList, DiffPane, Hit, HitMap, Movable, PluginSpot},
     keys::KeyBinding,
     plugin_keys::PluginKeys,
     pointer::Pointer,
@@ -162,9 +162,10 @@ enum Drag {
     PluginsScrollbar {
         grab: u16,
     },
-    /// Moving the file browser's scrollbar thumb, held `grab` rows below
+    /// Moving the scrollbar thumb of a tool's list, held `grab` rows below
     /// its top.
     ToolScrollbar {
+        tool: Tool,
         grab: u16,
     },
     /// Moving a dialog by its title, from where it was when grabbed at
@@ -192,8 +193,9 @@ enum Drag {
         pane: DiffPane,
         grab: u16,
     },
-    /// Moving the scrollbar thumb of a plugin's tab.
-    PageScrollbar {
+    /// Moving the scrollbar thumb of a plugin's view.
+    PluginScrollbar {
+        spot: PluginSpot,
         grab: u16,
     },
     /// Moving a pane's scrollbar thumb, held `grab` rows below its top.
@@ -208,6 +210,13 @@ enum Drag {
     Tab {
         tab: TabId,
         from: u16,
+        moved: bool,
+    },
+    /// Moving a tab of a sidebar, grabbed at `from`; it goes where it is let
+    /// go, and Esc leaves it where it was.
+    PanelTab {
+        tab: PanelTab,
+        from: Position,
         moved: bool,
     },
     /// Moving a tab up or down the projects panel, grabbed at row `from`.
@@ -359,7 +368,7 @@ struct App {
     screen: Rect,
     selection: Option<Selection>,
     project_list: ProjectList,
-    /// The tools panel's views: files, git.
+    /// The tools' views: files, git.
     tools: ToolViews,
     toasts: Vec<Toast>,
     /// The user's devices: pairing, the phones paired.
@@ -696,6 +705,7 @@ impl App {
                 self.follow_sheets();
                 self.update_title();
                 self.refresh_tools();
+                self.follow_moved_panel();
             }
             Event::Answer { request, answer } => return self.on_answer(request, answer),
             Event::Problem { message } => {
@@ -906,16 +916,24 @@ impl App {
         self.pane_sizes.retain(|pane, _| workspace.find_pane(*pane).is_some());
     }
 
-    /// Rebuilds the tools' views. While the panel shows, the folders of the
-    /// active tab are watched, whichever tool is chosen: the git panel
-    /// shows the changes of their repositories, and switching tools is
-    /// instant.
+    /// Rebuilds the tools' views. While a sidebar with Files or Git shows,
+    /// the folders of the active tab are watched, whichever of its tabs is
+    /// chosen: the git panel shows the changes of their repositories, and
+    /// switching is instant.
     fn refresh_tools(&mut self) {
-        let shown = self.view.panel(PanelKind::Tools).is_some_and(|panel| panel.visible);
+        let of_files = |tab: &PanelTab| matches!(tab, PanelTab::Files | PanelTab::Git);
+        let shown = PanelKind::ALL
+            .into_iter()
+            .any(|panel| self.shows_panel(panel) && self.view.tabs_in(panel).any(of_files));
         let roots = if shown { self.snapshot().file_roots() } else { Vec::new() };
         if !shown {
-            self.tools.focus(None);
             self.tools.files.search.close();
+        }
+        // What went out of sight has no keys.
+        let focused = self.tools.focused_tab().and_then(|tab| self.view.sidebar_of(&tab));
+        let focused = focused.or(self.tools.plugins.focused);
+        if focused.is_some_and(|panel| !self.shows_panel(panel)) {
+            self.tools.focus(None);
         }
         let view = Arc::clone(&self.view);
         let watch = self
@@ -1178,7 +1196,7 @@ impl FocusKeys {
     }
 }
 
-/// The shortcuts that show or hide the side panels.
+/// The shortcuts that show or hide the sidebars.
 #[derive(Debug, Clone, Copy, Default)]
 struct PanelKeys {
     left: Option<KeyBinding>,

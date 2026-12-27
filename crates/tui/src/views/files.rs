@@ -347,7 +347,7 @@ pub fn render(
         render_tree(browser, area, track, buf, ctx, hits);
     }
     let (list, total) = browser.list();
-    list_scrollbar(list, total, Hit::ToolScrollbar, buf, ctx, hits);
+    list_scrollbar(list, total, Hit::ToolScrollbar(model::Tool::Files), buf, ctx, hits);
 }
 
 fn render_tree(

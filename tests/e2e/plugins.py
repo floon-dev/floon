@@ -1390,24 +1390,27 @@ def tabs():
         assert "spoken 0" not in bar() and "spoken 2" not in bar(), bar()
         assert "SAY" not in top(), top()
         arrow = lambda: f.click("▾", within=(115, 150))
+        row = lambda text: next(y for x, y in f.find(text) if y > 2)
         # Database goes, a plugin's comes.
         arrow()
         # Files shows. Few enough to see at a glance: no search field yet.
-        f.see("✓  Files", "open", "✓  Database", "Say1  Says 1", "Hide tab", "Space hides its tab")
-        assert "Search panels" not in f.screen() and "✓  Say1" not in f.screen(), f.screen()
-        f.key("Down")
-        f.key("Down")
+        f.see("Left sidebar", "Right sidebar", "Without a tab", "Say1  Says 1", "Hide tab", "Space hides it")
+        assert "Search tabs" not in f.screen(), f.screen()
+        # The row of what was changed stays the lit one, wherever it goes.
+        f.until(lambda: row("Projects") < row("Files") < row("DB") < row("Without a tab") < row("Say1"), "each in its place")
+        for _ in range(2):
+            f.key("Down")
         f.key("Space")
-        f.see("Show tab", "Space gives it a tab")
-        assert "✓  Database" not in f.screen(), f.screen()
+        f.see("Show tab", "Space shows it")
+        assert row("DB") > row("Without a tab"), f.screen()
         # The row under the pointer has the button.
         x, y = f.find("Say1  Says 1")[0]
         f.mouse(35, x, y)
         f.until(lambda: any(at[1] == y for at in f.find("Show tab")), "the button of the row pointed at")
         f.click("Show tab")
-        f.see("✓  Say1", "Hide tab")
+        f.until(lambda: row("Say1") < row("Without a tab"), "the tab in its sidebar")
         f.key("Escape")
-        f.gone("Space hides its tab")
+        f.gone("Without a tab")
         assert "DB" not in top() and "SAY1" in top(), top()
         # Opened without a tab, one stays behind the others until the next.
         for n in (0, 2):
@@ -1428,7 +1431,7 @@ def tabs():
         # What was found is lit, wherever the pointer rests.
         x, y = f.wait_at("Say1  Says 1")
         f.mouse(35, x, y)
-        f.type("data")
+        f.type("db")
         f.gone("Says 1")
         f.see("Show tab")
         f.key("Enter")
@@ -1451,6 +1454,72 @@ def tabs():
         f.see("Join a shared session")
         f.key("Escape")
         f.gone("Join a shared session")
+        f.quit()
+
+
+def sidebars():
+    """Any tab goes to any place in either sidebar: dragged, from its menu,
+    and with keys in the list; and stays there."""
+    with Plugins("sidebar-tabs") as f:
+        f.start()
+        f.see("project$", "PROJECTS", "FILES", "GIT", "DB")
+        top = lambda: f.screen().split("\n")[1]
+        left, right = (lambda: top()[:28]), (lambda: top()[112:])
+        in_order = lambda text, *names: [text.find(n) for n in names] == sorted(text.find(n) for n in names) and all(n in text for n in names)
+
+        def drag(text, to, drop=True):
+            x, y = next(at for at in f.find(text) if at[1] == f.find("PROJECTS")[0][1] or at[1] <= 2)
+            f.mouse(0, x + 1, y)
+            f.mouse(32, x + 5, y + 1)
+            f.mouse(32, *to)
+            if drop:
+                f.mouse(0, *to, end="m")
+
+        # In its sidebar: to the front.
+        x, y = f.find("FILES")[0]
+        drag("DB", (x, y))
+        f.until(lambda: in_order(right(), "DB", "FILES", "GIT"), "DB first")
+        # To the other one; both show something then.
+        drag("FILES", (20, 10))
+        f.until(lambda: in_order(left(), "PROJECTS", "FILES") and "FILES" not in right(), "Files on the left")
+        # Esc leaves it where it was.
+        drag("GIT", (20, 10), drop=False)
+        f.key("Escape")
+        f.mouse(0, 20, 10, end="m")
+        time.sleep(0.4)
+        assert "GIT" in right() and "GIT" not in left(), top()
+        # The last ones go too, and the sidebar with them.
+        for name in ("GIT", "DB"):
+            f.click(name, button=2)
+            f.click("Move to the left sidebar")
+            f.gone("Move to the left sidebar")
+        # It got as wide as its tabs need.
+        f.until(lambda: in_order(top()[:36], "PROJECTS", "FILES", "GIT", "DB"), "all four on the left")
+        f.until(lambda: "GIT" not in right() and "DB" not in right(), "no right sidebar")
+        f.key("C-S-Right")
+        f.see("This sidebar has no tabs")
+        # While dragging there is a place for it.
+        f.click("PROJECTS")
+        f.see("PROJECTS", "project")
+        drag("PROJECTS", (140, 30), drop=False)
+        f.see("right sidebar")
+        f.mouse(0, 140, 30, end="m")
+        f.until(lambda: "PROJECTS" in right(), "the projects on the right")
+        # With keys: back, and to the front.
+        f.click("▾", within=(112, 150))
+        f.see("Left sidebar", "Right sidebar")
+        f.see("← Left")
+        f.key("Left")
+        f.until(lambda: "PROJECTS" not in right(), "the projects on the left again")
+        for _ in range(3):
+            f.key("S-Up")
+        f.key("Escape")
+        f.gone("Left sidebar")
+        f.until(lambda: left().lstrip(" ╭").startswith("PROJECTS"), "the projects first")
+        f.quit()
+        f.start()
+        f.see("project$")
+        f.until(lambda: left().lstrip(" ╭").startswith("PROJECTS"), "the same after a restart")
         f.quit()
 
 
@@ -1673,7 +1742,7 @@ def agent(name):
             delete(f, made)
 
 
-SCENARIOS = [life, limits, projects, installs, listed, published, trouble, crashes, ends, commands, settings, used, panel, account, page, work, told, other, tabs, dialog, service]
+SCENARIOS = [life, limits, projects, installs, listed, published, trouble, crashes, ends, commands, settings, used, panel, account, page, work, told, other, tabs, sidebars, dialog, service]
 AGENTS = ["claude", "codex", "opencode", "antigravity"]
 
 

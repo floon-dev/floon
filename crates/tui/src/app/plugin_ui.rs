@@ -1,10 +1,10 @@
 //! What plugins show in this window: their panel and their tabs, and the
 //! questions they ask.
 
-use std::{sync::Arc, time::Instant};
+use std::{collections::BTreeMap, sync::Arc, time::Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use model::{PanelKind, PluginView, ProjectId, TabId, Tool, ToolTab};
+use model::{PanelKind, PanelTab, PluginView, ProjectId, TabId};
 use protocol::{
     Command, PluginContent, PluginId, PluginMarkAt, PluginPlace, PluginRequest, PluginTone,
     PluginViewIn, ViewCommand,
@@ -18,9 +18,11 @@ use crate::{
     hit::{Hit, PluginHit, PluginSpot, QuestionHit},
     views::{
         menu::Menu,
-        picker::Picker,
+        panel_list,
+        picker::{Choice, Picker},
         plugin_view::{PluginOutcome, PluginViewer},
         question_dialog::{QuestionDialog, QuestionOutcome},
+        tab_drag::{self, Landing},
         toast::{Toast, ToastKind},
         tools,
     },
@@ -45,29 +47,55 @@ pub(super) enum RunFrom {
     Field(PluginViewIn),
 }
 
+/// What the user does with a row of the list of panels.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum PanelChange {
+    /// Shows or hides its tab.
+    Keep,
+    Side(PanelKind),
+    /// To the other sidebar.
+    Other,
+    /// Up or down in its sidebar.
+    Order(isize),
+}
+
 impl App {
     /// The tab shown, if it is a plugin's.
     pub(super) fn shown_page_tab(&self) -> Option<TabId> {
         self.snapshot().active_tab().filter(|tab| tab.page().is_some()).map(|tab| tab.id)
     }
 
-    /// The tool the panel shows: a plugin's only while there is one.
-    pub(super) fn shown_tool(&self) -> Tool {
-        crate::views::tools::shown_tool(&self.view, &self.plugins)
+    /// Whether a sidebar shows something: it has tabs and is not hidden.
+    pub(super) fn shows_panel(&self, panel: PanelKind) -> bool {
+        self.view.panel(panel).is_some_and(|panel| panel.visible)
+            && self.view.shown_in(panel).is_some()
+    }
+
+    /// The tab that shows in a sidebar, unless that is hidden.
+    pub(super) fn visible_tab(&self, panel: PanelKind) -> Option<PanelTab> {
+        tools::shown_tab(&self.view, &self.plugins, panel).filter(|_| self.shows_panel(panel))
+    }
+
+    /// Whether a sidebar shows `tab`.
+    pub(super) fn shows_tab(&self, tab: &PanelTab) -> bool {
+        PanelKind::ALL.into_iter().any(|panel| self.visible_tab(panel).as_ref() == Some(tab))
     }
 
     /// Has floon tell what the plugins' views that show now say.
     pub(super) fn follow_plugin_views(&mut self) {
         let project = self.snapshot().active_project().map(|project| project.id);
         let of = |view: PluginView| Some(PluginViewIn { view, project: project?, apart: None });
-        let panel = self.view.panel(PanelKind::Tools).is_some_and(|panel| panel.visible)
-            && self.shown_tool() == Tool::Plugin;
-        let panel = self.view.plugin_panel().filter(|_| panel).cloned().and_then(of);
+        let panels =
+            PanelKind::ALL.into_iter().filter_map(|panel| match self.visible_tab(panel)? {
+                PanelTab::Plugin(view) => Some((PluginSpot::Panel(panel), view)),
+                _ => None,
+            });
         let page = self.snapshot().active_tab().and_then(|tab| Some(tab.page()?.view.clone()));
-        if panel.is_none() {
-            self.tools.plugins.focused = false;
-        }
-        if let Some(views) = self.tools.plugins.follow(panel, page.and_then(of)) {
+        let shown = panels.chain(page.map(|view| (PluginSpot::Page, view)));
+        let shown: BTreeMap<_, _> =
+            shown.filter_map(|(spot, view)| Some((spot, of(view)?))).collect();
+        self.tools.plugins.focused.take_if(|panel| !shown.contains_key(&PluginSpot::Panel(*panel)));
+        if let Some(views) = self.tools.plugins.follow(shown) {
             self.engine.tell(Command::WatchPlugins { views });
         }
     }
@@ -93,14 +121,9 @@ impl App {
         let place = self.plugins.view(&view).map(|(_, info)| info.place);
         match (place, project) {
             (Some(PluginPlace::Panel), _) => {
-                let shown = self.view.panel(PanelKind::Tools).is_some_and(|panel| panel.visible);
-                if !shown {
-                    let kind = PanelKind::Tools;
-                    let show = ViewCommand::UpdatePanel { kind, visible: Some(true), size: None };
-                    self.engine.send(show.into());
-                }
-                self.engine.send(ViewCommand::SelectPluginPanel { panel: view }.into());
-                self.tools.focus(Some(Tool::Plugin));
+                let tab = PanelTab::Plugin(view);
+                self.tools.focus_plugin(self.view.opens_in(&tab));
+                self.engine.send(ViewCommand::ShowPanelTab { tab }.into());
             }
             (Some(PluginPlace::Tab), Some(project)) => {
                 self.engine.send(Command::OpenPage { project, view });
@@ -148,14 +171,12 @@ impl App {
 
     /// Whether a sign in view may be of something under way.
     pub(super) fn mark_spins(&self) -> bool {
-        let shows = |kind| self.view.panel(kind).is_some_and(|panel| panel.visible);
         self.plugins.every_mark().filter(|(_, mark)| mark.tone == PluginTone::Busy).any(
             |(_, mark)| match &mark.at {
                 Some(PluginMarkAt::Commit(_)) => {
-                    let git = self.shown_tool() == Tool::Git && shows(PanelKind::Tools);
-                    git || self.commits.is_some()
+                    self.shows_tab(&PanelTab::Git) || self.commits.is_some()
                 }
-                Some(_) => mark.sign && shows(PanelKind::Projects),
+                Some(_) => mark.sign && self.shows_tab(&PanelTab::Projects),
                 None => mark.sign,
             },
         )
@@ -168,58 +189,153 @@ impl App {
         }
     }
 
-    /// A click on the tab at `index` of the tools panel.
-    pub(super) fn press_tool_tab(&mut self, index: usize) {
-        let mut tabs = tools::tabs(&self.view, &self.plugins).into_iter();
-        match tabs.nth(index) {
-            Some(ToolTab::Plugin(view)) => self.open_plugin_view(view, None),
-            Some(own) => {
-                let tool = own.tool();
-                self.tools.focus(Some(tool));
-                self.engine.send(ViewCommand::SelectTool { tool }.into());
+    /// A press on the tab at `index` of a sidebar: shows it, and holds it to
+    /// be dragged elsewhere.
+    pub(super) fn press_tool_tab(&mut self, panel: PanelKind, index: usize) {
+        let tab = tools::tabs(&self.view, &self.plugins, panel).into_iter().nth(index);
+        let Some(tab) = tab else { return };
+        self.drag = Some(Drag::PanelTab { tab: tab.clone(), from: self.pointer_at, moved: false });
+        match tab {
+            PanelTab::Plugin(view) => self.open_plugin_view(view, None),
+            own => {
+                self.tools.focus(own.tool());
+                self.engine.send(ViewCommand::ShowPanelTab { tab: own }.into());
             }
-            None => {}
         }
     }
 
-    /// The menu of the tab at `index`: whether it stays.
-    pub(super) fn tool_tab_menu(&self, index: usize) -> Vec<MenuEntry> {
-        let kept = self.view.tool_tabs();
-        let Some(tab) = tools::tabs(&self.view, &self.plugins).into_iter().nth(index) else {
+    /// Lets go of a tab dragged to where the pointer is.
+    pub(super) fn drop_tool_tab(&mut self, tab: PanelTab) {
+        let shown = (&*self.view, &*self.plugins);
+        let drop = tab_drag::drop_at(self.pointer_at, &tab, &self.layout, &self.hits, shown);
+        if let Some(Landing { panel, index, .. }) = drop {
+            self.arrange_tab(ViewCommand::MovePanelTab { tab, panel, index });
+        }
+    }
+
+    /// Moves a tab, or gives it one or takes it.
+    pub(super) fn arrange_tab(&mut self, command: ViewCommand) {
+        match &command {
+            ViewCommand::MovePanelTab { tab, panel, .. } => {
+                self.move_focus(tab, *panel);
+                self.make_room(tab, *panel);
+            }
+            ViewCommand::KeepPanelTab { tab, kept: true } => {
+                self.make_room(tab, self.view.opens_in(tab));
+            }
+            _ => {}
+        }
+        self.engine.send(command.into());
+    }
+
+    /// Widens a sidebar a little where `tab` has no room beside the others.
+    fn make_room(&mut self, tab: &PanelTab, panel: PanelKind) {
+        let needed = tools::width_with(&self.view, &self.plugins, panel, tab);
+        let size = needed.min(self.screen.width / 3);
+        if self.view.panel(panel).is_some_and(|panel| panel.size < size) {
+            let widen = ViewCommand::UpdatePanel { kind: panel, visible: None, size: Some(size) };
+            self.engine.send(widen.into());
+        }
+    }
+
+    /// The keys of a plugin's panel go with it to another sidebar.
+    fn move_focus(&mut self, tab: &PanelTab, to: PanelKind) {
+        let from = self.view.sidebar_of(tab);
+        if from.is_some() && self.tools.plugins.focused == from {
+            self.tools.focus_plugin(to);
+        }
+    }
+
+    /// The menu of the tab at `index` of a sidebar: where it goes, and
+    /// whether it stays.
+    pub(super) fn tool_tab_menu(&self, panel: PanelKind, index: usize) -> Vec<MenuEntry> {
+        let ctx = self.view_context();
+        let Some(tab) = tools::tabs(&self.view, &self.plugins, panel).into_iter().nth(index) else {
             return Vec::new();
         };
-        let is_kept = kept.contains(&tab);
-        // The last one stays, and what has a tab as it shows is just left.
-        let removes = if is_kept { kept.len() > 1 } else { matches!(tab, ToolTab::Plugin(_)) };
-        let entry = |label, kept| {
-            let command = ViewCommand::KeepToolTab { tab: tab.clone(), kept };
-            MenuEntry::new(label, Action::Command(command.into()))
+        let entry =
+            |label, command: ViewCommand| MenuEntry::new(label, Action::ArrangeTab(command));
+        let other = match panel {
+            PanelKind::Left => "Move to the right sidebar",
+            PanelKind::Right => "Move to the left sidebar",
         };
-        let keep = (!is_kept).then(|| entry("Keep this tab", true));
-        let remove = removes.then(|| entry("Hide this tab", false));
-        let choose = MenuEntry::new("Choose your tabs…", Action::ListPanels);
-        keep.into_iter().chain(remove).chain([choose]).collect()
+        let moves = [
+            ("Move left", panel_list::reorder(&tab, -1, &ctx)),
+            ("Move right", panel_list::reorder(&tab, 1, &ctx)),
+            (other, panel_list::to_side(&tab, panel.other(), &ctx)),
+        ];
+        let moves = moves.into_iter().filter_map(|(label, command)| Some(entry(label, command?)));
+        let kept = self.view.keeps(&tab);
+        let keep = |kept| ViewCommand::KeepPanelTab { tab: tab.clone(), kept };
+        let keeps = (!kept).then(|| entry("Keep this tab", keep(true)));
+        // The projects stay.
+        let hides = (tab != PanelTab::Projects).then(|| entry("Hide this tab", keep(false)));
+        let arrange = MenuEntry::new("Arrange your tabs…", Action::ListPanels(panel));
+        moves.chain(keeps).chain(hides).chain([arrange]).collect()
     }
 
-    /// Lists what the tools panel can show, below its tabs.
-    pub(super) fn list_panels(&mut self) {
+    /// Lists what the sidebars can show, below the tabs of `panel`.
+    pub(super) fn list_panels(&mut self, panel: PanelKind) {
         // As far left as it takes to end with the panel.
-        let below = self.below(Hit::Panels, 0);
-        self.picker = Some(Picker::panels(below, &self.view_context()));
+        let below = self.below(Hit::Panels(panel), 0);
+        let mut picker = Picker::panels(below, &self.view_context());
+        // The one the user sees is the first to be changed.
+        if let Choice::Panels(choice) = &mut picker.of {
+            choice.moved = self.visible_tab(panel);
+        }
+        self.picker = Some(picker);
+        self.follow_moved_panel();
     }
 
-    /// Gives the panel at `index` of that list a tab, or takes it.
-    pub(super) fn toggle_panel(&mut self, index: usize) {
+    /// Changes the tab of the row at `index` of that list.
+    pub(super) fn change_panel(&mut self, index: usize, change: PanelChange) {
+        let ctx = self.view_context();
+        let Some(tab) = self.picker.as_ref().and_then(|picker| picker.panel_at(index, &ctx)) else {
+            return;
+        };
+        let command = match change {
+            PanelChange::Keep if tab == PanelTab::Projects => None,
+            PanelChange::Keep => {
+                let kept = !self.view.keeps(&tab);
+                Some(ViewCommand::KeepPanelTab { tab: tab.clone(), kept })
+            }
+            PanelChange::Side(panel) => panel_list::to_side(&tab, panel, &ctx),
+            PanelChange::Other => {
+                let panel = self.view.opens_in(&tab).other();
+                panel_list::to_side(&tab, panel, &ctx)
+            }
+            PanelChange::Order(delta) => panel_list::reorder(&tab, delta, &ctx),
+        };
+        let Some(command) = command else { return };
+        if let Some(Picker { of: Choice::Panels(choice), .. }) = &mut self.picker {
+            choice.moved = Some(tab);
+        }
+        self.arrange_tab(command);
+    }
+
+    /// Lights what was changed in the list of panels where it is now.
+    pub(super) fn follow_moved_panel(&mut self) {
         let Some(picker) = &self.picker else { return };
-        let Some(tab) = picker.panel_at(index, &self.view_context()) else { return };
-        let kept = !self.view.tool_tabs().contains(&tab);
-        self.engine.send(ViewCommand::KeepToolTab { tab, kept }.into());
+        if !matches!(picker.of, Choice::Panels(_)) {
+            return;
+        }
+        let ctx = self.view_context();
+        let count = picker.entries(&ctx).len();
+        let tabs: Vec<_> = (0..count).map(|index| picker.panel_at(index, &ctx)).collect();
+        let screen = self.screen;
+        if let Some(picker) = &mut self.picker {
+            picker.grow(count);
+            let rows = picker.rows(screen);
+            if picker.follow_moved(&tabs, rows) {
+                self.keys_lead = true;
+            }
+        }
     }
 
     /// Keys for the plugin's panel while it has them; Esc gives them back,
     /// as do those it has no use for.
-    pub(super) fn on_plugin_panel_key(&mut self, key: KeyEvent) -> bool {
-        if self.on_plugin_view_key(PluginSpot::Panel, key) {
+    pub(super) fn on_plugin_panel_key(&mut self, panel: PanelKind, key: KeyEvent) -> bool {
+        if self.on_plugin_view_key(PluginSpot::Panel(panel), key) {
             return true;
         }
         self.tools.focus(None);
@@ -240,10 +356,18 @@ impl App {
         true
     }
 
+    /// Gives the keys to the plugin's view at `spot`.
+    pub(super) fn focus_plugin_at(&mut self, spot: PluginSpot) {
+        match spot {
+            PluginSpot::Panel(panel) => self.tools.focus_plugin(panel),
+            PluginSpot::Page => self.tools.focus(None),
+        }
+    }
+
     /// A press in a plugin's view.
     pub(super) fn on_plugin_view_press(&mut self, spot: PluginSpot, hit: PluginHit, at: Position) {
-        if spot == PluginSpot::Panel {
-            self.tools.focus(Some(Tool::Plugin));
+        if let PluginSpot::Panel(panel) = spot {
+            self.tools.focus_plugin(panel);
         }
         let Some(viewer) = self.tools.plugins.viewer(spot) else { return };
         match hit {
@@ -256,7 +380,7 @@ impl App {
             PluginHit::Scrollbar => {
                 let (list, total) = viewer.list();
                 if let Some(grab) = list.grab(at.y, total) {
-                    self.drag = Some(Drag::PageScrollbar { grab });
+                    self.drag = Some(Drag::PluginScrollbar { spot, grab });
                 }
             }
             PluginHit::Stop(stop) => {
@@ -330,9 +454,9 @@ impl App {
     pub(super) fn paste_into_plugin(&mut self, text: &str) -> bool {
         let page = self.shown_page_tab().is_some() && self.guest.visiting.is_none();
         let spot = match self.tools.plugins.focused {
-            true => PluginSpot::Panel,
-            false if page => PluginSpot::Page,
-            false => return false,
+            Some(panel) => PluginSpot::Panel(panel),
+            None if page => PluginSpot::Page,
+            None => return false,
         };
         if self.tools.plugins.viewer(spot).is_some_and(|viewer| viewer.paste(text)) {
             self.on_plugin_outcome(spot, PluginOutcome::Search, None);

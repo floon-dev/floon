@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use model::{Axis, PaneId, PluginView, ProjectId, TabId, Target};
+use model::{Axis, PaneId, PanelKind, PluginView, ProjectId, TabId, Target};
 use protocol::{Command, EntryKind, PluginId, PluginTarget, PluginViewIn, SyncMode, ViewCommand};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -100,8 +100,10 @@ pub enum Action {
     },
     /// List what the plugins do, to do it for this.
     ListPlugins(PluginTarget),
-    /// List what the tools panel can show.
-    ListPanels,
+    /// Change where a tab of a sidebar is, or whether it has one.
+    ArrangeTab(ViewCommand),
+    /// List what the sidebars can show, below the tabs of this one.
+    ListPanels(PanelKind),
     /// Show the devices paired, to pair another.
     Devices,
     /// Join a session someone shares.
@@ -152,7 +154,8 @@ impl Action {
             | Self::ShowInFiles(_)
             | Self::ShowChanges(_)
             | Self::ManagePlugins
-            | Self::ListPanels
+            | Self::ArrangeTab(_)
+            | Self::ListPanels(_)
             | Self::Devices
             | Self::Join
             | Self::RequestQuit

@@ -3,7 +3,7 @@
 //! engine answers them.
 
 use crossterm::event::{KeyEvent, KeyModifiers, MouseEvent};
-use model::{PanelKind, ProjectId, Sheet, TabId, Tool};
+use model::{PanelTab, ProjectId, Sheet, TabId, Tool};
 use protocol::{Command, DatabaseReply, DatabaseRequest, RequestId};
 
 use super::App;
@@ -108,9 +108,7 @@ impl App {
     /// Shows the databases of the active project while the Database tool
     /// is.
     pub(super) fn refresh_database(&mut self) {
-        let shown = self.view.panel(PanelKind::Tools).is_some_and(|panel| panel.visible)
-            && self.view.tool() == Tool::Database;
-        if !shown {
+        if !self.shows_tab(&PanelTab::Database) {
             return;
         }
         let project = self.snapshot().active_project().map(|project| project.id);

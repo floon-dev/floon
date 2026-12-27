@@ -244,8 +244,8 @@ setInterval(() => load().then(() => floon.refresh("checks"), console.error), 60_
 - An error `render` throws shows in place of the view, so throw one that
   says what to do.
 - The user opens panels and pages from the list of plugins (Alt+X), and pages
-  from the `+` of the tabs too. A panel gets a tab beside Files and Git for as
-  long as the user wants one: they choose their tabs behind the **▾** there.
+  from the `+` of the tabs too. A panel gets a tab in a sidebar for as
+  long as the user wants one, where they want it: they arrange their tabs.
 
 **See what you made** without the window, and choose something in it by its
 title, one in a row's menu after the row's:

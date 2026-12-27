@@ -312,15 +312,21 @@ Installing one adds nothing to a menu, a bar or the tabs.
   for. Each plugin is one row, however many commands it has, and says there
   what it has to say; what was used last comes first, and a search goes
   through all commands, pages and panels.
-- **The tabs of the right panel are the user's.** **▾** behind them lists all
-  there are, floon's own too, and the chosen row offers to hide or show its
-  tab: whoever has no database hides that one. A
-  plugin's panel opened without a tab gets one behind the others, until
-  another is opened.
+- **The tabs of both sidebars are the user's.** Any tab, floon's own too, goes
+  to any place in either one: dragged, from its right-click menu, or in the
+  list behind **▾**, which also hides and shows tabs. Whoever has no database
+  hides **DB**; only the projects always have a tab. A sidebar without tabs
+  is not there, and dragging a tab to that edge brings it back. One that gets
+  a tab it has no room for grows, up to a third of the window. A plugin's
+  panel opened without a tab gets one behind the others, until another is
+  opened.
+- **A tab has one name,** the same in every place and at every width, and
+  the user cannot change it: docs, texts and people talk about the same thing.
 - **The bottom bar has one message of plugins,** the most important. The list
   has the others.
 - **What the tabs are and what was used last is part of the view** the service
-  keeps for each window (`view.keep_tool_tab`, `view.use_plugin`).
+  keeps for each window (`view.keep_panel_tab`, `view.move_panel_tab`,
+  `view.use_plugin`).
 
 ### The Plugins dialog
 

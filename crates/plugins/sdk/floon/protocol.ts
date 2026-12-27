@@ -689,14 +689,14 @@ export interface Methods {
     hiding: boolean;
   }; result: Done };
   /**
-   * Chooses what the tools panel shows.
+   * Shows a tool in the sidebar that has its tab.
    * Needs the right `workspace`.
    */
   "view.select_tool": { params: {
     tool: Tool;
   }; result: Done };
   /**
-   * Shows a plugin's panel in the tools panel.
+   * Shows a plugin's panel in the sidebar that has its tab.
    * Needs the right `workspace`.
    */
   "view.select_plugin_panel": { params: {
@@ -705,12 +705,28 @@ export interface Methods {
     view: string;
   }; result: Done };
   /**
-   * Keeps a tab for something in the tools panel, or removes its tab. It can still be shown then, and has a tab as long as it shows.
+   * Shows a tab of a sidebar, and that sidebar.
    * Needs the right `workspace`.
    */
-  "view.keep_tool_tab": { params: {
+  "view.show_panel_tab": { params: {
+    tab: PanelTab;
+  }; result: Done };
+  /**
+   * Keeps a tab for something in a sidebar, or removes its tab. It can still be shown then, and has a tab as long as it shows.
+   * Needs the right `workspace`.
+   */
+  "view.keep_panel_tab": { params: {
     kept: boolean;
-    tab: ToolTab;
+    tab: PanelTab;
+  }; result: Done };
+  /**
+   * Moves a tab to a sidebar, to `index` among the others there, and keeps it.
+   * Needs the right `workspace`.
+   */
+  "view.move_panel_tab": { params: {
+    index: number;
+    panel: PanelKind;
+    tab: PanelTab;
   }; result: Done };
   /**
    * Remembers what the user opened or ran of a plugin, to offer it first.
@@ -720,7 +736,7 @@ export interface Methods {
     used: PluginUse;
   }; result: Done };
   /**
-   * Shows, hides or resizes a panel.
+   * Shows, hides or resizes a sidebar.
    * Needs the right `workspace`.
    */
   "view.update_panel": { params: {
@@ -3417,8 +3433,16 @@ export type Panel = {
   visible: boolean;
 };
 
-/** The panels around the main area. */
+/**
+ * The sidebars beside the main area. Each shows one of its tabs at a time,
+ * see `PanelTab`.
+ */
 export type PanelKind = "projects" | "tools";
+
+/** Something a sidebar can have a tab for. */
+export type PanelTab = "projects" | "files" | "git" | "database" | {
+  plugin: PluginView;
+};
 
 /** Someone a session was shared with, as they named themselves. */
 export type Person = {
@@ -4584,6 +4608,19 @@ export type ShownView = {
 /** Screen edge a panel is docked to. */
 export type Side = "left" | "right" | "top" | "bottom";
 
+/** The tabs of a sidebar. */
+export type SidebarTabs = {
+  /** Those the user keeps, in order. */
+  kept: Array<PanelTab>;
+  /**
+   * Something opened that has no tab: it has one behind the others until
+   * something else is opened, one of floon's own only while it shows.
+   */
+  opened?: PanelTab | null;
+  /** The one that shows; the first where it is not there. */
+  shown?: PanelTab | null;
+};
+
 /** Two layouts sharing an area. */
 export type Split = {
   axis: Axis;
@@ -4804,16 +4841,11 @@ export type Target = {
   pane: PaneId;
 };
 
-/** What the tools panel shows. */
+/** A tool for the active tab, such as its files. */
 export type Tool = "files" | "git" | "database" | "plugin";
 
 /** How a tool call went. */
 export type ToolState = "done" | "failed" | "running" | "denied";
-
-/** Something the tools panel can have a tab for. */
-export type ToolTab = "files" | "git" | "database" | {
-  plugin: PluginView;
-};
 
 /** An event a client subscribes to, by its method's name. */
 export type Topic = "workspace.changed" | "workspace.activity" | "workspace.overview" | "agent.attention" | "agent.sessions" | "git.busy" | "sharing.changed" | "sharing.joined" | "sharing.shared" | "sharing.unshared" | "sync.changed" | "device.changed" | "visit.changed" | "update.changed" | "plugin.changed" | "plugin.notice" | "database.edits" | "screenshot.changed" | "floon.failed" | "floon.problem";
@@ -5009,8 +5041,10 @@ export type View = {
   folders?: Record<string, boolean>;
   /** Whether the projects marked `Project.hideable` are hidden. */
   hiding?: boolean;
+  /** The tabs of the left sidebar. */
+  left?: SidebarTabs;
   panels?: Array<Panel>;
-  /** The plugin's panel it shows, or showed last. */
+  /** The plugin's panel shown last. */
   plugin_panel?: PluginView | null;
   /** What the user used of plugins, the latest first. */
   plugin_uses?: Array<PluginUse>;
@@ -5026,10 +5060,10 @@ export type View = {
    * like in editors.
    */
   recent_tabs?: Record<string, Array<TabId>>;
-  /** What the tools panel shows. */
+  /** The tabs of the right sidebar. */
+  right?: SidebarTabs;
+  /** The tool shown last, for interfaces that show one at a time. */
   tool?: Tool;
-  /** The tabs the user keeps in the tools panel, in order. */
-  tool_tabs?: Array<ToolTab>;
 };
 
 /**
@@ -5093,10 +5127,22 @@ export type ViewCommand = {
     view: string;
   };
 } | {
-  method: "view.keep_tool_tab";
+  method: "view.show_panel_tab";
+  params: {
+    tab: PanelTab;
+  };
+} | {
+  method: "view.keep_panel_tab";
   params: {
     kept: boolean;
-    tab: ToolTab;
+    tab: PanelTab;
+  };
+} | {
+  method: "view.move_panel_tab";
+  params: {
+    index: number;
+    panel: PanelKind;
+    tab: PanelTab;
   };
 } | {
   method: "view.use_plugin";

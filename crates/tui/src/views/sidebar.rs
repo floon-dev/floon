@@ -1,7 +1,7 @@
-//! The projects card: projects with their tabs, and below them the agents
+//! The projects in a sidebar: projects with their tabs, and below them the agents
 //! waiting for the user.
 
-use model::{PaneId, PanelKind, Project, Side, Tab, TabId, Target};
+use model::{PaneId, Project, Tab, TabId, Target};
 use protocol::Status;
 use ratatui::{
     buffer::Buffer,
@@ -10,11 +10,10 @@ use ratatui::{
 };
 
 use super::{
-    Button, NEEDS_YOU, Row, ViewContext, buttons_before, fill_rounded, fill_row, letter_tile,
-    panel_card, pill, pill_width, put, round_ends, text_width,
+    Button, NEEDS_YOU, Row, ViewContext, fill_rounded, fill_row, letter_tile, pill, pill_width,
+    put, round_ends, text_width,
 };
 use crate::{
-    geometry::{PanelArea, panel_content},
     hit::{Hit, HitMap},
     theme::symbols,
 };
@@ -74,20 +73,15 @@ enum Shown {
     Tab(TabId),
 }
 
+/// Draws the projects into `area`.
 pub fn render(
-    panel: &PanelArea,
+    area: Rect,
     list_state: &mut ProjectList,
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
 ) {
-    panel_card(buf, panel.card, "Projects", ctx);
-    if panel.card.width > 20 {
-        header_buttons(panel.card, panel.side, buf, ctx, hits);
-    }
-
     let waiting = ctx.state.panes_with(Status::NeedsInput);
-    let area = panel.inner;
     // The inbox sits at the bottom: a blank row, its heading, its entries;
     // it grows upwards as agents wait, and is one line while none do.
     let inbox_rows = u16::try_from(waiting.len()).unwrap_or(u16::MAX);
@@ -112,15 +106,9 @@ pub fn render(
     render_projects(list, list_state, buf, ctx, hits);
 }
 
-/// Folding all projects (collapses while any is open, else expands),
-/// adding one, and hiding the panel towards its `side`.
-fn header_buttons(
-    card: Rect,
-    side: Side,
-    buf: &mut Buffer,
-    ctx: &ViewContext<'_>,
-    hits: &mut HitMap,
-) {
+/// Folding all projects (collapses while any is open, else expands), and
+/// adding one.
+pub(super) fn buttons(ctx: &ViewContext<'_>) -> [Button<'static>; 2] {
     let icons = ctx.theme.icons;
     let any_open = ctx
         .state
@@ -132,13 +120,7 @@ fn header_buttons(
     } else {
         Button::new(icons.expand_all, Hit::ExpandProjects(true), ctx)
     };
-    let hide = super::panels::hide_button(side, PanelKind::Projects, ctx);
-    let buttons = [fold, Button::new(icons.add, Hit::NewProject, ctx), hide];
-    let count = u16::try_from(buttons.len()).unwrap_or(1);
-    let mut x = buttons_before(panel_content(card).right(), count);
-    for button in buttons {
-        x = button.draw(buf, x, card.y, ctx, hits).right();
-    }
+    [fold, Button::new(icons.add, Hit::NewProject, ctx)]
 }
 
 fn render_projects(

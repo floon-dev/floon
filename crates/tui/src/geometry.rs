@@ -138,6 +138,10 @@ impl ScreenLayout {
         let mut middle =
             Rect { x: rest.x + MARGIN, width: rest.width.saturating_sub(2 * MARGIN), ..rest };
         for panel in view.panels() {
+            // Without a tab it is not there.
+            if view.shown_in(panel.kind).is_none() {
+                continue;
+            }
             if panel.visible {
                 if let Some((panel_area, remaining)) = dock(middle, *panel) {
                     layout.panels.push(panel_area);
@@ -383,10 +387,10 @@ mod tests {
         let layout = compute(Rect::new(0, 0, 120, 40), &ws);
         assert_eq!(layout.top_bar, Rect::new(0, 0, 120, 1));
         assert_eq!(layout.status_bar, Rect::new(0, 39, 120, 1));
-        let sidebar = layout.panel(PanelKind::Projects).unwrap();
+        let sidebar = layout.panel(PanelKind::Left).unwrap();
         assert_eq!(sidebar.card, Rect::new(1, 1, 28, 38));
         assert_eq!(sidebar.inner, Rect::new(2, 2, 26, 36));
-        let tools = layout.panel(PanelKind::Tools).unwrap();
+        let tools = layout.panel(PanelKind::Right).unwrap();
         assert_eq!(tools.card, Rect::new(87, 1, 32, 38));
         assert_eq!(layout.tab_card, Rect::new(30, 1, 56, 38));
         assert_eq!(layout.main, card_inner(layout.tab_card));
@@ -403,16 +407,16 @@ mod tests {
     fn hidden_side_panels_leave_a_rail() {
         let (ws, _, _) = workspace_with_split();
         let mut view = View::default();
-        view.update_panel(PanelKind::Projects, Some(false), None);
-        view.update_panel(PanelKind::Tools, Some(false), None);
+        view.update_panel(PanelKind::Left, Some(false), None);
+        view.update_panel(PanelKind::Right, Some(false), None);
         let layout = ScreenLayout::compute(Rect::new(0, 0, 120, 40), &ws, &view);
         assert_eq!(layout.panels, []);
         let rails: Vec<_> = layout.rails.iter().map(|rail| (rail.kind, rail.area)).collect();
         assert_eq!(
             rails,
             [
-                (PanelKind::Projects, Rect::new(1, 1, 3, 38)),
-                (PanelKind::Tools, Rect::new(116, 1, 3, 38)),
+                (PanelKind::Left, Rect::new(1, 1, 3, 38)),
+                (PanelKind::Right, Rect::new(116, 1, 3, 38)),
             ]
         );
         assert_eq!(layout.tab_card, Rect::new(5, 1, 110, 38));

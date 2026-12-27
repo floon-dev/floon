@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use model::{PaneId, ProjectId, Target, Tool};
+use model::{PaneId, PanelTab, ProjectId, Target, Tool};
 use protocol::{Attention, Command, EntryKind, FileOp, GitRequest, PaneInput, Status, ViewCommand};
 use ratatui::layout::Position;
 
@@ -119,7 +119,8 @@ impl App {
             | Action::ActInPlugin { .. }
             | Action::ManagePlugins
             | Action::ListPlugins(_)
-            | Action::ListPanels => self.perform_for_plugins(action),
+            | Action::ArrangeTab(_)
+            | Action::ListPanels(_) => self.perform_for_plugins(action),
             Action::Devices => self.open_phone(),
             Action::Join => self.open_join(),
             Action::AskToSync(pane) => self.ask_to_sync(pane),
@@ -517,7 +518,7 @@ impl App {
 
     /// Switches to the file browser and shows `path` in it.
     fn show_in_files(&mut self, path: &Path) {
-        self.engine.send(ViewCommand::SelectTool { tool: Tool::Files }.into());
+        self.engine.send(ViewCommand::ShowPanelTab { tab: PanelTab::Files }.into());
         self.tools.focus(Some(Tool::Files));
         self.reveal_in_tree(path, EntryKind::File);
     }

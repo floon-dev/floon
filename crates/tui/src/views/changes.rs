@@ -501,7 +501,7 @@ fn render_list(
             lift_text(buf, line, ctx.theme.highlight);
         }
     }
-    list_scrollbar(&view.scroll, total, Hit::ToolScrollbar, buf, ctx, hits);
+    list_scrollbar(&view.scroll, total, Hit::ToolScrollbar(model::Tool::Git), buf, ctx, hits);
 }
 
 /// The branch and how it stands, or how many repositories; the buttons to

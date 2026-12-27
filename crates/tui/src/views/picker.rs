@@ -1,12 +1,12 @@
 //! A picker over the terminals: for a new tab of a project, a terminal, a
 //! coding agent or one of its saved sessions to continue; or a branch of a
 //! repository to switch to, look through or delete, or a new one to make;
-//! something a plugin does; or a panel of the tools panel.
+//! something a plugin does; or a tab of the sidebars.
 //! A search narrows long lists; the wheel scrolls.
 
 use std::{iter, path::PathBuf};
 
-use model::{PluginView, ProjectId, Tool, ToolTab};
+use model::{PanelTab, PluginView, ProjectId};
 use protocol::{
     AgentSession, Branch, BranchPlace, Branches, Command, GitRequest, Plugin, PluginCommand,
     PluginPlace, PluginTarget, PluginViewInfo, SyncedVersion,
@@ -23,7 +23,7 @@ use super::{
     dialog::Dialog,
     file_size, fill_rounded, fill_row, floating_card, lift_text,
     new_tab::NewTab,
-    panel_list,
+    panel_list::{self, PanelChoice},
     placement::Offset,
     plugin_list::{self, PluginChoice},
     put, round_ends, text_width, truncate,
@@ -43,11 +43,11 @@ const MAX_ROWS: u16 = 14;
 const PLUGINS_WIDTH: u16 = 84;
 const MIN_ROWS: u16 = 8;
 /// Columns of the list of panels, and its fewest rows.
-const PANELS_WIDTH: u16 = 46;
+const PANELS_WIDTH: u16 = 56;
 const MIN_PANELS: u16 = 3;
-/// Up to so many panels are seen at a glance: without the search field, until
+/// Up to so many rows of panels are seen at a glance: without the search field, until
 /// something is typed.
-const GLANCE: u16 = 8;
+const GLANCE: u16 = 11;
 /// Rows besides the list: frame, blank, footer; and the search field with the
 /// blank below it.
 const CHROME: u16 = 4;
@@ -64,8 +64,8 @@ pub enum Choice {
     Branch(BranchChoice),
     /// Something a plugin does.
     Plugins(PluginChoice),
-    /// A panel of the tools panel, and which have a tab; below this.
-    Panels(Position),
+    /// What the sidebars can show, and where.
+    Panels(PanelChoice),
 }
 
 /// The branches a picker offers, as the engine listed them.
@@ -100,7 +100,7 @@ pub enum Entry<'a> {
     /// Lists what the plugins do for the project.
     AllPlugins,
     /// One of floon's own panels.
-    Panel(Tool),
+    Panel(&'static PanelTab),
     PluginPanel(&'a Plugin, &'a PluginViewInfo),
     /// Over the rows that follow.
     Heading(&'static str),
@@ -198,10 +198,11 @@ impl Picker {
         Self::sized(of, PLUGINS_WIDTH, MIN_ROWS, ctx)
     }
 
-    /// What the tools panel can show, below `at`.
+    /// What the sidebars can show, below `at`.
     #[must_use]
     pub fn panels(at: Position, ctx: &ViewContext<'_>) -> Self {
-        Self::sized(Choice::Panels(at), PANELS_WIDTH, MIN_PANELS, ctx)
+        let of = Choice::Panels(PanelChoice { at, moved: None });
+        Self::sized(of, PANELS_WIDTH, MIN_PANELS, ctx)
     }
 
     fn sized(of: Choice, width: u16, least: u16, ctx: &ViewContext<'_>) -> Self {
@@ -268,8 +269,19 @@ impl Picker {
 
     /// The tab the panel at `index` has, or would have.
     #[must_use]
-    pub fn panel_at(&self, index: usize, ctx: &ViewContext<'_>) -> Option<ToolTab> {
+    pub fn panel_at(&self, index: usize, ctx: &ViewContext<'_>) -> Option<PanelTab> {
         panel_list::tab_of(self.entries(ctx).get(index)?)
+    }
+
+    /// Lights the row of what was moved, where it is among the `entries` now.
+    pub fn follow_moved(&mut self, entries: &[Option<PanelTab>], rows: usize) -> bool {
+        let Choice::Panels(choice) = &mut self.of else { return false };
+        let Some(moved) = choice.moved.take() else { return false };
+        let at = entries.iter().position(|tab| tab.as_ref() == Some(&moved));
+        let Some(at) = at else { return false };
+        self.selected = at;
+        self.move_selection(0, entries.len(), rows);
+        true
     }
 
     /// The branches it offers, if it offers branches.
@@ -407,8 +419,8 @@ impl Picker {
         let (width, rows) = self.size;
         let width = width.min(screen.width.saturating_sub(8));
         let height = (rows + self.above() + CHROME).min(screen.height.saturating_sub(4));
-        match self.of {
-            Choice::Panels(at) => {
+        match &self.of {
+            Choice::Panels(PanelChoice { at, .. }) => {
                 let x = at.x.min(screen.right().saturating_sub(width));
                 let y = at.y.min(screen.bottom().saturating_sub(height));
                 Rect::new(x, y, width, height)
@@ -465,6 +477,7 @@ impl Picker {
             Some(
                 Hit::PickerRow(index)
                 | Hit::PanelTab(index)
+                | Hit::PanelSide(index)
                 | Hit::BranchHistory(index)
                 | Hit::BranchDelete(index),
             ) => index,
@@ -593,7 +606,7 @@ pub fn render(
             Entry::AllPlugins => {
                 start_row(row, ctx.theme.icons.plugin, plugin_list::NAME, buf, ctx);
             }
-            Entry::Panel(_) | Entry::PluginPanel(..) => {
+            _ if matches!(picker.of, Choice::Panels(_)) => {
                 panel_list::row(row, entry, index == highlighted, buf, ctx);
             }
             Entry::PluginCommand(..)
@@ -601,6 +614,8 @@ pub fn render(
             | Entry::Plugin(_)
             | Entry::PluginNeeds(_)
             | Entry::ManagePlugins
+            | Entry::Panel(_)
+            | Entry::PluginPanel(..)
             | Entry::Heading(_) => {
                 if let Choice::Plugins(choice) = &picker.of {
                     choice.row(row, entry, buf, ctx);
@@ -649,7 +664,7 @@ fn lit_buttons(
     match entry {
         Entry::Branch(place, _) => branches::row_buttons(row, index, *place, buf, ctx, hits),
         Entry::Panel(_) | Entry::PluginPanel(..) => {
-            panel_list::button(row, (index, entry), buf, ctx, hits);
+            panel_list::buttons(row, (index, entry), buf, ctx, hits);
         }
         _ => {}
     }
@@ -663,7 +678,7 @@ fn title(picker: &Picker, ctx: &ViewContext<'_>) -> String {
         }
         Choice::Branch(choice) => branches::title(choice),
         Choice::Plugins(choice) => choice.title(ctx),
-        Choice::Panels(_) => "Panels".to_owned(),
+        Choice::Panels(_) => "Sidebar tabs".to_owned(),
     }
 }
 
@@ -676,7 +691,7 @@ fn nothing(picker: &Picker) -> &'static str {
         Choice::Branch(_) => "No branches match the search",
         Choice::Plugins(_) if picker.query.value().is_empty() => "None of your plugins is on",
         Choice::Plugins(_) => "Nothing found in your plugins",
-        Choice::Panels(_) => "No panels match the search",
+        Choice::Panels(_) => "No tabs match the search",
     }
 }
 
@@ -806,7 +821,7 @@ fn search_field(picker: &Picker, row: Rect, buf: &mut Buffer, ctx: &ViewContext<
             Choice::Branch(_) => "Search branches",
             Choice::Plugins(choice) if choice.inside.is_some() => "Search this plugin",
             Choice::Plugins(_) => "Search plugins and what they do",
-            Choice::Panels(_) => "Search panels",
+            Choice::Panels(_) => "Search tabs",
         };
         put(buf, text.x, text.y, hint, ctx.theme.muted, text.right());
         Position::new(text.x, text.y)

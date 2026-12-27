@@ -7118,17 +7118,55 @@
         "type": "object"
       },
       "PanelKind": {
-        "description": "The panels around the main area.",
+        "description": "The sidebars beside the main area. Each shows one of its tabs at a time,\nsee `PanelTab`.",
         "oneOf": [
           {
             "const": "projects",
-            "description": "Projects and their terminals.",
+            "description": "The left one, named after what it has unless the user moves it.",
             "type": "string"
           },
           {
             "const": "tools",
-            "description": "Tools for the active tab, such as its files; one `Tool` at a time.",
+            "description": "The right one, named after the tools it has at first.",
             "type": "string"
+          }
+        ]
+      },
+      "PanelTab": {
+        "description": "Something a sidebar can have a tab for.",
+        "oneOf": [
+          {
+            "const": "projects",
+            "description": "Projects and their terminals. It always has a tab.",
+            "type": "string"
+          },
+          {
+            "const": "files",
+            "description": "The folders of the active tab's terminals.",
+            "type": "string"
+          },
+          {
+            "const": "git",
+            "description": "What changed in their repositories.",
+            "type": "string"
+          },
+          {
+            "const": "database",
+            "description": "The project's databases.",
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A plugin's panel.",
+            "properties": {
+              "plugin": {
+                "$ref": "#/components/schemas/PluginView"
+              }
+            },
+            "required": [
+              "plugin"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -10921,6 +10959,44 @@
         ],
         "type": "string"
       },
+      "SidebarTabs": {
+        "description": "The tabs of a sidebar.",
+        "properties": {
+          "kept": {
+            "description": "Those the user keeps, in order.",
+            "items": {
+              "$ref": "#/components/schemas/PanelTab"
+            },
+            "type": "array"
+          },
+          "opened": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PanelTab"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Something opened that has no tab: it has one behind the others until\nsomething else is opened, one of floon's own only while it shows."
+          },
+          "shown": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PanelTab"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The one that shows; the first where it is not there."
+          }
+        },
+        "required": [
+          "kept"
+        ],
+        "type": "object"
+      },
       "Split": {
         "description": "Two layouts sharing an area.",
         "properties": {
@@ -11647,7 +11723,7 @@
         ]
       },
       "Tool": {
-        "description": "What the tools panel shows.",
+        "description": "A tool for the active tab, such as its files.",
         "oneOf": [
           {
             "const": "files",
@@ -11690,32 +11766,6 @@
             "const": "denied",
             "description": "The user did not allow it.",
             "type": "string"
-          }
-        ]
-      },
-      "ToolTab": {
-        "description": "Something the tools panel can have a tab for.",
-        "oneOf": [
-          {
-            "enum": [
-              "files",
-              "git",
-              "database"
-            ],
-            "type": "string"
-          },
-          {
-            "additionalProperties": false,
-            "description": "A plugin's panel.",
-            "properties": {
-              "plugin": {
-                "$ref": "#/components/schemas/PluginView"
-              }
-            },
-            "required": [
-              "plugin"
-            ],
-            "type": "object"
           }
         ]
       },
@@ -12477,6 +12527,15 @@
             "description": "Whether the projects marked `Project.hideable` are hidden.",
             "type": "boolean"
           },
+          "left": {
+            "$ref": "#/components/schemas/SidebarTabs",
+            "default": {
+              "kept": [
+                "projects"
+              ]
+            },
+            "description": "The tabs of the left sidebar."
+          },
           "panels": {
             "default": [
               {
@@ -12506,7 +12565,7 @@
                 "type": "null"
               }
             ],
-            "description": "The plugin's panel it shows, or showed last."
+            "description": "The plugin's panel shown last."
           },
           "plugin_uses": {
             "description": "What the user used of plugins, the latest first.",
@@ -12535,22 +12594,21 @@
             "description": "The tabs of each project in the order they were last shown, the\nlatest last: closing the shown tab goes back to the one before,\nlike in editors.",
             "type": "object"
           },
+          "right": {
+            "$ref": "#/components/schemas/SidebarTabs",
+            "default": {
+              "kept": [
+                "files",
+                "git",
+                "database"
+              ]
+            },
+            "description": "The tabs of the right sidebar."
+          },
           "tool": {
             "$ref": "#/components/schemas/Tool",
             "default": "files",
-            "description": "What the tools panel shows."
-          },
-          "tool_tabs": {
-            "default": [
-              "files",
-              "git",
-              "database"
-            ],
-            "description": "The tabs the user keeps in the tools panel, in order.",
-            "items": {
-              "$ref": "#/components/schemas/ToolTab"
-            },
-            "type": "array"
+            "description": "The tool shown last, for interfaces that show one at a time."
           }
         },
         "type": "object"
@@ -12738,7 +12796,7 @@
             "type": "object"
           },
           {
-            "description": "Shows, hides or resizes a panel.",
+            "description": "Shows, hides or resizes a sidebar.",
             "properties": {
               "method": {
                 "const": "view.update_panel",
@@ -12778,7 +12836,7 @@
             "type": "object"
           },
           {
-            "description": "Chooses what the tools panel shows.",
+            "description": "Shows a tool in the sidebar that has its tab.",
             "properties": {
               "method": {
                 "const": "view.select_tool",
@@ -12803,7 +12861,7 @@
             "type": "object"
           },
           {
-            "description": "Shows a plugin's panel in the tools panel.",
+            "description": "Shows a plugin's panel in the sidebar that has its tab.",
             "properties": {
               "method": {
                 "const": "view.select_plugin_panel",
@@ -12834,10 +12892,35 @@
             "type": "object"
           },
           {
-            "description": "Keeps a tab for something in the tools panel, or removes its tab. It\ncan still be shown then, and has a tab as long as it shows.",
+            "description": "Shows a tab of a sidebar, and that sidebar.",
             "properties": {
               "method": {
-                "const": "view.keep_tool_tab",
+                "const": "view.show_panel_tab",
+                "type": "string"
+              },
+              "params": {
+                "properties": {
+                  "tab": {
+                    "$ref": "#/components/schemas/PanelTab"
+                  }
+                },
+                "required": [
+                  "tab"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "method",
+              "params"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Keeps a tab for something in a sidebar, or removes its tab. It can\nstill be shown then, and has a tab as long as it shows.",
+            "properties": {
+              "method": {
+                "const": "view.keep_panel_tab",
                 "type": "string"
               },
               "params": {
@@ -12846,12 +12929,47 @@
                     "type": "boolean"
                   },
                   "tab": {
-                    "$ref": "#/components/schemas/ToolTab"
+                    "$ref": "#/components/schemas/PanelTab"
                   }
                 },
                 "required": [
                   "tab",
                   "kept"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "method",
+              "params"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Moves a tab to a sidebar, to `index` among the others there, and\nkeeps it.",
+            "properties": {
+              "method": {
+                "const": "view.move_panel_tab",
+                "type": "string"
+              },
+              "params": {
+                "properties": {
+                  "index": {
+                    "format": "uint",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "panel": {
+                    "$ref": "#/components/schemas/PanelKind"
+                  },
+                  "tab": {
+                    "$ref": "#/components/schemas/PanelTab"
+                  }
+                },
+                "required": [
+                  "tab",
+                  "panel",
+                  "index"
                 ],
                 "type": "object"
               }
@@ -16155,7 +16273,7 @@
           "$ref": "#/components/schemas/Done"
         }
       },
-      "summary": "Chooses what the tools panel shows.",
+      "summary": "Shows a tool in the sidebar that has its tab.",
       "x-right": "workspace"
     },
     {
@@ -16185,13 +16303,35 @@
           "$ref": "#/components/schemas/Done"
         }
       },
-      "summary": "Shows a plugin's panel in the tools panel.",
+      "summary": "Shows a plugin's panel in the sidebar that has its tab.",
       "x-right": "workspace"
     },
     {
-      "description": "Keeps a tab for something in the tools panel, or removes its tab. It can still be shown then, and has a tab as long as it shows.",
       "errors": [],
-      "name": "view.keep_tool_tab",
+      "name": "view.show_panel_tab",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "tab",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/PanelTab"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Done"
+        }
+      },
+      "summary": "Shows a tab of a sidebar, and that sidebar.",
+      "x-right": "workspace"
+    },
+    {
+      "description": "Keeps a tab for something in a sidebar, or removes its tab. It can still be shown then, and has a tab as long as it shows.",
+      "errors": [],
+      "name": "view.keep_panel_tab",
       "paramStructure": "by-name",
       "params": [
         {
@@ -16205,7 +16345,7 @@
           "name": "tab",
           "required": true,
           "schema": {
-            "$ref": "#/components/schemas/ToolTab"
+            "$ref": "#/components/schemas/PanelTab"
           }
         }
       ],
@@ -16215,7 +16355,45 @@
           "$ref": "#/components/schemas/Done"
         }
       },
-      "summary": "Keeps a tab for something in the tools panel, or removes its tab.",
+      "summary": "Keeps a tab for something in a sidebar, or removes its tab.",
+      "x-right": "workspace"
+    },
+    {
+      "errors": [],
+      "name": "view.move_panel_tab",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "index",
+          "required": true,
+          "schema": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "panel",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/PanelKind"
+          }
+        },
+        {
+          "name": "tab",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/PanelTab"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Done"
+        }
+      },
+      "summary": "Moves a tab to a sidebar, to `index` among the others there, and keeps it.",
       "x-right": "workspace"
     },
     {
@@ -16282,7 +16460,7 @@
           "$ref": "#/components/schemas/Done"
         }
       },
-      "summary": "Shows, hides or resizes a panel.",
+      "summary": "Shows, hides or resizes a sidebar.",
       "x-right": "workspace"
     },
     {

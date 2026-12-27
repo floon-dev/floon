@@ -136,10 +136,10 @@ impl App {
                     let panel = self.view.panel(kind);
                     let visible = panel.is_some_and(|panel| panel.visible);
                     let text = match (kind, visible) {
-                        (model::PanelKind::Projects, true) => "Hide projects",
-                        (model::PanelKind::Projects, false) => "Show projects",
-                        (model::PanelKind::Tools, true) => "Hide files and git",
-                        (model::PanelKind::Tools, false) => "Show files and git",
+                        (model::PanelKind::Left, true) => "Hide the left sidebar",
+                        (model::PanelKind::Left, false) => "Show the left sidebar",
+                        (model::PanelKind::Right, true) => "Hide the right sidebar",
+                        (model::PanelKind::Right, false) => "Show the right sidebar",
                     };
                     // With the shortcut of its side, if there is one.
                     let keys = &self.options.config.keys;
@@ -363,6 +363,11 @@ impl App {
                     shown.toast = shown.toast.max(Some(id));
                 }
                 shown.toast = shown.toast.max(previous.toast);
+                if let Some(Drag::PanelTab { tab, moved: true, .. }) = &self.drag {
+                    let at = self.pointer_at;
+                    views::tab_drag::render(tab, at, &layout, buf, &ctx, &hits);
+                    cursor = None;
+                }
                 if cursor.is_some_and(|at| covered.iter().any(|area| area.contains(at))) {
                     cursor = None;
                 }
@@ -491,7 +496,9 @@ impl App {
         let hover = self.hits.at(self.pointer_at.x, self.pointer_at.y);
         if hover != self.hover {
             self.hover = hover;
-            self.hover_since = Some(Instant::now());
+            // What comes to lie under a resting pointer, e.g. after a click,
+            // was not pointed at: its hint would only be in the way.
+            self.hover_since = None;
         }
         self.update_pointer();
     }

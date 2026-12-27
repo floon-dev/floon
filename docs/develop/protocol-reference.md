@@ -81,11 +81,13 @@ The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrp
 | [`view.reset_folders`](#viewreset_folders) | Folds every folder of the file browser back to how it starts. |
 | [`view.group_changes_by_folder`](#viewgroup_changes_by_folder) | Lists the git panel's changed files in their folders, or plainly. |
 | [`view.set_hiding`](#viewset_hiding) | Hides the projects marked hideable, or shows them again. |
-| [`view.select_tool`](#viewselect_tool) | Chooses what the tools panel shows. |
-| [`view.select_plugin_panel`](#viewselect_plugin_panel) | Shows a plugin's panel in the tools panel. |
-| [`view.keep_tool_tab`](#viewkeep_tool_tab) | Keeps a tab for something in the tools panel, or removes its tab. |
+| [`view.select_tool`](#viewselect_tool) | Shows a tool in the sidebar that has its tab. |
+| [`view.select_plugin_panel`](#viewselect_plugin_panel) | Shows a plugin's panel in the sidebar that has its tab. |
+| [`view.show_panel_tab`](#viewshow_panel_tab) | Shows a tab of a sidebar, and that sidebar. |
+| [`view.keep_panel_tab`](#viewkeep_panel_tab) | Keeps a tab for something in a sidebar, or removes its tab. |
+| [`view.move_panel_tab`](#viewmove_panel_tab) | Moves a tab to a sidebar, to `index` among the others there, and keeps it. |
 | [`view.use_plugin`](#viewuse_plugin) | Remembers what the user opened or ran of a plugin, to offer it first. |
-| [`view.update_panel`](#viewupdate_panel) | Shows, hides or resizes a panel. |
+| [`view.update_panel`](#viewupdate_panel) | Shows, hides or resizes a sidebar. |
 | [`terminal.input`](#terminalinput) | Input for the terminal of a pane. |
 | [`terminal.watch`](#terminalwatch) | The panes whose screens the client shows: floon tells each now and whenever it changes, in `terminal.screen`, and stops for those not named any more. |
 | [`agent.prompt`](#agentprompt) | Writes a prompt to the agent in a pane and sends it off, as that agent takes one. |
@@ -1043,7 +1045,7 @@ Result: `{}` · Right: `workspace`
 
 ### `view.select_tool`
 
-Chooses what the tools panel shows.
+Shows a tool in the sidebar that has its tab.
 
 | Parameter | Type | |
 |---|---|---|
@@ -1053,7 +1055,7 @@ Result: `{}` · Right: `workspace`
 
 ### `view.select_plugin_panel`
 
-Shows a plugin's panel in the tools panel.
+Shows a plugin's panel in the sidebar that has its tab.
 
 | Parameter | Type | |
 |---|---|---|
@@ -1062,14 +1064,36 @@ Shows a plugin's panel in the tools panel.
 
 Result: `{}` · Right: `workspace`
 
-### `view.keep_tool_tab`
+### `view.show_panel_tab`
 
-Keeps a tab for something in the tools panel, or removes its tab. It can still be shown then, and has a tab as long as it shows.
+Shows a tab of a sidebar, and that sidebar.
+
+| Parameter | Type | |
+|---|---|---|
+| `tab` | PanelTab | |
+
+Result: `{}` · Right: `workspace`
+
+### `view.keep_panel_tab`
+
+Keeps a tab for something in a sidebar, or removes its tab. It can still be shown then, and has a tab as long as it shows.
 
 | Parameter | Type | |
 |---|---|---|
 | `kept` | boolean | |
-| `tab` | ToolTab | |
+| `tab` | PanelTab | |
+
+Result: `{}` · Right: `workspace`
+
+### `view.move_panel_tab`
+
+Moves a tab to a sidebar, to `index` among the others there, and keeps it.
+
+| Parameter | Type | |
+|---|---|---|
+| `index` | integer | |
+| `panel` | PanelKind | |
+| `tab` | PanelTab | |
 
 Result: `{}` · Right: `workspace`
 
@@ -1085,7 +1109,7 @@ Result: `{}` · Right: `workspace`
 
 ### `view.update_panel`
 
-Shows, hides or resizes a panel.
+Shows, hides or resizes a sidebar.
 
 | Parameter | Type | |
 |---|---|---|

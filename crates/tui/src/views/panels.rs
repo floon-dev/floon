@@ -51,10 +51,7 @@ pub fn render(
         render_rail(rail, buf, ctx, hits);
     }
     for panel in &layout.panels {
-        match panel.kind {
-            PanelKind::Projects => sidebar::render(panel, projects, buf, ctx, hits),
-            PanelKind::Tools => tools::render(panel, tool_views, buf, ctx, hits),
-        }
+        tools::render(panel, projects, tool_views, buf, ctx, hits);
         let hit = Hit::PanelEdge(panel.kind);
         let card = panel.card;
         let border = match panel.side {

@@ -3,11 +3,10 @@
 use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use protocol::{Command, PaneInput};
+use model::PanelKind;
+use protocol::{Command, PaneInput, ViewCommand};
 
-use protocol::ViewCommand;
-
-use super::{App, TabKey};
+use super::{App, Drag, TabKey, plugin_ui::PanelChange};
 use crate::{
     actions::Action,
     hit::PluginSpot,
@@ -27,6 +26,11 @@ impl App {
             return false;
         }
         if self.came_too_early(key) {
+            return false;
+        }
+        if key.code == KeyCode::Esc && matches!(self.drag, Some(Drag::PanelTab { moved: true, .. }))
+        {
+            self.drag = None;
             return false;
         }
         if self.dialog.is_some() {
@@ -234,16 +238,24 @@ impl App {
         }
     }
 
-    /// Shows or hides the panels on `sides`: with several, hides them all
-    /// if any shows, else shows them all.
+    /// Shows or hides the sidebars on `sides`: with several, hides them all
+    /// if any shows, else shows them all. One without tabs has nothing to
+    /// show.
     fn toggle_sides(&mut self, sides: &[model::Side]) -> bool {
         let panels: Vec<_> = self
             .view
             .panels()
             .iter()
             .filter(|panel| sides.contains(&panel.side))
+            .filter(|panel| self.view.shown_in(panel.kind).is_some())
             .copied()
             .collect();
+        if panels.is_empty() {
+            self.toast(
+                "This sidebar has no tabs: drag one there, or right-click a tab",
+                ToastKind::Info,
+            );
+        }
         let visible = !panels.iter().any(|panel| panel.visible);
         for panel in panels {
             let update =
@@ -323,7 +335,7 @@ impl App {
         (self.tools.files.focused && self.on_files_key(key))
             || (self.tools.changes.focused && self.on_changes_key(key))
             || (self.tools.database.focused && self.on_database_key(key))
-            || (self.tools.plugins.focused && self.on_plugin_panel_key(key))
+            || self.tools.plugins.focused.is_some_and(|panel| self.on_plugin_panel_key(panel, key))
     }
 
     pub(super) fn on_files_key(&mut self, mut key: KeyEvent) -> bool {
@@ -419,6 +431,23 @@ impl App {
         let hover = self.pointer_hover();
         let Some(picker) = &mut self.picker else { return };
         let page = isize::try_from(rows).unwrap_or(1);
+        if matches!(picker.of, Choice::Panels(_)) {
+            let index = picker.lit(hover);
+            let unsearched = picker.query.value().is_empty();
+            let moves = key.modifiers.intersects(KeyModifiers::SHIFT | KeyModifiers::ALT);
+            let change = match key.code {
+                KeyCode::Up if moves => Some(PanelChange::Order(-1)),
+                KeyCode::Down if moves => Some(PanelChange::Order(1)),
+                KeyCode::Left if unsearched => Some(PanelChange::Side(PanelKind::Left)),
+                KeyCode::Right if unsearched => Some(PanelChange::Side(PanelKind::Right)),
+                KeyCode::Char(' ') if unsearched => Some(PanelChange::Keep),
+                _ => None,
+            };
+            if let Some(change) = change {
+                self.change_panel(index, change);
+                return;
+            }
+        }
         let step = match key.code {
             KeyCode::Up => Some(-1),
             KeyCode::Down => Some(1),
@@ -444,9 +473,6 @@ impl App {
             }
             KeyCode::Right if unsearched => {
                 self.enter_plugin(index);
-            }
-            KeyCode::Char(' ') if unsearched && matches!(picker.of, Choice::Panels(_)) => {
-                self.toggle_panel(index);
             }
             KeyCode::Tab if matches!(picker.of, Choice::Plugins(_)) => {
                 self.picker = None;
@@ -523,7 +549,7 @@ impl App {
     /// Takes the picker's row on from a heading.
     pub(super) fn settle_picker(&mut self, forward: bool) {
         let Some(picker) = &self.picker else { return };
-        if !matches!(picker.of, Choice::Plugins(_)) {
+        if !matches!(picker.of, Choice::Plugins(_) | Choice::Panels(_)) {
             return;
         }
         let ctx = self.view_context();
