@@ -31,6 +31,7 @@ ureq.workspace = true
 url.workspace = true
 
 [dev-dependencies]
+model.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [lints]

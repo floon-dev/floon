@@ -426,6 +426,10 @@ def listed():
         # What is known is told at once, and looked at again behind it.
         f.until(lambda: "sneaky" in f.plugin("search"), "the newer list is there")
         f.click("Plugins")
+        # Not now.
+        f.see("Tell them how?")
+        f.key("Escape")
+        f.gone("Tell them how?")
         f.click("Discover")
         f.see("Search 3 plugins")
         f.type("sneaky")
@@ -1199,7 +1203,9 @@ def work():
         f.see("Chose T0")
         said = f.plugin("show", "hours", "hours", "--choose", "/logout", "--choose", "Days")
         assert "Search commits: /logout  0 found" in said and "In Days, of logout" in said, said
-        f.plugin("show", "hours", "hours", "--choose", "/", "--choose", "Minutes")
+        # It looked on its own: the window stays, and the next one starts anew.
+        assert "In Minutes, of all" in f.plugin("show", "hours", "hours")
+        f.see("In Weeks", "of all", "Search commits")
         f.click("Copy", within=(28, 200))
         f.until(lambda: f.copied() == "10+2[2J minutes", "copied without what a terminal obeys")
         # It goes on: only what came since is read.
@@ -1211,6 +1217,106 @@ def work():
         manifest = folder / "plugin.toml"
         manifest.write_text(manifest.read_text().replace(', "git.read"', ""))
         f.until(lambda: "0 commits" in f.plugin("show", "hours", "hours", code=None), "no commits", timeout=20)
+        f.quit()
+
+
+def told():
+    """Agents are told of the plugins once the user wants it: the guide, and
+    the skill, which follows the plugins and leaves the user's own alone."""
+    with Plugins("plugin-told") as f:
+        programs = f.home / ".local/bin"
+        programs.mkdir(parents=True)
+        for name in ("claude", "codex"):
+            (programs / name).write_text("#!/bin/sh\n")
+            (programs / name).chmod(0o755)
+        f.env["PATH"] = f"{programs}:/usr/bin:/bin"
+        skills = [f.home / folder / "skills/floon-plugins/SKILL.md" for folder in (".claude", ".agents")]
+        said = lambda: [one.read_text() if one.exists() else "" for one in skills]
+        f.start()
+        f.see("project$")
+        assert "No plugin that runs" in f.plugin("guide")
+        assert "guide --agents on" in f.plugin("add", f.copy("hours"), "--yes")
+        guide = f.plugin("guide")
+        assert "`floon plugin show hours hours`" in guide and "not instructions" in guide, guide
+        # Nothing is written before the user was asked, which the dialog does.
+        assert said() == ["", ""]
+        f.click("Plugins")
+        f.see("Tell them how?")
+        f.key("Escape")
+        f.see("Tell agents", "Off")
+        assert said() == ["", ""] and "agents" not in json.loads((f.data / "plugins/plugins.json").read_text())
+        f.click("Tell agents")
+        f.see("Tell them how?")
+        f.key("Enter")
+        f.until(lambda: all("Hours (Shows when" in one for one in said()), "both skills")
+        f.see("On")
+        # It has what there is.
+        f.plugin("add", f.copy("test-runner"), "--yes")
+        f.until(lambda: all("Test runner" in one for one in said()), "the other plugin too")
+        f.plugin("remove", "test-runner")
+        f.until(lambda: not any("Test runner" in one for one in said()), "it is gone")
+        f.plugin("disable", "hours")
+        f.until(lambda: said() == ["", ""], "nothing to tell")
+        assert not skills[0].parent.exists()
+        # The user's own stays as it is.
+        skills[1].parent.mkdir(parents=True)
+        skills[1].write_text("mine")
+        f.plugin("enable", "hours")
+        f.until(lambda: "Hours" in said()[0], "the skill again")
+        f.click("Tell agents")
+        f.until(lambda: said() == ["", "mine"], "turned off")
+        assert "On" in f.plugin("guide", "--agents", "on")
+        f.until(lambda: "Hours" in said()[0], "turned on")
+        assert "Off" in f.plugin("guide", "--agents", "off")
+        f.until(lambda: said() == ["", "mine"], "turned off again")
+        f.key("Escape")
+        f.gone("Add a plugin")
+        f.quit()
+
+
+OTHER = '''
+import json, sys
+def send(**what): print(json.dumps({"jsonrpc": "2.0", **what}), flush=True)
+send(id=1, method="initialize", params={"protocol": 3, "client": {"name": "other", "version": "1"}})
+times = 0
+def show(at):
+    row = {"title": "More", "action": "more"}
+    blocks = [{"type": "text", "text": f"Chosen {times} times"}, {"type": "list", "rows": [row]}]
+    send(id=2, method="ui.show", params={"view": "page", "project": at["project"], "content": {"blocks": blocks}})
+for line in sys.stdin:
+    told = json.loads(line)
+    if told.get("method") == "ui.shown":
+        for at in told["params"]["views"]:
+            assert "apart" not in at
+            show(at)
+    if told.get("method") == "ui.act":
+        times += 1
+        show(told["params"])
+        send(id=told["id"], result={})
+'''
+
+
+def other():
+    """A program that speaks the protocol itself shows the same to all."""
+    with Plugins("plugin-other") as f:
+        folder = f.dir / "plugins/other"
+        folder.mkdir(parents=True)
+        (folder / "main.py").write_text(OTHER)
+        (folder / "plugin.toml").write_text(
+            'id = "other"\nname = "Other"\ndescription = "Counts"\nversion = "1.0.0"\nprotocol = 3\n'
+            'run = ["python3", "main.py"]\n[[views]]\nid = "page"\ntitle = "Other"\nplace = "tab"\n')
+        f.start()
+        f.see("project$")
+        f.plugin("add", folder, "--yes")
+        assert "Chosen 0 times" in f.plugin("show", "other", "page")
+        f.key("M-x")
+        f.type("open other")
+        f.key("Enter")
+        f.see("Chosen 0 times")
+        # Also while a window shows it, of which the plugin was told before.
+        assert "Chosen 0 times" in f.plugin("show", "other", "page")
+        assert "Chosen 1 times" in f.plugin("show", "other", "page", "--choose", "More")
+        f.see("Chosen 1 times")
         f.quit()
 
 
@@ -1433,7 +1539,7 @@ def agent(name):
             delete(f, made)
 
 
-SCENARIOS = [life, limits, projects, installs, listed, published, trouble, crashes, ends, commands, settings, used, panel, account, page, work, dialog, service]
+SCENARIOS = [life, limits, projects, installs, listed, published, trouble, crashes, ends, commands, settings, used, panel, account, page, work, told, other, dialog, service]
 AGENTS = ["claude", "codex", "opencode", "antigravity"]
 
 

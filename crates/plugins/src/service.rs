@@ -43,6 +43,7 @@ use crate::{
     sandbox,
     settings::{self, Settings, Values},
     showing::{Notices, Showing, Waits},
+    skill::Skill,
     watch,
     work::{Giver, Job},
 };
@@ -106,6 +107,8 @@ pub fn start(
         waiting: Vec::new(),
         server: engine.serve_plugins(),
         plugins: Vec::new(),
+        agents: kept.agents,
+        skill: Skill::new(engine::skill_folders),
         settings,
         showing: Showing::default(),
         accounts: Accounts::new(),
@@ -116,7 +119,7 @@ pub fn start(
         say,
     };
     // Known to whoever asks from the start; they run a moment later.
-    for kept in kept {
+    for kept in kept.plugins {
         service.take_in(kept);
     }
     service.publish();
@@ -171,6 +174,9 @@ struct Service {
     host: Host,
     server: PluginServer,
     plugins: Vec<Entry>,
+    /// Whether the user's agents are told of them, once the user decided.
+    agents: Option<bool>,
+    skill: Skill,
     settings: Settings,
     showing: Showing,
     accounts: Accounts,
@@ -207,7 +213,9 @@ impl Service {
                         self.fetch_as_the_user(&plugin, fetch, due);
                     }
                     Some(ForPlugins::Shown(views)) => {
-                        self.showing.set_views(views);
+                        for (at, content) in self.showing.set_views(views) {
+                            self.server.show(at, content);
+                        }
                         (0..self.plugins.len()).for_each(|at| self.tell_shown(at));
                     }
                     Some(ForPlugins::Projects(projects)) => self.take_projects(&projects).await,
@@ -273,15 +281,13 @@ impl Service {
                 let giver = self.giver(&plugin, known, &format!("command {command}"));
                 return give(giver, PluginCall::RunCommand { command, at }, due);
             }
-            PluginRequest::Act { at: PluginViewIn { view, project }, action, text } => {
+            PluginRequest::Act { at: PluginViewIn { view, project, apart }, action, text } => {
                 let PluginView { plugin, view } = view;
                 let known = |m: &Manifest| m.views.iter().any(|known| known.id == view);
                 let giver = self.giver(&plugin, known, &format!("view {view}"));
-                return give(
-                    giver,
-                    PluginCall::Act { view, project, action, text: text.map(fit::typed) },
-                    due,
-                );
+                let apart = apart.filter(|_| self.tells_apart(&plugin));
+                let text = text.map(fit::typed);
+                return give(giver, PluginCall::Act { view, project, apart, action, text }, due);
             }
             PluginRequest::Answer { question, values } => {
                 self.showing.answer(question, values).map(|(waits, answered)| {
@@ -296,6 +302,10 @@ impl Service {
                     }
                     Answer::Done
                 })
+            }
+            PluginRequest::TellAgents { tell } => {
+                self.agents = Some(tell);
+                self.save().map(|()| Answer::Done)
             }
         };
         // How things are is told before the answer.
@@ -357,10 +367,11 @@ impl Service {
                         self.publish();
                     }
                     Says::Ended(why) => {
-                        for ShownView { view, project } in self.showing.views_of(&id) {
+                        self.showing.forget(&id);
+                        for ShownView { view, project, apart } in self.showing.views_of(&id) {
                             let view = PluginView { plugin: id.clone(), view };
                             let failed = PluginContent::Failed(why.clone());
-                            self.server.show(PluginViewIn { view, project }, failed);
+                            self.server.show(PluginViewIn { view, project, apart }, failed);
                         }
                     }
                 }
@@ -488,9 +499,10 @@ impl Service {
         let Some(at) = self.running(id) else {
             return due.fail(ErrorCode::PluginRefused, "It does not run");
         };
+        let tells_apart = self.tells_apart(id);
         let entry = &mut self.plugins[at];
         let outcome = match request {
-            UiRequest::Show { view, project, content } => {
+            UiRequest::Show { view, project, apart, content } => {
                 let mut views = entry.manifest.iter().flat_map(|manifest| &manifest.views);
                 if views.all(|known| known.id != view) {
                     let why = format!("There is no view {view} in plugin.toml");
@@ -498,7 +510,13 @@ impl Service {
                 } else {
                     fit::content(content).map_err(refused).map(|content| {
                         let view = PluginView { plugin: id.clone(), view };
-                        self.server.show(PluginViewIn { view, project }, content);
+                        let at = PluginViewIn { view, project, apart };
+                        if tells_apart {
+                            return self.server.show(at, content);
+                        }
+                        for at in self.showing.share(&at, content.clone()) {
+                            self.server.show(at, content.clone());
+                        }
                     })
                 }
             }
@@ -588,10 +606,24 @@ impl Service {
         });
     }
 
+    /// Whether a plugin can show a view to one who looks at it on their own.
+    /// `floon`, which is imported, can; a program of another kind is not
+    /// asked to know about it.
+    fn tells_apart(&self, id: &PluginId) -> bool {
+        let entry = self.plugins.iter().find(|entry| entry.kept.id == *id);
+        entry.and_then(|entry| entry.manifest.as_ref().ok()).is_some_and(Manifest::is_script)
+    }
+
     /// Has a plugin's program told which of its views show, if that changed.
     fn tell_shown(&self, at: usize) {
         let entry = &self.plugins[at];
-        let views = self.showing.views_of(&entry.kept.id);
+        let mut views = self.showing.views_of(&entry.kept.id);
+        if !self.tells_apart(&entry.kept.id) {
+            for view in &mut views {
+                view.apart = None;
+            }
+            views.dedup();
+        }
         entry.shown.send_if_modified(|told| {
             let changed = *told != views;
             *told = views;
@@ -770,8 +802,9 @@ impl Service {
     }
 
     fn save(&self) -> Result<(), Failure> {
-        let kept = self.plugins.iter().map(|entry| entry.kept.clone()).collect();
-        kept::save(&self.host.folders.list(), kept).map_err(|err| unsaved(&err))
+        let plugins = self.plugins.iter().map(|entry| entry.kept.clone()).collect();
+        let list = kept::List { plugins, agents: self.agents };
+        kept::save(&self.host.folders.list(), &list).map_err(|err| unsaved(&err))
     }
 
     fn publish(&mut self) {
@@ -779,6 +812,7 @@ impl Service {
         let mut plugins: Vec<Plugin> =
             (0..self.plugins.len()).map(|at| self.told(at, home.as_deref())).collect();
         plugins.sort_by_cached_key(|plugin| plugin.about.name.to_lowercase());
+        self.skill.follow(self.agents, &plugins);
         self.server.publish(protocol::Plugins {
             served: true,
             cannot_limit: match &self.limits {
@@ -788,6 +822,7 @@ impl Service {
             plugins,
             list: self.list.as_ref().map(|list| list.commit.clone()),
             questions: self.showing.questions(),
+            agents: self.agents,
         });
     }
 

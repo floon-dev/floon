@@ -148,6 +148,31 @@ chosen or a view shows, and ends once it had nothing to do for 30 seconds.
 It hears no events in between; its marks stay until floon ends. While a
 view shows, or a command, an action or a question is not done, it runs on.
 
+### For agents
+
+Coding agents use plugins from their terminal, as you do. floon tells them
+how: `floon plugin guide` prints all plugins with their commands and views, made
+from the manifests, and a user can have each agent know about it
+(**Tell agents** in the Plugins dialog, or `floon plugin guide --agents on`).
+Views work without anything from you. Commands make it easy, so **give a
+plugin with a view one to three commands**:
+
+- **Answer what is asked most,** in a line: "How do the checks of this branch
+  do?", "What did this task take?". An agent then does not have to read a page.
+- **Longer text goes in `copy`:** `{ message, copy }`. The user gets it on
+  their clipboard, and in a terminal it is printed. The lines of a log that
+  say why something failed serve both.
+- **The `title` says what one gets,** as it is all an agent knows of the command:
+  "Why the checks failed".
+- **Find out by yourself what it is about:** `project` is the one the agent is in.
+  Take its current branch, or the latest, as a command is given no text.
+- **Answer with how things are now.** An agent asks right after it changed
+  something: fetch first, if what you know is older than that.
+- **Ask before what cannot be undone,** with [`floon.ask`](#questions), as for the
+  user.
+- **Keep what the user chose in a view with [`keep`](#panels-and-pages):** then an
+  agent that searches in it does not change what the user sees.
+
 ### Panels and pages
 
 A plugin says **what there is to see, and floon draws it**, in the window
@@ -200,8 +225,14 @@ setInterval(() => load().then(() => floon.refresh("checks"), console.error), 60_
   actions, and by `floon.refresh`** — never for a view nobody sees. Keep
   what you know in variables, change them, and it is drawn anew. Fetching
   again is yours to do, as `Refresh` and the timer do above.
-- It is given `{ project }`, the project the user is in. A view is for one
-  project; the same view in another is rendered apart.
+- It is given `{ project, keep }`. `project` is the one the user is in. A view is
+  for one project; the same view in another is rendered apart.
+- **`keep` holds what the user chose in the view,** such as what they search for:
+  `const chosen = keep(() => ({ text: "" }))` makes it the first time and gives
+  the same object from then on, for actions to change. The windows of a project
+  have it in common. `floon plugin show` has one of its own, so what an agent
+  or a script chooses there changes nothing for the user. What you know,
+  such as what was fetched, is for all: keep that in variables.
 - An action is a function. It may be `async`, and returns what a
   [command](#commands) does: nothing, a line for the user, or
   `{ message, show, open, copy }`. `open` is an address on the web, for the
@@ -220,7 +251,8 @@ floon plugin show ci-status checks
 floon plugin show ci-status checks --choose "Refresh" --choose "lint > Forget it"
 ```
 
-It opens the view as a window would, and prints what it shows then. `--json`
+It opens the view as a window would, on its own and from the start each time, and
+prints what it shows then. `--json`
 prints the blocks themselves, `--project` names another project than the one
 you are in. What the plugin [asks](#questions) waits for an answer in the window,
 unless you give one: `--answer yes`, `--answer no`, or the fields by their
@@ -659,6 +691,7 @@ floon plugin update                # all that have a newer version; or name one
 floon plugin list
 floon plugin run ci-status         # its commands; with one, runs it
 floon plugin show ci-status        # its views; with one, prints what it shows
+floon plugin guide                 # how agents use them; --agents on tells yours
 floon plugin set ci-status         # its settings
 floon plugin disable ci-status     # and enable, restart
 floon plugin remove ci-status      # forgets it and its data; your folder stays
@@ -801,4 +834,5 @@ of its own folder is `run = ["./plugin"]`.
 
 It gets out through a proxy only, named in `HTTP_PROXY` and `HTTPS_PROXY`,
 which not every language uses by itself. `FLOON_PLUGIN_DATA` is its folder.
-`tests/plugins/notifier-php` in floon's repository is an example.
+`tests/plugins/notifier-php` in floon's repository is an example. Its views are
+the same for all who look: `floon plugin show` chooses in what the window shows.

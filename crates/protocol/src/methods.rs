@@ -150,6 +150,7 @@ methods! {
     "plugin.set" [NotFound, PluginRefused],
     "plugin.watch_views",
     "plugin.answer" [NotFound, PluginRefused],
+    "plugin.tell_agents" [PluginRefused],
     "ui.show" [NotFound, PluginRefused],
     "ui.set_marks" [PluginRefused],
     "ui.notify",

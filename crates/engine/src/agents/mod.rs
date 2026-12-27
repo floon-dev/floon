@@ -31,7 +31,7 @@ mod transcript;
 pub(crate) mod work;
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     io,
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -146,6 +146,12 @@ pub(crate) trait Agent: Sync {
     /// can read (see `docs/design/sync.md`).
     fn portable(&self, snapshot: Snapshot) -> Snapshot {
         snapshot
+    }
+
+    /// The folder it reads the user's skills from, one folder each. Most
+    /// read the one agents share.
+    fn skills(&self) -> Option<PathBuf> {
+        std::env::home_dir().map(|home| home.join(".agents/skills"))
     }
 }
 
@@ -306,6 +312,29 @@ fn option_value(command: &[String], options: &[&str]) -> Option<String> {
 /// shell: call it from a background worker.
 pub(crate) fn installed() -> Vec<AgentKind> {
     all().filter(|agent| program_path(agent.program()).is_some()).map(Agent::kind).collect()
+}
+
+/// Where the agents on this computer read the user's skills from, and where
+/// others would. Reads the file system, as [`installed`] does.
+#[must_use]
+pub fn skill_folders() -> SkillFolders {
+    let here = installed();
+    let (used, others) = all().partition::<Vec<_>, _>(|agent| here.contains(&agent.kind()));
+    let folders = |agents: Vec<&dyn Agent>| -> BTreeSet<PathBuf> {
+        agents.into_iter().filter_map(Agent::skills).collect()
+    };
+    let (used, mut others) = (folders(used), folders(others));
+    others.retain(|folder| !used.contains(folder));
+    SkillFolders { used, others }
+}
+
+/// Folders of skills.
+#[derive(Debug, Clone, Default)]
+pub struct SkillFolders {
+    /// Those an agent on this computer reads.
+    pub used: BTreeSet<PathBuf>,
+    /// Those of agents that are not here, or not any more.
+    pub others: BTreeSet<PathBuf>,
 }
 
 /// Programs that run agents written as scripts.

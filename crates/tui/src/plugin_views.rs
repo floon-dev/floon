@@ -122,6 +122,7 @@ fn a_view_shown_again_still_has_what_it_said() {
     let view = |name: String| PluginViewIn {
         view: PluginView { plugin: PluginId("p".into()), view: name },
         project,
+        apart: None,
     };
     let (one, two) = (view("one".into()), view("two".into()));
     let mut views = PluginViews::default();

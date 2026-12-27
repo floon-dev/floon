@@ -81,6 +81,8 @@ enum Page {
     Remove,
     /// Where the plugin to add is: a folder or an address.
     Add(TextInput),
+    /// Whether the user's agents are told of the plugins.
+    Agents,
 }
 
 /// A setting as it was told, and what the user makes of it.
@@ -150,7 +152,18 @@ impl PluginsDialog {
         };
         dialog.focus = dialog.home();
         dialog.take_settings(plugins);
+        // Asked once there is something to tell, and nothing else to decide.
+        let some = plugins.plugins.iter().any(Plugin::is_for_agents);
+        let newer = plugins.plugins.iter().any(|plugin| plugin.update.is_some());
+        if plugins.agents.is_none() && waits.is_none() && !newer && some {
+            dialog.ask_agents();
+        }
         dialog
+    }
+
+    fn ask_agents(&mut self) {
+        self.page = Page::Agents;
+        self.focus = Focus::Button(PluginsButton::TellAgents);
     }
 
     /// What has the keys at first: the list, or where there is none, how to
@@ -262,6 +275,11 @@ impl PluginsDialog {
             (Focus::Button(PluginsButton::TurnOff), Some(plugin)) if !plugin.enabled => {
                 Focus::Button(PluginsButton::TurnOn)
             }
+            (Focus::Button(PluginsButton::AskAgents | PluginsButton::TellNoAgents), _)
+                if !matches!(self.page, Page::Agents) =>
+            {
+                Focus::Button(Self::agents(plugins))
+            }
             (focus, _) => focus,
         };
         if !self.stops(plugins).contains(&self.focus) {
@@ -346,6 +364,9 @@ impl PluginsDialog {
         use PluginsButton as B;
         match (&self.page, self.plugin(plugins)) {
             (Page::Add(_), _) => vec![(B::Back, "Cancel", false), (B::AddTyped, "Add", true)],
+            (Page::Agents, _) => {
+                vec![(B::TellNoAgents, "No", false), (B::TellAgents, "Tell them", true)]
+            }
             _ if self.side == Side::Discover => {
                 let own = match self.discover.plugin() {
                     _ if self.discover.failed.is_some() => Some((B::TryAgain, "Try again", true)),
@@ -368,6 +389,15 @@ impl PluginsDialog {
                 vec![(B::Close, "Close", false), (B::Update, "Update", true)]
             }
             _ => vec![(B::Close, "Close", false)],
+        }
+    }
+
+    /// What the switch below the list does: turning it on says first what
+    /// that is.
+    fn agents(plugins: &Plugins) -> PluginsButton {
+        match plugins.agents {
+            Some(true) => PluginsButton::TellNoAgents,
+            _ => PluginsButton::AskAgents,
         }
     }
 
@@ -396,7 +426,9 @@ impl PluginsDialog {
         let answers = self.answers(plugins).into_iter().map(|(button, ..)| button);
         stops.extend(actions.chain(answers).map(Focus::Button));
         if plugin.is_some() || discovers {
-            stops.extend([B::Add, B::Installed, B::Discover].map(Focus::Button));
+            stops.extend(
+                [Self::agents(plugins), B::Add, B::Installed, B::Discover].map(Focus::Button),
+            );
         }
         stops
     }
@@ -493,7 +525,7 @@ impl PluginsDialog {
                 Focus::Button(button) => self.press(button, plugins),
                 _ => PluginsOutcome::None,
             },
-            _ if matches!(self.page, Page::Log(_) | Page::Remove) => {
+            _ if matches!(self.page, Page::Log(_) | Page::Remove | Page::Agents) => {
                 return vec![self.page_key(key, plugins)];
             }
             _ => match self.focus {
@@ -778,7 +810,7 @@ impl PluginsDialog {
     /// A click beside it: closes the card on top, or the dialog.
     pub fn close(&mut self) -> Vec<PluginsOutcome> {
         self.leaving(|dialog| match dialog.page {
-            Page::Add(_) | Page::Remove => dialog.back(),
+            Page::Add(_) | Page::Remove | Page::Agents => dialog.back(),
             Page::Details | Page::Log(_) => PluginsOutcome::Close,
         })
     }
@@ -829,6 +861,17 @@ impl PluginsDialog {
                 }
                 return PluginsOutcome::Ask(PluginRequest::Add { source, allow: None });
             }
+            B::AskAgents => {
+                self.ask_agents();
+                return PluginsOutcome::None;
+            }
+            B::TellAgents | B::TellNoAgents => {
+                if matches!(self.page, Page::Agents) {
+                    self.back();
+                }
+                let tell = button == B::TellAgents;
+                return PluginsOutcome::Ask(PluginRequest::TellAgents { tell });
+            }
             _ => {}
         }
         let Some(plugin) = self.plugin(plugins) else { return PluginsOutcome::None };
@@ -864,6 +907,9 @@ impl PluginsDialog {
             | B::Discover
             | B::Install
             | B::ShowInstalled
+            | B::AskAgents
+            | B::TellAgents
+            | B::TellNoAgents
             | B::TryAgain => return PluginsOutcome::None,
         })
     }
@@ -1190,6 +1236,39 @@ mod tests {
         dialog.follow(&now, &all);
         dialog.done();
         assert_eq!((dialog.focus, dialog.waits), (Focus::List, None));
+    }
+
+    #[test]
+    fn it_asks_once_whether_agents_are_told_of_the_plugins() {
+        let mut all = plugins(vec![plugin("a", PluginState::Running)]);
+        let command = protocol::PluginCommand { id: "x".into(), title: "X".into(), menus: vec![] };
+        all.plugins[0].commands = vec![command];
+        let tell = |tell| PluginRequest::TellAgents { tell };
+        let mut dialog = PluginsDialog::new(&all);
+        assert!(matches!(dialog.page, Page::Agents));
+        // Put off, it is asked again; decided, it is not.
+        assert_eq!(dialog.key(KeyCode::Esc.into(), &all), [PluginsOutcome::None]);
+        assert!(matches!(dialog.page, Page::Details));
+        let mut dialog = PluginsDialog::new(&all);
+        assert_eq!(asked(dialog.key(KeyCode::Enter.into(), &all)), [tell(true)]);
+        let told = Plugins { agents: Some(true), ..all.clone() };
+        dialog.follow(&told, &all);
+        assert_eq!((dialog.focus, matches!(dialog.page, Page::Details)), (Focus::List, true));
+        // The switch: off at once, on after it said what that is.
+        let mut dialog = PluginsDialog::new(&told);
+        let off = PluginsHit::Button(PluginsButton::TellNoAgents);
+        assert_eq!(asked(dialog.click(off, &told)), [tell(false)]);
+        let quiet = Plugins { agents: Some(false), ..all.clone() };
+        dialog.follow(&quiet, &told);
+        assert_eq!(dialog.focus, Focus::Button(PluginsButton::AskAgents));
+        assert_eq!(asked(dialog.key(KeyCode::Enter.into(), &quiet)), []);
+        assert_eq!(asked(dialog.key(KeyCode::Enter.into(), &quiet)), [tell(true)]);
+        // An update, and one that needs the user, come first.
+        all.plugins[0].update = Some("2.0.0".into());
+        assert!(matches!(PluginsDialog::new(&all).page, Page::Details));
+        all.plugins[0].update = None;
+        all.plugins.push(plugin("b", PluginState::Asks));
+        assert!(matches!(PluginsDialog::new(&all).page, Page::Details));
     }
 
     #[test]

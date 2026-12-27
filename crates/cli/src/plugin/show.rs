@@ -68,7 +68,12 @@ pub async fn show(
             plugin.about.name
         ));
     }
-    let at = PluginViewIn { view: PluginView { plugin: id.clone(), view }, project };
+    let at = PluginViewIn {
+        view: PluginView { plugin: id.clone(), view },
+        project,
+        // Not the one in the window: the user goes on there.
+        apart: Some(std::process::id().to_string()),
+    };
     floon.ask(Command::WatchPlugins { views: vec![at.clone()] }).await?;
     let shows = async {
         while floon.shown.is_none() {
@@ -288,7 +293,9 @@ fn chart(series: &[String], points: &[PluginPoint]) -> Vec<String> {
     let mut columns = vec![title("", false)];
     columns.extend(series.iter().map(|name| title(name, true)));
     columns.push(title("", false));
-    let rows = points.iter().map(|point| {
+    // A day without anything says nothing: of a month, most would.
+    let counts = |point: &&PluginPoint| point.values.iter().any(|value| *value != 0.0);
+    let rows = points.iter().filter(counts).map(|point| {
         let mut cells = vec![point.title.clone()];
         cells.extend(point.values.iter().map(|value| format!("{value:.2}")));
         let texts = [&point.detail, &point.hint].into_iter().flatten();
@@ -364,13 +371,19 @@ mod tests {
             },
             PluginBlock::Chart {
                 series: vec!["Agents".into()],
-                points: vec![PluginPoint {
-                    title: "Mon".into(),
-                    values: vec![1.5],
-                    detail: Some("1 h 30".into()),
-                    hint: None,
-                    ..PluginPoint::default()
-                }],
+                points: vec![
+                    PluginPoint {
+                        title: "Mon".into(),
+                        values: vec![1.5],
+                        detail: Some("1 h 30".into()),
+                        ..PluginPoint::default()
+                    },
+                    PluginPoint {
+                        title: "Tue".into(),
+                        values: vec![0.0],
+                        ..PluginPoint::default()
+                    },
+                ],
                 over_time: true,
             },
             PluginBlock::Buttons { buttons: vec![action("Refresh", "a3")] },

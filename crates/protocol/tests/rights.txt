@@ -48,6 +48,7 @@ plugin.remove                            -              | -     -     -
 plugin.set                               -              | -     -     -
 plugin.watch_views                       -              | -     -     -
 plugin.answer                            -              | -     -     -
+plugin.tell_agents                       -              | -     -     -
 plugin.add                               -              | -     -     -
 plugin.search                            -              | -     -     -
 plugin.read_log                          -              | -     -     -

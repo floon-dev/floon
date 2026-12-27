@@ -40,6 +40,11 @@ impl Agent for Claude {
         &["claude-code", "@anthropic-ai"]
     }
 
+    /// It reads those agents share only within a project.
+    fn skills(&self) -> Option<PathBuf> {
+        config_dir().map(|config| config.join("skills"))
+    }
+
     fn program(&self) -> &'static str {
         "claude"
     }

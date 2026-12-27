@@ -482,6 +482,14 @@ export interface Methods {
     values?: Record<string, PluginValue> | null;
   }; result: Done };
   /**
+   * Whether the user's coding agents are told how to use the plugins: by a skill, a small file where each agent looks for them.
+   * Needs the right `plugins`.
+   * Fails with `plugin_refused`.
+   */
+  "plugin.tell_agents": { params: {
+    tell: boolean;
+  }; result: Done };
+  /**
    * Adds a plugin. It runs once it is allowed what it asks for.
    * Needs the right `plugins`.
    * Fails with `not_a_folder`, `plugin_refused`.
@@ -534,6 +542,12 @@ export interface Methods {
   "plugin.act": { params: {
     /** As the plugin named it. */
     action: string;
+    /**
+     * Names one of the client's own, beside the one that all others show:
+     * what is chosen in it changes nothing there. For a look from a script,
+     * say.
+     */
+    apart?: string | null;
     plugin: PluginId;
     project: ProjectId;
     /** What the user typed, for a field. */
@@ -1062,6 +1076,8 @@ export interface Methods {
    * Fails with `not_found`, `plugin_refused`.
    */
   "ui.show": { params: {
+    /** As `ui.shown` told it. */
+    apart?: string | null;
     content: PluginContent;
     project: ProjectId;
     /** Its id. */
@@ -1491,6 +1507,12 @@ export interface Events {
   };
   /** What a plugin's view shows; to clients that watch it, first and after every change. */
   "plugin.view": {
+    /**
+     * Names one of the client's own, beside the one that all others show:
+     * what is chosen in it changes nothing there. For a look from a script,
+     * say.
+     */
+    apart?: string | null;
     content: PluginContent;
     plugin: PluginId;
     project: ProjectId;
@@ -1527,6 +1549,8 @@ export interface Calls {
   "ui.act": { params: {
     /** As the plugin named it. */
     action: string;
+    /** As `ui.shown` told it. */
+    apart?: string | null;
     project: ProjectId;
     /** What the user typed, for a field. */
     text?: string | null;
@@ -3840,6 +3864,12 @@ export type PluginRequest = {
   params: {
     /** As the plugin named it. */
     action: string;
+    /**
+     * Names one of the client's own, beside the one that all others show:
+     * what is chosen in it changes nothing there. For a look from a script,
+     * say.
+     */
+    apart?: string | null;
     plugin: PluginId;
     project: ProjectId;
     /** What the user typed, for a field. */
@@ -3853,6 +3883,11 @@ export type PluginRequest = {
     question: number;
     /** What they filled in, by field. */
     values?: Record<string, PluginValue> | null;
+  };
+} | {
+  method: "plugin.tell_agents";
+  params: {
+    tell: boolean;
   };
 };
 
@@ -3971,6 +4006,12 @@ export type PluginView = {
 
 /** Something a plugin shows, for a project. */
 export type PluginViewIn = {
+  /**
+   * Names one of the client's own, beside the one that all others show:
+   * what is chosen in it changes nothing there. For a look from a script,
+   * say.
+   */
+  apart?: string | null;
   plugin: PluginId;
   project: ProjectId;
   /** Its id within the plugin. */
@@ -3988,6 +4029,11 @@ export type PluginViewInfo = {
 
 /** The user's plugins, and how they are. */
 export type Plugins = {
+  /**
+   * Whether the user's coding agents are told how to use the plugins;
+   * nothing before the user decided it.
+   */
+  agents?: boolean | null;
   /** Why this computer cannot limit what a plugin's program does. */
   cannot_limit?: string | null;
   /**
@@ -4498,6 +4544,12 @@ export type Sheet = {
 
 /** One of a plugin's views that shows now. */
 export type ShownView = {
+  /**
+   * Names one that somebody looks at on their own: what they choose in it
+   * is for it alone. Only told to plugins that import `floon`; for others
+   * all look at the same.
+   */
+  apart?: string | null;
   project: ProjectId;
   /** Its id. */
   view: string;
@@ -4739,6 +4791,8 @@ export type Topic = "workspace.changed" | "workspace.activity" | "workspace.over
 export type UiRequest = {
   method: "ui.show";
   params: {
+    /** As `ui.shown` told it. */
+    apart?: string | null;
     content: PluginContent;
     project: ProjectId;
     /** Its id. */

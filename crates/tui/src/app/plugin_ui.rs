@@ -57,7 +57,7 @@ impl App {
     /// Has floon tell what the plugins' views that show now say.
     pub(super) fn follow_plugin_views(&mut self) {
         let project = self.snapshot().active_project().map(|project| project.id);
-        let of = |view: PluginView| Some(PluginViewIn { view, project: project? });
+        let of = |view: PluginView| Some(PluginViewIn { view, project: project?, apart: None });
         let panel = self.view.panel(PanelKind::Tools).is_some_and(|panel| panel.visible)
             && self.shown_tool() == Tool::Plugin;
         let panel = self.view.plugin_panel().filter(|_| panel).cloned().and_then(of);

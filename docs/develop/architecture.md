@@ -35,7 +35,7 @@ scrolled to.
 | `engine` | The work: owns the workspace and all terminals, watches agents, folders and git, carries out commands |
 | `remote` | The user's devices: pairing, their sessions, notifications |
 | `guest` | Others' sessions, joined; pairing with another computer |
-| `plugins` | The user's [plugins](../design/plugins.md): their manifests, running them in a sandbox, TypeScript's types for them |
+| `plugins` | The user's [plugins](../design/plugins.md): their manifests, running them in a sandbox, TypeScript's types for them, telling agents of them |
 | `update` | Finds, checks and installs new versions |
 
 **What an interface builds on**

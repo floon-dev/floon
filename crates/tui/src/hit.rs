@@ -338,6 +338,10 @@ pub enum PluginsButton {
     /// Asks whether to remove it.
     AskRemove,
     Remove,
+    /// Asks whether the user's agents are told of the plugins.
+    AskAgents,
+    TellAgents,
+    TellNoAgents,
     /// Back to the plugin.
     Back,
     Close,

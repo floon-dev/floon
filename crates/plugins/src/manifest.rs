@@ -144,6 +144,17 @@ enum Access {
 }
 
 impl Manifest {
+    /// Whether it has something to look at, and no command.
+    #[must_use]
+    pub fn has_views_alone(&self) -> bool {
+        self.commands.is_empty() && !self.views.is_empty()
+    }
+
+    /// Whether it is run by Bun, with the module `floon` to import.
+    pub(crate) fn is_script(&self) -> bool {
+        matches!(self.program, Program::Script(_))
+    }
+
     /// Reads the manifest in `folder`. The error says all that is wrong
     /// with it, for people.
     pub fn read(folder: &Path) -> Result<Self, String> {

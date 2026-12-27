@@ -17,6 +17,11 @@ pub struct PluginViewIn {
     #[serde(flatten)]
     pub view: PluginView,
     pub project: ProjectId,
+    /// Names one of the client's own, beside the one that all others show:
+    /// what is chosen in it changes nothing there. For a look from a script,
+    /// say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub apart: Option<String>,
 }
 
 /// What a plugin asks floon to show. Of plugins only.
@@ -31,6 +36,9 @@ pub enum UiRequest {
         /// Its id.
         view: String,
         project: ProjectId,
+        /// As `ui.shown` told it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        apart: Option<String>,
         content: PluginContent,
     },
     /// Sets all marks of the plugin's, in place of those it had.
@@ -365,4 +373,9 @@ pub struct ShownView {
     /// Its id.
     pub view: String,
     pub project: ProjectId,
+    /// Names one that somebody looks at on their own: what they choose in it
+    /// is for it alone. Only told to plugins that import `floon`; for others
+    /// all look at the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub apart: Option<String>,
 }

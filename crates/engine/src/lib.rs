@@ -94,6 +94,7 @@ use crate::{
 };
 pub use client::{Client, Connection, ScreenSource};
 
+pub use agents::{SkillFolders, skill_folders};
 pub use due::Due;
 pub use folders::expand_home;
 pub use git::{copy_repository, newest_commit, pushed, sign_in};

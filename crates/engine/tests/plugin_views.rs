@@ -75,7 +75,7 @@ async fn a_view_goes_to_all_that_show_it_and_to_no_phone() {
     let mut phone = handle.connect(ClientOptions::device(Grant::Owner, Topics::INTERFACE));
     let project = workspace(&mut first, 1).await.projects[0].id;
     let view = PluginView { plugin: PluginId("board".into()), view: "all".into() };
-    let at = PluginViewIn { view: view.clone(), project };
+    let at = PluginViewIn { view: view.clone(), project, apart: None };
     next(&mut first, |event| match event {
         Event::Plugins { plugins } if !plugins.plugins.is_empty() => Some(()),
         _ => None,

@@ -19,6 +19,7 @@ import {
   type Project,
   type ProjectId,
   type Right,
+  type ShownView,
   type Target,
 } from "./protocol";
 
@@ -121,8 +122,19 @@ export type Block =
   | { type: "filters"; search?: Search; choices?: Choice[] };
 /** What a view shows: blocks, or text. What is not there is left out, for `condition && block`. */
 export type Shown = string | Block | false | null | undefined | Shown[];
+/** Where a view shows. */
+export interface ViewAt {
+  project: ProjectId;
+  /**
+   * What the user chose in the view, such as what they search for: made by
+   * `make` the first time, and the same from then on, to be changed by
+   * actions. The windows of a project have it in common; one who looks on
+   * their own, such as an agent with `floon plugin show`, has another.
+   */
+  keep<T extends object>(make: () => T): T;
+}
 /** Says what a view shows for a project. */
-type Render = (at: { project: ProjectId }) => Shown | Promise<Shown>;
+type Render = (at: ViewAt) => Shown | Promise<Shown>;
 
 /** Why floon did not do what it was asked. */
 export class FloonError extends Error {
@@ -260,7 +272,8 @@ export const floon = {
 
   /** The projects a view is open for now: to look for news more often while somebody sees it. */
   openFor(id: string): ProjectId[] {
-    return [...open.values()].filter(({ view }) => view === id).map(({ project }) => project);
+    const shown = [...open.values()].filter(({ view }) => view === id);
+    return [...new Set(shown.map(({ project }) => project))];
   },
 
   /**
@@ -320,9 +333,7 @@ type Named = [name: string, action: Does][];
 const SEARCH = "search";
 
 /** A view that shows now. */
-interface Open {
-  view: string;
-  project: ProjectId;
+interface Open extends ShownView {
   /** What it shows, as last told, with actions named by their place. */
   told?: string;
   /** Which of all that was shown it is: an action is named by it too, so that a click on what showed before does what it said. */
@@ -340,22 +351,27 @@ const open = new Map<string, Open>();
 const closed = new Map<string, Map<string, Does>>();
 /** Counts all that was shown. */
 let shows = 0;
-const place = (view: string, project: ProjectId): string => `${view} ${project}`;
+/** Names a view, for a project, and for one who looks at it on their own. */
+const place = ({ view, project, apart = "" }: ShownView): string => `${view} ${project} ${apart}`;
+/** What was chosen in each view. */
+const kept = new Map<string, object>();
 
 /** Takes the views that show now. */
-function shown({ views }: { views: { view: string; project: ProjectId }[] }): void {
-  const now = new Set(views.map(({ view, project }) => place(view, project)));
-  for (const [key, { actions }] of open) {
+function shown({ views }: { views: ShownView[] }): void {
+  const now = new Set(views.map(place));
+  for (const [key, { actions, apart }] of open) {
     if (now.has(key)) continue;
     open.delete(key);
-    closed.set(key, actions);
+    // Nobody comes back to one of somebody's own.
+    if (apart === undefined) closed.set(key, actions);
+    else kept.delete(key);
   }
-  for (const { view, project } of views) {
-    const key = place(view, project);
+  for (const { view, project, apart } of views) {
+    const key = place({ view, project, apart });
     if (open.has(key)) continue;
     const actions = closed.get(key) ?? new Map<string, Does>();
     closed.delete(key);
-    const opened = { view, project, shows, actions, before: new Map(), drawing: false, again: false };
+    const opened = { view, project, apart, shows, actions, before: new Map(), drawing: false, again: false };
     open.set(key, opened);
     void draw(opened);
   }
@@ -367,7 +383,7 @@ async function draw(at: Open): Promise<void> {
   at.again = true;
   if (at.drawing) return;
   at.drawing = true;
-  while (at.again && open.get(place(at.view, at.project)) === at) {
+  while (at.again && open.get(place(at)) === at) {
     at.again = false;
     try {
       await tell(at, await contentOf(at));
@@ -382,7 +398,13 @@ async function draw(at: Open): Promise<void> {
 async function contentOf(at: Open): Promise<{ content: PluginContent; actions: Named }> {
   const actions: Named = [];
   try {
-    const blocks = await renders.get(at.view)!({ project: at.project });
+    const key = place(at);
+    const keep = <T extends object>(make: () => T): T => {
+      const chosen = (kept.get(key) as T | undefined) ?? make();
+      kept.set(key, chosen);
+      return chosen;
+    };
+    const blocks = await renders.get(at.view)!({ project: at.project, keep });
     return { content: { blocks: flat(blocks).map((block) => plain(block, actions)) }, actions };
   } catch (error) {
     console.error(`${at.view}:`, error);
@@ -406,7 +428,8 @@ async function tell(at: Open, { content, actions }: { content: PluginContent; ac
   if (same) return;
   at.told = told;
   const prefixed = JSON.parse(told, (key, value) => (key === "action" ? nameIn(value) : value)) as PluginContent;
-  await floon.call("ui.show", { view: at.view, project: at.project, content: prefixed });
+  const { view, project, apart } = at;
+  await floon.call("ui.show", { view, project, apart, content: prefixed });
 }
 
 function flat(shown: Shown): Block[] {
@@ -457,8 +480,8 @@ function plain(block: Block, actions: Named): PluginBlock {
 }
 
 /** Does what the user chose in a view, and shows it anew. */
-async function act({ view, project, action, text }: Calls["ui.act"]["params"]): Promise<Outcome> {
-  const at = open.get(place(view, project));
+async function act({ view, project, apart, action, text }: Calls["ui.act"]["params"]): Promise<Outcome> {
+  const at = open.get(place({ view, project, apart }));
   const does = at?.actions.get(action) ?? at?.before.get(action);
   if (!does) throw new Error("That has changed: choose again");
   try {

@@ -56,6 +56,10 @@ pub fn render(
     }
     match (&dialog.page, plugin) {
         (Page::Add(_), _) => add_card(dialog, screen, buf, ctx, hits),
+        (Page::Agents, _) => {
+            agents_card(dialog, screen, buf, ctx, hits);
+            None
+        }
         (Page::Remove, Some(plugin)) => {
             remove_card(dialog, plugin, screen, buf, ctx, hits);
             None
@@ -296,6 +300,29 @@ fn add_card(
     text_box(typed, (true, false), Some("github.com/someone/their-plugin"), field, buf, ctx)
 }
 
+/// Whether the user's agents are told of the plugins, and what that is.
+fn agents_card(
+    dialog: &PluginsDialog,
+    screen: Rect,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
+    let app = meta::APP_DISPLAY_NAME;
+    let room = card_room(screen);
+    let asks = wrap("Your agents can use your plugins too. Tell them how?", room);
+    let about = format!(
+        "They then look something up in a plugin, or do something with it, when you ask for it. \
+         {app} adds a small skill for this where your agents read theirs.",
+    );
+    let about = wrap(&about, room);
+    let rows = asks.len() + about.len() + 1;
+    let area = open_card(dialog, ("Plugins", rows), screen, buf, ctx, hits);
+    put_lines(buf, area, &asks, bold());
+    let after = u16::try_from(asks.len() + 1).unwrap_or(u16::MAX);
+    put_lines(buf, below(area, after), &about, ctx.theme.secondary);
+}
+
 /// Asks whether to remove `plugin`.
 fn remove_card(
     dialog: &PluginsDialog,
@@ -346,7 +373,12 @@ fn render_plugins(
     let list = Rect::new(area.x + 1, top, line - area.x - 1, height);
     render_sides(dialog, Rect { height: height.min(1), ..list }, buf, ctx, hits);
     render_add(dialog, Rect { y: bottom - 1, height: 1, ..list }, buf, ctx, hits);
-    let list = below(list, 2);
+    let mut list = below(list, 2);
+    if list.height > 4 {
+        // Right above that, with the blank row before it.
+        list.height -= 1;
+        render_agents(dialog, Rect { y: bottom - 2, height: 1, ..list }, buf, ctx, hits);
+    }
     let mut cursor = None;
     if dialog.side == Side::Discover {
         cursor = render_search(dialog, list, buf, ctx, hits);
@@ -371,7 +403,7 @@ fn render_plugins(
         }
         (Side::Installed, None) => {}
     }
-    if matches!(dialog.page, Page::Add(_) | Page::Remove) {
+    if matches!(dialog.page, Page::Add(_) | Page::Remove | Page::Agents) {
         // It stands back behind the card over it, which has the buttons.
         for at in area.positions() {
             ctx.theme.fade(&mut buf[at]);
@@ -545,6 +577,33 @@ fn render_add(
     let (icon, right) = (Style::new().fg(ctx.theme.accent), row.right().saturating_sub(1));
     put(buf, row.x + 2, row.y, ctx.theme.icons.add, icon, right);
     put(buf, row.x + 1 + TILE, row.y, "Add a plugin", ctx.theme.secondary, right);
+}
+
+/// Whether the user's agents are told of the plugins.
+fn render_agents(
+    dialog: &PluginsDialog,
+    row: Rect,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
+    let button = PluginsDialog::agents(ctx.plugins);
+    let hit = hit_of(button);
+    hits.add(row, hit);
+    let focused = dialog.focus == Focus::Button(button);
+    let fill = if focused { Some(ctx.theme.highlight) } else { None };
+    if let Some(fill) = fill.or(ctx.hovered(hit).then_some(ctx.theme.hover)) {
+        fill_rounded(buf, row, fill, ctx.theme.surface_color());
+    }
+    let on = ctx.plugins.agents == Some(true);
+    let end = row.right().saturating_sub(1);
+    let switch = switch_ending(on, focused || ctx.hovered(hit), (end, row.y), buf, ctx);
+    let (icon, right) = (Style::new().fg(ctx.theme.accent), switch.x.saturating_sub(1));
+    put(buf, row.x + 2, row.y, ctx.theme.icons.terminal, icon, right);
+    let x = row.x + 1 + TILE;
+    let whole = "Tell agents";
+    let label = if x + text_width(whole) <= right { whole } else { "Agents" };
+    put(buf, x, row.y, label, ctx.theme.secondary, right);
 }
 
 /// What the plugin is, how it is, and its switch.

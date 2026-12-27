@@ -58,6 +58,7 @@ The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrp
 | [`plugin.set`](#pluginset) | Sets one of a plugin's settings; without a value, back to its default. |
 | [`plugin.watch_views`](#pluginwatch_views) | Sets the plugins' views the client shows, in place of those before: it is told what they show (`plugin.view`), now and after every change. |
 | [`plugin.answer`](#pluginanswer) | Answers what a plugin asks the user; without `values`, they cancelled. |
+| [`plugin.tell_agents`](#plugintell_agents) | Whether the user's coding agents are told how to use the plugins: by a skill, a small file where each agent looks for them. |
 | [`plugin.add`](#pluginadd) | Adds a plugin. |
 | [`plugin.search`](#pluginsearch) | Searches the public list of plugins. |
 | [`plugin.read_log`](#pluginread_log) | Reads the end of what a plugin printed, and what floon had to say of it. |
@@ -800,6 +801,16 @@ Answers what a plugin asks the user; without `values`, they cancelled. The first
 
 Result: `{}` · Right: `plugins` · Errors: `not_found`, `plugin_refused`
 
+### `plugin.tell_agents`
+
+Whether the user's coding agents are told how to use the plugins: by a skill, a small file where each agent looks for them.
+
+| Parameter | Type | |
+|---|---|---|
+| `tell` | boolean | |
+
+Result: `{}` · Right: `plugins` · Errors: `plugin_refused`
+
 ### `plugin.add`
 
 Adds a plugin. It runs once it is allowed what it asks for.
@@ -855,6 +866,7 @@ Does something the user chose in one of a plugin's views. Answered once the plug
 | `plugin` | PluginId | |
 | `project` | ProjectId | |
 | `view` | string | Its id within the plugin. |
+| `apart` (optional) | string or null | Names one of the client's own, beside the one that all others show: what is chosen in it changes nothing there. For a look from a script, say. |
 | `text` (optional) | string or null | What the user typed, for a field. |
 
 Result: PluginRan · Right: `plugins` · Errors: `not_found`, `plugin_refused`, `plugin_failed`
@@ -1498,6 +1510,7 @@ Sets what one of the plugin's views shows, in place of what it showed. Which sho
 | `content` | PluginContent | |
 | `project` | ProjectId | |
 | `view` | string | Its id. |
+| `apart` (optional) | string or null | As `ui.shown` told it. |
 
 Result: `{}` · Right: `ui` · Errors: `not_found`, `plugin_refused`
 
@@ -2068,6 +2081,7 @@ What a plugin's view shows; to clients that watch it, first and after every chan
 | `plugin` | PluginId | |
 | `project` | ProjectId | |
 | `view` | string | Its id within the plugin. |
+| `apart` (optional) | string or null | Names one of the client's own, beside the one that all others show: what is chosen in it changes nothing there. For a look from a script, say. |
 
 ### `plugin.notice`
 
@@ -2109,6 +2123,7 @@ Do what the user chose in one of the plugin's views.
 | `action` | string | As the plugin named it. |
 | `project` | ProjectId | |
 | `view` | string | Its id. |
+| `apart` (optional) | string or null | As `ui.shown` told it. |
 | `text` (optional) | string or null | What the user typed, for a field. |
 
 Result: PluginRan

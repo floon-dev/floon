@@ -12,6 +12,8 @@ changes. Read the guide before you change anything: `floon plugin docs`.
 - `floon plugin run {id}` and `floon plugin show {id}` list its commands and
   views. With the name of one they run it, or print what it shows: see for
   yourself that it works.
+- Give it a few commands that answer in a line what is asked most: agents use the
+  plugin through them. See "For agents" in the guide.
 - For GitHub and other hosts the user is signed in to with git, use
   `accounts` and `floon.fetch`; do not ask for a token.
 - More in `rights`, `accounts`, `net`, `read` or `write` of `plugin.toml` only works once

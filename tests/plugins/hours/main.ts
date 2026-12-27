@@ -5,10 +5,9 @@ const MINUTE = 60_000;
 // They are told again as an agent goes on.
 floon.on("agent.sessions", () => floon.refresh("hours"));
 
-let text = "";
-let unit = "Minutes";
-
-floon.view("hours", async ({ project }) => {
+floon.view("hours", async ({ project, keep }) => {
+  const chosen = keep(() => ({ text: "", unit: "Minutes" }));
+  const { text, unit } = chosen;
   const { sessions } = await floon.now("agent.sessions");
   const [session] = sessions.projects[project] ?? [];
   if (!session) return "No session yet";
@@ -22,9 +21,9 @@ floon.view("hours", async ({ project }) => {
   return [
     {
       type: "filters",
-      search: { text, hint: "Search commits", found: text && `${found.length} found`, action: (typed) => void (text = typed) },
+      search: { text, hint: "Search commits", found: text && `${found.length} found`, action: (typed) => void (chosen.text = typed) },
       choices: [
-        { title: "Unit", chosen: unit, options: Object.fromEntries(units.map((one) => [one, () => void (unit = one)])) },
+        { title: "Unit", chosen: unit, options: Object.fromEntries(units.map((one) => [one, () => void (chosen.unit = one)])) },
         { title: "Kind", chosen: "Work", options: { Work: () => {}, Rest: () => "No rest" } },
       ],
     },

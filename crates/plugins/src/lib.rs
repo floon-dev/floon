@@ -30,6 +30,7 @@ mod sdk;
 mod service;
 mod settings;
 mod showing;
+mod skill;
 mod watch;
 mod work;
 

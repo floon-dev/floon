@@ -9,7 +9,7 @@ use std::{
 
 use protocol::{PluginId, wire::PROTOCOL_VERSION};
 
-use crate::{Folders, MANIFEST, Manifest, fetch, manifest::Program, sdk};
+use crate::{Folders, MANIFEST, Manifest, fetch, sdk};
 
 /// The files of a new plugin.
 const TEMPLATE: [(&str, &str); 6] = [
@@ -99,7 +99,7 @@ pub fn check(
 ) -> Result<Manifest, CheckError> {
     let folder = &folder.canonicalize()?;
     let manifest = Manifest::read(folder).map_err(CheckError::Wrong)?;
-    if !matches!(manifest.program, Program::Script(_)) {
+    if !manifest.is_script() {
         return Ok(manifest);
     }
     let tools = folders.tools();
@@ -135,7 +135,7 @@ mod tests {
         assert_eq!(made.id.0, "my-plugin");
         let manifest = Manifest::read(&made.folder).unwrap();
         assert_eq!((manifest.id, &*manifest.about.name), (made.id, "My plugin"));
-        for file in ["AGENTS.md", "CLAUDE.md", "README.md", ".floon/tsconfig.json"] {
+        for file in ["AGENTS.md", "CLAUDE.md", "README.md", "main.ts", ".floon/tsconfig.json"] {
             let text = std::fs::read_to_string(path.join(file)).unwrap();
             assert!(!text.contains("{id}") && !text.contains("{name}"), "{file}");
         }

@@ -99,6 +99,10 @@ pub enum PluginRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         values: Option<BTreeMap<String, PluginValue>>,
     },
+    /// Whether the user's coding agents are told how to use the plugins: by
+    /// a skill, a small file where each agent looks for them.
+    #[serde(rename = "plugin.tell_agents")]
+    TellAgents { tell: bool },
 }
 
 /// What a command was chosen for, as far as it was for something.
@@ -135,6 +139,9 @@ pub enum PluginCall {
         /// Its id.
         view: String,
         project: ProjectId,
+        /// As `ui.shown` told it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        apart: Option<String>,
         /// As the plugin named it.
         action: String,
         /// What the user typed, for a field.
@@ -343,6 +350,18 @@ pub struct Plugins {
     /// What plugins ask the user, the oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub questions: Vec<PluginAsks>,
+    /// Whether the user's coding agents are told how to use the plugins;
+    /// nothing before the user decided it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agents: Option<bool>,
+}
+
+impl Plugin {
+    /// Whether an agent can do something with it from the command line.
+    #[must_use]
+    pub fn is_for_agents(&self) -> bool {
+        self.state.is_usable() && !(self.commands.is_empty() && self.views.is_empty())
+    }
 }
 
 impl Plugins {
@@ -716,11 +735,13 @@ fn requests_travel_as_json_inside_a_command() {
             at: PluginViewIn {
                 view: PluginView { plugin, view: "pulls".into() },
                 project: ProjectId::new(),
+                apart: Some("1".into()),
             },
             action: "3".into(),
             text: Some("login".into()),
         },
         PluginRequest::Answer { question: 7, values: None },
+        PluginRequest::TellAgents { tell: true },
         PluginRequest::Answer { question: 7, values: Some(BTreeMap::new()) },
     ] {
         let command = crate::Command::Plugin(request);

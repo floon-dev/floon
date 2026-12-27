@@ -8,8 +8,8 @@ use std::{
 
 use engine::Due;
 use protocol::{
-    ErrorCode, Failure, PluginAnswered, PluginAsks, PluginId, PluginQuestion, PluginValue,
-    PluginViewIn, ShownView,
+    ErrorCode, Failure, PluginAnswered, PluginAsks, PluginContent, PluginId, PluginQuestion,
+    PluginValue, PluginViewIn, ShownView,
 };
 use tokio::time::Instant;
 
@@ -26,6 +26,9 @@ const NOTICES_WITHIN: Duration = Duration::from_secs(10);
 pub(crate) struct Showing {
     /// The views any interface shows.
     views: BTreeSet<PluginViewIn>,
+    /// What those of them show that all look at together, also who looks
+    /// apart: their plugin does not tell them from each other.
+    shared: BTreeMap<PluginViewIn, PluginContent>,
     /// The oldest first, each with what waits for its answer.
     questions: Vec<(PluginAsks, Waits)>,
     /// How many questions there were.
@@ -50,15 +53,44 @@ impl Waits {
 }
 
 impl Showing {
-    pub(crate) fn set_views(&mut self, views: BTreeSet<PluginViewIn>) {
-        self.views = views;
+    /// Takes the views that show now; gives those that came to a shared one,
+    /// with what that shows, as its plugin hears of nothing new.
+    pub(crate) fn set_views(
+        &mut self,
+        views: BTreeSet<PluginViewIn>,
+    ) -> Vec<(PluginViewIn, PluginContent)> {
+        let before = std::mem::replace(&mut self.views, views);
+        let all: BTreeSet<_> = self.views.iter().map(together).collect();
+        self.shared.retain(|view, _| all.contains(view));
+        let came = self.views.difference(&before);
+        came.filter_map(|view| Some((view.clone(), self.shared.get(&together(view))?.clone())))
+            .collect()
+    }
+
+    /// Takes what the shared view `at` shows; gives all views that show it.
+    pub(crate) fn share(&mut self, at: &PluginViewIn, content: PluginContent) -> Vec<PluginViewIn> {
+        let at = together(at);
+        let all: Vec<_> = self.views.iter().filter(|view| together(view) == at).cloned().collect();
+        if !all.is_empty() {
+            self.shared.insert(at, content);
+        }
+        all
+    }
+
+    /// Forgets what the shared views of `plugin` show, as it ended.
+    pub(crate) fn forget(&mut self, plugin: &PluginId) {
+        self.shared.retain(|view, _| view.view.plugin != *plugin);
     }
 
     /// The views of `plugin` that show.
     pub(crate) fn views_of(&self, plugin: &PluginId) -> Vec<ShownView> {
         let of = self.views.iter().filter(|shown| shown.view.plugin == *plugin);
-        of.map(|shown| ShownView { view: shown.view.view.clone(), project: shown.project })
-            .collect()
+        of.map(|shown| ShownView {
+            view: shown.view.view.clone(),
+            project: shown.project,
+            apart: shown.apart.clone(),
+        })
+        .collect()
     }
 
     /// Has the user asked `question`, for what `waits` for the answer.
@@ -113,6 +145,11 @@ impl Showing {
     }
 }
 
+/// The view that `view`, which may be somebody's own, is one of.
+fn together(view: &PluginViewIn) -> PluginViewIn {
+    PluginViewIn { apart: None, ..view.clone() }
+}
+
 /// When a plugin gave its last notices.
 #[derive(Debug, Default)]
 pub(crate) struct Notices(VecDeque<Instant>);
@@ -127,4 +164,26 @@ impl Notices {
         }
         may
     }
+}
+
+#[test]
+fn who_comes_to_a_shared_view_sees_what_it_shows() {
+    let plugin = PluginId("php".into());
+    let view = protocol::PluginView { plugin: plugin.clone(), view: "a".into() };
+    let window = PluginViewIn { view, project: model::ProjectId::new(), apart: None };
+    let own = PluginViewIn { apart: Some("1".into()), ..window.clone() };
+    let content = PluginContent::Failed("x".into());
+    let mut showing = Showing::default();
+    assert_eq!(showing.set_views([window.clone()].into()), []);
+    assert_eq!(showing.share(&window, content.clone()), std::slice::from_ref(&window));
+    let both = BTreeSet::from([window.clone(), own.clone()]);
+    assert_eq!(showing.set_views(both.clone()), [(own.clone(), content.clone())]);
+    assert_eq!(showing.set_views(both.clone()), []);
+    assert_eq!(showing.share(&window, content.clone()).len(), 2);
+    // Nobody looked for a while, or it ended: it is told anew.
+    showing.set_views(BTreeSet::new());
+    assert_eq!(showing.set_views([own.clone()].into()), []);
+    showing.share(&own, content);
+    showing.forget(&plugin);
+    assert_eq!(showing.set_views(both), []);
 }

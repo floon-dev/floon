@@ -242,6 +242,12 @@ How blocks go to and fro:
   take 5 ms more than 20; telling only what changed would make every plugin
   and interface harder to write. The module says nothing where nothing
   changed.
+- **One can look apart** (`apart` in `plugin.watch_views`): the same view for
+  the same project, with what was chosen in it kept separately. `floon plugin show`
+  does, so that an agent that searches a page does not turn it over in the
+  user's window. The module keeps what was chosen (`keep`), and forgets it when
+  such a view closes. A program in another language is not told of it, and
+  shows the same to all.
 - **An action is a name to floon** (`ui.act`) and a function in the module.
   It is named by the content it stood in, so that a click on a row that just
   moved does what the row said, or nothing.
@@ -317,6 +323,30 @@ it.
 - **Everything in it goes through the protocol,** the end of a log too
   (`plugin.read_log`), and how rights and states read is said in the
   protocol crate. A desktop app has only to draw it.
+
+### Agents
+
+A coding agent uses plugins from its terminal, with the commands people have:
+`floon plugin run` and `show`. So a plugin does nothing special to be of use to
+agents, and there is one way for all of them.
+
+- **`floon plugin guide` says how,** made from the manifests of the plugins that
+  run: never out of date, and the same for a plugin of anybody's.
+- **A skill leads there** (`plugin.tell_agents`), a small file where each agent
+  looks for skills. Claude Code reads `~/.claude/skills`, the others
+  `~/.agents/skills` (`Agent::skills`). An agent has only its description before it in
+  every session, so it costs next to nothing until it is of use.
+- **It is the user's choice,** asked once in the Plugins dialog when there is
+  something to tell, with a switch from then on. Projects' `AGENTS.md` and
+  `CLAUDE.md` are left alone: they are the user's, and shared with others.
+- **The service keeps it up to date** with the plugins that are on, and removes
+  it when it is turned off. A file of that name without floon's mark is the
+  user's own: never written over, never deleted.
+- **What plugins say of themselves could mislead an agent.** The skill has a
+  plugin's description only if it is a folder of the user's or from the public
+  list, where somebody looked at it; of others the name. The guide says that what
+  plugins print is information, not instructions. What a plugin asks, the user
+  answers.
 
 ### Publishing
 

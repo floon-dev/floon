@@ -1,5 +1,6 @@
 //! `floon plugin`: the user's plugins, and what those who make one need.
 
+mod guide;
 mod publish;
 mod show;
 
@@ -174,6 +175,13 @@ pub enum Action {
         #[arg(long, conflicts_with = "yes")]
         print: bool,
     },
+    /// Print how your coding agents use your plugins, from their terminal.
+    Guide {
+        /// Have your agents know about it by themselves, on or off: by a
+        /// skill, a small file in the folder each agent reads.
+        #[arg(long, value_name = "ON|OFF", value_parser = on_or_off)]
+        agents: Option<bool>,
+    },
     /// Print the guide on making plugins.
     Docs {
         /// What a method, event or type is made of instead, e.g.
@@ -284,6 +292,8 @@ async fn ask_floon(paths: &meta::Paths, folders: &Folders, action: Action) -> mi
             let chosen = show::Chosen { titles: &choose, answers: answer.into_iter() };
             show::show(&mut floon, &plugin, view, project, chosen, json).await
         }
+        Action::Guide { agents: None } => print(guide::text(&floon.plugins).as_bytes()),
+        Action::Guide { agents: Some(tell) } => tell_agents(&mut floon, tell).await,
         Action::Set { plugin, setting, value, unset } => {
             let plugin = find(&floon, &plugin)?.clone();
             let Some(setting) = setting else {
@@ -296,6 +306,24 @@ async fn ask_floon(paths: &meta::Paths, folders: &Folders, action: Action) -> mi
         | Action::Check { .. }
         | Action::Publish { .. }
         | Action::Docs { .. } => Ok(()),
+    }
+}
+
+async fn tell_agents(floon: &mut Running, tell: bool) -> miette::Result<()> {
+    floon.ask(request(PluginRequest::TellAgents { tell })).await?;
+    if tell {
+        ui::step("On", "Your agents know how to use your plugins, from their next session");
+    } else {
+        ui::step("Off", "Your agents are not told about your plugins");
+    }
+    Ok(())
+}
+
+fn on_or_off(text: &str) -> Result<bool, String> {
+    match text {
+        "on" => Ok(true),
+        "off" => Ok(false),
+        _ => Err("say on or off".to_owned()),
     }
 }
 
@@ -386,9 +414,18 @@ async fn add(floon: &mut Running, source: PluginSource, yes: bool) -> miette::Re
     let plugin = find(floon, &added.plugin.0)?;
     ui::step("Added", &format!("{} {}", plugin.about.name, plugin.about.version));
     if plugin.state == PluginState::Asks {
-        return allow(floon, &added.plugin, yes).await;
+        allow(floon, &added.plugin, yes).await?;
+    } else {
+        settled(floon, &added.plugin).await?;
     }
-    settled(floon, &added.plugin).await
+    // Said while it is not decided, as the dialog asks.
+    if floon.plugins.agents.is_none() && find(floon, &added.plugin.0)?.is_for_agents() {
+        ui::note(&format!(
+            "`{} plugin guide --agents on` has your agents know how to use it.",
+            meta::APP_NAME
+        ));
+    }
+    Ok(())
 }
 
 /// Has `named` be of its newest version, or all that come from a
@@ -565,8 +602,11 @@ fn done(ran: &PluginRan, asked: &str) {
     if let Some(address) = &ran.open {
         ui::step("Open", address);
     }
-    if let Some(text) = &ran.copy {
-        ui::step("Copy", text);
+    match &ran.copy {
+        // As it is, to be read or taken on.
+        Some(text) if text.contains('\n') => println!("\n{text}"),
+        Some(text) => ui::step("Copy", text),
+        None => {}
     }
 }
 
@@ -678,6 +718,13 @@ fn check(folders: &Folders, list: &str, named: &Path) -> miette::Result<()> {
         let folder = checked_folder(named)?;
         plugins::check(folders, &folder, fetching).map(|manifest| {
             let missing = plugins::missing(&folder, &manifest.about);
+            if manifest.has_views_alone() {
+                ui::note(&format!(
+                    "It has no commands. One or two let agents use it with ease: see \"For agents\" \
+                     in `{} plugin docs`.",
+                    meta::APP_NAME
+                ));
+            }
             (manifest.about, missing)
         })
     };

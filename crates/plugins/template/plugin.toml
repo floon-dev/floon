@@ -8,3 +8,7 @@ main = "main.ts"
 # What it may do in floon, and which hosts it may reach.
 rights = ["workspace.read", "agents.read"]
 net = []
+
+[[commands]]
+id = "projects"
+title = "Which projects are open"
