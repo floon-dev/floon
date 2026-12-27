@@ -12,6 +12,7 @@ import base64
 import json
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import threading
@@ -327,6 +328,22 @@ def public_list(f, address=None):
     return public
 
 
+def for_its_page(folder, **more):
+    """Gives a plugin all that its page on the website is made of."""
+    drawing = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"/>'
+    (folder / "icon.svg").write_text(drawing)
+    (folder / "one.png").write_bytes(png(1600, 900))
+    (folder / "og-image.png").write_bytes(png(1200, 630))
+    (folder / "README.md").write_text("# It\n\n" + "What it does, and how to use it. " * 12)
+    with_keys(folder / "plugin.toml", **{"author": "Ada", "license": "MIT", "icon": "icon.svg", "images": ["one.png"],
+                                         "description": "Tells you when a check fails, and why it did", **more})
+
+
+def png(width, height):
+    """The start of a PNG, which says its size."""
+    return b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" + struct.pack(">II", width, height)
+
+
 def use_list(f, address):
     f.config.write_text(f.config.read_text() + f'\n[plugins]\nlist = "{address}"\n')
 
@@ -344,8 +361,8 @@ def listed():
                 git(there, "init", "--quiet", "--initial-branch=main")
                 git(there, "remote", "add", "origin", f"file://{there}")
             manifest = there / "plugin.toml"
-            with_keys(manifest, **{"version": version, "author": "Ada", "license": "MIT",
-                                   "description": f"Says {says}", "categories": ["git"], **more})
+            for_its_page(there, **{"version": version, "categories": ["git"],
+                                   "description": f"Says {says}, to all who look at what it prints", **more})
             manifest.write_text(re.sub(r"net = .*", f"net = {net}", manifest.read_text()))
             (there / "main.ts").write_text(f'import "floon";\nconsole.log("{says}");\n')
             commit(there, version)
@@ -369,7 +386,7 @@ def listed():
         public = public_list(f)
         f.config.write_text(kept)
         made("ci-status")
-        made("notes", description="Keeps notes", categories=["productivity"], net='["example.com"]')
+        made("notes", description="Keeps notes, for you and for your agents", categories=["productivity"], net='["example.com"]')
         put("ci-status")
         put("notes")
         # One that is wrong does not take the rest along.
@@ -486,10 +503,15 @@ def published():
         def publish(*args, code=1):
             return f.plugin("publish", there, *args, code=code)
 
-        # What is missing is said, one after the other.
-        said = publish("--print")
-        assert "`author` and `license`" in said, said
-        with_keys(there / "plugin.toml", author="Ada", license="MIT")
+        # What its page needs is said at once. Without it a plugin is right
+        # all the same, for its author.
+        said, checked = publish("--print"), f.plugin("check", there)
+        assert "Right" in checked, checked
+        for needed in ["author", "license", "description", "icon", "images", "README.md", "og-image.png"]:
+            assert needed in said and needed in checked, (needed, said, checked)
+        for_its_page(there)
+        checked = f.plugin("check", there)
+        assert "Right" in checked and "needs" not in checked, checked
         said = publish("--print")
         assert "git repository" in said, said
         git(there, "init", "--quiet", "--initial-branch=main")

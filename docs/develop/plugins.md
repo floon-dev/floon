@@ -535,7 +535,7 @@ net = ["api.example.com", "*.example.org", "localhost:8080"]
 read = ["projects", "~/notes"]
 write = ["~/notes/plugin"]
 
-# For others, once it is published, which needs `author` and `license`.
+# For others, once it is published: see "Publishing it" for what that needs.
 author = "Your name"
 license = "MIT"
 homepage = "https://example.com"
@@ -570,7 +570,8 @@ default = "main"
   first stands for the plugin.
 - **`categories`:** up to 3 of `agents`, `appearance`, `databases`, `files`,
   `git`, `notifications`, `productivity`, `services`, `testing`, `other`.
-- A `README.md` beside it says more.
+- A `README.md` beside it says more, and `og-image.png` is what
+  [links to its page](#its-picture-for-links) show.
 
 ## What it may do
 
@@ -685,10 +686,20 @@ The code stays in your repository; the list,
 [floon-dev/plugins](https://github.com/floon-dev/plugins), has one small file
 for each plugin, which floon writes.
 
-1. **Say what it is** in `plugin.toml`: `author` and `license` are needed. A
-   good `description` is one sentence on what it does for the user. Add
-   `categories`, and an [icon and pictures](#its-icon-and-pictures) and a
-   `README.md` for its page.
+1. **Give it all that its page is made of,** `floon.dev/plugins/<id>`, which
+   is how people find it with a search engine and see it in a chat. `floon
+   plugin check` says what is missing:
+
+   | Needed | For |
+   |---|---|
+   | `name` | The page's title and heading, with "plugin for floon" added |
+   | `description`, 40 to 160 characters | Search results and links. One sentence on what it does for the user, with the words they would search for |
+   | `author`, `license` | The page's details |
+   | `icon` and at least one of `images` | [How to make them](#its-icon-and-pictures) |
+   | `og-image.png` | [The picture that links to it show](#its-picture-for-links) |
+   | `README.md`, 300 characters or more | The page's text: what it does, how to use it, what it may do and why |
+
+   `categories` are worth adding: people look through them.
 2. **Push it** to a public repository, over https, with `plugin.toml` at the
    top. Call it `floon-plugin-` and the plugin's id, as its folder: so all see
    what it is for, and find it. People still add it by its id alone.
@@ -755,6 +766,23 @@ violet `#7C5CFF` `#A893FF`, green `#1FA971` `#8FDDB9`, coral `#FF7A5C`
 
 **Look at the icon** before you publish it, on white, at 24 and at 160 pixels.
 An agent draws it as a PNG and looks at that.
+
+### Its picture for links
+
+`og-image.png`, beside `plugin.toml`, is what a chat or a social network shows
+for a link to the plugin's page.
+
+- **A PNG of 1200 × 630 pixels, or 2400 × 1260,** up to 5 MB.
+- **The plugin's name, large,** and in a few words what it does. In a chat it
+  is only about 400 pixels wide: what cannot be read then is not worth adding.
+- **Its icon, and a part of its first picture** large enough to recognise.
+- **Nothing within 60 pixels of the edge** that has to be seen: some crop it.
+
+An agent makes it as an HTML page of that size and takes its picture with a
+browser: `google-chrome --headless --window-size=1200,630
+--screenshot=og-image.png page.html`. The ones of floon's own plugins are made
+by [`plugin-og.py`](../../website/screenshots/plugin-og.py), which works for any
+plugin's folder.
 
 ## Other languages
 

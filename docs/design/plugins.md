@@ -41,6 +41,7 @@ categories and links, stands there already and is checked from the start.
 | `fetch`, `sdk` | Bun and TypeScript; the module `floon` with its types, generated from the protocol |
 | `work`, `showing`, `fit`, `settings` | What a program is asked to do; views that show and questions that wait; what it shows made fit to be shown; what the user set |
 | `scaffold`, `watch`, `log` | `new` and `check`; changed files; what it prints |
+| `list`, `listing`, `publish` | The public list; what a plugin needs to be on it; its entry there |
 
 To the engine it is a `WireClient` with the rights the user allowed, and
 nothing else about it is special.
@@ -336,6 +337,12 @@ nothing in a plugin changes when it is listed.
 - **An entry holds nothing the plugin does not say itself.** `floon plugin check
   <file>` compares the two, so nobody lists a plugin as asking for less than it
   does. floon compares again when it installs.
+- **Only what makes a good page is listed:** an icon, a picture, a picture for
+  links, a description and a README that say something. `floon plugin check` says
+  what is missing and is content all the same, as a plugin of one's own needs
+  none of it; `publish` and the check of an entry insist. The picture for links
+  is a file with a fixed name, `og-image.png`, as the README is: a new key in
+  the manifest would keep the plugin from every older floon.
 - **Another list,** a company's own for example, is one line in `config.toml`:
   `list` under `[plugins]`.
 

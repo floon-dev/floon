@@ -24,7 +24,7 @@ const MOST_IMAGES: usize = 8;
 /// The most commands, settings and views.
 const MOST_ENTRIES: usize = 30;
 const ICON_BYTES: u64 = 512 * 1024;
-const IMAGE_BYTES: u64 = 5 * 1024 * 1024;
+pub(crate) const IMAGE_BYTES: u64 = 5 * 1024 * 1024;
 
 /// In `read`, the folders of the user's projects.
 const PROJECTS: &str = "projects";

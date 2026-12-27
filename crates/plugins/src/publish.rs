@@ -3,13 +3,13 @@
 
 use std::path::Path;
 
-use protocol::{ListedPlugin, PluginRepository};
+use protocol::{ListedPlugin, PluginAbout, PluginRepository};
 
 use crate::{
     CheckError, Folders, Manifest, access,
     copies::{self, Copy},
     list::{List, portable, read_entry, repository_of},
-    scaffold,
+    listing, scaffold,
 };
 
 /// A plugin that is right to be listed.
@@ -25,13 +25,7 @@ pub struct Publishing {
 pub fn prepare(folders: &Folders, list: &str, folder: &Path) -> Result<Publishing, String> {
     let manifest = Manifest::read(folder)?;
     let about = &manifest.about;
-    let missing: Vec<&str> = [("author", &about.author), ("license", &about.license)]
-        .into_iter()
-        .filter_map(|(key, value)| value.is_none().then_some(key))
-        .collect();
-    if !missing.is_empty() {
-        return Err(format!("plugin.toml needs `{}` to be listed", missing.join("` and `")));
-    }
+    has_all(folder, about)?;
     let (address, commit) = engine::pushed(folder)?;
     let from = PluginRepository { address: open_address(&address), version: Some(commit) };
     // As others get it, which finds what was not pushed or is private.
@@ -71,8 +65,18 @@ pub fn check_entry(
         let make = format!("`{} plugin publish` makes the entry", meta::APP_NAME);
         return Err(wrong(format!("It says something else than the plugin's plugin.toml. {make}")));
     }
+    has_all(copy.folder(), &entry.about).map_err(wrong)?;
     scaffold::check(folders, copy.folder(), fetching)?;
     Ok(entry)
+}
+
+/// Checks that the plugin in `folder` has all that its page is made of.
+fn has_all(folder: &Path, about: &PluginAbout) -> Result<(), String> {
+    let missing = listing::missing(folder, about);
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(format!("To be listed, it still needs:\n- {}", missing.join("\n- ")))
 }
 
 /// What the list says of `copy`, which came from `repository`.

@@ -16,6 +16,7 @@ mod fetch;
 mod fit;
 mod kept;
 mod list;
+mod listing;
 mod log;
 mod lookup;
 mod manifest;
@@ -35,6 +36,7 @@ mod work;
 use std::path::{Path, PathBuf};
 
 pub use list::ENTRIES;
+pub use listing::missing;
 pub use lookup::{lookup, similar};
 pub use manifest::{MANIFEST, Manifest};
 pub use publish::{Publishing, check_entry, prepare};

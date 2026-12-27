@@ -17,6 +17,6 @@ changes. Read the guide before you change anything: `floon plugin docs`.
 - More in `rights`, `accounts`, `net`, `read` or `write` of `plugin.toml` only works once
   the user allowed it. Tell them to run `floon plugin allow {id}`; do not
   allow it yourself.
-- To share it, see "Publishing it" in the guide, and draw its icon by the rules
-  in "Its icon and pictures" there. Before you publish, ask the
+- To share it, see "Publishing it" in the guide. `floon plugin check` says what is
+  missing; make its icon and pictures by the rules there. Before you publish, ask the
   user: it is public, and in their name.

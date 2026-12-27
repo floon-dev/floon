@@ -155,7 +155,7 @@ pub enum Action {
         #[arg(long, short)]
         follow: bool,
     },
-    /// Check a plugin's manifest and types.
+    /// Check a plugin's manifest and types, and what it needs to be listed.
     Check {
         /// The plugin's folder; or its file in the plugin list, which is
         /// checked against the plugin it names.
@@ -673,14 +673,24 @@ fn check(folders: &Folders, list: &str, named: &Path) -> miette::Result<()> {
     let fetching = || ui::skip("Fetching", "TypeScript, for this first check");
     let is_entry = named.extension().is_some_and(|kind| kind == "json") && named.is_file();
     let checked = if is_entry {
-        plugins::check_entry(folders, list, named, fetching).map(|entry| entry.about)
+        plugins::check_entry(folders, list, named, fetching).map(|entry| (entry.about, Vec::new()))
     } else {
         let folder = checked_folder(named)?;
-        plugins::check(folders, &folder, fetching).map(|manifest| manifest.about)
+        plugins::check(folders, &folder, fetching).map(|manifest| {
+            let missing = plugins::missing(&folder, &manifest.about);
+            (manifest.about, missing)
+        })
     };
     match checked {
-        Ok(about) => {
+        Ok((about, missing)) => {
             ui::step("Right", &format!("{} {}", about.name, about.version));
+            // It works without, and most are for their author alone.
+            if !missing.is_empty() {
+                ui::note("To be listed for others, it still needs:");
+                for what in missing {
+                    ui::note(&format!("- {what}"));
+                }
+            }
             Ok(())
         }
         Err(CheckError::Wrong(wrong)) => {
