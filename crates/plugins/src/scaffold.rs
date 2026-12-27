@@ -63,18 +63,21 @@ pub fn scaffold(folders: &Folders, path: &Path) -> Result<Made, ScaffoldError> {
     Ok(Made { id: PluginId(id), folder: path.canonicalize()? })
 }
 
-/// An id made of what a folder is called.
+/// An id made of what a folder is called. A repository is best called
+/// `floon-plugin-ci-status`: its plugin is `ci-status`.
 fn id_from(name: &str) -> Option<String> {
-    let id: String = name
+    let whole: String = name
         .to_lowercase()
         .chars()
         .map(|c| if c == ' ' || c == '_' || c == '.' { '-' } else { c })
         .collect();
+    let prefix = format!("{}-plugin-", meta::APP_NAME);
+    let id = whole.strip_prefix(&prefix).unwrap_or(&whole);
     let fits = (2..=40).contains(&id.len())
         && id.starts_with(|c: char| c.is_ascii_lowercase())
         && !id.ends_with('-')
         && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
-    fits.then_some(id)
+    fits.then(|| id.to_owned())
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -139,5 +142,23 @@ mod tests {
         assert!(matches!(scaffold(&folders, &path), Err(ScaffoldError::There(_))));
         let named = scaffold(&folders, &folder.path().join("1-ü"));
         assert!(matches!(named, Err(ScaffoldError::Name(_))));
+    }
+
+    #[test]
+    fn a_folder_called_like_its_repository_gives_the_short_id() {
+        let folder = tempfile::tempdir().unwrap();
+        let folders = Folders::within(&folder.path().join("data"), &folder.path().join("logs"));
+        let path = folder.path().join("floon-plugin-ci-status");
+        let made = scaffold(&folders, &path).unwrap();
+        assert_eq!(made.folder, path.canonicalize().unwrap());
+        let manifest = Manifest::read(&made.folder).unwrap();
+        assert_eq!((&*manifest.id.0, &*manifest.about.name), ("ci-status", "Ci status"));
+
+        assert_eq!(id_from("Floon_Plugin_Notes").as_deref(), Some("notes"));
+        // Only as the start of a name, and only when a name is left.
+        assert_eq!(id_from("floon-plugin").as_deref(), Some("floon-plugin"));
+        assert_eq!(id_from("my-floon-plugin-x").as_deref(), Some("my-floon-plugin-x"));
+        assert_eq!(id_from("floon-plugin-"), None);
+        assert_eq!(id_from("floon-plugin-1"), None);
     }
 }

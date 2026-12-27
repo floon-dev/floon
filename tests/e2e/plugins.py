@@ -78,11 +78,11 @@ def life():
         assert (f.project / "early/main.ts").exists()
         f.start()
         f.see("project$")
-        said = f.plugin("new", "ci-status")
+        said = f.plugin("new", "floon-plugin-ci-status")
         assert "Runs" in said and "Read your agents' conversations" in said, said
         f.logs("ci-status", "Projects: project")
-        folder = f.project / "ci-status"
-        assert "Right" in f.plugin("check", "ci-status")
+        folder = f.project / "floon-plugin-ci-status"
+        assert "Right" in f.plugin("check", folder)
         # A change starts it again, soon.
         main = folder / "main.ts"
         began = time.monotonic()
@@ -92,7 +92,7 @@ def life():
         # What does not fit is found before it runs, and what goes wrong
         # says where.
         main.write_text('import { floon } from "floon";\nfloon.call("agent.prompt", { text: 1 });\n')
-        said = f.plugin("check", "ci-status", code=1)
+        said = f.plugin("check", folder, code=1)
         assert "main.ts(2," in said and "not assignable" in said, said
         f.logs("ci-status", "do not fit `agent.prompt`")
         f.logs("ci-status", "main.ts:2")
@@ -105,7 +105,7 @@ def life():
         (folder / "package.json").write_text('{ "dependencies": { "ms": "2.1.3", "@types/ms": "2.1.0" } }')
         main.write_text('import ms from "ms";\nimport "floon";\nconst long: string = ms(60000);\nconsole.log("lasts", long);\n')
         f.logs("ci-status", "lasts 1m", timeout=30)
-        assert "Right" in f.plugin("check", "ci-status")
+        assert "Right" in f.plugin("check", folder)
         main.write_text((REPO / "crates/plugins/template/main.ts").read_text())
         # A manifest that is wrong stops it, and says so.
         manifest = folder / "plugin.toml"

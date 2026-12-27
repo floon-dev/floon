@@ -13,15 +13,16 @@ the guide for the version of floon that prints it (`floon plugin docs`).
 While floon runs, in a window or as a service:
 
 ```sh
-floon plugin new ci-status
+floon plugin new floon-plugin-ci-status
 ```
 
-This makes the folder `ci-status` and turns the plugin on: it works already.
+This makes the plugin `ci-status` in the folder `floon-plugin-ci-status`, which
+is also the best name for its repository, and turns it on: it works already.
 One you wrote without `new`, `floon plugin add <folder>` turns on. Change
 `main.ts`, and floon starts it again by itself. Then, after each change:
 
 ```sh
-floon plugin check ci-status        # the manifest and the types; takes the folder
+floon plugin check                  # the manifest and the types; in the plugin's folder
 floon plugin log ci-status          # whether it started, and what it printed
 floon plugin run ci-status run      # does what a command does
 floon plugin show ci-status checks  # prints what a panel or page shows
@@ -578,7 +579,7 @@ terminal:
 floon plugin search github         # in the plugin list; without a word, all
 floon plugin add ci-status         # from there, by its id
 floon plugin add github.com/you/floon-plugin-ci-status  # from a repository; floon keeps a copy
-floon plugin add ./ci-status       # uses a folder where it is
+floon plugin add ./floon-plugin-ci-status  # uses a folder where it is
 floon plugin update                # all that have a newer version; or name one
 floon plugin list
 floon plugin run ci-status         # its commands; with one, runs it
@@ -615,9 +616,8 @@ for each plugin, which floon writes.
    `categories`, and an [icon and pictures](#its-icon-and-pictures) and a
    `README.md` for its page.
 2. **Push it** to a public repository, over https, with `plugin.toml` at the
-   top. Call it `floon-plugin-` and the plugin's id, such as
-   `floon-plugin-ci-status`: so all see what it is for, and find it. People
-   still add it by its id alone.
+   top. Call it `floon-plugin-` and the plugin's id, as its folder: so all see
+   what it is for, and find it. People still add it by its id alone.
 3. **Publish it** from its folder:
 
 ```sh

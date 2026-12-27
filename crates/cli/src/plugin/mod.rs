@@ -32,7 +32,8 @@ const REFERENCE: &str = include_str!("../../../../docs/develop/protocol-referenc
 pub enum Action {
     /// Make a new plugin, and turn it on.
     New {
-        /// The folder to make, named after the plugin, e.g. ci-status.
+        /// The folder to make, named after the plugin, e.g.
+        /// floon-plugin-ci-status for the plugin ci-status.
         folder: PathBuf,
     },
     /// Search the plugin list; without words, list all of it.
