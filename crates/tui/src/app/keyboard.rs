@@ -445,7 +445,9 @@ impl App {
             KeyCode::Right if unsearched => {
                 self.enter_plugin(index);
             }
-            KeyCode::Tab if matches!(picker.of, Choice::Panels(_)) => self.toggle_panel(index),
+            KeyCode::Char(' ') if unsearched && matches!(picker.of, Choice::Panels(_)) => {
+                self.toggle_panel(index);
+            }
             KeyCode::Tab if matches!(picker.of, Choice::Plugins(_)) => {
                 self.picker = None;
                 self.open_plugins();
@@ -468,6 +470,9 @@ impl App {
                     self.delete_branch(index);
                 }
                 if searched {
+                    // Other rows are under the pointer now: the first that
+                    // was found is lit.
+                    self.keys_lead = true;
                     self.settle_picker(true);
                 }
             }

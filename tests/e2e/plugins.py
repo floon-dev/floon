@@ -1389,13 +1389,22 @@ def tabs():
         arrow = lambda: f.click("▾", within=(115, 150))
         # Database goes, a plugin's comes.
         arrow()
-        f.see("Search panels", "✓  Database", "+  Say1", "Says 1")
-        f.click("✓  Database")
-        f.see("+  Database")
-        f.click("+  Say1")
-        f.see("✓  Say1")
+        # Files shows. Few enough to see at a glance: no search field yet.
+        f.see("✓  Files", "open", "✓  Database", "Say1  Says 1", "Hide tab", "Space hides its tab")
+        assert "Search panels" not in f.screen() and "✓  Say1" not in f.screen(), f.screen()
+        f.key("Down")
+        f.key("Down")
+        f.key("Space")
+        f.see("Show tab", "Space gives it a tab")
+        assert "✓  Database" not in f.screen(), f.screen()
+        # The row under the pointer has the button.
+        x, y = f.find("Say1  Says 1")[0]
+        f.mouse(35, x, y)
+        f.until(lambda: any(at[1] == y for at in f.find("Show tab")), "the button of the row pointed at")
+        f.click("Show tab")
+        f.see("✓  Say1", "Hide tab")
         f.key("Escape")
-        f.gone("Search panels")
+        f.gone("Space hides its tab")
         assert "DB" not in top() and "SAY1" in top(), top()
         # Opened without a tab, one stays behind the others until the next.
         for n in (0, 2):
@@ -1409,11 +1418,16 @@ def tabs():
         assert "SAY2" in top(), top()
         f.click("SAY2", button=2)
         f.see("Keep this tab")
-        f.click("Remove this tab")
+        f.click("Hide this tab")
         f.gone("SAY2")
         # Database without its tab: there while it shows.
         arrow()
+        # What was found is lit, wherever the pointer rests.
+        x, y = f.wait_at("Say1  Says 1")
+        f.mouse(35, x, y)
         f.type("data")
+        f.gone("Says 1")
+        f.see("Show tab")
         f.key("Enter")
         f.see("DB")
         f.click("GIT")

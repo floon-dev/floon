@@ -297,7 +297,7 @@ impl App {
                 Some(Hit::PickerRow(index)) if button == CtButton::Left => {
                     self.choose_in_picker(index);
                 }
-                Some(Hit::PickerCheck(index)) if button == CtButton::Left => {
+                Some(Hit::PanelTab(index)) if button == CtButton::Left => {
                     self.toggle_panel(index);
                 }
                 Some(Hit::ManagePlugins) => {
@@ -316,7 +316,7 @@ impl App {
                             .map(|grab| Drag::PickerScrollbar { grab });
                     }
                 }
-                Some(Hit::Overlay | Hit::PickerRow(_) | Hit::PickerCheck(_)) => {}
+                Some(Hit::Overlay | Hit::PickerRow(_) | Hit::PanelTab(_)) => {}
                 _ => self.picker = None,
             }
             return false;
@@ -541,7 +541,7 @@ impl App {
             }
             Hit::MenuItem(_)
             | Hit::PickerRow(_)
-            | Hit::PickerCheck(_)
+            | Hit::PanelTab(_)
             | Hit::ManagePlugins
             | Hit::PickerScrollbar
             | Hit::FetchBranches

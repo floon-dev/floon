@@ -196,7 +196,7 @@ impl App {
             MenuEntry::new(label, Action::Command(command.into()))
         };
         let keep = (!is_kept).then(|| entry("Keep this tab", true));
-        let remove = removes.then(|| entry("Remove this tab", false));
+        let remove = removes.then(|| entry("Hide this tab", false));
         let choose = MenuEntry::new("Choose your tabs…", Action::ListPanels);
         keep.into_iter().chain(remove).chain([choose]).collect()
     }

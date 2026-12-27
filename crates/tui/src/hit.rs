@@ -144,8 +144,8 @@ pub enum Hit {
     MissingFolder(ProjectId),
     /// Index into the picker's rows.
     PickerRow(usize),
-    /// Whether the panel of a row has a tab.
-    PickerCheck(usize),
+    /// Gives the panel of a row a tab, or takes it.
+    PanelTab(usize),
     /// The way from the list of what plugins do to the Plugins dialog.
     ManagePlugins,
     /// The picker's scrollbar.
@@ -780,7 +780,7 @@ impl Hit {
             | Self::PaneBody(_)
             | Self::MenuItem(_)
             | Self::PickerRow(_)
-            | Self::PickerCheck(_)
+            | Self::PanelTab(_)
             | Self::SwitcherRow(_)
             | Self::Starter(_)
             | Self::FileTree

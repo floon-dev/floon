@@ -45,8 +45,13 @@ const MIN_ROWS: u16 = 8;
 /// Columns of the list of panels, and its fewest rows.
 const PANELS_WIDTH: u16 = 46;
 const MIN_PANELS: u16 = 3;
-/// Rows besides the list: frame, search, blank, blank, footer.
-const CHROME: u16 = 6;
+/// Up to so many panels are seen at a glance: without the search field, until
+/// something is typed.
+const GLANCE: u16 = 8;
+/// Rows besides the list: frame, blank, footer; and the search field with the
+/// blank below it.
+const CHROME: u16 = 4;
+const SEARCH: u16 = 2;
 /// Columns between the frame and the content.
 const PAD_X: u16 = 2;
 
@@ -401,7 +406,7 @@ impl Picker {
     pub fn base_area(&self, screen: Rect) -> Rect {
         let (width, rows) = self.size;
         let width = width.min(screen.width.saturating_sub(8));
-        let height = (rows + CHROME).min(screen.height.saturating_sub(4));
+        let height = (rows + self.above() + CHROME).min(screen.height.saturating_sub(4));
         match self.of {
             Choice::Panels(at) => {
                 let x = at.x.min(screen.right().saturating_sub(width));
@@ -412,10 +417,16 @@ impl Picker {
         }
     }
 
+    /// Rows over the list: the search field's, where it has one.
+    fn above(&self) -> u16 {
+        let glance = matches!(self.of, Choice::Panels(_)) && self.size.1 <= GLANCE;
+        if glance && self.query.value().is_empty() { 0 } else { SEARCH }
+    }
+
     /// How many rows of the list show at once.
     #[must_use]
     pub fn rows(&self, screen: Rect) -> usize {
-        usize::from(self.base_area(screen).height.saturating_sub(CHROME))
+        usize::from(self.base_area(screen).height.saturating_sub(self.above() + CHROME))
     }
 
     /// Scrolls the list by `delta` rows, within its `total`; the
@@ -453,7 +464,7 @@ impl Picker {
         match hover {
             Some(
                 Hit::PickerRow(index)
-                | Hit::PickerCheck(index)
+                | Hit::PanelTab(index)
                 | Hit::BranchHistory(index)
                 | Hit::BranchDelete(index),
             ) => index,
@@ -467,8 +478,9 @@ impl Picker {
     pub fn track(&self, screen: Rect) -> Rect {
         let area = self.area(screen);
         let inner = area.inner(Margin::new(PAD_X, 1));
-        let height = inner.height.saturating_sub(4);
-        Rect::new(area.right().saturating_sub(2), inner.y + 2, 1, height)
+        let above = self.above();
+        let height = inner.height.saturating_sub(above + 2);
+        Rect::new(area.right().saturating_sub(2), inner.y + above, 1, height)
     }
 
     /// How far the list of `total` rows is scrolled, `rows` of them shown.
@@ -513,7 +525,8 @@ impl Picker {
     }
 }
 
-/// Draws the picker; returns where the search field's cursor is.
+/// Draws the picker; returns where the search field's cursor is, if it has
+/// one.
 pub fn render(
     picker: &Picker,
     screen: Rect,
@@ -536,16 +549,18 @@ pub fn render(
     if inner.height < 4 {
         return None;
     }
-    let cursor = search_field(picker, Rect { height: 1, ..inner }, buf, ctx);
+    let above = picker.above();
+    let field = Rect { height: 1, ..inner };
+    let cursor = (above > 0).then(|| search_field(picker, field, buf, ctx));
 
     let entries = picker.entries(ctx);
-    let list = Rect { y: inner.y + 2, height: inner.height.saturating_sub(4), ..inner };
+    let list = Rect { y: inner.y + above, height: inner.height.saturating_sub(above + 2), ..inner };
     if entries.is_empty() {
         let text = nothing(picker);
         put(buf, list.x + 2, list.y, text, ctx.theme.muted, list.right());
         // Below the plugins is the way to turn one on.
         if !matches!(picker.of, Choice::Plugins(_)) {
-            return Some(cursor);
+            return cursor;
         }
     }
     let columns = match &picker.of {
@@ -579,8 +594,7 @@ pub fn render(
                 start_row(row, ctx.theme.icons.plugin, plugin_list::NAME, buf, ctx);
             }
             Entry::Panel(_) | Entry::PluginPanel(..) => {
-                hits.add(row, Hit::PickerRow(index));
-                panel_list::row(row, (index, entry), buf, ctx, hits);
+                panel_list::row(row, entry, index == highlighted, buf, ctx);
             }
             Entry::PluginCommand(..)
             | Entry::PluginView(..)
@@ -604,27 +618,41 @@ pub fn render(
         if index == highlighted {
             lift_text(buf, row, ctx.theme.highlight);
         }
-        if entry.is_choice() && !matches!(entry, Entry::Panel(_) | Entry::PluginPanel(..)) {
+        if entry.is_choice() {
             hits.add(row, Hit::PickerRow(index));
         }
-        // The lit branch's own buttons, over its row's end.
-        if index == highlighted
-            && let Entry::Branch(place, _) = entry
-        {
-            branches::row_buttons(row, index, *place, buf, ctx, hits);
+        if index == highlighted {
+            lit_buttons(row, (index, entry), buf, ctx, hits);
         }
     }
 
     list_track(picker, (entries.len(), usize::from(list.height)), screen, buf, ctx, hits);
 
-    let footer = footer(picker, &entries, usize::from(list.height));
+    let footer = footer(picker, &entries, usize::from(list.height), ctx);
     let line = Rect { y: inner.bottom() - 1, height: 1, ..inner };
     let end = match picker.of {
         Choice::Plugins(_) => PluginChoice::manage_button(line, buf, ctx, hits).saturating_sub(2),
         _ => line.right(),
     };
     put(buf, line.x + 2, line.y, &footer, ctx.theme.muted, end);
-    Some(cursor)
+    cursor
+}
+
+/// The lit row's own buttons, over its end.
+fn lit_buttons(
+    row: Rect,
+    (index, entry): (usize, &Entry<'_>),
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
+    match entry {
+        Entry::Branch(place, _) => branches::row_buttons(row, index, *place, buf, ctx, hits),
+        Entry::Panel(_) | Entry::PluginPanel(..) => {
+            panel_list::button(row, (index, entry), buf, ctx, hits);
+        }
+        _ => {}
+    }
 }
 
 fn title(picker: &Picker, ctx: &ViewContext<'_>) -> String {
@@ -736,7 +764,7 @@ fn branch_entries<'a>(branches: &'a Branches, query: &'a str) -> Vec<Entry<'a>> 
 
 /// How much there is, and how to get at the rest, or what keys do: below
 /// the list, which shows `rows` of the `entries` at once.
-fn footer(picker: &Picker, entries: &[Entry<'_>], rows: usize) -> String {
+fn footer(picker: &Picker, entries: &[Entry<'_>], rows: usize, ctx: &ViewContext<'_>) -> String {
     let (counted, one, many) = match &picker.of {
         Choice::NewTab(_) => {
             let sessions = entries
@@ -749,7 +777,10 @@ fn footer(picker: &Picker, entries: &[Entry<'_>], rows: usize) -> String {
             (branches.count(), "branch", "branches")
         }
         Choice::Plugins(choice) => return choice.footer(picker.query.value(), entries),
-        Choice::Panels(_) => return "✓ has a tab · press Tab to change it".to_owned(),
+        Choice::Panels(_) => {
+            let lit = entries.get(picker.lit(ctx.hover));
+            return panel_list::footer(lit, !picker.query.value().is_empty(), ctx);
+        }
     };
     let counted = format!("{counted} {}", if counted == 1 { one } else { many });
     match &picker.of {

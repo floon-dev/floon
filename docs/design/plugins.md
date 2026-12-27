@@ -313,7 +313,8 @@ Installing one adds nothing to a menu, a bar or the tabs.
   what it has to say; what was used last comes first, and a search goes
   through all commands, pages and panels.
 - **The tabs of the right panel are the user's.** **▾** behind them lists all
-  there are, floon's own too: whoever has no database removes that tab. A
+  there are, floon's own too, and the chosen row offers to hide or show its
+  tab: whoever has no database hides that one. A
   plugin's panel opened without a tab gets one behind the others, until
   another is opened.
 - **The bottom bar has one message of plugins,** the most important. The list

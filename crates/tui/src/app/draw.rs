@@ -218,11 +218,6 @@ impl App {
                     self.tools.plugins.shown(spot)?.point_hint(block, point).map(Cow::Owned)
                 }
                 Hit::PickerRow(index) => self.picker_hint(index).map(Cow::Borrowed),
-                Hit::PickerCheck(index) => {
-                    let tab = self.picker.as_ref()?.panel_at(index, &self.view_context())?;
-                    let kept = self.view.tool_tabs().contains(&tab);
-                    Some(Cow::Borrowed(if kept { "Remove its tab" } else { "Give it a tab" }))
-                }
                 _ => hit.hint().map(Cow::Borrowed),
             }
         })
