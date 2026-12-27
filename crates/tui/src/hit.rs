@@ -279,6 +279,8 @@ pub enum PluginHit {
     Stop(usize),
     /// The button of a row's menu.
     More(usize),
+    /// A point of a chart: the block it is in, and its place there.
+    Point(usize, usize),
     /// A page's scrollbar; the panel's is [`Hit::ToolScrollbar`].
     Scrollbar,
 }
@@ -811,7 +813,7 @@ impl Hit {
             // Labelled where they are.
             | Self::Connection(_)
             | Self::PluginPanel(false)
-            | Self::Plugin(_, PluginHit::Area | PluginHit::Stop(_))
+            | Self::Plugin(_, PluginHit::Area | PluginHit::Stop(_) | PluginHit::Point(..))
             | Self::PluginMark(_)
             | Self::Question(_)
             | Self::PluginsDialog(_)

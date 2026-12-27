@@ -536,6 +536,8 @@ export interface Methods {
     action: string;
     plugin: PluginId;
     project: ProjectId;
+    /** What the user typed, for a field. */
+    text?: string | null;
     /** Its id within the plugin. */
     view: string;
   }; result: PluginRan };
@@ -784,6 +786,16 @@ export interface Methods {
     session: string;
     tool: string;
   }; result: ImageData };
+  /**
+   * Reads what the agent did in a saved session of `project`, one of `agent.sessions`: when it worked, with which tokens, and what was committed meanwhile. Asked again, it reads only what came since; ask again once the session's `updated` changed.
+   * Needs the right `agents.read`.
+   * Fails with `not_found`.
+   */
+  "agent.read_work": { params: {
+    agent: AgentKind;
+    project: ProjectId;
+    session: string;
+  }; result: SessionWork };
   /**
    * Reads a file that came with a prompt, a `PromptFile.id`. Only from paired devices, and only while floon keeps it.
    * Needs the right `agents.read`.
@@ -1516,6 +1528,8 @@ export interface Calls {
     /** As the plugin named it. */
     action: string;
     project: ProjectId;
+    /** What the user typed, for a field. */
+    text?: string | null;
     /** Its id. */
     view: string;
   }; result: PluginRan };
@@ -1962,6 +1976,13 @@ export type Command = {
     pane: PaneId;
     session: string;
     tool: string;
+  };
+} | {
+  method: "agent.read_work";
+  params: {
+    agent: AgentKind;
+    project: ProjectId;
+    session: string;
   };
 } | {
   method: "files.find";
@@ -3501,6 +3522,27 @@ export type PluginBlock = {
   rows: Array<PluginCells>;
   type: "table";
 } | {
+  choices?: Array<PluginChoice>;
+  search?: PluginSearch | null;
+  type: "filters";
+} | {
+  figures: Array<PluginFigure>;
+  type: "figures";
+} | {
+  /**
+   * The points follow each other, such as days: columns side by
+   * side, those of the last where not all have room. Else each is
+   * a bar in a line of its own.
+   */
+  over_time?: boolean;
+  points: Array<PluginPoint>;
+  /**
+   * What its amounts are of, e.g. `Agents` and `You`: a color each,
+   * and named below it where there are several.
+   */
+  series: Array<string>;
+  type: "chart";
+} | {
   /** From 0 to 1; without it, no one knows. */
   done?: number | null;
   title?: string | null;
@@ -3521,6 +3563,15 @@ export type PluginCells = {
   actions?: Array<PluginAction>;
   /** One for each column. */
   cells: Array<string>;
+};
+
+/** Several things of which one is chosen. */
+export type PluginChoice = {
+  /** The place of the one that is chosen. */
+  chosen?: number | null;
+  options: Array<PluginAction>;
+  /** What is chosen, e.g. `Project`. */
+  title: string;
 };
 
 /** A column of a table. */
@@ -3557,6 +3608,16 @@ export type PluginField = {
   title: string;
   /** What it says before the user changed it. */
   value?: PluginValue | null;
+};
+
+/** A number that stands out. */
+export type PluginFigure = {
+  /** More about it, less visible. */
+  detail?: string | null;
+  /** What it is, in a word or two. */
+  title: string;
+  /** As it reads, e.g. `6 h 40`. */
+  value: string;
 };
 
 /** A plugin a search found. */
@@ -3637,6 +3698,23 @@ export type PluginPage = {
 /** Where a view shows. */
 export type PluginPlace = "panel" | "tab";
 
+/** A column or a bar of a chart. */
+export type PluginPoint = {
+  /**
+   * What choosing it does, by the plugin's name for it. Only with a
+   * pointer: there has to be another way to the same.
+   */
+  action?: string | null;
+  /** How much, as it reads, e.g. `2 h 50`. */
+  detail?: string | null;
+  /** More about it, told where the user points at it. */
+  hint?: string | null;
+  /** What it is, e.g. `Mon`: short in a chart over time. */
+  title: string;
+  /** How much, for each of the chart's series; they add up. */
+  values: Array<number>;
+};
+
 /** What a plugin asks the user. */
 export type PluginQuestion = {
   /** What yes is called, e.g. `Merge`. */
@@ -3651,6 +3729,11 @@ export type PluginQuestion = {
 
 /** What came of a command, or of something chosen in a view. */
 export type PluginRan = {
+  /**
+   * Text for the user to paste elsewhere: the interface puts it on
+   * their clipboard.
+   */
+  copy?: string | null;
   /** Said to the user, in one line; nothing where that shows by itself. */
   message?: string | null;
   /**
@@ -3759,6 +3842,8 @@ export type PluginRequest = {
     action: string;
     plugin: PluginId;
     project: ProjectId;
+    /** What the user typed, for a field. */
+    text?: string | null;
     /** Its id within the plugin. */
     view: string;
   };
@@ -3800,6 +3885,25 @@ export type PluginRow = {
    */
   status?: PluginTone | null;
   title: string;
+};
+
+/** A field the user types into, to find something. */
+export type PluginSearch = {
+  /**
+   * The plugin's name for what typing does, which it is told with the
+   * text. Asked for again only once it is done: then with what the field
+   * says by then.
+   */
+  action: string;
+  /** How much was found, e.g. `12 of 75`. */
+  found?: string | null;
+  /** What it is for, while empty, e.g. `Search tasks`. */
+  hint?: string | null;
+  /**
+   * What is looked for now. An interface shows what the user types at
+   * once, and this where they are not typing.
+   */
+  text?: string;
 };
 
 /** Something about a plugin the user may set. */
@@ -4285,6 +4389,22 @@ export type SessionSync = {
   /** Why its last sync failed, until one works. */
   problem?: string | null;
   progress: SyncProgress;
+};
+
+/** The work in a session, from its first prompt on. */
+export type SessionWork = {
+  /**
+   * The user's commits in the session's repository from its start until
+   * a day after its end, and those its agent made in others; in order.
+   * Only for clients with the right `git.read`.
+   */
+  commits: Array<WorkCommit>;
+  /**
+   * When the agent worked, in order. Between two of them it waited: for
+   * a prompt, or for an answer. One ends with each commit, and the next
+   * goes on from there.
+   */
+  stretches: Array<WorkStretch>;
 };
 
 /** A value set, and the value it replaces as it was read, if known whole. */
@@ -4979,6 +5099,62 @@ export type WebAppHere = {
  * the focus, they see there what agents ask, and no phone is told.
  */
 export type WindowUse = "used" | "focused" | "left";
+
+/** A commit made while a session went on. */
+export type WorkCommit = {
+  /**
+   * When it was made, in milliseconds since 1970: a stretch that led to
+   * it has ended by then.
+   */
+  at: number;
+  /**
+   * Whether the session's agent made it, and not the user by hand or
+   * another session.
+   */
+  by_agent: boolean;
+  /** Its full hash. */
+  id: string;
+  /** Lines added and removed. */
+  lines: number;
+  /** The whole message, unless it is very long. */
+  message: string;
+};
+
+/** A time an agent worked without a pause. */
+export type WorkStretch = {
+  /** In milliseconds since 1970. */
+  began: number;
+  /** The git branch, where the agent records it. */
+  branch?: string | null;
+  /** In milliseconds since 1970. */
+  ended: number;
+  /**
+   * The start of the prompt it began with; none where the agent went on
+   * after an answer or a commit, or by itself.
+   */
+  prompt?: string | null;
+  /** What the models read and wrote, helpers (subagents) included. */
+  tokens: Array<WorkTokens>;
+};
+
+/** The tokens of requests to one model that sent about as much each. */
+export type WorkTokens = {
+  /** Sent, from a cache. */
+  cache_read: number;
+  /** Sent and kept in a cache. */
+  cache_write: number;
+  /** Those of `cache_write` kept for an hour, which costs more. */
+  cache_write_hour: number;
+  /** Sent, and not from a cache. */
+  input: number;
+  /** As the agent names it, e.g. `claude-opus-5-5`. */
+  model: string;
+  /** Written, its thinking included. */
+  output: number;
+  /** Whose it is, where the agent says: `OpenCode` has many. */
+  provider?: string | null;
+  requests: number;
+};
 
 /**
  * The projects with their tabs and panes: the document the user arranged,

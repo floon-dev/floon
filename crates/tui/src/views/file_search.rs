@@ -10,7 +10,7 @@ use protocol::{Command, FileMatch, Found, RequestId};
 use ratatui::{
     buffer::Buffer,
     layout::{Position, Rect},
-    style::{Modifier, Style},
+    style::{Color, Modifier, Style},
 };
 
 use super::{ViewContext, file_icons, fill_rounded, lift_text, put, text_width};
@@ -212,6 +212,8 @@ pub fn render_field(
         count: count.as_deref(),
         typing,
         hit: Hit::FileSearch,
+        idle: None,
+        outside: ctx.theme.bar_color(),
     };
     search.cursor = field.render(row, buf, ctx, hits);
 }
@@ -227,6 +229,10 @@ pub struct SearchField<'a> {
     /// Whether it has the keys.
     pub typing: bool,
     pub hit: Hit,
+    /// How it looks while empty; none for the ground it is on.
+    pub idle: Option<Style>,
+    /// The color of the ground.
+    pub outside: Color,
 }
 
 impl SearchField<'_> {
@@ -239,11 +245,12 @@ impl SearchField<'_> {
         ctx: &ViewContext<'_>,
         hits: &mut HitMap,
     ) -> Option<Position> {
-        let outside = ctx.theme.bar_color();
         if self.typing || !self.input.value().trim().is_empty() {
-            fill_rounded(buf, row, ctx.theme.active, outside);
+            fill_rounded(buf, row, ctx.theme.active, self.outside);
         } else if ctx.hovered(self.hit) {
-            fill_rounded(buf, row, ctx.theme.hover, outside);
+            fill_rounded(buf, row, ctx.theme.hover, self.outside);
+        } else if let Some(style) = self.idle {
+            fill_rounded(buf, row, style, self.outside);
         }
         hits.add(row, self.hit);
         let right = row.right().saturating_sub(1);

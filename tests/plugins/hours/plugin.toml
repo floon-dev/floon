@@ -1,0 +1,18 @@
+id = "hours"
+name = "Hours"
+description = "Shows when agents worked, in figures and a chart, and copies it"
+version = "1.0.0"
+protocol = 3
+main = "main.ts"
+start = "when_used"
+
+rights = ["workspace.read", "agents.read", "git.read"]
+
+author = "floon"
+license = "MIT"
+categories = ["agents"]
+
+[[views]]
+id = "hours"
+title = "Hours"
+place = "tab"

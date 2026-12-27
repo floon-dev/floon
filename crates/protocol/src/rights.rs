@@ -368,6 +368,7 @@ impl Command {
             Self::WatchConversations { .. }
             | Self::ReadEarlier { .. }
             | Self::ReadImage { .. }
+            | Self::ReadWork { .. }
             | Self::ReadAttachment { .. } => Right::AgentsRead,
             Self::SetNotifications { .. }
             | Self::Prompt { .. }

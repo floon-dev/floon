@@ -8,6 +8,7 @@
 
 mod conversation;
 mod saved;
+mod work;
 
 use std::{
     io,
@@ -23,6 +24,7 @@ use super::{
     Agent, Form, FormKeys, Snapshot, Transcript,
     form::{self, FormQuestion, Opener},
     steps::{Lines, StepsTranscript},
+    work::{LinesReader, WorkReader},
 };
 use crate::history::{SessionFiles, clean, folder_list, json_lines, open_database, read_tail};
 
@@ -75,6 +77,17 @@ impl Agent for Codex {
         path.is_file().then(|| {
             Box::new(StepsTranscript::<Rollout>::new(id, Lines::new(path))) as Box<dyn Transcript>
         })
+    }
+
+    fn work(&self, id: &str) -> Option<Box<dyn WorkReader>> {
+        let database = home().and_then(|home| database(&home))?;
+        let path = rollout(&database, id).ok()?.filter(|path| path.is_file())?;
+        let id = id.to_owned();
+        Some(Box::new(LinesReader::<work::Lines>::new(path, move || {
+            work::helpers(&database, &id)
+                .inspect_err(|err| tracing::debug!(%err, "cannot read the helpers of Codex"))
+                .unwrap_or_default()
+        })))
     }
 
     fn form(&self, id: &str) -> Option<Form> {

@@ -18,6 +18,13 @@ const MOST_COLUMNS: usize = 20;
 const MOST_ACTIONS: usize = 20;
 const MOST_MARKS: usize = 500;
 const MOST_FIELDS: usize = 12;
+const MOST_FIGURES: usize = 12;
+/// Choices beside each other, and what each is between.
+const MOST_CHOICES: usize = 8;
+const MOST_OPTIONS: usize = 50;
+const MOST_SERIES: usize = 6;
+/// Points of a chart.
+const MOST_POINTS: usize = 400;
 /// Characters of a line, and of a paragraph.
 const LINE: usize = 300;
 const TEXT: usize = 10_000;
@@ -77,6 +84,12 @@ pub(crate) fn message(mut said: String) -> String {
     said.trim().to_owned()
 }
 
+/// What the user typed into a field of a plugin's.
+pub(crate) fn typed(mut said: String) -> String {
+    line(&mut said, LINE);
+    said
+}
+
 pub(crate) fn content(mut content: PluginContent) -> Result<PluginContent, String> {
     let blocks = match &mut content {
         PluginContent::Failed(why) => {
@@ -87,6 +100,7 @@ pub(crate) fn content(mut content: PluginContent) -> Result<PluginContent, Strin
     };
     at_most("blocks", blocks.len(), MOST_BLOCKS)?;
     let mut all_rows = 0;
+    let mut fields = 0;
     for block in blocks {
         match block {
             PluginBlock::Heading { text } => line(text, LINE),
@@ -123,6 +137,48 @@ pub(crate) fn content(mut content: PluginContent) -> Result<PluginContent, Strin
                 *done = done.map(|done| if done.is_nan() { 0.0 } else { done.clamp(0.0, 1.0) });
             }
             PluginBlock::Buttons { buttons } => actions(buttons)?,
+            PluginBlock::Filters { search, choices } => {
+                if let Some(search) = search {
+                    fields += 1;
+                    at_most("fields to search in", fields, 1)?;
+                    line(&mut search.text, LINE);
+                    search.hint.iter_mut().for_each(|hint| line(hint, LINE));
+                    search.found.iter_mut().for_each(|found| line(found, MARK));
+                }
+                at_most("choices", choices.len(), MOST_CHOICES)?;
+                for choice in choices {
+                    line(&mut choice.title, LINE);
+                    at_most("options of a choice", choice.options.len(), MOST_OPTIONS)?;
+                    for option in &mut choice.options {
+                        line(&mut option.title, LINE);
+                    }
+                    choice.chosen = choice.chosen.filter(|chosen| *chosen < choice.options.len());
+                }
+            }
+            PluginBlock::Figures { figures } => {
+                at_most("figures", figures.len(), MOST_FIGURES)?;
+                for figure in figures {
+                    line(&mut figure.title, LINE);
+                    line(&mut figure.value, LINE);
+                    figure.detail.iter_mut().for_each(|detail| line(detail, LINE));
+                }
+            }
+            PluginBlock::Chart { series, points, .. } => {
+                at_most("series", series.len(), MOST_SERIES)?;
+                at_most("points", points.len(), MOST_POINTS)?;
+                for name in series.iter_mut() {
+                    line(name, LINE);
+                }
+                for point in points {
+                    line(&mut point.title, LINE);
+                    point.detail.iter_mut().for_each(|detail| line(detail, LINE));
+                    point.hint.iter_mut().for_each(|hint| line(hint, LINE));
+                    point.values.resize(series.len(), 0.0);
+                    for value in &mut point.values {
+                        *value = if value.is_finite() { value.max(0.0) } else { 0.0 };
+                    }
+                }
+            }
         }
     }
     Ok(content)
@@ -170,7 +226,7 @@ pub(crate) fn question(mut asked: PluginQuestion) -> Result<PluginQuestion, Stri
 
 #[cfg(test)]
 mod tests {
-    use protocol::{PluginCells, PluginColumn, PluginField, PluginRow, PluginValue};
+    use protocol::{PluginCells, PluginColumn, PluginField, PluginPoint, PluginRow, PluginValue};
 
     use super::*;
 
@@ -187,6 +243,14 @@ mod tests {
                 rows: vec![PluginCells { cells: vec!["1".into()], ..PluginCells::default() }],
             },
             PluginBlock::Progress { title: None, done: Some(f32::NAN) },
+            PluginBlock::Chart {
+                series: vec!["Agents".into(), "You".into()],
+                points: vec![
+                    PluginPoint { values: vec![f64::NAN], ..PluginPoint::default() },
+                    PluginPoint { values: vec![-1.0, 2.0, 3.0], ..PluginPoint::default() },
+                ],
+                over_time: true,
+            },
         ];
         let Ok(PluginContent::Blocks(blocks)) = content(PluginContent::Blocks(blocks)) else {
             panic!("refused")
@@ -199,6 +263,10 @@ mod tests {
         let PluginBlock::Table { rows, .. } = &blocks[2] else { panic!() };
         assert_eq!(rows[0].cells, ["1", ""]);
         assert!(matches!(blocks[3], PluginBlock::Progress { done: Some(done), .. } if done == 0.0));
+
+        let PluginBlock::Chart { points, .. } = &blocks[4] else { panic!() };
+        assert_eq!(points[0].values, [0.0, 0.0]);
+        assert_eq!(points[1].values, [0.0, 2.0]);
 
         let many = vec![PluginRow::default(); MOST_ROWS / 2 + 1];
         let list = || PluginBlock::List { rows: many.clone(), empty: None };

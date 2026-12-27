@@ -42,6 +42,7 @@ mod topic;
 mod updates;
 mod visits;
 pub mod wire;
+mod work;
 
 pub use account::{AccountFetch, AccountRequest, Fetched};
 pub use activity::{Activity, AgentActivity, AgentState, PaneActivity, Question, QuestionPart};
@@ -86,9 +87,9 @@ pub use methods::{Method, method};
 pub use model::{PluginId, PluginPage, PluginView, SyncMode};
 pub use overview::{Overview, Summary};
 pub use plugin_ui::{
-    PluginAction, PluginAnswered, PluginAsks, PluginBlock, PluginCells, PluginColumn,
-    PluginContent, PluginField, PluginMark, PluginMarkAt, PluginQuestion, PluginRow, PluginTone,
-    PluginViewIn, ShownView, UiRequest,
+    PluginAction, PluginAnswered, PluginAsks, PluginBlock, PluginCells, PluginChoice, PluginColumn,
+    PluginContent, PluginField, PluginFigure, PluginMark, PluginMarkAt, PluginPoint,
+    PluginQuestion, PluginRow, PluginSearch, PluginTone, PluginViewIn, ShownView, UiRequest,
 };
 pub use plugins::{
     ListedPlugin, Plugin, PluginAbout, PluginAccess, PluginAdded, PluginCall, PluginCategory,
@@ -112,3 +113,4 @@ pub use updates::{Managed, UpdateProgress, UpdateRequest, Updates};
 pub use visits::{
     FloonId, Joining, Notice, Pairing, VisitRequest, VisitedFloon, Visits, WebAppHere,
 };
+pub use work::{SessionWork, WorkCommit, WorkStretch, WorkTokens};

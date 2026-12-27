@@ -51,6 +51,7 @@ mod terminals;
 pub mod testing;
 mod waiting;
 mod wire;
+mod work;
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -198,6 +199,7 @@ pub fn start_with(
         monitor: Monitor::default(),
         observer,
         scanner,
+        work_books: work::WorkBooks::default(),
         writer,
         folders,
         search,
@@ -289,6 +291,8 @@ struct Engine {
     monitor: Monitor,
     observer: Worker<Processes, Observation>,
     scanner: Worker<History, AgentSessions>,
+    /// Reads what agents did in saved sessions, for who asks.
+    work_books: work::WorkBooks,
     writer: Worker<(), Result<(), StateError>>,
     /// Folders shown in file browsers.
     folders: Folders,
@@ -605,6 +609,9 @@ impl Engine {
             Command::ReadImage { pane, session, tool, index } => {
                 let index = usize::try_from(index).unwrap_or(usize::MAX);
                 self.read_more(due, pane, session, Wants::Image(tool, index));
+            }
+            Command::ReadWork { project, agent, session } => {
+                self.read_work(due, project, agent, &session);
             }
             Command::File(op) => file_ops::file_op(due, op),
             Command::FindFiles { roots, query } => {

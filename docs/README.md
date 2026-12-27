@@ -27,6 +27,8 @@ What floon is and how to install it is in the [README](../README.md).
   floon: keys, pairing, encryption, the relay
 - [Conversations](design/conversations.md): how floon reads agents, and what
   the app shows of them
+- [What agents did](design/work.md): when they worked, with which tokens, and
+  what they committed
 - [Web apps](design/web-apps.md): a project's web app, opened on the phone
 - [Notifications](design/notifications.md): when the phone is told, and what
   the push service sees

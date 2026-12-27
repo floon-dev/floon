@@ -6,8 +6,8 @@ use std::{sync::Arc, time::Duration};
 use miette::miette;
 use model::PluginView;
 use protocol::{
-    Answer, Command, Plugin, PluginAction, PluginBlock, PluginCells, PluginColumn, PluginContent,
-    PluginRequest, PluginRow, PluginTone, PluginViewIn,
+    Answer, Command, Plugin, PluginAction, PluginBlock, PluginCells, PluginChoice, PluginColumn,
+    PluginContent, PluginPoint, PluginRequest, PluginRow, PluginSearch, PluginTone, PluginViewIn,
 };
 use tokio::time::Instant;
 
@@ -24,6 +24,8 @@ const SHOWS: Duration = Duration::from_secs(30);
 const FOLLOWS: Duration = Duration::from_millis(500);
 /// Between a row and what is chosen in its menu, in what the user names.
 const OF: &str = " > ";
+/// Before what is typed into a view's field, in what the user names.
+const TYPED: char = '/';
 
 /// Lists the views of `plugin`.
 pub fn list(plugin: &Plugin) {
@@ -87,8 +89,9 @@ pub async fn show(
     })??;
     for title in chosen.titles {
         let content = floon.shown.clone().unwrap_or_else(nothing);
-        let action = find(&content, title)?.to_owned();
-        let act = PluginRequest::Act { at: at.clone(), action };
+        let (action, text) = find(&content, title)?;
+        let (action, text) = (action.to_owned(), text.map(ToOwned::to_owned));
+        let act = PluginRequest::Act { at: at.clone(), action, text };
         let Answer::PluginRan(ran) = floon.ask_plugin(request(act), &mut chosen.answers).await?
         else {
             return Err(miette!("Nothing was done"));
@@ -127,6 +130,10 @@ fn choices(content: &PluginContent) -> Vec<(String, &str)> {
             PluginBlock::Buttons { buttons } => {
                 all.extend(buttons.iter().map(|one| (one.title.clone(), &*one.action)));
             }
+            PluginBlock::Filters { choices, .. } => {
+                let options = choices.iter().flat_map(|choice| &choice.options);
+                all.extend(options.map(|one| (one.title.clone(), &*one.action)));
+            }
             PluginBlock::List { rows, .. } => {
                 for PluginRow { title, action, actions, .. } in rows {
                     of_row(&mut all, title, action.as_deref(), actions);
@@ -140,6 +147,8 @@ fn choices(content: &PluginContent) -> Vec<(String, &str)> {
             }
             PluginBlock::Heading { .. }
             | PluginBlock::Text { .. }
+            | PluginBlock::Figures { .. }
+            | PluginBlock::Chart { .. }
             | PluginBlock::Progress { .. } => {}
         }
     }
@@ -156,11 +165,23 @@ fn of_row<'a>(
     all.extend(menu.iter().map(|one| (format!("{title}{OF}{}", one.title), &*one.action)));
 }
 
-/// The plugin's name for what `chosen` names.
-fn find<'a>(content: &'a PluginContent, chosen: &str) -> miette::Result<&'a str> {
+/// The plugin's name for what `chosen` names, and what is typed there.
+fn find<'a, 'b>(
+    content: &'a PluginContent,
+    chosen: &'b str,
+) -> miette::Result<(&'a str, Option<&'b str>)> {
     let all = choices(content);
     if let Some((_, action)) = all.iter().find(|(title, _)| title == chosen) {
-        return Ok(action);
+        return Ok((action, None));
+    }
+    if let (Some(typed), PluginContent::Blocks(blocks)) = (chosen.strip_prefix(TYPED), content) {
+        let field = blocks.iter().find_map(|block| match block {
+            PluginBlock::Filters { search, .. } => search.as_ref(),
+            _ => None,
+        });
+        if let Some(search) = field {
+            return Ok((&search.action, Some(typed)));
+        }
     }
     let there: Vec<_> = all.iter().take(20).map(|(title, _)| format!("\"{title}\"")).collect();
     let there = if there.is_empty() {
@@ -194,6 +215,14 @@ fn text(blocks: &[PluginBlock]) -> String {
                 lines
                     .push([title.as_deref().unwrap_or_default(), &far].join(" ").trim().to_owned());
             }
+            PluginBlock::Filters { search, choices } => {
+                lines.extend(filters(search.as_ref(), choices));
+            }
+            PluginBlock::Figures { figures } => lines.extend(figures.iter().map(|figure| {
+                let detail = figure.detail.as_ref().map(|detail| format!("  {detail}"));
+                format!("{}: {}{}", figure.title, figure.value, detail.unwrap_or_default())
+            })),
+            PluginBlock::Chart { series, points, .. } => lines.extend(chart(series, points)),
             PluginBlock::Buttons { buttons } => {
                 lines.push(menu(buttons).trim_start().to_owned());
             }
@@ -239,6 +268,36 @@ fn table(columns: &[PluginColumn], rows: &[PluginCells]) -> Vec<String> {
     [head, rule].into_iter().chain(rows).map(|line| line.trim_end().to_owned()).collect()
 }
 
+/// The field with what it looks for, and what is chosen of what there is.
+fn filters(search: Option<&PluginSearch>, choices: &[PluginChoice]) -> Vec<String> {
+    let field = search.map(|PluginSearch { text, hint, found, .. }| {
+        let hint = hint.as_deref().unwrap_or("Search");
+        let found = found.as_ref().map(|found| format!("  {found}")).unwrap_or_default();
+        format!("{hint}: {TYPED}{text}{found}")
+    });
+    let choices = choices.iter().map(|PluginChoice { title, options, chosen }| {
+        let chosen = chosen.and_then(|at| options.get(at)).map_or("–", |one| &one.title);
+        format!("{title}: {chosen}{}", menu(options))
+    });
+    field.into_iter().chain(choices).collect()
+}
+
+/// A chart as a table: a line for each point.
+fn chart(series: &[String], points: &[PluginPoint]) -> Vec<String> {
+    let title = |title: &str, number| PluginColumn { title: title.to_owned(), number };
+    let mut columns = vec![title("", false)];
+    columns.extend(series.iter().map(|name| title(name, true)));
+    columns.push(title("", false));
+    let rows = points.iter().map(|point| {
+        let mut cells = vec![point.title.clone()];
+        cells.extend(point.values.iter().map(|value| format!("{value:.2}")));
+        let texts = [&point.detail, &point.hint].into_iter().flatten();
+        cells.push(texts.map(String::as_str).collect::<Vec<_>>().join(" · "));
+        PluginCells { cells, ..PluginCells::default() }
+    });
+    table(&columns, &rows.collect::<Vec<_>>())
+}
+
 /// What stands for `tone`, with a space after it.
 fn sign(tone: PluginTone) -> &'static str {
     match tone {
@@ -253,6 +312,8 @@ fn sign(tone: PluginTone) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use protocol::PluginFigure;
+
     use super::*;
 
     fn action(title: &str, action: &str) -> PluginAction {
@@ -294,6 +355,24 @@ mod tests {
                 }],
             },
             PluginBlock::Progress { title: Some("Fetching".into()), done: Some(0.5) },
+            PluginBlock::Figures {
+                figures: vec![PluginFigure {
+                    title: "Cost".into(),
+                    value: "$4".into(),
+                    detail: Some("2 days".into()),
+                }],
+            },
+            PluginBlock::Chart {
+                series: vec!["Agents".into()],
+                points: vec![PluginPoint {
+                    title: "Mon".into(),
+                    values: vec![1.5],
+                    detail: Some("1 h 30".into()),
+                    hint: None,
+                    ..PluginPoint::default()
+                }],
+                over_time: true,
+            },
             PluginBlock::Buttons { buttons: vec![action("Refresh", "a3")] },
         ];
         let shown = "\
@@ -309,13 +388,42 @@ Codex     12
 
 Fetching 50 %
 
+Cost: $4  2 days
+
+     Agents
+-------------------
+Mon    1.50  1 h 30
+
 [Refresh]";
         assert_eq!(text(&blocks), shown);
         let content = PluginContent::Blocks(blocks);
         let chosen = |title| find(&content, title).ok();
-        assert_eq!(chosen("lint"), Some("a1"));
-        assert_eq!(chosen("lint > Forget it"), Some("a2"));
-        assert_eq!(chosen("Refresh"), Some("a3"));
+        assert_eq!(chosen("lint"), Some(("a1", None)));
+        assert_eq!(chosen("lint > Forget it"), Some(("a2", None)));
+        assert_eq!(chosen("Refresh"), Some(("a3", None)));
         assert_eq!(chosen("Codex"), None);
+    }
+
+    #[test]
+    fn a_field_is_typed_into_and_a_choice_made() {
+        let content = PluginContent::Blocks(vec![PluginBlock::Filters {
+            search: Some(PluginSearch {
+                text: "log".into(),
+                hint: Some("Search tasks".into()),
+                found: Some("2 of 9".into()),
+                action: "search".into(),
+            }),
+            choices: vec![PluginChoice {
+                title: "Project".into(),
+                options: vec![action("All", "a1"), action("shop", "a2")],
+                chosen: Some(1),
+            }],
+        }]);
+        let PluginContent::Blocks(blocks) = &content else { unreachable!() };
+        assert_eq!(text(blocks), "Search tasks: /log  2 of 9\nProject: shop  [All]  [shop]");
+        assert_eq!(find(&content, "/login").unwrap(), ("search", Some("login")));
+        assert_eq!(find(&content, "/").unwrap(), ("search", Some("")));
+        assert_eq!(find(&content, "All").unwrap(), ("a1", None));
+        assert!(find(&PluginContent::Blocks(Vec::new()), "/login").is_err());
     }
 }

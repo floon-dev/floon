@@ -31,6 +31,8 @@ pub mod panes;
 pub mod phone;
 pub mod picker;
 pub mod placement;
+mod plugin_chart;
+mod plugin_filters;
 pub mod plugin_view;
 pub mod plugins_dialog;
 pub mod project_settings;

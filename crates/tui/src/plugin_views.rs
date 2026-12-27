@@ -5,6 +5,7 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use protocol::{PluginContent, PluginViewIn};
+use ratatui::layout::Position;
 
 use crate::{hit::PluginSpot, views::plugin_view::PluginViewer};
 
@@ -71,6 +72,17 @@ impl PluginViews {
     #[must_use]
     pub fn shown(&self, spot: PluginSpot) -> Option<&PluginViewer> {
         self.viewers.get(self.at(spot)?).map(|(_, viewer)| viewer)
+    }
+
+    /// Where the cursor of the field at `spot` is, while the user types.
+    #[must_use]
+    pub fn cursor(&self, spot: PluginSpot) -> Option<Position> {
+        self.shown(spot)?.cursor
+    }
+
+    /// The viewer of `view`, whether it shows or not.
+    pub fn of(&mut self, view: &PluginViewIn) -> Option<&mut PluginViewer> {
+        self.viewers.get_mut(view).map(|(_, viewer)| viewer)
     }
 
     /// `view` shows something else now; whether it is on screen.

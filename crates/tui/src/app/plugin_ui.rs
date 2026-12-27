@@ -18,11 +18,30 @@ use crate::{
     hit::{Hit, PluginHit, PluginSpot, QuestionHit},
     views::{
         menu::Menu,
-        plugin_view::PluginOutcome,
+        plugin_view::{PluginOutcome, PluginViewer},
         question_dialog::{QuestionDialog, QuestionOutcome},
         toast::{Toast, ToastKind},
     },
 };
+
+/// Something a plugin was asked to do that is not done yet.
+#[derive(Debug)]
+pub(super) struct PluginRun {
+    /// The plugin's name.
+    pub name: String,
+    pub from: RunFrom,
+}
+
+/// Where that was chosen.
+#[derive(Debug)]
+pub(super) enum RunFrom {
+    /// It is a command.
+    Command,
+    /// Something in this view.
+    Choice(PluginViewIn),
+    /// The user typed into the field of this view.
+    Field(PluginViewIn),
+}
 
 impl App {
     /// The tab shown, if it is a plugin's.
@@ -202,7 +221,7 @@ impl App {
         let Some(viewer) = self.tools.plugins.viewer(spot).filter(|_| plain) else {
             return false;
         };
-        let outcome = viewer.key(key.code);
+        let outcome = viewer.key(key);
         if outcome == PluginOutcome::Leave {
             return false;
         }
@@ -218,6 +237,11 @@ impl App {
         let Some(viewer) = self.tools.plugins.viewer(spot) else { return };
         match hit {
             PluginHit::Area => {}
+            PluginHit::Point(block, point) => {
+                if let Some(action) = viewer.point_action(block, point).map(ToOwned::to_owned) {
+                    self.on_plugin_outcome(spot, PluginOutcome::Act(action), Some(at));
+                }
+            }
             PluginHit::Scrollbar => {
                 let (list, total) = viewer.list();
                 if let Some(grab) = list.grab(at.y, total) {
@@ -244,16 +268,21 @@ impl App {
         match outcome {
             PluginOutcome::None | PluginOutcome::Leave => {}
             PluginOutcome::Act(action) => self.act_in_plugin(view, action),
+            PluginOutcome::Search => self.search_in_plugin(view),
             PluginOutcome::Menu(stop) => {
                 let entries = self.plugin_row_menu(spot, stop);
+                let chosen = self.tools.plugins.shown(spot).and_then(|viewer| viewer.chosen(stop));
                 // By the row where there is no pointer to open it at.
                 // One just come to is not drawn yet.
                 let area = |hit| self.hits.area_of(Hit::Plugin(spot, hit));
                 let row = area(PluginHit::Stop(stop)).or_else(|| area(PluginHit::Area));
                 let row = row.map(|row| Position::new(row.x + row.width / 2, row.y + 1));
-                if let Some(at) = at.or(row).filter(|_| !entries.is_empty()) {
+                // That of a choice hangs below it, wherever it was clicked.
+                let below = chosen.and_then(|_| area(PluginHit::Stop(stop)));
+                let at = below.map(|area| Position::new(area.x, area.y + 1)).or(at).or(row);
+                if let Some(at) = at.filter(|_| !entries.is_empty()) {
                     let mut menu = Menu::new(at, entries);
-                    menu.selected = Some(0);
+                    menu.selected = Some(chosen.unwrap_or(0));
                     self.menu = Some(menu);
                 }
             }
@@ -264,20 +293,49 @@ impl App {
     pub(super) fn plugin_row_menu(&mut self, spot: PluginSpot, stop: usize) -> Vec<MenuEntry> {
         let Some(at) = self.tools.plugins.at(spot).cloned() else { return Vec::new() };
         let Some(viewer) = self.tools.plugins.viewer(spot) else { return Vec::new() };
-        let entry = |more: &protocol::PluginAction| {
+        let chosen = viewer.chosen(stop);
+        let entry = |(index, more): (usize, &protocol::PluginAction)| {
             let act = Action::ActInPlugin { at: at.clone(), action: more.action.clone() };
-            MenuEntry::new(&more.title, act)
+            let entry = MenuEntry::new(&more.title, act);
+            if chosen == Some(index) { entry.shortcut("✓") } else { entry }
         };
-        viewer.menu(stop).iter().map(entry).collect()
+        viewer.menu(stop).iter().enumerate().map(entry).collect()
+    }
+
+    /// Asks a plugin for what the field in its view says, unless it is still
+    /// at what it was asked for before: then once it is done.
+    pub(super) fn search_in_plugin(&mut self, at: PluginViewIn) {
+        let Some((action, text)) = self.tools.plugins.of(&at).and_then(PluginViewer::ask) else {
+            return;
+        };
+        let name = self.plugin_name(&at.view.plugin);
+        let act = PluginRequest::Act { at: at.clone(), action, text: Some(text) };
+        let request = self.engine.send(Command::Plugin(act));
+        self.plugin_runs.insert(request, PluginRun { name, from: RunFrom::Field(at) });
+    }
+
+    /// Pastes into the field of the plugin's view that has the keys; whether
+    /// one has them.
+    pub(super) fn paste_into_plugin(&mut self, text: &str) -> bool {
+        let page = self.shown_page_tab().is_some() && self.guest.visiting.is_none();
+        let spot = match self.tools.plugins.focused {
+            true => PluginSpot::Panel,
+            false if page => PluginSpot::Page,
+            false => return false,
+        };
+        if self.tools.plugins.viewer(spot).is_some_and(|viewer| viewer.paste(text)) {
+            self.on_plugin_outcome(spot, PluginOutcome::Search, None);
+        }
+        true
     }
 
     /// Has the plugin do what the user chose in one of its views.
     pub(super) fn act_in_plugin(&mut self, at: PluginViewIn, action: String) {
         self.tools.plugins.acts(&at);
         let name = self.plugin_name(&at.view.plugin);
-        let act = PluginRequest::Act { at: at.clone(), action };
+        let act = PluginRequest::Act { at: at.clone(), action, text: None };
         let request = self.engine.send(Command::Plugin(act));
-        self.plugin_runs.insert(request, (name, Some(at)));
+        self.plugin_runs.insert(request, PluginRun { name, from: RunFrom::Choice(at) });
     }
 
     /// Opens the oldest question that waits, once nothing else has the

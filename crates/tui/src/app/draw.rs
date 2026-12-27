@@ -217,6 +217,9 @@ impl App {
                     let title = self.tools.plugins.shown(spot)?.cut_title(stop)?;
                     Some(Cow::Owned(title.to_owned()))
                 }
+                Hit::Plugin(spot, PluginHit::Point(block, point)) => {
+                    self.tools.plugins.shown(spot)?.point_hint(block, point).map(Cow::Owned)
+                }
                 Hit::PickerRow(index) => self.picker_hint(index).map(Cow::Borrowed),
                 _ => hit.hint().map(Cow::Borrowed),
             }
@@ -270,7 +273,6 @@ impl App {
                 // the tabs; until its database is known, what it waits for.
                 let table_shown = sheet.is_some() || page.is_some();
                 if let Some(waits) = &page {
-                    cursor = None;
                     let focused = !tools.focused();
                     let viewer = tools.plugins.viewer(PluginSpot::Page);
                     let card = layout.tab_card;
@@ -283,6 +285,7 @@ impl App {
                         &ctx,
                         &mut hits,
                     );
+                    cursor = tools.plugins.cursor(PluginSpot::Page);
                 }
                 if let Some((tab, sheet)) = &sheet {
                     let card = layout.tab_card;

@@ -80,6 +80,7 @@ impl ToolViews {
             .cursor
             .filter(|_| self.files.focused)
             .or(database)
+            .or(self.plugins.cursor(PluginSpot::Panel).filter(|_| self.plugins.focused))
             .or(self.changes.text_cursor())
     }
 }

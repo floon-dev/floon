@@ -222,8 +222,8 @@ No fixed set of building blocks is enough for every idea. So there are
 three ways, and a plugin takes the one that fits:
 
 1. **Blocks.** The plugin sends data: lists with a status and actions,
-   tables, text, progress, buttons. floon draws them in its own look, in
-   every interface. Right for most plugins.
+   tables, text, figures, charts, filters, progress, buttons. floon draws
+   them in its own look, in every interface. Right for most plugins.
 2. **A terminal program.** A tab runs any program for terminals, one like
    `lazygit` too. Free to draw anything; needs an interface with terminals,
    and full access, as what runs in a terminal is beyond the sandbox.
@@ -257,6 +257,18 @@ How blocks go to and fro:
   interface they came up in, every interface has them, and the first answer
   counts. One that just came up takes no answer for half a second, as the
   user may have been typing.
+- **A chart is amounts, not a drawing.** The plugin says what they are of and
+  how each reads; an interface chooses the shape that fits its room, and the
+  colours. Those follow the place of a series, so that one keeps its colour
+  from chart to chart. Neighbours differ for the colour blind too, on dark
+  and light backgrounds (`Theme::series`).
+- **What is typed shows at once,** drawn by the interface, which asks the plugin
+  for one text at a time and then for the latest. So a slow plugin never
+  holds up a key, and no texts queue up. What the plugin says the field
+  says counts only while the user is not typing. The kit gives the field's
+  action the same name each time, as what is found changes under it.
+- **What an action copies** is cleared of control characters: it may be pasted
+  into a terminal.
 - **It cannot be a nuisance:** 5 notices in 10 seconds, 5 questions waiting,
   and everything it shows names the plugin.
 

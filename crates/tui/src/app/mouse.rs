@@ -1078,6 +1078,15 @@ impl App {
                     | Hit::CommitsScrollbar(_),
                 ),
             ) => Pointer::Default,
+            (None, Some(Hit::Plugin(spot, PluginHit::Point(block, point))))
+                if self
+                    .tools
+                    .plugins
+                    .shown(spot)
+                    .is_none_or(|viewer| viewer.point_action(block, point).is_none()) =>
+            {
+                Pointer::Default
+            }
             (None, Some(Hit::Divider(index))) => {
                 self.layout.dividers.get(index).map_or(Pointer::Default, |d| axis(d.axis))
             }

@@ -7,7 +7,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator};
 use crate::{
     Answer, Branches, Described, Earlier, ErrorCode, Fetched, FileData, FileDiff, Found, History,
     ImageData, Invited, Opened, PluginAdded, PluginAnswered, PluginLog, PluginRan, PluginsFound,
-    Subscribed,
+    SessionWork, Subscribed,
     database::{
         DatabaseColumns, DatabaseConnections, DatabaseConsole, DatabaseCount, DatabaseEdited,
         DatabaseEdits, DatabaseRan, DatabaseRows, DatabaseSaved, DatabaseSettings, DatabaseTables,
@@ -164,6 +164,9 @@ methods! {
 
     ImageData => Answer::Image;
     "agent.read_image" [NotFound],
+
+    SessionWork => |work| Answer::Work(work.into());
+    "agent.read_work" [NotFound],
 
     FileData => Answer::File;
     "agent.read_attachment" [NotFound],

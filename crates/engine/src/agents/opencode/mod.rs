@@ -12,6 +12,7 @@
 
 mod conversation;
 mod saved;
+mod work;
 
 use std::{
     io,
@@ -25,7 +26,7 @@ use serde_json::Value;
 use self::conversation::{Messages, Session};
 use super::{
     Agent, Form, FormKeys, Snapshot, Transcript, form, option_value, program_path, search_path,
-    steps::StepsTranscript,
+    steps::StepsTranscript, work::WorkReader,
 };
 use crate::history::{SessionFiles, clean, folder_list, open_database};
 
@@ -70,6 +71,11 @@ impl Agent for OpenCode {
     fn transcript(&self, id: &str) -> Option<Box<dyn Transcript>> {
         let database = database().filter(|database| database.is_file())?;
         Some(Box::new(StepsTranscript::<Session>::new(id, Messages::new(database, id))))
+    }
+
+    fn work(&self, id: &str) -> Option<Box<dyn WorkReader>> {
+        let database = database().filter(|database| database.is_file())?;
+        Some(Box::new(work::Reader::new(database, id)))
     }
 
     fn form(&self, id: &str) -> Option<Form> {

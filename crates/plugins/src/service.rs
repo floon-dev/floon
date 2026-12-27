@@ -273,11 +273,15 @@ impl Service {
                 let giver = self.giver(&plugin, known, &format!("command {command}"));
                 return give(giver, PluginCall::RunCommand { command, at }, due);
             }
-            PluginRequest::Act { at: PluginViewIn { view, project }, action } => {
+            PluginRequest::Act { at: PluginViewIn { view, project }, action, text } => {
                 let PluginView { plugin, view } = view;
                 let known = |m: &Manifest| m.views.iter().any(|known| known.id == view);
                 let giver = self.giver(&plugin, known, &format!("view {view}"));
-                return give(giver, PluginCall::Act { view, project, action }, due);
+                return give(
+                    giver,
+                    PluginCall::Act { view, project, action, text: text.map(fit::typed) },
+                    due,
+                );
             }
             PluginRequest::Answer { question, values } => {
                 self.showing.answer(question, values).map(|(waits, answered)| {

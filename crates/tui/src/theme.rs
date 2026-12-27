@@ -354,6 +354,21 @@ impl Theme {
         if self.tone.lightness > 0.65 { Color::Black } else { Color::White }
     }
 
+    /// The color of the series `at` of a chart. Areas are deeper than text
+    /// on dark backgrounds. Neighbors differ for the color blind too, as
+    /// measured: on dark ones that takes two lightnesses in turn.
+    #[must_use]
+    pub fn series(self, at: usize) -> Color {
+        let at = at % SERIES.len();
+        let dark = self.tone.lightness > 0.65;
+        let lightness = match (dark, at % 2) {
+            (false, _) => self.tone.lightness,
+            (true, 0) => 0.66,
+            (true, _) => 0.6,
+        };
+        rgb(oklch(Tone { lightness, ..self.tone }, SERIES[at]))
+    }
+
     /// Project colors share the lightness of the theme's other hues.
     #[must_use]
     pub fn project_color(self, color: ProjectColor) -> Color {
@@ -378,6 +393,10 @@ impl Theme {
         rgb(oklch(self.tone, hue))
     }
 }
+
+/// The hues of a chart's series, in their order.
+const SERIES: [f32; 6] =
+    [hue::ACCENT, hue::ORANGE, hue::EMERALD, hue::FUCHSIA, hue::YELLOW, hue::CYAN];
 
 fn rgb((r, g, b): Rgb) -> Color {
     Color::Rgb(r, g, b)

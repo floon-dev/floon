@@ -6,6 +6,7 @@
 
 mod conversation;
 mod saved;
+mod work;
 
 use std::{
     collections::HashSet,
@@ -20,6 +21,7 @@ use super::{
     Agent, Form, Snapshot, Transcript,
     form::{self},
     option_value,
+    work::{LinesReader, WorkReader},
 };
 use crate::history::{SessionFiles, clean, json_lines, read_tail, session_files, text, unix_time};
 
@@ -61,6 +63,12 @@ impl Agent for Claude {
     fn transcript(&self, id: &str) -> Option<Box<dyn Transcript>> {
         let path = conversation::find(id)?;
         Some(Box::new(conversation::ClaudeTranscript::new(id, path)))
+    }
+
+    fn work(&self, id: &str) -> Option<Box<dyn WorkReader>> {
+        let path = conversation::find(id)?;
+        let helpers = path.clone();
+        Some(Box::new(LinesReader::<work::Lines>::new(path, move || work::helpers(&helpers))))
     }
 
     fn form(&self, id: &str) -> Option<Form> {

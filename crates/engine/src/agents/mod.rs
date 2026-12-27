@@ -28,6 +28,7 @@ mod saved;
 mod search_path;
 mod steps;
 mod transcript;
+pub(crate) mod work;
 
 use std::{
     collections::HashMap,
@@ -45,6 +46,7 @@ pub(crate) use self::{
     question::{Asked, Input, Reply, asks_user},
     saved::{RelPath, SavedFile, Snapshot},
     transcript::{Image, Page, Transcript},
+    work::WorkReader,
 };
 use crate::history::SessionFiles;
 
@@ -123,6 +125,11 @@ pub(crate) trait Agent: Sync {
     fn transcript(&self, _id: &str) -> Option<Box<dyn Transcript>> {
         None
     }
+
+    /// Reads what it did in session `id`, a plain id, and when; `None`
+    /// where there is no record of the session. Called from a background
+    /// worker.
+    fn work(&self, id: &str) -> Option<Box<dyn WorkReader>>;
 
     /// Its session `id` as files, to sync: a plain id. Reads the file
     /// system, and may run the agent's program: called from a background
@@ -224,6 +231,12 @@ pub(crate) fn resume(agent: AgentKind, id: &str) -> Option<String> {
 /// floon cannot, or the id is not plain enough to name a file.
 pub(crate) fn transcript(agent: AgentKind, id: &str) -> Option<Box<dyn Transcript>> {
     is_plain(id).then(|| of(agent).transcript(id)).flatten()
+}
+
+/// Reads what `agent` did in its session `id`; `None` if there is no record
+/// of it, or the id is not plain enough to name a file.
+pub(crate) fn work(agent: AgentKind, id: &str) -> Option<Box<dyn WorkReader>> {
+    is_plain(id).then(|| of(agent).work(id)).flatten()
 }
 
 /// The session `id` of `agent` as files, to sync. Reads the file system,

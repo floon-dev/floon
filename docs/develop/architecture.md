@@ -151,6 +151,9 @@ interface slow to read is sent the newest, not all.
 Phones and guests have no right to these (`Rights::DEVICE`,
 `Rights::GUEST`); opened to them, they would work as they are.
 
+- **What agents did:** when they worked in a saved session, with which
+  tokens, and the commits it led to ([design](../design/work.md)). Plugins
+  may have the right to it
 - **Databases:** connections, queries, tables, and the changes to a table
   held until they are submitted (`engine/src/table_edits.rs`), in memory:
   they last as long as the service runs. An interface makes each edit to

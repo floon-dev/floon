@@ -10,9 +10,9 @@ use screen::{GridSize, KeyInput, MouseInput, Scroll};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AccountRequest, AskId, DatabaseRequest, DeviceRequest, DiskRequest, ErrorCode, Failure, FileOp,
-    GitRequest, InviteId, Launch, PluginRequest, PluginViewIn, SyncMode, Topic, UiRequest,
-    UpdateRequest, VisitRequest, WindowUse, wire::PushAddress,
+    AccountRequest, AgentKind, AskId, DatabaseRequest, DeviceRequest, DiskRequest, ErrorCode,
+    Failure, FileOp, GitRequest, InviteId, Launch, PluginRequest, PluginViewIn, SyncMode, Topic,
+    UiRequest, UpdateRequest, VisitRequest, WindowUse, wire::PushAddress,
 };
 
 /// Names a request of one client: the answers to it repeat it. Clients
@@ -156,6 +156,12 @@ pub enum Command {
     /// pane the sender watches, while its agent works on `session`.
     #[serde(rename = "agent.read_image")]
     ReadImage { pane: PaneId, session: String, tool: String, index: u32 },
+    /// Reads what the agent did in a saved session of `project`, one of
+    /// `agent.sessions`: when it worked, with which tokens, and what was
+    /// committed meanwhile. Asked again, it reads only what came since;
+    /// ask again once the session's `updated` changed.
+    #[serde(rename = "agent.read_work")]
+    ReadWork { project: ProjectId, agent: AgentKind, session: String },
     /// Finds files and folders in `roots` (and below) whose path matches
     /// `query`. Only the latest query is answered.
     #[serde(rename = "files.find")]
@@ -574,6 +580,7 @@ impl Command {
             | Self::SetNotifications { .. }
             | Self::ReadEarlier { .. }
             | Self::ReadImage { .. }
+            | Self::ReadWork { .. }
             | Self::File(_)
             | Self::FindFiles { .. }
             | Self::ReadAttachment { .. }

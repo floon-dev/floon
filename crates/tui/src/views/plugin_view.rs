@@ -21,25 +21,35 @@
 //!   ▸ ✓ Lint
 //! ```
 //!
+//! What narrows it down is in [`plugin_filters`].
+//!
 //! Rows and buttons are what the user can choose: with a click, or with the
-//! arrows and Enter; Right and Left open and close a row. What else a row can do is its menu: a right click, or
-//! Space.
+//! arrows and Enter; Right and Left open and close a row. What else a row can
+//! do is its menu: a right click, or Space. Where there is a field to search
+//! in, other keys type into it, and `/` goes there.
 
 use std::{ops::Range, sync::Arc};
 
-use crossterm::event::KeyCode;
+use crossterm::event::{KeyCode, KeyEvent};
 use model::ProjectColor;
-use protocol::{PluginAction, PluginBlock, PluginContent, PluginId, PluginRow, PluginTone};
+use protocol::{
+    PluginAction, PluginBlock, PluginColumn, PluginContent, PluginId, PluginPoint, PluginRow,
+    PluginSearch, PluginTone,
+};
 use ratatui::{
     buffer::Buffer,
-    layout::Rect,
-    style::{Modifier, Style},
+    layout::{Position, Rect},
+    style::{Color, Modifier, Style},
 };
 use unicode_width::UnicodeWidthChar;
 
 use super::{
-    Align, Button, Row, ViewContext, fill_rounded, letter_tile, lift_text, list_scrollbar, put,
-    sheet::tab_sheet, text_width, truncate, wrap,
+    Align, Button, Row, ViewContext, fill_rounded, letter_tile, lift_text, list_scrollbar,
+    plugin_chart,
+    plugin_filters::{self, Place, Search, Typed},
+    put,
+    sheet::tab_sheet,
+    text_width, truncate, wrap,
 };
 use crate::{
     hit::{Hit, HitMap, PluginHit, PluginSpot},
@@ -63,6 +73,8 @@ const SHORT_DETAIL: u16 = 8;
 /// Columns between a table's columns, and the fewest one shrinks to.
 const GAP: u16 = 2;
 const MIN_COLUMN: u16 = 6;
+/// The same of a table's first column.
+const MIN_FIRST_COLUMN: u16 = 16;
 /// Columns the bar of something under way gets at least beside its title.
 const MIN_BAR: u16 = 12;
 /// Widest a tab's content gets: further apart, a row's ends no longer read
@@ -128,6 +140,15 @@ enum Line {
         row: usize,
         stop: usize,
     },
+    Search {
+        block: usize,
+        stop: usize,
+    },
+    /// What there is to choose from in a block, each with its stop.
+    Choices {
+        block: usize,
+        places: Vec<(usize, Place)>,
+    },
     /// Buttons, each with its stop and where it starts.
     Buttons(Vec<(usize, u16)>),
     /// The title over a bar that has no room beside it.
@@ -138,6 +159,30 @@ enum Line {
         block: usize,
         titled: bool,
     },
+    /// Figures beside each other, and which of their lines.
+    Figures {
+        block: usize,
+        figures: Range<usize>,
+        line: u8,
+    },
+    Chart {
+        block: usize,
+        part: ChartPart,
+    },
+}
+
+/// A line of a chart.
+#[derive(Debug, Clone, PartialEq)]
+enum ChartPart {
+    /// The names of these series.
+    Legend(Range<usize>),
+    /// How much its highest column is, above it.
+    Highest,
+    /// A line of its columns, from the top.
+    Columns(u16),
+    Titles,
+    /// A point as a bar.
+    Bar(usize),
 }
 
 /// What a key asks for.
@@ -148,6 +193,8 @@ pub enum PluginOutcome {
     Act(String),
     /// To open the menu of this stop.
     Menu(usize),
+    /// To ask the plugin for what the field says now.
+    Search,
     /// Not a key for a view.
     Leave,
 }
@@ -169,6 +216,11 @@ pub struct PluginViewer {
     acting: Option<usize>,
     /// Whether something in it moves: a sign of something under way.
     moves: bool,
+    search: Search,
+    /// The stop of its field: the user types there while it is selected.
+    field: Option<usize>,
+    /// Where the field's cursor was drawn.
+    pub cursor: Option<Position>,
 }
 
 impl PluginViewer {
@@ -177,6 +229,10 @@ impl PluginViewer {
     pub fn show(&mut self, content: Arc<PluginContent>) {
         self.moves = moves(&content);
         self.content = Some(content);
+        let typing = self.typing();
+        if let Some(search) = field_of(self.content.as_deref()) {
+            self.search.show(search, typing);
+        }
         self.width = None;
     }
 
@@ -205,6 +261,9 @@ impl PluginViewer {
     pub fn choose(&mut self, stop: usize) -> PluginOutcome {
         let Some(chosen) = self.stops.get(stop) else { return PluginOutcome::None };
         self.selected = Some(stop);
+        if self.field == Some(stop) {
+            return PluginOutcome::None;
+        }
         match &chosen.action {
             Some(action) => PluginOutcome::Act(action.clone()),
             None if chosen.more.is_empty() => PluginOutcome::None,
@@ -219,9 +278,82 @@ impl PluginViewer {
         &chosen.more
     }
 
-    pub fn key(&mut self, key: KeyCode) -> PluginOutcome {
+    /// Whether the user types into its field.
+    fn typing(&self) -> bool {
+        self.field.is_some() && self.selected == self.field
+    }
+
+    /// What the plugin is to be asked for, by its name for it, if the field
+    /// says something else than it was last asked for.
+    pub fn ask(&mut self) -> Option<(String, String)> {
+        let action = field_of(self.content.as_deref())?.action.clone();
+        self.search.ask().map(|text| (action, text))
+    }
+
+    /// The plugin is done with what it was asked for.
+    pub fn answered(&mut self) {
+        self.search.answered();
+    }
+
+    /// Pastes into the field; whether there is one.
+    pub fn paste(&mut self, text: &str) -> bool {
+        let Some(field) = self.field else { return false };
+        self.select(field);
+        self.search.insert(text);
+        true
+    }
+
+    /// The place of what is chosen in the menu of `stop`, if it is that of a
+    /// choice.
+    #[must_use]
+    pub fn chosen(&self, stop: usize) -> Option<usize> {
+        let Some(Line::Choices { block, places }) =
+            self.lines.get(self.stops.get(stop)?.lines.start)
+        else {
+            return None;
+        };
+        let (_, place) = places.iter().find(|(at, _)| *at == stop)?;
+        let Some(PluginBlock::Filters { choices, .. }) = self.block(*block) else { return None };
+        Some(choices.get(place.choice)?.chosen.unwrap_or(0))
+    }
+
+    fn type_key(&mut self, key: KeyEvent) -> PluginOutcome {
+        match self.search.key(key) {
+            Typed::Edited => return PluginOutcome::Search,
+            Typed::Taken => {}
+            Typed::Left => self.selected = None,
+            Typed::Below => self.step(1),
+            Typed::Found => {
+                let found = |stop: &Stop| {
+                    matches!(
+                        self.lines.get(stop.lines.start),
+                        Some(Line::Row { .. } | Line::Cells { .. })
+                    ) && (stop.action.is_some() || !stop.more.is_empty())
+                };
+                if let Some(stop) = self.stops.iter().position(found) {
+                    self.select(stop);
+                }
+            }
+        }
+        PluginOutcome::None
+    }
+
+    pub fn key(&mut self, key: KeyEvent) -> PluginOutcome {
+        if self.typing() {
+            return self.type_key(key);
+        }
+        let key = key.code;
         let page = self.scroll.page();
         match key {
+            KeyCode::Char(typed) if typed != ' ' => {
+                let Some(field) = self.field else { return PluginOutcome::Leave };
+                self.select(field);
+                if typed == '/' {
+                    return PluginOutcome::None;
+                }
+                self.search.insert(typed.encode_utf8(&mut [0; 4]));
+                return PluginOutcome::Search;
+            }
             KeyCode::Down => self.step(1),
             KeyCode::Up => self.step(-1),
             KeyCode::Right | KeyCode::Left if self.on_branch() => {
@@ -274,7 +406,7 @@ impl PluginViewer {
         let next = at.saturating_add_signed(by);
         let button = |stop: usize| {
             let line = self.stops.get(stop).and_then(|stop| self.lines.get(stop.lines.start));
-            matches!(line, Some(Line::Buttons(_)))
+            matches!(line, Some(Line::Buttons(_) | Line::Choices { .. }))
         };
         if next != at && button(at) && button(next) {
             self.select(next);
@@ -311,6 +443,22 @@ impl PluginViewer {
         self.stops.get(stop).filter(|stop| stop.cut).map(|stop| stop.title.as_str())
     }
 
+    /// What a point of a chart is.
+    #[must_use]
+    pub fn point_hint(&self, block: usize, point: usize) -> Option<String> {
+        let PluginBlock::Chart { points, .. } = self.block(block)? else { return None };
+        let PluginPoint { title, detail, hint, .. } = points.get(point)?;
+        let more = hint.as_ref().or(detail.as_ref());
+        Some(more.map_or_else(|| title.clone(), |more| format!("{title} · {more}")))
+    }
+
+    /// What choosing a point of a chart does.
+    #[must_use]
+    pub fn point_action(&self, block: usize, point: usize) -> Option<&str> {
+        let PluginBlock::Chart { points, .. } = self.block(block)? else { return None };
+        points.get(point)?.action.as_deref()
+    }
+
     /// Selects the stop closest to the line `to` gives for the one selected.
     fn jump(&mut self, to: impl Fn(usize) -> usize) {
         let from = self.selected.and_then(|stop| self.stops.get(stop));
@@ -343,12 +491,21 @@ impl PluginViewer {
             self.scroll.reveal();
         }
         let before = before.map(|stop| (stop.title.clone(), self.selected.unwrap_or(0)));
+        let typing = self.typing();
         self.width = Some(width);
         self.acting = None;
         (self.lines, self.stops, self.columns) = match self.content.as_deref() {
             Some(PluginContent::Blocks(blocks)) => Layout::of(blocks, width).done(),
             Some(PluginContent::Failed(_)) | None => Default::default(),
         };
+        self.field = self.lines.iter().find_map(|line| match line {
+            Line::Search { stop, .. } => Some(*stop),
+            _ => None,
+        });
+        if typing && self.field.is_some() {
+            self.selected = self.field;
+            return;
+        }
         self.selected = before.and_then(|(title, at)| {
             // The one of that name nearest to where it was.
             let same = self.stops.iter().enumerate().filter(|(_, stop)| stop.title == title);
@@ -370,6 +527,15 @@ impl PluginViewer {
             _ => None,
         }
     }
+}
+
+/// The field of what a view shows.
+fn field_of(content: Option<&PluginContent>) -> Option<&PluginSearch> {
+    let Some(PluginContent::Blocks(blocks)) = content else { return None };
+    blocks.iter().find_map(|block| match block {
+        PluginBlock::Filters { search, .. } => search.as_ref(),
+        _ => None,
+    })
 }
 
 fn moves(content: &PluginContent) -> bool {
@@ -430,6 +596,9 @@ impl Layout {
                     }
                 }
                 self.columns[index] = shrunk(widths, room);
+                if columns.last().is_some_and(|column| column.number) {
+                    align_right(&mut self.columns[index], columns, room);
+                }
                 self.lines.push(Line::Columns { block: index });
                 for (at, row) in rows.iter().enumerate() {
                     let title = row.cells.first().map_or("", String::as_str);
@@ -446,6 +615,49 @@ impl Layout {
                 self.lines.push(Line::Bar { block: index, titled: beside });
             }
             PluginBlock::Buttons { buttons } => self.buttons(buttons),
+            PluginBlock::Filters { search, choices } => {
+                if search.is_some() {
+                    let stop = self.stop("", None, &[], false);
+                    self.lines.push(Line::Search { block: index, stop });
+                    if !choices.is_empty() {
+                        self.lines.push(Line::Blank);
+                    }
+                }
+                for places in plugin_filters::places(choices, self.width) {
+                    let stop = |place: Place| {
+                        let choice = &choices[place.choice];
+                        (self.stop(&choice.title, None, &choice.options, false), place)
+                    };
+                    let places = places.into_iter().map(stop).collect();
+                    self.lines.push(Line::Choices { block: index, places });
+                }
+            }
+            PluginBlock::Figures { figures } => {
+                let (beside, _) = plugin_chart::tiles(figures, self.width.saturating_sub(2 * SIGN));
+                let lines =
+                    if figures.iter().any(|figure| figure.detail.is_some()) { 3 } else { 2 };
+                for start in (0..figures.len()).step_by(beside) {
+                    if start > 0 {
+                        self.lines.push(Line::Blank);
+                    }
+                    let shown = start..(start + beside).min(figures.len());
+                    let line = |line| Line::Figures { block: index, figures: shown.clone(), line };
+                    self.lines.extend((0..lines).map(line));
+                }
+            }
+            PluginBlock::Chart { series, points, over_time } => {
+                let legend = plugin_chart::legend(series, self.width).into_iter();
+                let mut parts: Vec<ChartPart> = legend.map(ChartPart::Legend).collect();
+                if *over_time && !points.is_empty() {
+                    parts.push(ChartPart::Highest);
+                    parts.extend((0..plugin_chart::PLOT).map(ChartPart::Columns));
+                    parts.push(ChartPart::Titles);
+                } else {
+                    parts.extend((0..points.len()).map(ChartPart::Bar));
+                }
+                let line = |part| Line::Chart { block: index, part };
+                self.lines.extend(parts.into_iter().map(line));
+            }
         }
     }
 
@@ -568,25 +780,51 @@ fn title_start(x: u16, row: &PluginRow) -> u16 {
 }
 
 /// `widths` of columns made to fit `room` with the gaps between them: the
-/// widest give way first. Those without room at the end are left out.
+/// widest give way first, but the first, which says what a line is, stays
+/// readable. Those without room at the end are left out.
 fn shrunk(mut widths: Vec<u16>, room: u16) -> Vec<u16> {
     let gaps = |count: usize| GAP * u16::try_from(count.saturating_sub(1)).unwrap_or(u16::MAX);
     let least = |widths: &[u16]| {
-        let least = widths.iter().map(|width| u32::from(*width.min(&MIN_COLUMN))).sum::<u32>();
-        least + u32::from(gaps(widths.len()))
+        let least = widths.iter().enumerate().map(|(at, width)| {
+            u32::from(*width.min(if at == 0 { &MIN_FIRST_COLUMN } else { &MIN_COLUMN }))
+        });
+        least.sum::<u32>() + u32::from(gaps(widths.len()))
     };
     while widths.len() > 1 && least(&widths) > u32::from(room) {
         widths.pop();
     }
-    let room = u32::from(room.saturating_sub(gaps(widths.len())));
+    let room = room.saturating_sub(gaps(widths.len()));
+    let fits = widest_that_fits(&widths, room);
+    match widths.split_first() {
+        Some((first, rest)) if !rest.is_empty() && fits < MIN_FIRST_COLUMN.min(*first) => {
+            let first = MIN_FIRST_COLUMN.min(*first);
+            let fits = widest_that_fits(rest, room.saturating_sub(first));
+            std::iter::once(first).chain(rest.iter().map(|width| *width.min(&fits))).collect()
+        }
+        _ => widths.iter().map(|width| *width.min(&fits)).collect(),
+    }
+}
+
+/// The width that cutting the wider of `widths` to makes all fit `room`.
+fn widest_that_fits(widths: &[u16], room: u16) -> u16 {
     let used = |widest: u16| widths.iter().map(|width| u32::from(*width.min(&widest))).sum::<u32>();
-    // The width that cutting the wider ones to makes all fit.
     let (mut fits, mut over) = (0, widths.iter().copied().max().unwrap_or(0).saturating_add(1));
     while over - fits > 1 {
         let middle = fits + (over - fits) / 2;
-        if used(middle) <= room { fits = middle } else { over = middle }
+        if used(middle) <= u32::from(room) { fits = middle } else { over = middle }
     }
-    widths.iter().map(|width| *width.min(&fits)).collect()
+    fits
+}
+
+/// Has numbers at the end of a table's lines stand at the right, as the
+/// details of rows do: those of tables below each other line up.
+fn align_right(widths: &mut [u16], columns: &[PluginColumn], room: u16) {
+    let gaps = GAP * u16::try_from(widths.len().saturating_sub(1)).unwrap_or(u16::MAX);
+    let used = widths.iter().sum::<u16>() + gaps;
+    if let (Some(first), Some(false)) = (widths.first_mut(), columns.first().map(|one| one.number))
+    {
+        *first += room.saturating_sub(used);
+    }
 }
 
 /// The color that says `tone`; the text's own for a plain one.
@@ -647,6 +885,16 @@ pub struct PluginArea {
     pub focused: bool,
 }
 
+impl PluginArea {
+    /// The color of the ground it is on.
+    pub(super) fn outside(&self, ctx: &ViewContext<'_>) -> Color {
+        match self.spot {
+            PluginSpot::Panel => ctx.theme.bar_color(),
+            PluginSpot::Page => ctx.theme.background().unwrap_or_default(),
+        }
+    }
+}
+
 /// Draws a plugin's tab in place of the terminals, in `card`.
 pub fn page(
     viewer: Option<&mut PluginViewer>,
@@ -684,6 +932,7 @@ pub fn render(
     let PluginArea { spot, area, track, .. } = at;
     hits.add(area, Hit::Plugin(spot, PluginHit::Area));
     viewer.lay_out(area.width);
+    viewer.cursor = None;
     // What failed, or is still to come, in place of the content.
     let failed = match viewer.content.as_deref() {
         Some(PluginContent::Failed(why)) => Some((why.as_str(), Style::new().fg(ctx.theme.danger))),
@@ -701,9 +950,11 @@ pub fn render(
     let selected = selected.map(|stop| stop.lines.clone());
     let first = viewer.scroll.layout_lines(area.height, track, viewer.lines.len(), selected);
     let rows = (area.y..area.bottom()).map(|y| Rect::new(area.x, y, area.width, 1));
+    let mut cursor = None;
     for (row, line) in rows.zip(viewer.lines.iter().skip(first)) {
-        draw_line(viewer, line, row, at, buf, ctx, hits);
+        cursor = draw_line(viewer, line, row, at, buf, ctx, hits).or(cursor);
     }
+    viewer.cursor = cursor;
     let scrollbar = match spot {
         PluginSpot::Panel => Hit::ToolScrollbar,
         PluginSpot::Page => Hit::Plugin(spot, PluginHit::Scrollbar),
@@ -711,6 +962,7 @@ pub fn render(
     list_scrollbar(&viewer.scroll, viewer.lines.len(), scrollbar, buf, ctx, hits);
 }
 
+/// Draws a line; returns where the cursor is, if the user types in it.
 fn draw_line(
     viewer: &PluginViewer,
     line: &Line,
@@ -719,7 +971,7 @@ fn draw_line(
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
-) {
+) -> Option<Position> {
     let right = row.right().saturating_sub(SIGN);
     match line {
         Line::Blank => {}
@@ -733,33 +985,9 @@ fn draw_line(
         Line::Text { text, tone } => {
             put(buf, row.x + SIGN, row.y, text, tone_style(*tone, ctx), right);
         }
-        Line::Row { block, row: index, stop, x, stacked } => {
-            let Some(shown) = viewer.row(*block, *index) else { return };
-            let lit = highlight(viewer, *stop, row, at, buf, ctx, hits);
-            let x = row.x + x;
-            if let Some(expanded) = shown.expanded {
-                let icons = ctx.theme.icons;
-                let arrow = if expanded { icons.expanded } else { icons.collapsed };
-                put(buf, x.saturating_sub(LEVEL), row.y, arrow, ctx.theme.muted, right);
-            }
-            if let Some(tone) = shown.status {
-                put(buf, x, row.y, sign(tone, ctx), sign_style(tone, ctx), right);
-            }
-            let start = title_start(x, shown);
-            let mut text = Row::new(row, start, right).min_label(0);
-            more_button(viewer, *stop, &mut text, at, buf, ctx, hits);
-            if let Some(detail) = shown.detail.as_deref().filter(|_| !stacked) {
-                text.detail(buf, detail, ctx.theme.muted);
-            }
-            text.label(buf, &shown.title, Style::new());
-            finish(viewer, *stop, row, lit, buf, ctx);
-            // Its sign keeps its color where the highlight lets it be read.
-            if let Some(tone) = shown.status.filter(|_| lit.is_some() && ctx.theme.is_washed()) {
-                put(buf, x, row.y, sign(tone, ctx), sign_style(tone, ctx), right);
-            }
-        }
+        Line::Row { .. } => row_line(viewer, line, row, at, buf, ctx, hits),
         Line::Detail { block, row: index, stop, x } => {
-            let Some(shown) = viewer.row(*block, *index) else { return };
+            let shown = viewer.row(*block, *index)?;
             let lit = highlight(viewer, *stop, row, at, buf, ctx, hits);
             let start = title_start(row.x + x, shown);
             let detail = shown.detail.as_deref().unwrap_or_default();
@@ -785,29 +1013,23 @@ fn draw_line(
                 cells(viewer, *block, titles, row, ctx.theme.heading, buf);
             }
         }
-        Line::Cells { block, row: index, stop } => {
-            let Some(PluginBlock::Table { columns, rows }) = viewer.block(*block) else { return };
-            let Some(shown) = rows.get(*index) else { return };
-            let lit = highlight(viewer, *stop, row, at, buf, ctx, hits);
-            let texts = shown.cells.iter().map(String::as_str);
-            let texts = texts.zip(columns.iter().map(|column| column.number));
-            cells(viewer, *block, texts, row, Style::new(), buf);
-            let mut text = Row::new(row, row.x + SIGN, right).min_label(0);
-            more_button(viewer, *stop, &mut text, at, buf, ctx, hits);
-            finish(viewer, *stop, row, lit, buf, ctx);
+        Line::Cells { .. } => cells_line(viewer, line, row, at, buf, ctx, hits),
+        Line::Buttons(buttons) => buttons_line(viewer, buttons, row, at, buf, ctx, hits),
+        Line::Search { block, stop } => {
+            if let Some(PluginBlock::Filters { search: Some(search), .. }) = viewer.block(*block) {
+                let typing = at.focused && viewer.typing();
+                return viewer.search.draw(search, *stop, typing, row, at, buf, ctx, hits);
+            }
         }
-        Line::Buttons(buttons) => {
-            for (stop, x) in buttons {
-                let Some(button) = viewer.stops.get(*stop) else { continue };
+        Line::Choices { block, places } => {
+            let Some(PluginBlock::Filters { choices, .. }) = viewer.block(*block) else {
+                return None;
+            };
+            for (stop, place) in places {
                 let hit = Hit::Plugin(at.spot, PluginHit::Stop(*stop));
-                let chosen = at.focused && viewer.selected == Some(*stop);
-                let style = if chosen { ctx.theme.highlight } else { ctx.theme.button };
-                let title = truncate(&button.title, usize::from(row.width.saturating_sub(2)));
-                let drawn = Button::new(&title, hit, ctx).idle(style);
-                drawn.draw(buf, row.x + x, row.y, ctx, hits);
-                if viewer.acting == Some(*stop) {
-                    put(buf, row.x + x, row.y, ctx.spinner, style, row.right());
-                }
+                let selected = at.focused && viewer.selected == Some(*stop);
+                let choice = &choices[place.choice];
+                plugin_filters::draw(choice, place, row, selected, hit, at, buf, ctx, hits);
             }
         }
         Line::Title { block } => {
@@ -821,6 +1043,142 @@ fn draw_line(
                 bar(title, *done, row, buf, ctx);
             }
         }
+        Line::Figures { block, figures, line } => {
+            if let Some(PluginBlock::Figures { figures: all }) = viewer.block(*block) {
+                let inner =
+                    Rect { x: row.x + SIGN, width: row.width.saturating_sub(2 * SIGN), ..row };
+                let (_, width) = plugin_chart::tiles(all, inner.width);
+                plugin_chart::figures(&all[figures.clone()], *line, width, inner, buf, ctx);
+            }
+        }
+        Line::Chart { block, part } => chart(viewer, (*block, part), row, at, buf, ctx, hits),
+    }
+    None
+}
+
+/// A row of a list: its arrow, sign, title and detail.
+fn row_line(
+    viewer: &PluginViewer,
+    line: &Line,
+    row: Rect,
+    at: PluginArea,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
+    let Line::Row { block, row: index, stop, x, stacked } = line else { return };
+    let right = row.right().saturating_sub(SIGN);
+    let Some(shown) = viewer.row(*block, *index) else { return };
+    let lit = highlight(viewer, *stop, row, at, buf, ctx, hits);
+    let x = row.x + x;
+    if let Some(expanded) = shown.expanded {
+        let icons = ctx.theme.icons;
+        let arrow = if expanded { icons.expanded } else { icons.collapsed };
+        put(buf, x.saturating_sub(LEVEL), row.y, arrow, ctx.theme.muted, right);
+    }
+    if let Some(tone) = shown.status {
+        put(buf, x, row.y, sign(tone, ctx), sign_style(tone, ctx), right);
+    }
+    let start = title_start(x, shown);
+    let mut text = Row::new(row, start, right).min_label(0);
+    more_button(viewer, *stop, &mut text, at, buf, ctx, hits);
+    if let Some(detail) = shown.detail.as_deref().filter(|_| !stacked) {
+        text.detail(buf, detail, ctx.theme.muted);
+    }
+    text.label(buf, &shown.title, Style::new());
+    finish(viewer, *stop, row, lit, buf, ctx);
+    // Its sign keeps its color where the highlight lets it be read.
+    if let Some(tone) = shown.status.filter(|_| lit.is_some() && ctx.theme.is_washed()) {
+        put(buf, x, row.y, sign(tone, ctx), sign_style(tone, ctx), right);
+    }
+}
+
+/// A row of a table.
+fn cells_line(
+    viewer: &PluginViewer,
+    line: &Line,
+    row: Rect,
+    at: PluginArea,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
+    let Line::Cells { block, row: index, stop } = line else { return };
+    let right = row.right().saturating_sub(SIGN);
+    let Some(PluginBlock::Table { columns, rows }) = viewer.block(*block) else { return };
+    let Some(shown) = rows.get(*index) else { return };
+    let lit = highlight(viewer, *stop, row, at, buf, ctx, hits);
+    let texts = shown.cells.iter().map(String::as_str);
+    let texts = texts.zip(columns.iter().map(|column| column.number));
+    cells(viewer, *block, texts, row, Style::new(), buf);
+    let mut text = Row::new(row, row.x + SIGN, right).min_label(0);
+    more_button(viewer, *stop, &mut text, at, buf, ctx, hits);
+    finish(viewer, *stop, row, lit, buf, ctx);
+}
+
+fn buttons_line(
+    viewer: &PluginViewer,
+    buttons: &[(usize, u16)],
+    row: Rect,
+    at: PluginArea,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
+    for (stop, x) in buttons {
+        let Some(button) = viewer.stops.get(*stop) else { continue };
+        let hit = Hit::Plugin(at.spot, PluginHit::Stop(*stop));
+        let chosen = at.focused && viewer.selected == Some(*stop);
+        let style = if chosen { ctx.theme.highlight } else { ctx.theme.button };
+        let title = truncate(&button.title, usize::from(row.width.saturating_sub(2)));
+        let drawn = Button::new(&title, hit, ctx).idle(style);
+        drawn.draw(buf, row.x + x, row.y, ctx, hits);
+        if viewer.acting == Some(*stop) {
+            put(buf, row.x + x, row.y, ctx.spinner, style, row.right());
+        }
+    }
+}
+
+/// A line of a chart; its columns say more where they are pointed at.
+fn chart(
+    viewer: &PluginViewer,
+    (block, part): (usize, &ChartPart),
+    row: Rect,
+    at: PluginArea,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
+    let Some(PluginBlock::Chart { series, points, .. }) = viewer.block(block) else { return };
+    let inner = Rect { x: row.x + SIGN, width: row.width.saturating_sub(2 * SIGN), ..row };
+    let columns = || plugin_chart::Columns::new(points, inner.width);
+    match part {
+        ChartPart::Legend(names) => {
+            plugin_chart::legend_line(series, names.clone(), row, buf, ctx);
+        }
+        ChartPart::Bar(point) => {
+            if points[*point].action.is_some() {
+                let hit = Hit::Plugin(at.spot, PluginHit::Point(block, *point));
+                if ctx.hovered(hit) {
+                    fill_rounded(buf, row, ctx.theme.hover, at.outside(ctx));
+                }
+                hits.add(row, hit);
+            }
+            plugin_chart::bar(points, *point, row, buf, ctx);
+        }
+        ChartPart::Highest => columns().draw_highest(inner, buf, ctx),
+        ChartPart::Columns(line) => {
+            let columns = columns();
+            for (point, area) in columns.areas(inner) {
+                let hit = Hit::Plugin(at.spot, PluginHit::Point(block, point));
+                if points[point].action.is_some() && ctx.hovered(hit) {
+                    buf.set_style(area, ctx.theme.hover);
+                }
+                hits.add(area, hit);
+            }
+            columns.draw(*line, inner, buf, ctx);
+        }
+        ChartPart::Titles => columns().draw_titles(inner, buf, ctx),
     }
 }
 
@@ -838,10 +1196,7 @@ fn highlight(
     let hit = Hit::Plugin(at.spot, PluginHit::Stop(stop));
     let does = viewer.stops.get(stop).is_some_and(|s| s.action.is_some() || !s.more.is_empty());
     let pointed = ctx.hovered(hit) || ctx.hovered(Hit::Plugin(at.spot, PluginHit::More(stop)));
-    let outside = match at.spot {
-        PluginSpot::Panel => ctx.theme.bar_color(),
-        PluginSpot::Page => ctx.theme.background().unwrap_or_default(),
-    };
+    let outside = at.outside(ctx);
     if does {
         hits.add(row, hit);
     }
@@ -942,6 +1297,9 @@ fn bar(title: Option<&str>, done: Option<f32>, row: Rect, buf: &mut Buffer, ctx:
 
 #[cfg(test)]
 mod tests {
+    use crossterm::event::KeyModifiers;
+    use protocol::PluginChoice;
+
     use super::*;
 
     fn row(title: &str, detail: Option<&str>) -> PluginRow {
@@ -955,6 +1313,10 @@ mod tests {
 
     fn button(title: &str) -> PluginAction {
         PluginAction { title: title.into(), action: title.to_lowercase() }
+    }
+
+    fn key(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
     }
 
     fn viewer(blocks: Vec<PluginBlock>, width: u16) -> PluginViewer {
@@ -1015,35 +1377,70 @@ mod tests {
         let mut viewer = viewer(vec![list(rows)], 40);
         assert_eq!(viewer.lines.len(), 7, "with three lines of output");
         assert_eq!(viewer.stops[2].lines, 2..6);
-        viewer.key(KeyCode::End);
-        assert_eq!(viewer.key(KeyCode::Left), PluginOutcome::None);
-        assert_eq!(viewer.key(KeyCode::Right), PluginOutcome::Act("other".into()));
-        viewer.key(KeyCode::Up);
-        assert_eq!(viewer.key(KeyCode::Enter), PluginOutcome::Act("step".into()));
-        assert_eq!(viewer.key(KeyCode::Left), PluginOutcome::None, "goes to its job");
-        assert_eq!(viewer.key(KeyCode::Left), PluginOutcome::Act("job".into()));
+        viewer.key(key(KeyCode::End));
+        assert_eq!(viewer.key(key(KeyCode::Left)), PluginOutcome::None);
+        assert_eq!(viewer.key(key(KeyCode::Right)), PluginOutcome::Act("other".into()));
+        viewer.key(key(KeyCode::Up));
+        assert_eq!(viewer.key(key(KeyCode::Enter)), PluginOutcome::Act("step".into()));
+        assert_eq!(viewer.key(key(KeyCode::Left)), PluginOutcome::None, "goes to its job");
+        assert_eq!(viewer.key(key(KeyCode::Left)), PluginOutcome::Act("job".into()));
     }
 
     #[test]
     fn keys_go_through_rows_and_buttons() {
         let buttons = PluginBlock::Buttons { buttons: vec![button("More"), button("Refresh")] };
         let mut viewer = viewer(vec![list(vec![row("A", None), row("B", None)]), buttons], 40);
-        assert_eq!(viewer.key(KeyCode::Enter), PluginOutcome::None, "nothing selected yet");
-        viewer.key(KeyCode::Down);
-        assert_eq!(viewer.key(KeyCode::Enter), PluginOutcome::Act("a".into()));
-        viewer.key(KeyCode::Down);
-        viewer.key(KeyCode::Down);
-        assert_eq!(viewer.key(KeyCode::Enter), PluginOutcome::Act("more".into()));
-        viewer.key(KeyCode::Right);
-        assert_eq!(viewer.key(KeyCode::Enter), PluginOutcome::Act("refresh".into()));
-        viewer.key(KeyCode::Up);
-        assert_eq!(viewer.key(KeyCode::Enter), PluginOutcome::Act("b".into()));
-        viewer.key(KeyCode::Right);
-        assert_eq!(viewer.key(KeyCode::Enter), PluginOutcome::Act("b".into()));
-        viewer.key(KeyCode::End);
-        viewer.key(KeyCode::Home);
-        assert_eq!(viewer.key(KeyCode::Enter), PluginOutcome::Act("a".into()));
-        assert_eq!(viewer.key(KeyCode::Char('x')), PluginOutcome::Leave);
+        assert_eq!(viewer.key(key(KeyCode::Enter)), PluginOutcome::None, "nothing selected yet");
+        viewer.key(key(KeyCode::Down));
+        assert_eq!(viewer.key(key(KeyCode::Enter)), PluginOutcome::Act("a".into()));
+        viewer.key(key(KeyCode::Down));
+        viewer.key(key(KeyCode::Down));
+        assert_eq!(viewer.key(key(KeyCode::Enter)), PluginOutcome::Act("more".into()));
+        viewer.key(key(KeyCode::Right));
+        assert_eq!(viewer.key(key(KeyCode::Enter)), PluginOutcome::Act("refresh".into()));
+        viewer.key(key(KeyCode::Up));
+        assert_eq!(viewer.key(key(KeyCode::Enter)), PluginOutcome::Act("b".into()));
+        viewer.key(key(KeyCode::Right));
+        assert_eq!(viewer.key(key(KeyCode::Enter)), PluginOutcome::Act("b".into()));
+        viewer.key(key(KeyCode::End));
+        viewer.key(key(KeyCode::Home));
+        assert_eq!(viewer.key(key(KeyCode::Enter)), PluginOutcome::Act("a".into()));
+        assert_eq!(viewer.key(key(KeyCode::Char('x'))), PluginOutcome::Leave);
+    }
+
+    #[test]
+    fn keys_type_into_the_field_and_go_on_to_what_was_found() {
+        let search = PluginSearch { action: "find".into(), ..PluginSearch::default() };
+        let projects = ["shop", "docs", "site", "app", "api"].map(button).to_vec();
+        let filters = PluginBlock::Filters {
+            search: Some(search),
+            choices: vec![
+                PluginChoice {
+                    title: "Time".into(),
+                    options: vec![button("Week"), button("Month")],
+                    chosen: Some(0),
+                },
+                PluginChoice { title: "Project".into(), options: projects, chosen: Some(2) },
+            ],
+        };
+        let mut viewer = viewer(vec![filters, list(vec![row("A", None), row("B", None)])], 60);
+        // From anywhere, as in the file browser.
+        assert_eq!(viewer.key(key(KeyCode::Char('l'))), PluginOutcome::Search);
+        assert_eq!(viewer.ask(), Some(("find".into(), "l".into())));
+        assert_eq!(viewer.key(key(KeyCode::Char(' '))), PluginOutcome::Search);
+        assert_eq!(viewer.ask(), None);
+        viewer.answered();
+        assert_eq!(viewer.ask(), Some(("find".into(), "l ".into())));
+        assert_eq!(viewer.key(key(KeyCode::Enter)), PluginOutcome::None);
+        assert_eq!(viewer.key(key(KeyCode::Enter)), PluginOutcome::Act("a".into()));
+        assert_eq!(viewer.key(key(KeyCode::Char('/'))), PluginOutcome::None);
+        // The choices are between the field and the rows.
+        viewer.key(key(KeyCode::Down));
+        assert_eq!(viewer.key(key(KeyCode::Enter)), PluginOutcome::Menu(1));
+        viewer.key(key(KeyCode::Right));
+        assert_eq!(viewer.key(key(KeyCode::Enter)), PluginOutcome::Menu(2));
+        assert_eq!((viewer.chosen(2), viewer.chosen(3)), (Some(2), None));
+        assert!(viewer.paste("x"));
     }
 
     #[test]
@@ -1052,24 +1449,24 @@ mod tests {
             PluginBlock::Buttons { buttons: vec![button("Show more"), button("Refresh")] };
         let mut viewer = viewer(vec![buttons], 12);
         assert_eq!(viewer.lines.len(), 2);
-        viewer.key(KeyCode::End);
-        viewer.key(KeyCode::Left);
-        assert_eq!(viewer.key(KeyCode::Enter), PluginOutcome::Act("show more".into()));
+        viewer.key(key(KeyCode::End));
+        viewer.key(key(KeyCode::Left));
+        assert_eq!(viewer.key(key(KeyCode::Enter)), PluginOutcome::Act("show more".into()));
     }
 
     #[test]
     fn the_selection_stays_on_its_row_when_others_come() {
         let mut viewer = viewer(vec![list(vec![row("A", None), row("B", None)])], 40);
-        viewer.key(KeyCode::Down);
-        viewer.key(KeyCode::Down);
+        viewer.key(key(KeyCode::Down));
+        viewer.key(key(KeyCode::Down));
         let rows = vec![row("New", None), row("A", None), row("B", None)];
         viewer.show(Arc::new(PluginContent::Blocks(vec![list(rows)])));
         viewer.lay_out(40);
-        assert_eq!(viewer.key(KeyCode::Enter), PluginOutcome::Act("b".into()));
+        assert_eq!(viewer.key(key(KeyCode::Enter)), PluginOutcome::Act("b".into()));
         // Gone, it goes to what took its place.
         viewer.show(Arc::new(PluginContent::Blocks(vec![list(vec![row("C", None)])])));
         viewer.lay_out(40);
-        assert_eq!(viewer.key(KeyCode::Enter), PluginOutcome::Act("c".into()));
+        assert_eq!(viewer.key(key(KeyCode::Enter)), PluginOutcome::Act("c".into()));
     }
 
     #[test]
@@ -1088,7 +1485,7 @@ mod tests {
             );
             (first..first + 5).contains(&stop.start)
         };
-        viewer.key(KeyCode::Down);
+        viewer.key(key(KeyCode::Down));
         assert!(draws(&mut viewer));
         let content = |mut before: Vec<PluginRow>| {
             before.push(last());
@@ -1107,19 +1504,35 @@ mod tests {
     fn a_row_without_an_action_opens_its_menu() {
         let more = PluginRow { action: None, actions: vec![button("Close")], ..row("A", None) };
         let mut viewer = viewer(vec![list(vec![more, row("B", None)])], 40);
-        viewer.key(KeyCode::Down);
-        assert_eq!(viewer.key(KeyCode::Enter), PluginOutcome::Menu(0));
-        assert_eq!(viewer.key(KeyCode::Char(' ')), PluginOutcome::Menu(0));
+        viewer.key(key(KeyCode::Down));
+        assert_eq!(viewer.key(key(KeyCode::Enter)), PluginOutcome::Menu(0));
+        assert_eq!(viewer.key(key(KeyCode::Char(' '))), PluginOutcome::Menu(0));
         assert_eq!(viewer.menu(0), [button("Close")]);
-        viewer.key(KeyCode::Down);
-        assert_eq!(viewer.key(KeyCode::Char(' ')), PluginOutcome::None);
+        viewer.key(key(KeyCode::Down));
+        assert_eq!(viewer.key(key(KeyCode::Char(' '))), PluginOutcome::None);
+    }
+
+    #[test]
+    fn numbers_at_the_end_of_a_table_stand_at_the_right() {
+        let table = |titles: &[(&str, bool)]| PluginBlock::Table {
+            columns: titles
+                .iter()
+                .map(|(title, number)| PluginColumn { title: (*title).into(), number: *number })
+                .collect(),
+            rows: Vec::new(),
+        };
+        let numbers = table(&[("Task", false), ("Hours", true), ("Cost", true)]);
+        let viewer = viewer(vec![numbers, table(&[("Task", false), ("Who", false)])], 42);
+        assert_eq!(viewer.columns, [vec![27, 5, 4], vec![4, 3]]);
     }
 
     #[test]
     fn wide_columns_give_way_first_and_the_last_are_left_out() {
         assert_eq!(shrunk(vec![5, 10], 40), [5, 10]);
         assert_eq!(shrunk(vec![5, 40, 30], 45), [5, 18, 18]);
-        assert_eq!(shrunk(vec![20, 20, 20], 15), [6, 6]);
+        assert_eq!(shrunk(vec![20, 20, 20], 25), [16, 7]);
+        assert_eq!(shrunk(vec![20, 20, 20], 15), [15]);
+        assert_eq!(shrunk(vec![40, 7, 7, 5], 34), [16, 7, 7]);
         assert_eq!(shrunk(vec![50], 10), [10]);
         assert_eq!(shrunk(Vec::new(), 10), Vec::<u16>::new());
     }

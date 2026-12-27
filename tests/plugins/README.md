@@ -11,4 +11,5 @@ published. The guide for plugins is `docs/develop/plugins.md`.
 | `pull-requests` | A panel: data from GitHub's API, a list with actions and pages, marks, a question before merging, and what goes wrong on the way |
 | `checks` | Asks a host with git's sign-in, and the user before a change; marks a commit; a tree with what was printed, and addresses it opens |
 | `task-board` | A page of its own: forms, tasks kept in a file, a terminal program and an agent in a tab; runs only while it shows |
+| `hours` | When agents worked, with their tokens and commits; figures, charts, a search with choices, and text it copies |
 | `troublemaker` | Tries what it was not allowed, and goes wrong in every way |

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AskId, DatabaseReply, DiskReply, Entry, Fetched, Found, GitReply, InviteId, PluginAdded,
-    PluginAnswered, PluginLog, PluginRan, PluginsFound, Topic,
+    PluginAnswered, PluginLog, PluginRan, PluginsFound, SessionWork, Topic,
 };
 
 /// The answer to a request.
@@ -26,6 +26,7 @@ pub enum Answer {
     Disk(DiskReply),
     Earlier(Earlier),
     Image(ImageData),
+    Work(Arc<SessionWork>),
     File(FileData),
     Invited(Invited),
     PluginAdded(PluginAdded),

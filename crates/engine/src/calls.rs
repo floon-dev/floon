@@ -45,9 +45,10 @@ impl Calls {
                 let why = "It wants to open what is no address on the web";
                 Err(Failure::new(ErrorCode::PluginFailed, why))
             }
-            Ok(PluginRan { message, show, open }) => {
+            Ok(PluginRan { message, show, open, copy }) => {
                 let message = message.map(|said| one_line(&said)).filter(|said| !said.is_empty());
-                Ok(Answer::PluginRan(PluginRan { message, show, open }))
+                let copy = copy.map(|text| pasted(&text)).filter(|text| !text.is_empty());
+                Ok(Answer::PluginRan(PluginRan { message, show, open, copy }))
             }
             Err(why) => Err(Failure::new(ErrorCode::PluginFailed, one_line(&why))),
         });
@@ -63,6 +64,13 @@ impl Calls {
     pub(crate) fn waiting(&self) -> usize {
         self.waiting.len()
     }
+}
+
+/// `text` as it may be pasted, also into a terminal: only what is read.
+fn pasted(text: &str) -> String {
+    const MOST: usize = 100_000;
+    let read = |c: &char| !c.is_control() || matches!(c, '\n' | '\t');
+    text.chars().filter(read).take(MOST).collect()
 }
 
 /// Whether `address` is one for a browser: the system would open others in

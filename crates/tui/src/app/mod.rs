@@ -279,9 +279,8 @@ struct App {
     plugin_keys: PluginKeys,
     /// The user's plugins, as floon last told.
     plugins: Arc<protocol::Plugins>,
-    /// Commands of plugins not done yet, each with its plugin's name, and
-    /// the view it was chosen in.
-    plugin_runs: HashMap<RequestId, (String, Option<protocol::PluginViewIn>)>,
+    /// What plugins were asked to do and have not done yet.
+    plugin_runs: HashMap<RequestId, plugin_ui::PluginRun>,
     /// The question of a plugin's that shows.
     question: Option<QuestionDialog>,
     /// The questions answered here that floon still lists.
@@ -797,6 +796,13 @@ impl App {
                 if let Some(address) = ran.open.filter(|_| known) {
                     self.open_address(&address);
                 }
+                if let Some(text) = ran.copy.filter(|_| known) {
+                    match self.clipboard.copy(&text) {
+                        Ok(()) if ran.message.is_some() => {}
+                        Ok(()) => self.toast("Copied", ToastKind::Info),
+                        Err(err) => self.toast(format!("Copy failed: {err}"), ToastKind::Error),
+                    }
+                }
                 return known;
             }
             Answer::Failed(failure) => return self.on_failure(request, failure),
@@ -811,6 +817,7 @@ impl App {
             | Answer::Subscribed(_)
             | Answer::Earlier(_)
             | Answer::Image(_)
+            | Answer::Work(_)
             | Answer::File(_)
             | Answer::Invited(_)
             | Answer::PluginAnswered(_)
@@ -1057,8 +1064,8 @@ impl App {
             self.send_file_query();
         } else if self.tools.database.focused && self.tools.database.filtering {
             self.tools.database.paste(&text);
-        } else if self.menu.is_some() {
-            // Nothing to paste into.
+        } else if self.menu.is_some() || self.paste_into_plugin(&text) {
+            // Nothing else to paste into.
         } else if self.guest.visiting.is_some() {
             self.send_to_visited(PaneInput::Paste(text));
         } else {

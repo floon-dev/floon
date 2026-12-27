@@ -33,8 +33,8 @@ type Given<P> = {} extends P ? [params?: P] : [params: P];
 type Handler<E extends keyof Events> = (event: Events[E]) => unknown;
 /** What a command was chosen for. */
 export type CommandTarget = Omit<Calls["command.run"]["params"], "command">;
-/** What came of it: said to the user in one line, and where to take them, such as a tab opened for them, or a page on the web. */
-export type Outcome = string | { message?: string; show?: Target; open?: string } | void;
+/** What came of it: said to the user in one line, and where to take them, such as a tab opened for them, or a page on the web. `copy` goes on their clipboard. */
+export type Outcome = string | { message?: string; show?: Target; open?: string; copy?: string } | void;
 /** What a command does. */
 type CommandHandler = (at: CommandTarget) => Outcome | Promise<Outcome>;
 /** These, as those that end with `.changed`, tell how things are, not what happened. */
@@ -54,6 +54,26 @@ export interface SignedIn {
 
 /** What is done when the user chooses it. */
 export type Action = () => Outcome | Promise<Outcome>;
+/** A field the user types into, to find something. */
+export interface Search {
+  /** What is looked for now: what `action` was last called with. */
+  text: string;
+  /** What it is for, while empty: "Search tasks". */
+  hint?: string;
+  /** How much was found: "12 of 75". */
+  found?: string;
+  /** Called with what the user typed, as they type. */
+  action: (text: string) => Outcome | Promise<Outcome>;
+}
+/** Several things of which one is chosen. */
+export interface Choice {
+  /** What is chosen: "Project". */
+  title: string;
+  /** What choosing each does, by what it is called. */
+  options: Record<string, Action>;
+  /** What the one that is chosen now is called. */
+  chosen?: string;
+}
 /** A row of a list. */
 export interface Row {
   title: string;
@@ -78,12 +98,27 @@ export interface Cells {
   action?: Action;
   actions?: Record<string, Action>;
 }
+/** A column or a bar of a chart. */
+export interface Point {
+  /** What it is: "Mon". */
+  title: string;
+  /** How much, for each of the chart's series. */
+  values: number[];
+  /** How much, as it reads: "2 h 50". */
+  detail?: string;
+  /** More about it, told where the user points at it. */
+  hint?: string;
+  /** What a click on it does. Offer another way to the same: keys do not get there. */
+  action?: Action;
+}
 /** A part of what a view shows. */
 export type Block =
-  | Exclude<PluginBlock, { type: "list" | "table" | "buttons" }>
+  | Exclude<PluginBlock, { type: "list" | "table" | "buttons" | "filters" | "chart" }>
   | { type: "list"; rows: Row[]; empty?: string }
   | { type: "table"; columns: (string | { title: string; number?: boolean })[]; rows: Cells[] }
-  | { type: "buttons"; buttons: Record<string, Action> };
+  | { type: "buttons"; buttons: Record<string, Action> }
+  | { type: "chart"; series: string[]; points: Point[]; over_time?: boolean }
+  | { type: "filters"; search?: Search; choices?: Choice[] };
 /** What a view shows: blocks, or text. What is not there is left out, for `condition && block`. */
 export type Shown = string | Block | false | null | undefined | Shown[];
 /** Says what a view shows for a project. */
@@ -277,6 +312,13 @@ export const floon = {
   },
 };
 
+/** What an action does, with what was typed for one of a field. */
+type Does = (text: string) => Outcome | Promise<Outcome>;
+/** Its actions by the name they have in it. */
+type Named = [name: string, action: Does][];
+/** The name of a field's action: always the same, as typing goes on while what is found changes. */
+const SEARCH = "search";
+
 /** A view that shows now. */
 interface Open {
   view: string;
@@ -285,9 +327,9 @@ interface Open {
   told?: string;
   /** Which of all that was shown it is: an action is named by it too, so that a click on what showed before does what it said. */
   shows: number;
-  actions: Map<string, Action>;
+  actions: Map<string, Does>;
   /** Those of what it showed before. */
-  before: Map<string, Action>;
+  before: Map<string, Does>;
   drawing: boolean;
   again: boolean;
 }
@@ -295,7 +337,7 @@ interface Open {
 const renders = new Map<string, Render>();
 const open = new Map<string, Open>();
 /** What the views did that showed before: they show the same again until they are drawn anew. */
-const closed = new Map<string, Map<string, Action>>();
+const closed = new Map<string, Map<string, Does>>();
 /** Counts all that was shown. */
 let shows = 0;
 const place = (view: string, project: ProjectId): string => `${view} ${project}`;
@@ -311,7 +353,7 @@ function shown({ views }: { views: { view: string; project: ProjectId }[] }): vo
   for (const { view, project } of views) {
     const key = place(view, project);
     if (open.has(key)) continue;
-    const actions = closed.get(key) ?? new Map<string, Action>();
+    const actions = closed.get(key) ?? new Map<string, Does>();
     closed.delete(key);
     const opened = { view, project, shows, actions, before: new Map(), drawing: false, again: false };
     open.set(key, opened);
@@ -337,8 +379,8 @@ async function draw(at: Open): Promise<void> {
 }
 
 /** What a view is to show, and what its actions do. */
-async function contentOf(at: Open): Promise<{ content: PluginContent; actions: Action[] }> {
-  const actions: Action[] = [];
+async function contentOf(at: Open): Promise<{ content: PluginContent; actions: Named }> {
+  const actions: Named = [];
   try {
     const blocks = await renders.get(at.view)!({ project: at.project });
     return { content: { blocks: flat(blocks).map((block) => plain(block, actions)) }, actions };
@@ -353,16 +395,17 @@ const started = Date.now().toString(36);
 /** Names what a view shows now, for its actions. */
 const nameOf = (at: Open): string => `${started}.${at.shows}`;
 
-async function tell(at: Open, { content, actions }: { content: PluginContent; actions: Action[] }): Promise<void> {
+async function tell(at: Open, { content, actions }: { content: PluginContent; actions: Named }): Promise<void> {
   const told = JSON.stringify(content);
   const same = told === at.told;
   if (!same) at.shows = ++shows;
-  const named = new Map(actions.map((action, index) => [`${nameOf(at)}.${index}`, action]));
+  const nameIn = (name: string) => (name === SEARCH ? name : `${nameOf(at)}.${name}`);
+  const named = new Map(actions.map(([name, action]) => [nameIn(name), action]));
   if (!same) at.before = at.actions;
   at.actions = named;
   if (same) return;
   at.told = told;
-  const prefixed = JSON.parse(told, (key, value) => (key === "action" ? `${nameOf(at)}.${value}` : value)) as PluginContent;
+  const prefixed = JSON.parse(told, (key, value) => (key === "action" ? nameIn(value) : value)) as PluginContent;
   await floon.call("ui.show", { view: at.view, project: at.project, content: prefixed });
 }
 
@@ -373,8 +416,11 @@ function flat(shown: Shown): Block[] {
 }
 
 /** `block` as floon takes it, its actions named by their place in `actions`. */
-function plain(block: Block, actions: Action[]): PluginBlock {
-  const name = (action: Action): string => String(actions.push(action) - 1);
+function plain(block: Block, actions: Named): PluginBlock {
+  const name = (action: Does, as = String(actions.length)): string => {
+    actions.push([as, action]);
+    return as;
+  };
   const menu = (of: Record<string, Action> = {}) =>
     Object.entries(of).map(([title, action]) => ({ title, action: name(action) }));
   const does = (of: { action?: Action; actions?: Record<string, Action> }) => ({
@@ -392,18 +438,31 @@ function plain(block: Block, actions: Action[]): PluginBlock {
     }
     case "buttons":
       return { type: "buttons", buttons: menu(block.buttons) };
+    case "chart":
+      return { ...block, points: block.points.map((point) => ({ ...point, ...does(point) })) as never };
+    case "filters": {
+      const { search, choices = [] } = block;
+      return {
+        type: "filters",
+        ...(search && { search: { ...search, action: name(search.action, SEARCH) } }),
+        choices: choices.map(({ title, options, chosen }) => {
+          const at = Object.keys(options).indexOf(chosen ?? "");
+          return { title, options: menu(options), ...(at >= 0 && { chosen: at }) };
+        }),
+      };
+    }
     default:
       return block;
   }
 }
 
 /** Does what the user chose in a view, and shows it anew. */
-async function act({ view, project, action }: Calls["ui.act"]["params"]): Promise<Outcome> {
+async function act({ view, project, action, text }: Calls["ui.act"]["params"]): Promise<Outcome> {
   const at = open.get(place(view, project));
   const does = at?.actions.get(action) ?? at?.before.get(action);
   if (!does) throw new Error("That has changed: choose again");
   try {
-    return await does();
+    return await does(text ?? "");
   } finally {
     floon.refresh(view);
   }

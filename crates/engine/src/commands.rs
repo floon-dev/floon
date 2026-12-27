@@ -80,6 +80,7 @@ pub(crate) fn apply(
         | Command::SetNotifications { .. }
         | Command::ReadEarlier { .. }
         | Command::ReadImage { .. }
+        | Command::ReadWork { .. }
         | Command::File(_)
         | Command::FindFiles { .. }
         | Command::ReadAttachment { .. }

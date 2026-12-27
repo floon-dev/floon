@@ -119,7 +119,7 @@ pub enum Action {
         #[arg(long)]
         project: Option<String>,
         /// Choose something in it first, by its title; "row > title" in a
-        /// row's menu. May be given again.
+        /// row's menu, "/text" to search. May be given again.
         #[arg(long, value_name = "TITLE", requires = "view")]
         choose: Vec<String>,
         /// Answer what the plugin asks: yes, no, or its fields as JSON,
@@ -564,6 +564,9 @@ fn done(ran: &PluginRan, asked: &str) {
     ui::step("Done", ran.message.as_deref().unwrap_or(asked));
     if let Some(address) = &ran.open {
         ui::step("Open", address);
+    }
+    if let Some(text) = &ran.copy {
+        ui::step("Copy", text);
     }
 }
 

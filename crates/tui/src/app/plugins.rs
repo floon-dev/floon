@@ -8,7 +8,10 @@ use crossterm::event::KeyEvent;
 use model::PaneId;
 use protocol::{Command, PluginId, PluginMenu, PluginRequest, PluginTarget, Plugins, RequestId};
 
-use super::App;
+use super::{
+    App,
+    plugin_ui::{PluginRun, RunFrom},
+};
 use crate::{
     actions::{Action, MenuEntry},
     views::{
@@ -123,7 +126,7 @@ impl App {
         let name = self.plugin_name(&plugin);
         let run = PluginRequest::Run { plugin, command, at };
         let request = self.engine.send(Command::Plugin(run));
-        self.plugin_runs.insert(request, (name, None));
+        self.plugin_runs.insert(request, PluginRun { name, from: RunFrom::Command });
     }
 
     /// Says what came of a plugin's command, or of what was chosen in a
@@ -134,9 +137,19 @@ impl App {
         said: Option<&str>,
         kind: ToastKind,
     ) -> bool {
-        let Some((name, view)) = self.plugin_runs.remove(&request) else { return false };
-        if let Some(view) = view {
-            self.tools.plugins.acted(&view);
+        let Some(PluginRun { name, from }) = self.plugin_runs.remove(&request) else {
+            return false;
+        };
+        match from {
+            RunFrom::Command => {}
+            RunFrom::Choice(view) => self.tools.plugins.acted(&view),
+            RunFrom::Field(view) => {
+                if let Some(viewer) = self.tools.plugins.of(&view) {
+                    viewer.answered();
+                }
+                // The user typed on meanwhile.
+                self.search_in_plugin(view);
+            }
         }
         if let Some(said) = said {
             self.toasts.push(Toast::new(format!("{name}: {said}"), kind).lasting(SAID_FOR));

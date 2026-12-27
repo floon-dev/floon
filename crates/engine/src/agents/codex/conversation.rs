@@ -220,6 +220,14 @@ pub(super) fn reply_answers(text: &str) -> Option<Vec<ReplyAnswer>> {
     Some(answers.as_array()?.iter().map(answer).collect())
 }
 
+/// What the user wrote, in the item of their message.
+pub(super) fn prompt(message: &Value) -> Option<String> {
+    match item(message, &Value::Null)? {
+        Step::Prompt { text, .. } => Some(text),
+        _ => None,
+    }
+}
+
 fn item(item: &Value, payload: &Value) -> Option<Step> {
     let at = payload["started_at_ms"].as_u64();
     let tool = |tool: Tool| Some(Step::Tools { tools: vec![tool], at });

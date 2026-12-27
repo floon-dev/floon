@@ -1,6 +1,6 @@
 # Protocol reference
 
-Every method and event of version 3, revision 3. [protocol.md](protocol.md) says how they are used. Generated from the code: do not edit.
+Every method and event of version 3, revision 4. [protocol.md](protocol.md) says how they are used. Generated from the code: do not edit.
 
 The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrpc.json), which also describes all of this for programs ([OpenRPC](https://open-rpc.org)).
 
@@ -91,6 +91,7 @@ The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrp
 | [`agent.watch`](#agentwatch) | The panes whose agents' conversations the sender shows: the engine sends each now and whenever it goes on, in `agent.conversation`, and stops for those not named any more. |
 | [`agent.read_earlier`](#agentread_earlier) | Reads the entries of the conversation in `pane` that came before the entry `before`, as many as floon sends at once. |
 | [`agent.read_image`](#agentread_image) | Reads image `index` of what the tool call `tool` returned, as the agent saw it (a screenshot it took, a picture it opened). |
+| [`agent.read_work`](#agentread_work) | Reads what the agent did in a saved session of `project`, one of `agent.sessions`: when it worked, with which tokens, and what was committed meanwhile. |
 | [`agent.read_attachment`](#agentread_attachment) | Reads a file that came with a prompt, a `PromptFile.id`. |
 | [`notifications.set`](#notificationsset) | How floon reaches a paired device while its app is not open: said on connecting and whenever the app goes to the background or comes back. |
 | [`files.watch`](#fileswatch) | The folders whose entries the sender shows: the engine lists them now and again whenever they change, in `files.folder`, and stops watching those not named any more. |
@@ -854,6 +855,7 @@ Does something the user chose in one of a plugin's views. Answered once the plug
 | `plugin` | PluginId | |
 | `project` | ProjectId | |
 | `view` | string | Its id within the plugin. |
+| `text` (optional) | string or null | What the user typed, for a field. |
 
 Result: PluginRan · Right: `plugins` · Errors: `not_found`, `plugin_refused`, `plugin_failed`
 
@@ -1148,6 +1150,18 @@ Reads image `index` of what the tool call `tool` returned, as the agent saw it (
 | `tool` | string | |
 
 Result: ImageData · Right: `agents.read` · Errors: `not_found`
+
+### `agent.read_work`
+
+Reads what the agent did in a saved session of `project`, one of `agent.sessions`: when it worked, with which tokens, and what was committed meanwhile. Asked again, it reads only what came since; ask again once the session's `updated` changed.
+
+| Parameter | Type | |
+|---|---|---|
+| `agent` | AgentKind | |
+| `project` | ProjectId | |
+| `session` | string | |
+
+Result: SessionWork · Right: `agents.read` · Errors: `not_found`
 
 ### `agent.read_attachment`
 
@@ -2095,5 +2109,6 @@ Do what the user chose in one of the plugin's views.
 | `action` | string | As the plugin named it. |
 | `project` | ProjectId | |
 | `view` | string | Its id. |
+| `text` (optional) | string or null | What the user typed, for a field. |
 
 Result: PluginRan

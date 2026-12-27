@@ -89,6 +89,7 @@ Good to start from:
 | An agent waits for the user, or finished a turn of 10 seconds or more | event `agent.attention` | `agents.read` |
 | Which agents work or wait, right now | event `workspace.overview` | `workspace.read` |
 | What an agent asks | event `workspace.activity` | `workspace.read` |
+| When an agent worked in a session, with which tokens, and what was committed | `agent.read_work` for one of event `agent.sessions` | `agents.read`; `git.read` for commits |
 | What was said | `agent.watch`, then event `agent.conversation` | `agents.read` |
 | Projects, tabs and panes | event `workspace.changed` | `workspace.read` |
 | What git says about a folder | `files.watch`, then event `git.status` | `files.read`, `git.read` |
@@ -203,8 +204,8 @@ setInterval(() => load().then(() => floon.refresh("checks"), console.error), 60_
   project; the same view in another is rendered apart.
 - An action is a function. It may be `async`, and returns what a
   [command](#commands) does: nothing, a line for the user, or
-  `{ message, show, open }`. `open` is an address on the web, for the
-  user's browser.
+  `{ message, show, open, copy }`. `open` is an address on the web, for the
+  user's browser, and `copy` is text for their clipboard.
   An error it throws is said to the user.
 - An error `render` throws shows in place of the view, so throw one that
   says what to do.
@@ -234,6 +235,9 @@ and `false` or `undefined` is left out, for `failed && "…"`:
 | `text` | A paragraph | `text`, `tone` |
 | `list` | Rows to go through, also as a [tree](#a-tree) | `rows` of `title`, `detail`, `status`, `action`, `actions`, `level`, `expanded`, `output`; `empty`, said without rows |
 | `table` | Rows in columns | `columns`, each a title or `{ title, number: true }`; `rows` of `cells`, `action`, `actions` |
+| `filters` | A field to search in, and choices | [see below](#search-and-filters) |
+| `figures` | A few numbers that matter most, beside each other | `figures` of `title`, `value`, `detail` |
+| `chart` | Amounts to compare | [see below](#a-chart) |
 | `progress` | How far something is | `title`, `done` from 0 to 1; without `done`, nobody knows |
 | `buttons` | Things to do that belong to no row | `buttons`, by title |
 
@@ -261,6 +265,76 @@ floon.view("checks", () => {
   return { type: "list", rows: expanded ? [run, step] : [run] };
 });
 ```
+
+#### A chart
+
+Each point has an amount for each of the `series`; they are stacked. With
+`over_time` the points are columns side by side, such as days, and the
+latest stay where not all have room. Without it, each is a bar in a line of
+its own, for amounts to rank. floon chooses the colours: a series keeps its
+own by its place, so give the same ones in the same order everywhere.
+
+```ts
+import { floon } from "floon";
+
+floon.view("hours", () => [
+  { type: "figures", figures: [{ title: "Agents", value: "5 h 10", detail: "2 days" }] },
+  {
+    type: "chart",
+    over_time: true,
+    series: ["Agents", "You"],
+    points: [
+      { title: "Mon", values: [2, 0.5], detail: "2 h 30", hint: "Agents 2 h, you 30 min" },
+      { title: "Tue", values: [2.3, 0.4], detail: "2 h 40" },
+    ],
+  },
+]);
+```
+
+- `values` are plain numbers; `detail` says how much as one reads it. Over
+  time it stands above the highest column, else beside each bar.
+- `hint` is told where the user points at a column, or else its `detail`.
+- A point may have an `action`, for a click on it, such as to show that day.
+  Keys do not get there: offer another way to the same.
+- There is room for 6 series, 400 points and 12 figures. Fold what is small
+  into one, such as "Others".
+
+#### Search and filters
+
+`filters` narrows down what the view shows: a field to `search` in, `choices`,
+or both. Put it first.
+
+```ts
+import { floon } from "floon";
+
+const tasks = [{ title: "Fix the login", project: "shop" }, { title: "New logo", project: "site" }];
+let text = "";
+let project = "All";
+
+floon.view("tasks", () => {
+  const found = tasks.filter(
+    (task) => task.title.toLowerCase().includes(text.toLowerCase()) && (project === "All" || task.project === project),
+  );
+  const only = (name: string) => () => void (project = name);
+  return [
+    {
+      type: "filters",
+      search: { text, hint: "Search tasks", found: text && `${found.length} of ${tasks.length}`, action: (typed) => void (text = typed) },
+      choices: [{ title: "Project", chosen: project, options: { All: only("All"), shop: only("shop"), site: only("site") } }],
+    },
+    { type: "list", rows: found, empty: "Nothing found" },
+  ];
+});
+```
+
+- The `action` of `search` is called with the text as the user types. What they
+  type shows at once, and the plugin is asked for the latest text only, one at
+  a time: a slow search is late, never behind.
+- With a field, all keys of the view but the arrows, Enter and Space type into
+  it. Enter goes to the first row, Esc clears it.
+- Each choice is a menu, with what is `chosen` beside its title. There is room
+  for 8 choices of 50 options.
+- `floon plugin show … --choose "/login"` types into the field.
 
 A view has room for 200 blocks and 2000 rows. Show the first ones, and a
 button for more: nobody reads 2000 rows, and each time all are sent.

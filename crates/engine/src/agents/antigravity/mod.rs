@@ -10,6 +10,7 @@
 //! a JSON Lines file. `agy --conversation <id>` continues one.
 
 mod saved;
+mod work;
 
 use std::{
     collections::BTreeMap,
@@ -26,6 +27,7 @@ use super::{
     option_value,
     steps::{Lines, Steps, StepsTranscript},
     transcript::{self, Image, capped, excerpt},
+    work::{LinesReader, WorkReader},
 };
 use crate::history::{
     SessionFiles, clean, json_lines, open_database, read_tail, text, unix_millis,
@@ -69,6 +71,15 @@ impl Agent for Antigravity {
         let path = home()?.join("brain").join(id).join(".system_generated/logs/transcript.jsonl");
         path.is_file().then(|| {
             Box::new(StepsTranscript::<Record>::new(id, Lines::new(path))) as Box<dyn Transcript>
+        })
+    }
+
+    fn work(&self, id: &str) -> Option<Box<dyn WorkReader>> {
+        let path = home()?.join("brain").join(id).join(".system_generated/logs/transcript.jsonl");
+        // A helper's conversation is not among those the user had, and what
+        // it took is not told.
+        path.is_file().then(|| {
+            Box::new(LinesReader::<work::Lines>::new(path, Vec::new)) as Box<dyn WorkReader>
         })
     }
 

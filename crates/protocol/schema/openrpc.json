@@ -1781,6 +1781,39 @@
             "type": "object"
           },
           {
+            "description": "Reads what the agent did in a saved session of `project`, one of\n`agent.sessions`: when it worked, with which tokens, and what was\ncommitted meanwhile. Asked again, it reads only what came since;\nask again once the session's `updated` changed.",
+            "properties": {
+              "method": {
+                "const": "agent.read_work",
+                "type": "string"
+              },
+              "params": {
+                "properties": {
+                  "agent": {
+                    "$ref": "#/components/schemas/AgentKind"
+                  },
+                  "project": {
+                    "$ref": "#/components/schemas/ProjectId"
+                  },
+                  "session": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "project",
+                  "agent",
+                  "session"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "method",
+              "params"
+            ],
+            "type": "object"
+          },
+          {
             "description": "Finds files and folders in `roots` (and below) whose path matches\n`query`. Only the latest query is answered.",
             "properties": {
               "method": {
@@ -7526,6 +7559,87 @@
             "type": "object"
           },
           {
+            "description": "Narrows down what the view shows: a field to type into, and things\nto choose between. One of a view may have a field.",
+            "properties": {
+              "choices": {
+                "items": {
+                  "$ref": "#/components/schemas/PluginChoice"
+                },
+                "type": "array"
+              },
+              "search": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PluginSearch"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": {
+                "const": "filters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "What matters most, in numbers: a few beside each other.",
+            "properties": {
+              "figures": {
+                "items": {
+                  "$ref": "#/components/schemas/PluginFigure"
+                },
+                "type": "array"
+              },
+              "type": {
+                "const": "figures",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "figures"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Amounts to compare: a column or a bar each.",
+            "properties": {
+              "over_time": {
+                "description": "The points follow each other, such as days: columns side by\nside, those of the last where not all have room. Else each is\na bar in a line of its own.",
+                "type": "boolean"
+              },
+              "points": {
+                "items": {
+                  "$ref": "#/components/schemas/PluginPoint"
+                },
+                "type": "array"
+              },
+              "series": {
+                "description": "What its amounts are of, e.g. `Agents` and `You`: a color each,\nand named below it where there are several.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "type": {
+                "const": "chart",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "series",
+              "points"
+            ],
+            "type": "object"
+          },
+          {
             "description": "How far something is.",
             "properties": {
               "done": {
@@ -7617,6 +7731,35 @@
         },
         "required": [
           "cells"
+        ],
+        "type": "object"
+      },
+      "PluginChoice": {
+        "description": "Several things of which one is chosen.",
+        "properties": {
+          "chosen": {
+            "description": "The place of the one that is chosen.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/PluginAction"
+            },
+            "type": "array"
+          },
+          "title": {
+            "description": "What is chosen, e.g. `Project`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "options"
         ],
         "type": "object"
       },
@@ -7731,6 +7874,31 @@
         "required": [
           "id",
           "title"
+        ],
+        "type": "object"
+      },
+      "PluginFigure": {
+        "description": "A number that stands out.",
+        "properties": {
+          "detail": {
+            "description": "More about it, less visible.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "What it is, in a word or two.",
+            "type": "string"
+          },
+          "value": {
+            "description": "As it reads, e.g. `6 h 40`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "value"
         ],
         "type": "object"
       },
@@ -7932,6 +8100,49 @@
           }
         ]
       },
+      "PluginPoint": {
+        "description": "A column or a bar of a chart.",
+        "properties": {
+          "action": {
+            "description": "What choosing it does, by the plugin's name for it. Only with a\npointer: there has to be another way to the same.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "detail": {
+            "description": "How much, as it reads, e.g. `2 h 50`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hint": {
+            "description": "More about it, told where the user points at it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "What it is, e.g. `Mon`: short in a chart over time.",
+            "type": "string"
+          },
+          "values": {
+            "description": "How much, for each of the chart's series; they add up.",
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "title",
+          "values"
+        ],
+        "type": "object"
+      },
       "PluginQuestion": {
         "description": "What a plugin asks the user.",
         "properties": {
@@ -7969,6 +8180,13 @@
       "PluginRan": {
         "description": "What came of a command, or of something chosen in a view.",
         "properties": {
+          "copy": {
+            "description": "Text for the user to paste elsewhere: the interface puts it on\ntheir clipboard.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "message": {
             "description": "Said to the user, in one line; nothing where that shows by itself.",
             "type": [
@@ -8372,6 +8590,13 @@
                   "project": {
                     "$ref": "#/components/schemas/ProjectId"
                   },
+                  "text": {
+                    "description": "What the user typed, for a field.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "view": {
                     "description": "Its id within the plugin.",
                     "type": "string"
@@ -8493,6 +8718,38 @@
         },
         "required": [
           "title"
+        ],
+        "type": "object"
+      },
+      "PluginSearch": {
+        "description": "A field the user types into, to find something.",
+        "properties": {
+          "action": {
+            "description": "The plugin's name for what typing does, which it is told with the\ntext. Asked for again only once it is done: then with what the field\nsays by then.",
+            "type": "string"
+          },
+          "found": {
+            "description": "How much was found, e.g. `12 of 75`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hint": {
+            "description": "What it is for, while empty, e.g. `Search tasks`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "default": "",
+            "description": "What is looked for now. An interface shows what the user types at\nonce, and this where they are not typing.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
         ],
         "type": "object"
       },
@@ -10315,6 +10572,30 @@
           "id",
           "mode",
           "progress"
+        ],
+        "type": "object"
+      },
+      "SessionWork": {
+        "description": "The work in a session, from its first prompt on.",
+        "properties": {
+          "commits": {
+            "description": "The user's commits in the session's repository from its start until\na day after its end, and those its agent made in others; in order.\nOnly for clients with the right `git.read`.",
+            "items": {
+              "$ref": "#/components/schemas/WorkCommit"
+            },
+            "type": "array"
+          },
+          "stretches": {
+            "description": "When the agent worked, in order. Between two of them it waited: for\na prompt, or for an answer. One ends with each commit, and the next\ngoes on from there.",
+            "items": {
+              "$ref": "#/components/schemas/WorkStretch"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "stretches",
+          "commits"
         ],
         "type": "object"
       },
@@ -12776,6 +13057,148 @@
           }
         ]
       },
+      "WorkCommit": {
+        "description": "A commit made while a session went on.",
+        "properties": {
+          "at": {
+            "description": "When it was made, in milliseconds since 1970: a stretch that led to\nit has ended by then.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "by_agent": {
+            "description": "Whether the session's agent made it, and not the user by hand or\nanother session.",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "Its full hash.",
+            "type": "string"
+          },
+          "lines": {
+            "description": "Lines added and removed.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "message": {
+            "description": "The whole message, unless it is very long.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "message",
+          "lines",
+          "by_agent"
+        ],
+        "type": "object"
+      },
+      "WorkStretch": {
+        "description": "A time an agent worked without a pause.",
+        "properties": {
+          "began": {
+            "description": "In milliseconds since 1970.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "branch": {
+            "description": "The git branch, where the agent records it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ended": {
+            "description": "In milliseconds since 1970.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "prompt": {
+            "description": "The start of the prompt it began with; none where the agent went on\nafter an answer or a commit, or by itself.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tokens": {
+            "description": "What the models read and wrote, helpers (subagents) included.",
+            "items": {
+              "$ref": "#/components/schemas/WorkTokens"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "began",
+          "ended",
+          "tokens"
+        ],
+        "type": "object"
+      },
+      "WorkTokens": {
+        "description": "The tokens of requests to one model that sent about as much each.",
+        "properties": {
+          "cache_read": {
+            "description": "Sent, from a cache.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cache_write": {
+            "description": "Sent and kept in a cache.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cache_write_hour": {
+            "description": "Those of `cache_write` kept for an hour, which costs more.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "input": {
+            "description": "Sent, and not from a cache.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "model": {
+            "description": "As the agent names it, e.g. `claude-opus-5-5`.",
+            "type": "string"
+          },
+          "output": {
+            "description": "Written, its thinking included.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "provider": {
+            "description": "Whose it is, where the agent says: `OpenCode` has many.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "requests": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "model",
+          "requests",
+          "input",
+          "cache_read",
+          "cache_write",
+          "cache_write_hour",
+          "output"
+        ],
+        "type": "object"
+      },
       "Workspace": {
         "description": "The projects with their tabs and panes: the document the user arranged,\npersisted between runs and the same for every user interface. How each\ninterface looks at it (focus, active tabs, panels) is its `View`.\n\n`View`: crate::View",
         "properties": {
@@ -12806,7 +13229,7 @@
       "name": "MIT"
     },
     "title": "floon",
-    "version": "3.3.0"
+    "version": "3.4.0"
   },
   "methods": [
     {
@@ -14999,6 +15422,17 @@
           "schema": {
             "type": "string"
           }
+        },
+        {
+          "description": "What the user typed, for a field.",
+          "name": "text",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
         }
       ],
       "result": {
@@ -15870,6 +16304,47 @@
         }
       },
       "summary": "Reads image `index` of what the tool call `tool` returned, as the agent saw it (a screenshot it took, a picture it opened).",
+      "x-right": "agents.read"
+    },
+    {
+      "description": "Reads what the agent did in a saved session of `project`, one of `agent.sessions`: when it worked, with which tokens, and what was committed meanwhile. Asked again, it reads only what came since; ask again once the session's `updated` changed.",
+      "errors": [
+        {
+          "$ref": "#/components/errors/not_found"
+        }
+      ],
+      "name": "agent.read_work",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "agent",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/AgentKind"
+          }
+        },
+        {
+          "name": "project",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/ProjectId"
+          }
+        },
+        {
+          "name": "session",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/SessionWork"
+        }
+      },
+      "summary": "Reads what the agent did in a saved session of `project`, one of `agent.sessions`: when it worked, with which tokens, and what was committed meanwhile.",
       "x-right": "agents.read"
     },
     {
@@ -18406,6 +18881,17 @@
           "required": true,
           "schema": {
             "type": "string"
+          }
+        },
+        {
+          "description": "What the user typed, for a field.",
+          "name": "text",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       ],

@@ -1123,6 +1123,75 @@ def page():
         f.quit()
 
 
+def work():
+    """What an agent did in a session, with the commits it led to, in figures
+    and charts; what an action copies."""
+    with Plugins("plugin-work") as f:
+        git(f.project, "init", "-q", "-b", "main")
+        began = int(time.time()) - 3600
+        at = lambda minute: time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(began + minute * 60))
+        (f.project / "login").write_text("one\ntwo\n")
+        git(f.project, "add", ".")
+        git(f.project, "commit", "-qm", "Fix the login", "--date", at(9))
+        line = lambda minute, kind, **more: json.dumps(
+            {"type": kind, "timestamp": at(minute), "cwd": str(f.project), "sessionId": "work-1", **more}) + "\n"
+        answer = lambda minute, name, part: line(minute, "assistant", message={
+            "id": name, "role": "assistant", "model": "claude", "usage": {"input_tokens": 5, "output_tokens": 20},
+            "content": [part]})
+        run = {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "git commit -qm 'Fix the login'"}}
+        kept = f.home / ".claude/projects" / re.sub("[^A-Za-z0-9]", "-", str(f.project))
+        kept.mkdir(parents=True)
+        session = kept / "work-1.jsonl"
+        session.write_text(
+            line(0, "user", message={"role": "user", "content": "Fix the login"})
+            + answer(8, "m1", run)
+            + line(10, "user", message={"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1"}]})
+            + answer(12, "m2", {"type": "text", "text": "Done"})
+            + line(12, "system", subtype="turn_duration"))
+        f.start()
+        f.see("project$")
+        folder = f.copy("hours")
+        f.plugin("add", folder, "--yes")
+        said = f.plugin("show", "hours", "hours")
+        for expected in ("Worked: 12 min", "Wrote: 40 tokens  Fix the login", "Fix the login   2.00  2 lines",
+                         "1 commits, 1 by the agent", "Of another: not_found"):
+            assert expected in said, f"{expected!r} in {said}"
+        f.key("M-x")
+        f.type("hours")
+        f.key("Enter")
+        f.see("Worked", "12 min", "■ Agents", "█", "T0", "━━━━", "2 lines")
+        # Typing starts the search from anywhere, and Esc ends it.
+        f.type("login")
+        f.see("1 found", "In Minutes, of login")
+        f.type("x")
+        f.see("0 found", "of loginx")
+        f.key("Escape")
+        f.see("Search commits", "of all")
+        f.click("Kind")
+        f.click("Rest")
+        f.see("Hours: No rest")
+        f.click("Unit")
+        f.click("Weeks")
+        f.see("In Weeks", "Unit Weeks")
+        f.click("██████", within=(28, 200))
+        f.see("Chose T0")
+        said = f.plugin("show", "hours", "hours", "--choose", "/logout", "--choose", "Days")
+        assert "Search commits: /logout  0 found" in said and "In Days, of logout" in said, said
+        f.plugin("show", "hours", "hours", "--choose", "/", "--choose", "Minutes")
+        f.click("Copy", within=(28, 200))
+        f.until(lambda: f.copied() == "10+2[2J minutes", "copied without what a terminal obeys")
+        # It goes on: only what came since is read.
+        with session.open("a") as more:
+            more.write(line(20, "user", message={"role": "user", "content": "More"}))
+            more.write(answer(25, "m3", {"type": "text", "text": "Done"}))
+        f.until(lambda: "Worked: 17 min" in f.plugin("show", "hours", "hours"), "what came since")
+        # Without the right to read git, there are no commits.
+        manifest = folder / "plugin.toml"
+        manifest.write_text(manifest.read_text().replace(', "git.read"', ""))
+        f.until(lambda: "0 commits" in f.plugin("show", "hours", "hours", code=None), "no commits", timeout=20)
+        f.quit()
+
+
 def dialog():
     """The Plugins dialog: allowed, set, turned off and on, its log, added
     and removed, with keys and with clicks."""
@@ -1342,7 +1411,7 @@ def agent(name):
             delete(f, made)
 
 
-SCENARIOS = [life, limits, projects, installs, listed, published, trouble, crashes, ends, commands, settings, used, panel, account, page, dialog, service]
+SCENARIOS = [life, limits, projects, installs, listed, published, trouble, crashes, ends, commands, settings, used, panel, account, page, work, dialog, service]
 AGENTS = ["claude", "codex", "opencode", "antigravity"]
 
 

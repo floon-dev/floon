@@ -80,6 +80,28 @@ pub enum PluginBlock {
     },
     /// Rows of cells in columns.
     Table { columns: Vec<PluginColumn>, rows: Vec<PluginCells> },
+    /// Narrows down what the view shows: a field to type into, and things
+    /// to choose between. One of a view may have a field.
+    Filters {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        search: Option<PluginSearch>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        choices: Vec<PluginChoice>,
+    },
+    /// What matters most, in numbers: a few beside each other.
+    Figures { figures: Vec<PluginFigure> },
+    /// Amounts to compare: a column or a bar each.
+    Chart {
+        /// What its amounts are of, e.g. `Agents` and `You`: a color each,
+        /// and named below it where there are several.
+        series: Vec<String>,
+        points: Vec<PluginPoint>,
+        /// The points follow each other, such as days: columns side by
+        /// side, those of the last where not all have room. Else each is
+        /// a bar in a line of its own.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        over_time: bool,
+    },
     /// How far something is.
     Progress {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -90,6 +112,67 @@ pub enum PluginBlock {
     },
     /// Things to do that belong to no row, such as showing more.
     Buttons { buttons: Vec<PluginAction> },
+}
+
+/// A field the user types into, to find something.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PluginSearch {
+    /// What is looked for now. An interface shows what the user types at
+    /// once, and this where they are not typing.
+    #[serde(default)]
+    pub text: String,
+    /// What it is for, while empty, e.g. `Search tasks`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+    /// How much was found, e.g. `12 of 75`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub found: Option<String>,
+    /// The plugin's name for what typing does, which it is told with the
+    /// text. Asked for again only once it is done: then with what the field
+    /// says by then.
+    pub action: String,
+}
+
+/// Several things of which one is chosen.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PluginChoice {
+    /// What is chosen, e.g. `Project`.
+    pub title: String,
+    pub options: Vec<PluginAction>,
+    /// The place of the one that is chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chosen: Option<usize>,
+}
+
+/// A number that stands out.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PluginFigure {
+    /// What it is, in a word or two.
+    pub title: String,
+    /// As it reads, e.g. `6 h 40`.
+    pub value: String,
+    /// More about it, less visible.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+/// A column or a bar of a chart.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PluginPoint {
+    /// What it is, e.g. `Mon`: short in a chart over time.
+    pub title: String,
+    /// How much, for each of the chart's series; they add up.
+    pub values: Vec<f64>,
+    /// How much, as it reads, e.g. `2 h 50`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// More about it, told where the user points at it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+    /// What choosing it does, by the plugin's name for it. Only with a
+    /// pointer: there has to be another way to the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
 }
 
 /// How something is meant; each interface has its look for it.

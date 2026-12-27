@@ -413,7 +413,7 @@ fn entries(line: &Value, uuid: &str, at: Option<u64>) -> Vec<Entry> {
 
 /// What the user's line says: a prompt, a command, an interruption; not
 /// the tool results, notes and reminders Claude Code sends as the user's.
-fn user(line: &Value) -> Option<Content> {
+pub(super) fn user(line: &Value) -> Option<Content> {
     let quiet = ["isMeta", "isCompactSummary", "isVisibleInTranscriptOnly"];
     if quiet.iter().any(|key| line[key] == true) || line["promptSource"] == "system" {
         return None;
@@ -452,7 +452,7 @@ fn user(line: &Value) -> Option<Content> {
 
 /// What the user sent while Claude Code worked, and it took in the middle
 /// of its turn: kept as an attachment, not as the user's line.
-fn queued(line: &Value) -> Option<Content> {
+pub(super) fn queued(line: &Value) -> Option<Content> {
     let queued = &line["attachment"];
     if queued["type"] != "queued_command" {
         return None;

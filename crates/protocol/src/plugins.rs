@@ -86,6 +86,9 @@ pub enum PluginRequest {
         at: PluginViewIn,
         /// As the plugin named it.
         action: String,
+        /// What the user typed, for a field.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
     },
     /// Answers what a plugin asks the user; without `values`, they
     /// cancelled. The first answer counts.
@@ -134,6 +137,9 @@ pub enum PluginCall {
         project: ProjectId,
         /// As the plugin named it.
         action: String,
+        /// What the user typed, for a field.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
     },
 }
 
@@ -151,6 +157,10 @@ pub struct PluginRan {
     /// in their browser.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open: Option<String>,
+    /// Text for the user to paste elsewhere: the interface puts it on
+    /// their clipboard.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy: Option<String>,
 }
 
 /// Where a plugin comes from.
@@ -708,6 +718,7 @@ fn requests_travel_as_json_inside_a_command() {
                 project: ProjectId::new(),
             },
             action: "3".into(),
+            text: Some("login".into()),
         },
         PluginRequest::Answer { question: 7, values: None },
         PluginRequest::Answer { question: 7, values: Some(BTreeMap::new()) },
