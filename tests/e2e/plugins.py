@@ -913,6 +913,9 @@ def panel():
     and the mouse, marks, questions, and what goes wrong with it."""
     github = GitHub()
     with Plugins("plugin-panel") as f:
+        # Else it is in floon's own repository, whose unpushed commits show
+        # beside Git and take the room of the tabs.
+        git(f.project, "init", "-q", "-b", "main")
         f.start()
         f.see("project$")
         folder = f.copy("pull-requests")
