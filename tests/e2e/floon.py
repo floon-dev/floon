@@ -18,7 +18,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 RUNS = REPO / "target/e2e/run"
-BINARY = Path(os.environ.get("FLOON_BIN", REPO / "target/release/floon"))
+BINARY = Path(os.environ.get("FLOON_BIN", REPO / "target/release/floon")).resolve()
 
 CONFIG = """\
 [ui]
