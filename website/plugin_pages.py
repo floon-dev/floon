@@ -28,6 +28,8 @@ TEMPLATES = ROOT / "src" / "plugins"
 OUT = ROOT / "plugins"
 SITE = "https://floon.dev"
 PER_PAGE = 12
+# As many are named in llms.txt.
+MOST_IN_LLMS = 50
 # Fewer need no search.
 SEARCHED_FROM = 5
 
@@ -136,6 +138,19 @@ def for_results(plugin):
     return own
 
 
+def for_llms(plugins):
+    """The first of `plugins` as a section of llms.txt, and where the others
+    are. Their words are their authors', so none may pass for a link or for
+    ours."""
+    if not plugins:
+        return ""
+    plain = lambda text: re.sub(r"[\[\]<>`]", "", " ".join(text.split()))
+    lines = [f"- [{plain(plugin['name'])}]({SITE}/plugins/{plugin['id']}/): {plain(plugin['description'])}." for plugin in plugins[:MOST_IN_LLMS]]
+    if more := len(plugins) - len(lines):
+        lines.append(f"- And {more} more: [all plugins]({SITE}/plugins/), also [as JSON]({SITE}/plugins/all.json)")
+    return "\n## Published plugins\n\nEach in its author's words, and added with `floon plugin add <id>`, the last part of its address.\n\n" + "\n".join(lines) + "\n"
+
+
 def said_date(day):
     day = date.fromisoformat(day)
     return f"{day:%B} {day.day}, {day.year}"
@@ -143,7 +158,7 @@ def said_date(day):
 
 def write(expand, framed):
     """Writes the pages and says which there are, each with the day it
-    changed last. `expand` puts parts and pictures into a template, and
+    changed last, and what llms.txt says of the plugins. `expand` puts parts and pictures into a template, and
     `framed` a finished page into the layout."""
     wanted = os.environ.get("PLUGINS")
     if wanted == "demo":
@@ -342,4 +357,6 @@ def write(expand, framed):
     (new / "all.json").write_text(json.dumps([for_search(plugin) for plugin in plugins], ensure_ascii=False, separators=(",", ":")))
     shutil.rmtree(OUT, ignore_errors=True)
     new.rename(OUT)
-    return known
+    # Those to start with come first, then what changed last.
+    first = [by_id[one] for one in featured if one in by_id]
+    return known, for_llms(first + [plugin for plugin in plugins if plugin["id"] not in featured])

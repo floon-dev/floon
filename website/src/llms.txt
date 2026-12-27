@@ -40,7 +40,7 @@ The script downloads the build for your system, verifies its SHA-256 checksum an
 - Add: `floon plugin add <id>` for a published one, `floon plugin add <git address or folder>` for any other. floon shows what the plugin may do and asks before it runs.
 - Rights: a plugin reaches only what its manifest asks for and the user allows. Some rights, such as prompting agents or typing into terminals, count as full access, and floon says so. On Linux the limits need `bubblewrap`; without it, floon treats every plugin as having full access.
 - Make: `floon plugin new my-plugin` makes one that works, and `floon plugin docs` prints the guide, written for coding agents too. `floon plugin publish` opens the pull request that lists it.
-
+{{plugins}}
 ## Workspace
 
 - Projects with a name and one of 16 colors, tabs, and terminals split to the right or downwards. Projects, tabs and splits are restored on the next start.

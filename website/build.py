@@ -4,6 +4,9 @@ src/layout.html and written next to this file: docs.html, say, is served by
 floon.dev as /docs. `mise run website` runs this before the CSS is built;
 dev.py runs it on every change.
 
+sitemap.xml lists all pages but those search engines are to leave out, and
+llms.txt, for AI tools, is src/llms.txt with the first plugins named.
+
 The pages about plugins are made too, one for each plugin of the public
 list and those that list them: see plugin_pages.py. PLUGINS names the
 folder of the list; without it there are no plugins, and with `demo` those
@@ -42,7 +45,7 @@ SAYS_DEMO = '<p class="fixed bottom-4 left-4 z-[70] rounded-full bg-ink px-4 py-
 
 def sources():
     """Every file a page is built from, for dev.py to watch."""
-    return [SRC / "layout.html", SRC / "images.json", *(file for folder in ("pages", "parts", "plugins") for file in sorted((SRC / folder).glob("*.html")))]
+    return [SRC / "layout.html", SRC / "images.json", SRC / "llms.txt", *(file for folder in ("pages", "parts", "plugins") for file in sorted((SRC / folder).glob("*.html")))]
 
 
 def picture(images, name, classes="", loading="lazy"):
@@ -141,7 +144,9 @@ def build_all():
     for file in sorted((SRC / "pages").glob("*.html")):
         (ROOT / file.name).write_text(page(file, layout, images))
         known.append(("" if file.stem == "index" else file.stem, None))
-    known += plugin_pages.write(lambda text: expand(text, images), lambda content, facts: framed(content, layout, images, facts))
+    listed, named = plugin_pages.write(lambda text: expand(text, images), lambda content, facts: framed(content, layout, images, facts))
+    known += listed
+    (ROOT / "llms.txt").write_text((SRC / "llms.txt").read_text().replace("{{plugins}}", named))
     (ROOT / "sitemap.xml").write_text(sitemap(known))
     return known
 
