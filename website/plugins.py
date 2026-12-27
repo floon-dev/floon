@@ -27,13 +27,16 @@ ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / ".cache" / "plugins"
 CRATES = ROOT.parent / "crates"
 # Raised when what is kept of a plugin changes.
-KEPT = 1
+KEPT = 2
 
 OURS = "https://github.com/floon-dev/"
 MOST_IMAGES = 8
 MOST_BYTES = 5 * 1024 * 1024
 # The widest a picture is shown, twice as fine.
 IMAGE_WIDTH = 1600
+# What links to a plugin's page show, and its size there.
+LINK_IMAGE = "og-image.png"
+LINK_SIZE = (1200, 630)
 
 
 class Folder:
@@ -130,17 +133,43 @@ def safe_svg(data):
     return ElementTree.tostring(root)
 
 
-def safe_picture(data, width):
-    """The picture in `data` drawn again as WebP, at most `width` wide, and
-    its size; None if it is none."""
+def opened(data):
+    """The picture in `data`; None if it is none."""
     from PIL import Image
 
     Image.MAX_IMAGE_PIXELS = 40_000_000
     try:
         with Image.open(io.BytesIO(data), formats=("PNG", "JPEG", "WEBP", "GIF")) as image:
             image.load()
-            image = image.convert("RGBA" if "A" in image.getbands() or "transparency" in image.info else "RGB")
+            return image.convert("RGBA" if "A" in image.getbands() or "transparency" in image.info else "RGB")
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombError, Image.DecompressionBombWarning):
+        return None
+
+
+def picture_for_links(data):
+    """The picture in `data` as links show it: a JPEG, which every chat and
+    network knows, unlike WebP. One of another shape loses its right and
+    its lower edge. None if it is none."""
+    from PIL import Image, ImageOps
+
+    image = opened(data)
+    if image is None:
+        return None
+    whole = Image.new("RGB", image.size, "white")
+    whole.paste(image, mask=image.getchannel("A") if image.mode == "RGBA" else None)
+    out = io.BytesIO()
+    fitted = ImageOps.fit(whole, LINK_SIZE, Image.LANCZOS, centering=(0, 0))
+    fitted.save(out, "JPEG", quality=88, optimize=True, progressive=True, subsampling=0)
+    return out.getvalue()
+
+
+def safe_picture(data, width):
+    """The picture in `data` drawn again as WebP, at most `width` wide, and
+    its size; None if it is none."""
+    from PIL import Image
+
+    image = opened(data)
+    if image is None:
         return None
     if image.width > width:
         image = image.resize((width, max(1, round(image.height * width / image.width))), Image.LANCZOS)
@@ -165,7 +194,7 @@ def safe_text(markdown, base):
         if token.type == "html_block":
             continue
         if token.type in ("heading_open", "heading_close"):
-            token.tag = f"h{min(6, max(3, int(token.tag[1]) + 1))}"
+            token.tag = f"h{max(2, int(token.tag[1]))}"
         if token.type == "inline":
             inside, open_links = [], []
             for child in token.children:
@@ -243,7 +272,7 @@ def collect(files, entry, into):
     """Writes what a page shows of the plugin whose `files` these are into
     the folder `into`."""
     about = entry["about"]
-    kept = {"icon": None, "images": [], "readme": "", "adds": [], "settings": []}
+    kept = {"icon": None, "images": [], "link_image": None, "readme": "", "adds": [], "settings": []}
     try:
         manifest = tomllib.loads((files.read("plugin.toml") or b"").decode())
         kept["adds"] = said_adds(manifest)
@@ -265,6 +294,13 @@ def collect(files, entry, into):
             name = f"{len(kept['images']) + 1}.webp"
             (into / name).write_bytes(picture[0])
             kept["images"].append({"file": name, "width": picture[1][0], "height": picture[1][1]})
+    # Those listed before it was asked for show their first picture.
+    for path in [LINK_IMAGE, *about.get("images", [])[:1]]:
+        data = files.read(path)
+        if data and (drawn := picture_for_links(data)):
+            kept["link_image"] = {"file": "og.jpg", "own": path == LINK_IMAGE}
+            (into / "og.jpg").write_bytes(drawn)
+            break
     if readme := files.read("README.md"):
         repository = entry["repository"].removesuffix(".git").rstrip("/")
         kept["readme"] = safe_text(readme[:200_000].decode(errors="replace"), f"{repository}/blob/{entry['commit']}/")
@@ -362,6 +398,7 @@ def read_list(folder, files_of=lambda entry, into: Commit(entry["repository"], e
             "folder": place,
             "icon": kept.get("icon"),
             "images": kept.get("images", []),
+            "link_image": kept.get("link_image"),
             "readme": kept.get("readme", ""),
             "adds": kept.get("adds", []),
             "settings": kept.get("settings", []),

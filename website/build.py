@@ -33,6 +33,7 @@ ROOT = Path(__file__).resolve().parent
 SRC = ROOT / "src"
 SITE = "https://floon.dev/"
 PICTURE = "/img/og.jpg"
+PICTURE_SIZE = (2400, 1260)
 PICTURE_ALT = "The floon logo and the words: The terminal workspace for coding agents. Beside them, floon in a terminal window."
 DEMO = os.environ.get("PLUGINS") == "demo"
 # Nobody takes what is invented for real, a search engine neither.
@@ -71,7 +72,8 @@ def expand(text, images, seen=()):
 
 def framed(content, layout, images, facts):
     """`content`, which is finished, in the layout. `facts` has its title, description and path,
-    and may have a picture for links to it, lines for its head (`head`) and
+    and may have a picture for links to it with its size, `index`, which says
+    whether search engines are to list it, lines for its head (`head`) and
     the menu's entry it is under (`on`)."""
     path = facts["path"]
     out = expand(layout, images)
@@ -85,8 +87,10 @@ def framed(content, layout, images, facts):
         # The start page's sections, from any page.
         "start": "" if path == "" else "/",
         "image": SITE.rstrip("/") + facts.get("image", PICTURE),
+        "image_width": (size := facts.get("image_size", PICTURE_SIZE))[0],
+        "image_height": size[1],
         "image_alt": html.escape(facts.get("image_alt", PICTURE_ALT)),
-        "head": ('<meta name="robots" content="noindex">\n' if DEMO else "") + facts.get("head", ""),
+        "head": ('<meta name="robots" content="noindex">\n' if DEMO or not facts.get("index", True) else "") + facts.get("head", ""),
         "demo": SAYS_DEMO + "\n" if DEMO and facts.get("on") == "plugins" else "",
         "on plugins": ' aria-current="page"' if facts.get("on") == "plugins" else "",
     }
@@ -94,7 +98,7 @@ def framed(content, layout, images, facts):
     def value(match):
         if match[1] not in values:
             sys.exit(f"build.py: /{path}: {match[0]} was not filled in")
-        return values[match[1]]
+        return str(values[match[1]])
 
     # In one go: what a plugin says of itself is not read for more of these.
     return re.sub(r"\{\{([^}]*)\}\}", value, out)

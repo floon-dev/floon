@@ -125,6 +125,17 @@ def trail(*steps):
     }
 
 
+def for_results(plugin):
+    """What a search result says below the title: the plugin's own sentence,
+    and what floon is where there is room, as more than about 160 characters
+    are cut off."""
+    own = plugin["description"] + "."
+    for more in (" A plugin for floon, the terminal workspace for coding agents.", " A plugin for floon."):
+        if len(own + more) <= 160:
+            return own + more
+    return own
+
+
 def said_date(day):
     day = date.fromisoformat(day)
     return f"{day:%B} {day.day}, {day.year}"
@@ -246,10 +257,11 @@ def write(expand, framed):
             facts = {
                 "title": heads[0] + more, "description": heads[1], "path": here.strip("/") + "/", "on": "plugins",
                 "head": data(trail(*steps)) + (data(items) if shown else ""),
+                # A category of one or two says nothing its plugins do not.
+                "index": key is None or len(found) > 2,
             }
             put(here.removeprefix("/plugins/"), framed(fill(listing, values), facts))
-            # A category of one or two says too little for a search engine.
-            if page == 1 and (key is None or len(found) > 2):
+            if page == 1 and facts["index"]:
                 known.append((facts["path"], max((plugin["updated"] for plugin in found), default=newest)))
 
     lists(None, plugins, "/plugins/")
@@ -264,7 +276,7 @@ def write(expand, framed):
         key = plugin["categories"][0] if plugin["categories"][0] in CATEGORIES else "other"
         close = [other for other in plugins if other is not plugin and set(other["categories"]) & set(plugin["categories"])]
         close.sort(key=lambda other: -len(set(other["categories"]) & set(plugin["categories"])))
-        images = [{**image, "src": path + image["file"], "number": at, "called": f"{plugin['name']} in floon, picture {at}"} for at, image in enumerate(plugin["images"], 1)]
+        images = [{**image, "src": path + image["file"], "number": at, "called": f"{plugin['name']} in floon: {plugin['description']}" if at == 1 else f"{plugin['name']} in floon, picture {at}"} for at, image in enumerate(plugin["images"], 1)]
         values = {
             **card,
             "key": key,
@@ -310,15 +322,18 @@ def write(expand, framed):
             **({"image": SITE + images[0]["src"]} if images else {}),
         }
         facts = {
-            "title": f"{plugin['name']} · Plugin for floon",
-            "description": f"{plugin['description']}. A plugin for floon, the terminal workspace for coding agents: floon plugin add {plugin['id']}",
+            # What is cut off in a result is what floon is.
+            "title": f"{plugin['name']} plugin for floon · Terminal for coding agents",
+            "description": for_results(plugin),
             "path": path.strip("/") + "/", "on": "plugins",
             "head": data(trail(("floon", "/"), ("Plugins", "/plugins/"), (plugin["name"], path))) + data(software),
-            **({"image": images[0]["src"], "image_alt": images[0]["called"]} if images else {}),
+            **({"image": f"{path}{link['file']}", "image_size": listed.LINK_SIZE,
+                "image_alt": f"{plugin['name']}, a plugin for floon: {plugin['description']}" if link["own"] else images[0]["called"]}
+               if (link := plugin["link_image"]) else {}),
         }
         put(plugin["id"], framed(fill(alone, values), facts))
         known.append((facts["path"], plugin["updated"]))
-        for name in [plugin["icon"], *(image["file"] for image in plugin["images"])]:
+        for name in [plugin["icon"], link and link["file"], *(image["file"] for image in plugin["images"])]:
             if name:
                 shutil.copy(plugin["folder"] / name, new / plugin["id"] / name)
 

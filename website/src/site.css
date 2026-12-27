@@ -371,9 +371,9 @@
   /* A plugin's own words, from its README. */
   .readme { font-size: 18px; line-height: 1.65; color: var(--color-body); overflow-wrap: break-word; }
   .readme > :first-child { margin-top: 0; }
-  .readme :is(h3, h4, h5, h6) { margin: 1.7em 0 0.5em; font-family: var(--font-round); font-weight: 560; line-height: 1.2; letter-spacing: -0.024em; color: var(--color-ink); }
-  .readme h3 { font-size: 27px; }
-  .readme :is(h4, h5, h6) { font-size: 21px; }
+  .readme :is(h2, h3, h4, h5, h6) { margin: 1.7em 0 0.5em; font-family: var(--font-round); font-weight: 560; line-height: 1.2; letter-spacing: -0.024em; color: var(--color-ink); }
+  .readme h2 { font-size: 27px; }
+  .readme :is(h3, h4, h5, h6) { font-size: 21px; }
   .readme :is(p, ul, ol, pre, table, blockquote) { margin: 0 0 1.1em; }
   .readme ul { list-style: none; }
   .readme ul > li { position: relative; padding-left: 26px; }

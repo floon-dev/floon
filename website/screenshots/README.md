@@ -39,6 +39,9 @@ prints go into the `width` and `height` of the `<img>`.
 - `og.sh` draws `og.html` into `website/img/og.jpg`, the picture that
   links to floon.dev show where they are shared. Run it again when the
   headline or `hero.webp` changes.
+- `plugin-og.py` draws a plugin's `og-image.png`, the picture that links to
+  its page show, into the plugin's folder. Run it again when its name,
+  description, icon or pictures change.
 - `readme.sh` draws `readme-floon.html` and `readme-mobile.html` into the
   pictures of the two READMEs, and `social-mobile.html` into the one that
   links to the floon-mobile repo show. Run it again, for both, when `hero.webp`,
