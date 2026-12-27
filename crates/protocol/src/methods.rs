@@ -100,7 +100,7 @@ methods! {
     "view.select_tool",
     "view.select_plugin_panel",
     "view.show_panel_tab",
-    "view.keep_panel_tab",
+    "view.hide_panel_tab",
     "view.move_panel_tab",
     "view.use_plugin",
     "view.update_panel",

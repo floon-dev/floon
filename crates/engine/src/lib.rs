@@ -168,6 +168,7 @@ pub fn start_with(
     options: Options,
 ) -> Started {
     let Saved { mut workspace, mut view } = saved;
+    view.fold_empty_sidebars();
     if workspace.projects.is_empty() {
         let project = workspace.add_project(None, cwd.to_owned());
         let _ = view.select_project(&workspace, project);

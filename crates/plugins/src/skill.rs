@@ -69,9 +69,7 @@ fn text(plugins: &[Plugin]) -> Option<String> {
     let start = about.len();
     // One that starts, or failed for now, is still there.
     let there = |plugin: &&Plugin| {
-        plugin.enabled
-            && plugin.state != PluginState::Asks
-            && !(plugin.commands.is_empty() && plugin.views.is_empty())
+        plugin.enabled && plugin.state != PluginState::Asks && plugin.has_something_for_agents()
     };
     for plugin in plugins.iter().filter(there) {
         let between = if about.len() == start { " " } else { "; " };
@@ -175,7 +173,8 @@ mod tests {
             description: "Says \"no\":\nto all".into(),
             ..PluginAbout::default()
         };
-        let command = PluginCommand { id: "a".into(), title: "A".into(), menus: Vec::new() };
+        let command =
+            PluginCommand { id: "a".into(), title: "A".into(), menus: Vec::new(), agents: true };
         Plugin {
             id: PluginId(name.to_lowercase()),
             about,

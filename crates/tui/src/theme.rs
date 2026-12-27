@@ -119,10 +119,10 @@ pub struct Theme {
     pub hover: Style,
     /// A row that heads a group, e.g. a project above its tabs.
     pub group: Style,
-    /// The window's frame: title bar and side panels. The
+    /// The window's frame: title bar and sidebars. The
     /// terminal card sits in it on the terminal's own background.
     pub bar: Style,
-    /// Section headings, e.g. of the side panels.
+    /// Section headings, e.g. of the sidebars.
     pub heading: Style,
     /// Surface of floating panels: menus, dialogs, toasts.
     pub surface: Style,
@@ -243,7 +243,7 @@ impl Theme {
         Self { icons, ..self }
     }
 
-    /// Background of the bar and side panels, for rounding rows over it.
+    /// Background of the bar and sidebars, for rounding rows over it.
     #[must_use]
     pub fn bar_color(self) -> Color {
         self.bar.bg.unwrap_or(Color::Reset)

@@ -3,10 +3,9 @@
 use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use model::PanelKind;
 use protocol::{Command, PaneInput, ViewCommand};
 
-use super::{App, Drag, TabKey, plugin_ui::PanelChange};
+use super::{App, Drag, TabKey};
 use crate::{
     actions::Action,
     hit::PluginSpot,
@@ -239,24 +238,20 @@ impl App {
     }
 
     /// Shows or hides the sidebars on `sides`: with several, hides them all
-    /// if any shows, else shows them all. One without tabs has nothing to
-    /// show.
+    /// if any shows, else shows those that have tabs, or all where none has.
     fn toggle_sides(&mut self, sides: &[model::Side]) -> bool {
-        let panels: Vec<_> = self
+        let mut panels: Vec<_> = self
             .view
             .panels()
             .iter()
             .filter(|panel| sides.contains(&panel.side))
-            .filter(|panel| self.view.shown_in(panel.kind).is_some())
             .copied()
             .collect();
-        if panels.is_empty() {
-            self.toast(
-                "This sidebar has no tabs: drag one there, or right-click a tab",
-                ToastKind::Info,
-            );
-        }
         let visible = !panels.iter().any(|panel| panel.visible);
+        let has_tabs = |panel: &model::Panel| !self.view.sidebars().tabs_in(panel.kind).is_empty();
+        if visible && panels.iter().any(has_tabs) && panels.len() > 1 {
+            panels.retain(has_tabs);
+        }
         for panel in panels {
             let update =
                 ViewCommand::UpdatePanel { kind: panel.kind, visible: Some(visible), size: None };
@@ -431,23 +426,6 @@ impl App {
         let hover = self.pointer_hover();
         let Some(picker) = &mut self.picker else { return };
         let page = isize::try_from(rows).unwrap_or(1);
-        if matches!(picker.of, Choice::Panels(_)) {
-            let index = picker.lit(hover);
-            let unsearched = picker.query.value().is_empty();
-            let moves = key.modifiers.intersects(KeyModifiers::SHIFT | KeyModifiers::ALT);
-            let change = match key.code {
-                KeyCode::Up if moves => Some(PanelChange::Order(-1)),
-                KeyCode::Down if moves => Some(PanelChange::Order(1)),
-                KeyCode::Left if unsearched => Some(PanelChange::Side(PanelKind::Left)),
-                KeyCode::Right if unsearched => Some(PanelChange::Side(PanelKind::Right)),
-                KeyCode::Char(' ') if unsearched => Some(PanelChange::Keep),
-                _ => None,
-            };
-            if let Some(change) = change {
-                self.change_panel(index, change);
-                return;
-            }
-        }
         let step = match key.code {
             KeyCode::Up => Some(-1),
             KeyCode::Down => Some(1),
@@ -464,6 +442,7 @@ impl App {
         }
         let index = picker.lit(hover);
         let branches = matches!(picker.of, Choice::Branch(_));
+        let tabs = matches!(picker.of, Choice::Panels(_));
         let unsearched = picker.query.value().is_empty();
         match key.code {
             KeyCode::Esc | KeyCode::Left | KeyCode::Backspace
@@ -491,9 +470,13 @@ impl App {
                     picker.reset();
                 }
                 // Delete with nothing after the cursor to delete deletes
-                // the branch.
-                if !typed && branches && key.code == KeyCode::Delete {
-                    self.delete_branch(index);
+                // the branch, or hides the tab.
+                if !typed && key.code == KeyCode::Delete {
+                    if branches {
+                        self.delete_branch(index);
+                    } else if tabs {
+                        self.hide_listed_tab(index);
+                    }
                 }
                 if searched {
                     // Other rows are under the pointer now: the first that
@@ -529,8 +512,7 @@ impl App {
         let (total, rows) = self.picker_size();
         let ctx = self.view_context();
         let Some(picker) = &self.picker else { return };
-        let is_it = |index: &usize| picker.plugin_at(*index, &ctx).as_ref() == Some(&plugin);
-        let at = (0..total).find(is_it).and_then(|at| isize::try_from(at).ok());
+        let at = picker.row_of(&plugin, &ctx).and_then(|at| isize::try_from(at).ok());
         if let Some(picker) = &mut self.picker {
             picker.move_selection(at.unwrap_or(0), total, rows);
         }
@@ -541,6 +523,10 @@ impl App {
     pub(super) fn clamp_picker(&mut self) {
         let (total, rows) = self.picker_size();
         if let Some(picker) = &mut self.picker {
+            // The first tab hidden brings a heading along.
+            if matches!(picker.of, Choice::Panels(_)) {
+                picker.grow(total);
+            }
             picker.clamp(total, rows);
         }
         self.settle_picker(true);

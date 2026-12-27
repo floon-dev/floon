@@ -11,10 +11,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::{
-    Error, PaneId, PluginId, PluginView, Project, ProjectId, Result, Tab, TabId, Workspace,
+    Error, PaneId, PanelTab, PluginId, PluginView, Project, ProjectId, Result, Sidebars, Tab,
+    TabId, Workspace,
 };
 
 /// Screen edge a panel is docked to.
@@ -81,104 +82,6 @@ pub enum Tool {
     Plugin,
 }
 
-/// Something a sidebar can have a tab for.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum PanelTab {
-    /// Projects and their terminals. It always has a tab.
-    Projects,
-    /// The folders of the active tab's terminals.
-    Files,
-    /// What changed in their repositories.
-    Git,
-    /// The project's databases.
-    Database,
-    /// A plugin's panel.
-    Plugin(PluginView),
-}
-
-impl PanelTab {
-    /// floon's own, in the order they have at first.
-    pub const OWN: [Self; 4] = [Self::Projects, Self::Files, Self::Git, Self::Database];
-
-    /// The tool it is of; none for the projects.
-    #[must_use]
-    pub fn tool(&self) -> Option<Tool> {
-        match self {
-            Self::Projects => None,
-            Self::Files => Some(Tool::Files),
-            Self::Git => Some(Tool::Git),
-            Self::Database => Some(Tool::Database),
-            Self::Plugin(_) => Some(Tool::Plugin),
-        }
-    }
-
-    /// Where it goes among tabs in the order they have at first: plugins'
-    /// come behind floon's own.
-    fn rank(&self) -> usize {
-        Self::OWN.iter().position(|own| own == self).unwrap_or(Self::OWN.len())
-    }
-}
-
-/// The tabs of a sidebar.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct SidebarTabs {
-    /// Those the user keeps, in order.
-    kept: Vec<PanelTab>,
-    /// Something opened that has no tab: it has one behind the others until
-    /// something else is opened, one of floon's own only while it shows.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    opened: Option<PanelTab>,
-    /// The one that shows; the first where it is not there.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    shown: Option<PanelTab>,
-}
-
-impl SidebarTabs {
-    fn new(kept: &[PanelTab]) -> Self {
-        Self { kept: kept.to_vec(), ..Self::default() }
-    }
-
-    /// All, in order.
-    fn iter(&self) -> impl Iterator<Item = &PanelTab> {
-        self.kept.iter().chain(&self.opened)
-    }
-
-    fn shown(&self) -> Option<&PanelTab> {
-        self.iter().find(|tab| Some(*tab) == self.shown.as_ref()).or_else(|| self.iter().next())
-    }
-
-    /// Shows `tab`, for which it has a tab from now on.
-    fn show(&mut self, tab: PanelTab) {
-        if !self.kept.contains(&tab) {
-            self.opened = Some(tab.clone());
-        } else if !matches!(self.opened, Some(PanelTab::Plugin(_))) {
-            self.opened = None;
-        }
-        self.shown = Some(tab);
-    }
-
-    /// Keeps `tab` at `index`; what shows stays.
-    fn keep(&mut self, index: usize, tab: PanelTab) {
-        let shown = self.shown().cloned();
-        self.shown = shown;
-        self.kept.insert(index.min(self.kept.len()), tab);
-    }
-
-    /// Takes `tab` away. Where it showed, its neighbour does.
-    fn remove(&mut self, tab: &PanelTab) {
-        let Some(at) = self.iter().position(|known| known == tab) else { return };
-        let showed = self.shown() == Some(tab);
-        self.kept.retain(|known| known != tab);
-        self.opened.take_if(|opened| opened == tab);
-        if showed {
-            let last = self.iter().count().saturating_sub(1);
-            let next = self.iter().nth(at.min(last)).cloned();
-            self.shown = next;
-        }
-    }
-}
-
 /// Something of a plugin the user opened or ran.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -190,6 +93,14 @@ pub enum PluginUse {
         /// Its id within the plugin.
         command: String,
     },
+}
+
+impl PluginUse {
+    fn plugin(&self) -> &PluginId {
+        match self {
+            Self::View(PluginView { plugin, .. }) | Self::Command { plugin, .. } => plugin,
+        }
+    }
 }
 
 /// How many of the plugins' things used last are remembered.
@@ -215,7 +126,11 @@ impl Panel {
 /// It refers to the workspace by id only, so it never contradicts it:
 /// whatever it names that no longer exists is ignored, and a tab without a
 /// chosen pane focuses its first one.
+///
+/// It is read and written through [`Deserialize`] and [`Serialize`] below:
+/// what is read is put right first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(remote = "Self")]
 pub struct View {
     #[serde(default)]
     active_project: Option<ProjectId>,
@@ -235,23 +150,20 @@ pub struct View {
     /// before.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     recent_panes: BTreeMap<TabId, Vec<PaneId>>,
-    /// Projects whose tabs are hidden in the projects panel.
+    /// Projects whose tabs are folded in the list of projects.
     #[serde(default)]
     collapsed: BTreeSet<ProjectId>,
     #[serde(default = "default_panels")]
     panels: Vec<Panel>,
-    /// The tool shown last, for interfaces that show one at a time.
+    /// The tool shown last. This and the plugin's panel are for older
+    /// interfaces, which show one at a time: [`Self::sidebars`] says it all.
     #[serde(default)]
     tool: Tool,
     /// The plugin's panel shown last.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     plugin_panel: Option<PluginView>,
-    /// The tabs of the left sidebar.
-    #[serde(default = "default_left")]
-    left: SidebarTabs,
-    /// The tabs of the right sidebar.
-    #[serde(default = "default_right")]
-    right: SidebarTabs,
+    #[serde(flatten)]
+    sidebars: Sidebars,
     /// What the user used of plugins, the latest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     plugin_uses: Vec<PluginUse>,
@@ -279,8 +191,7 @@ impl Default for View {
             panels: default_panels(),
             tool: Tool::default(),
             plugin_panel: None,
-            left: default_left(),
-            right: default_right(),
+            sidebars: Sidebars::default(),
             plugin_uses: Vec::new(),
             folders: BTreeMap::new(),
             hiding: false,
@@ -289,12 +200,18 @@ impl Default for View {
     }
 }
 
-fn default_left() -> SidebarTabs {
-    SidebarTabs::new(&PanelTab::OWN[..1])
+impl Serialize for View {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        Self::serialize(self, serializer)
+    }
 }
 
-fn default_right() -> SidebarTabs {
-    SidebarTabs::new(&PanelTab::OWN[1..])
+impl<'de> Deserialize<'de> for View {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        let mut view = Self::deserialize(deserializer)?;
+        view.put_right();
+        Ok(view)
+    }
 }
 
 fn default_panels() -> Vec<Panel> {
@@ -432,64 +349,10 @@ impl View {
         self.panels.iter().find(|panel| panel.kind == kind)
     }
 
-    /// The tool shown last.
+    /// The tabs of the sidebars, and which show.
     #[must_use]
-    pub fn tool(&self) -> Tool {
-        self.tool
-    }
-
-    /// The plugin's panel shown last.
-    #[must_use]
-    pub fn plugin_panel(&self) -> Option<&PluginView> {
-        self.plugin_panel.as_ref()
-    }
-
-    fn sidebar(&self, panel: PanelKind) -> &SidebarTabs {
-        match panel {
-            PanelKind::Left => &self.left,
-            PanelKind::Right => &self.right,
-        }
-    }
-
-    fn sidebar_mut(&mut self, panel: PanelKind) -> &mut SidebarTabs {
-        match panel {
-            PanelKind::Left => &mut self.left,
-            PanelKind::Right => &mut self.right,
-        }
-    }
-
-    /// The tabs of a sidebar, in order: those the user keeps, and behind
-    /// them what was opened without one. A sidebar without any is not
-    /// there.
-    pub fn tabs_in(&self, panel: PanelKind) -> impl Iterator<Item = &PanelTab> {
-        self.sidebar(panel).iter()
-    }
-
-    /// The tab a sidebar shows, also while it is hidden itself.
-    #[must_use]
-    pub fn shown_in(&self, panel: PanelKind) -> Option<&PanelTab> {
-        self.sidebar(panel).shown()
-    }
-
-    /// The sidebar that has a tab for `tab`.
-    #[must_use]
-    pub fn sidebar_of(&self, tab: &PanelTab) -> Option<PanelKind> {
-        PanelKind::ALL.into_iter().find(|panel| self.tabs_in(*panel).any(|known| known == tab))
-    }
-
-    /// Whether the user keeps a tab for `tab`.
-    #[must_use]
-    pub fn keeps(&self, tab: &PanelTab) -> bool {
-        PanelKind::ALL.into_iter().any(|panel| self.sidebar(panel).kept.contains(tab))
-    }
-
-    /// The sidebar `tab` shows in, or would once opened.
-    #[must_use]
-    pub fn opens_in(&self, tab: &PanelTab) -> PanelKind {
-        if let Some(panel) = self.sidebar_of(tab) {
-            return panel;
-        }
-        if self.right.iter().next().is_some() { PanelKind::Right } else { PanelKind::Left }
+    pub fn sidebars(&self) -> &Sidebars {
+        &self.sidebars
     }
 
     /// What the user used of plugins, the latest first.
@@ -509,62 +372,101 @@ impl View {
 
     /// Shows `tab` in the sidebar that has it, and that sidebar.
     pub fn show_tab(&mut self, tab: PanelTab) {
-        let panel = self.opens_in(&tab);
-        self.update_panel(panel, Some(true), None);
-        if let Some(tool) = tab.tool() {
-            self.tool = tool;
-        }
-        if let PanelTab::Plugin(view) = &tab {
-            self.plugin_panel = Some(view.clone());
-        }
-        self.sidebar_mut(panel).show(tab);
+        self.update_panel(self.sidebars.opens_in(&tab), Some(true), None);
+        self.show_within_sidebar(tab);
     }
 
-    /// Keeps a tab for `tab`, or has none any more. A new one goes to where
-    /// it is at first: floon's own before those of plugins. The projects
-    /// keep theirs.
-    pub fn keep_tab(&mut self, tab: PanelTab, kept: bool) {
-        if !kept {
-            if tab != PanelTab::Projects {
-                self.forget_tab(&tab);
+    /// Shows `tab` in the sidebar that has it, which stays hidden if it is.
+    fn show_within_sidebar(&mut self, tab: PanelTab) {
+        self.shown_last(&tab);
+        self.sidebars.show(tab);
+    }
+
+    /// Shows a tool as older interfaces ask for it: of plugins the panel
+    /// shown last. A hidden sidebar stays hidden.
+    pub fn select_tool(&mut self, tool: Tool) {
+        let own = PanelTab::OWN.into_iter().find(|tab| tab.tool() == Some(tool));
+        let tab = own.or_else(|| self.plugin_panel.clone().map(PanelTab::Plugin));
+        if let Some(tab) = tab {
+            self.show_within_sidebar(tab);
+        }
+    }
+
+    /// Shows a plugin's panel as older interfaces ask for it. A hidden
+    /// sidebar stays hidden.
+    pub fn select_plugin_panel(&mut self, panel: PluginView) {
+        self.show_within_sidebar(PanelTab::Plugin(panel));
+    }
+
+    /// Tells older interfaces that `tab` shows.
+    fn shown_last(&mut self, tab: &PanelTab) {
+        self.tool = tab.tool().unwrap_or(self.tool);
+        if let Some(panel) = tab.plugin() {
+            self.plugin_panel = Some(panel.clone());
+        }
+    }
+
+    /// Takes the tab of `tab` away, until it is shown again.
+    pub fn hide_tab(&mut self, tab: &PanelTab) {
+        let shows = |panel: &PanelKind| self.sidebars.shown_in(*panel) == Some(tab);
+        let showed = PanelKind::ALL.into_iter().find(shows);
+        let from = self.sidebars.sidebar_of(tab);
+        self.sidebars.remove(tab);
+        self.fold_if_empty(from);
+        if tab.plugin().is_some() && tab.plugin() == self.plugin_panel.as_ref() {
+            self.plugin_panel = None;
+            if self.tool == Tool::Plugin {
+                self.tool = Tool::default();
             }
-            return;
         }
-        if self.keeps(&tab) {
-            return;
-        }
-        let panel = self.opens_in(&tab);
-        let tabs = self.sidebar_mut(panel);
-        tabs.opened.take_if(|opened| *opened == tab);
-        let at = tabs.kept.iter().take_while(|known| known.rank() <= tab.rank()).count();
-        tabs.keep(at, tab);
-    }
-
-    fn forget_tab(&mut self, tab: &PanelTab) {
-        for panel in PanelKind::ALL {
-            self.sidebar_mut(panel).remove(tab);
-        }
-        if let PanelTab::Plugin(view) = tab {
-            self.plugin_panel.take_if(|shown| shown == view);
+        if let Some(next) = showed.and_then(|panel| self.sidebars.shown_in(panel)).cloned() {
+            self.shown_last(&next);
         }
     }
 
-    /// Moves `tab` to `index` among the others of a sidebar, and keeps it. It
-    /// shows there when it comes from elsewhere or showed before.
-    pub fn move_tab(&mut self, tab: PanelTab, to: PanelKind, index: usize) {
-        let stays = self.sidebar_of(&tab) == Some(to);
-        let shows = !stays || self.shown_in(to) == Some(&tab);
-        for panel in PanelKind::ALL {
-            self.sidebar_mut(panel).remove(&tab);
-        }
-        let tabs = self.sidebar_mut(to);
-        tabs.keep(index, tab.clone());
-        if shows {
-            tabs.show(tab);
-        }
-        if !stays {
+    /// Moves `tab` to a sidebar, before another one there or behind all.
+    /// From elsewhere, it shows there, and so does the sidebar.
+    pub fn move_tab(&mut self, tab: &PanelTab, to: PanelKind, before: Option<&PanelTab>) {
+        let from = self.sidebars.sidebar_of(tab);
+        self.sidebars.put(tab, to, before);
+        if from != Some(to) {
+            self.shown_last(tab);
             self.update_panel(to, Some(true), None);
+            self.fold_if_empty(from);
         }
+    }
+
+    /// Hides a sidebar that has no tabs. It can be opened all the same.
+    fn fold_if_empty(&mut self, panel: Option<PanelKind>) {
+        if let Some(panel) = panel.filter(|panel| self.sidebars.tabs_in(*panel).is_empty()) {
+            self.update_panel(panel, Some(false), None);
+        }
+    }
+
+    /// Hides the sidebars without tabs, as floon starts: one opened to put
+    /// something there is not in the way the next time.
+    pub fn fold_empty_sidebars(&mut self) {
+        for panel in PanelKind::ALL {
+            self.fold_if_empty(Some(panel));
+        }
+    }
+
+    /// Whether it says anything of plugins.
+    #[must_use]
+    pub fn names_plugins(&self) -> bool {
+        self.plugin_panel.is_some() || !self.plugin_uses.is_empty() || self.sidebars.have_plugins()
+    }
+
+    /// Forgets the tabs of the plugins that are `gone`, and what was used
+    /// of them.
+    pub fn forget_plugins(&mut self, gone: impl Fn(&PluginId) -> bool) {
+        let tabs = PanelKind::ALL.into_iter().flat_map(|panel| self.sidebars.tabs_in(panel).iter());
+        let tabs = tabs.filter(|tab| tab.plugin().is_some_and(|view| gone(&view.plugin)));
+        for tab in tabs.cloned().collect::<Vec<_>>() {
+            self.hide_tab(&tab);
+        }
+        self.plugin_panel.take_if(|view| gone(&view.plugin));
+        self.plugin_uses.retain(|used| !gone(used.plugin()));
     }
 
     /// Remembers what the user used of a plugin.
@@ -652,7 +554,7 @@ impl View {
     }
 
     /// Focuses a pane and shows it wherever it was hidden: its tab, its
-    /// project, and its project's tabs in the projects panel. For jumping
+    /// project, and its project's tabs in the list of projects. For jumping
     /// to a pane from elsewhere, e.g. an agent that asks the user.
     pub fn reveal_pane(&mut self, workspace: &Workspace, id: PaneId) -> Result<()> {
         let tab = self.focus_within_tab(workspace, id)?;
@@ -753,10 +655,8 @@ impl View {
         self.prune(after);
     }
 
-    /// Forgets what no longer exists in `workspace`, and restores the
-    /// panels a hand-edited file lost.
+    /// Forgets what no longer exists in `workspace`.
     pub fn prune(&mut self, workspace: &Workspace) {
-        self.repair_tabs();
         if self.active_project.is_some_and(|id| workspace.project(id).is_none()) {
             self.active_project = workspace.projects.first().map(|project| project.id);
         }
@@ -785,42 +685,23 @@ impl View {
             .chain(workspace.panes().map(|pane| pane.cwd.as_path()))
             .collect();
         self.folders.retain(|folder, _| places.iter().any(|place| folder.starts_with(place)));
+    }
+}
+
+impl View {
+    /// Puts right what was read: restores the panels and tabs a hand-edited
+    /// file lost, and where an older floon wrote it, shows the tool it did.
+    fn put_right(&mut self) {
         for panel in default_panels() {
             if self.panel(panel.kind).is_none() {
                 self.panels.push(panel);
             }
         }
-    }
-}
-
-impl View {
-    /// Has each tab once and the projects always, whatever the file said.
-    /// Where an older floon saved it, the tool shown then shows again.
-    fn repair_tabs(&mut self) {
-        let mut known: Vec<PanelTab> = Vec::new();
-        for panel in PanelKind::ALL {
-            let mut first = |tab: &PanelTab| {
-                let new = !known.contains(tab);
-                known.extend(new.then(|| tab.clone()));
-                new
-            };
-            let tabs = self.sidebar_mut(panel);
-            tabs.kept.retain(&mut first);
-            tabs.opened.take_if(|tab| !first(tab));
+        if self.sidebars.are_unknown() {
+            self.sidebars = Sidebars::default();
+            self.select_tool(self.tool);
         }
-        if !self.keeps(&PanelTab::Projects) {
-            self.forget_tab(&PanelTab::Projects);
-            self.left.kept.insert(0, PanelTab::Projects);
-        }
-        if self.right.shown.is_none() && self.right == default_right() {
-            let shown = match (self.tool, &self.plugin_panel) {
-                (Tool::Files, _) | (Tool::Plugin, None) => return,
-                (Tool::Git, _) => PanelTab::Git,
-                (Tool::Database, _) => PanelTab::Database,
-                (Tool::Plugin, Some(view)) => PanelTab::Plugin(view.clone()),
-            };
-            self.right.show(shown);
-        }
+        self.sidebars.repair();
     }
 }
 
@@ -861,117 +742,6 @@ mod tests {
         let mut view = View::default();
         view.select_project(&workspace, project).unwrap();
         (workspace, view, project)
-    }
-
-    fn plugin(id: &str) -> PanelTab {
-        PanelTab::Plugin(PluginView { plugin: PluginId(id.into()), view: "p".into() })
-    }
-
-    fn tabs(view: &View, panel: PanelKind) -> Vec<PanelTab> {
-        view.tabs_in(panel).cloned().collect()
-    }
-
-    #[test]
-    fn the_user_chooses_which_tabs_there_are() {
-        use PanelTab::{Database, Files, Git, Projects};
-        let mut view = View::default();
-        view.keep_tab(plugin("ci"), true);
-        view.keep_tab(plugin("tests"), true);
-        view.keep_tab(Git, false);
-        view.keep_tab(Database, false);
-        assert_eq!(tabs(&view, PanelKind::Right), [Files, plugin("ci"), plugin("tests")]);
-        // floon's own go back to their place.
-        view.keep_tab(Git, true);
-        assert_eq!(tabs(&view, PanelKind::Right), [Files, Git, plugin("ci"), plugin("tests")]);
-        // What shows goes with its tab, and its neighbour comes.
-        view.show_tab(plugin("ci"));
-        view.keep_tab(plugin("ci"), false);
-        assert_eq!(view.shown_in(PanelKind::Right), Some(&plugin("tests")));
-        // The projects stay; the other sidebar may lose all it has.
-        for tab in [Projects, Files, Git, plugin("tests")] {
-            view.keep_tab(tab, false);
-        }
-        assert_eq!(tabs(&view, PanelKind::Left), [Projects]);
-        assert_eq!(view.shown_in(PanelKind::Right), None);
-        // What is opened then goes to where there are tabs.
-        view.show_tab(Git);
-        assert_eq!(view.sidebar_of(&Git), Some(PanelKind::Left));
-    }
-
-    #[test]
-    fn what_is_opened_without_a_tab_has_one_for_a_while() {
-        use PanelTab::{Database, Files, Git};
-        let mut view = View::default();
-        view.keep_tab(Database, false);
-        view.show_tab(Database);
-        assert_eq!(tabs(&view, PanelKind::Right), [Files, Git, Database]);
-        view.show_tab(Git);
-        assert_eq!(tabs(&view, PanelKind::Right), [Files, Git], "only while it shows");
-        view.show_tab(plugin("ci"));
-        view.show_tab(Git);
-        assert_eq!(tabs(&view, PanelKind::Right), [Files, Git, plugin("ci")]);
-        view.show_tab(plugin("tests"));
-        assert_eq!(tabs(&view, PanelKind::Right), [Files, Git, plugin("tests")]);
-        view.keep_tab(plugin("tests"), false);
-        assert_eq!((view.plugin_panel(), view.shown_in(PanelKind::Right)), (None, Some(&Git)));
-        // Kept, it stays where it is.
-        view.show_tab(plugin("ci"));
-        view.keep_tab(plugin("ci"), true);
-        view.show_tab(plugin("tests"));
-        assert_eq!(tabs(&view, PanelKind::Right), [Files, Git, plugin("ci"), plugin("tests")]);
-    }
-
-    #[test]
-    fn tabs_move_within_a_sidebar_and_to_the_other() {
-        use PanelTab::{Database, Files, Git, Projects};
-        let mut view = View::default();
-        view.move_tab(Database, PanelKind::Right, 0);
-        assert_eq!(tabs(&view, PanelKind::Right), [Database, Files, Git]);
-        assert_eq!(view.shown_in(PanelKind::Right), Some(&Files), "another order shows the same");
-        // To the other side, which shows it, even if it was hidden.
-        view.update_panel(PanelKind::Left, Some(false), None);
-        view.move_tab(Files, PanelKind::Left, 9);
-        assert_eq!(tabs(&view, PanelKind::Left), [Projects, Files]);
-        assert_eq!(view.shown_in(PanelKind::Left), Some(&Files));
-        assert_eq!(view.shown_in(PanelKind::Right), Some(&Git), "its neighbour takes its place");
-        assert!(view.panel(PanelKind::Left).unwrap().visible);
-        // Both show something of their own.
-        view.show_tab(Database);
-        assert_eq!(view.shown_in(PanelKind::Left), Some(&Files));
-        // The projects too, until nothing is left on their side.
-        view.move_tab(Files, PanelKind::Right, 1);
-        view.move_tab(Projects, PanelKind::Right, 0);
-        assert_eq!(tabs(&view, PanelKind::Right), [Projects, Database, Files, Git]);
-        assert_eq!(view.shown_in(PanelKind::Left), None);
-        // What had no tab has one where it is moved to.
-        view.show_tab(plugin("ci"));
-        view.move_tab(plugin("ci"), PanelKind::Left, 0);
-        assert!(view.keeps(&plugin("ci")));
-        assert_eq!(tabs(&view, PanelKind::Left), [plugin("ci")]);
-    }
-
-    #[test]
-    fn a_view_an_older_floon_saved_shows_what_it_showed() {
-        let load = |text: &str| {
-            let mut view: View = serde_json::from_str(text).unwrap();
-            view.prune(&Workspace::default());
-            view
-        };
-        let view = load(r#"{"tool": "git"}"#);
-        assert_eq!(tabs(&view, PanelKind::Left), PanelTab::OWN[..1]);
-        assert_eq!(tabs(&view, PanelKind::Right), PanelTab::OWN[1..]);
-        assert_eq!(view.shown_in(PanelKind::Right), Some(&PanelTab::Git));
-        let view = load(r#"{"tool": "plugin", "plugin_panel": {"plugin": "ci", "view": "p"}}"#);
-        assert_eq!(view.shown_in(PanelKind::Right), Some(&plugin("ci")));
-    }
-
-    #[test]
-    fn a_file_that_makes_no_sense_is_repaired() {
-        let text = r#"{"left": {"kept": ["git", "git"]}, "right": {"kept": ["git", "files"]}}"#;
-        let mut view: View = serde_json::from_str(text).unwrap();
-        view.prune(&Workspace::default());
-        assert_eq!(tabs(&view, PanelKind::Left), [PanelTab::Projects, PanelTab::Git]);
-        assert_eq!(tabs(&view, PanelKind::Right), [PanelTab::Files]);
     }
 
     #[test]
@@ -1139,7 +909,7 @@ mod tests {
         view.prune(&workspace);
         assert!(view.is_folder_expanded(&inside, false));
         assert!(!view.is_folder_expanded(&outside, false));
-        // The old name of the tools panel still reads.
+        // The old name of the right sidebar still reads.
         let old: Panel = serde_json::from_str(
             r#"{"kind": "details", "side": "right", "size": 30, "visible": false}"#,
         )

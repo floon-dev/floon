@@ -393,26 +393,28 @@ pub enum ViewCommand {
     /// Shows, hides or resizes a sidebar.
     #[serde(rename = "view.update_panel")]
     UpdatePanel { kind: PanelKind, visible: Option<bool>, size: Option<u16> },
-    /// Shows a tool in the sidebar that has its tab.
+    /// Shows a tool in the sidebar that has its tab, hidden or not. For
+    /// interfaces that know no tabs, see `view.show_panel_tab`.
     #[serde(rename = "view.select_tool")]
     SelectTool { tool: Tool },
-    /// Shows a plugin's panel in the sidebar that has its tab.
+    /// Shows a plugin's panel in the sidebar that has its tab, hidden or
+    /// not. For interfaces that know no tabs, see `view.show_panel_tab`.
     #[serde(rename = "view.select_plugin_panel")]
     SelectPluginPanel {
         #[serde(flatten)]
         panel: PluginView,
     },
-    /// Shows a tab of a sidebar, and that sidebar.
+    /// Shows a tab of a sidebar, and that sidebar. What has no tab gets one,
+    /// which stays.
     #[serde(rename = "view.show_panel_tab")]
     ShowPanelTab { tab: PanelTab },
-    /// Keeps a tab for something in a sidebar, or removes its tab. It can
-    /// still be shown then, and has a tab as long as it shows.
-    #[serde(rename = "view.keep_panel_tab")]
-    KeepPanelTab { tab: PanelTab, kept: bool },
-    /// Moves a tab to a sidebar, to `index` among the others there, and
-    /// keeps it.
+    /// Takes a tab from its sidebar, until it is shown again.
+    #[serde(rename = "view.hide_panel_tab")]
+    HidePanelTab { tab: PanelTab },
+    /// Moves a tab to a sidebar, before another tab there or behind all, and
+    /// gives it one if it has none.
     #[serde(rename = "view.move_panel_tab")]
-    MovePanelTab { tab: PanelTab, panel: PanelKind, index: usize },
+    MovePanelTab { tab: PanelTab, panel: PanelKind, before: Option<PanelTab> },
     /// Remembers what the user opened or ran of a plugin, to offer it first.
     #[serde(rename = "view.use_plugin")]
     UsePlugin { used: PluginUse },
@@ -647,7 +649,7 @@ impl ViewCommand {
             | Self::SelectTool { .. }
             | Self::SelectPluginPanel { .. }
             | Self::ShowPanelTab { .. }
-            | Self::KeepPanelTab { .. }
+            | Self::HidePanelTab { .. }
             | Self::MovePanelTab { .. }
             | Self::UsePlugin { .. }
             | Self::SetFolderExpanded { .. }

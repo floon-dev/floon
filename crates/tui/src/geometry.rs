@@ -100,7 +100,7 @@ pub struct PanelArea {
 /// Columns of a hidden panel's rail: a frame around its chevron.
 const RAIL_WIDTH: u16 = 3;
 
-/// Where a hidden side panel was: a slim card that brings it back.
+/// Where a hidden sidebar was: a slim card that brings it back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PanelRail {
     pub kind: PanelKind,
@@ -116,7 +116,7 @@ pub struct ScreenLayout {
     /// The version, how updates go, and the quit button.
     pub status_bar: Rect,
     pub panels: Vec<PanelArea>,
-    /// Hidden side panels, each a column at its side.
+    /// Hidden sidebars, each a column at its side.
     pub rails: Vec<PanelRail>,
     /// The card of the active tab; the active tab opens into its top border.
     pub tab_card: Rect,
@@ -129,6 +129,22 @@ pub struct ScreenLayout {
 impl ScreenLayout {
     #[must_use]
     pub fn compute(area: Rect, workspace: &Workspace, view: &View) -> Self {
+        let mut layout = Self::shell(area, view);
+        if let Some(tab) = view.active_tab(workspace)
+            && let Some(tab_layout) = tab.layout()
+        {
+            let mut path = Vec::new();
+            arrange(tab_layout, tab.id, layout.main, &mut path, &mut layout);
+            if let [only] = layout.panes.as_mut_slice() {
+                *only = PaneArea::new(only.pane, only.area, false);
+            }
+        }
+        layout
+    }
+
+    /// The bars, the sidebars and the card, without what is in it.
+    #[must_use]
+    pub fn shell(area: Rect, view: &View) -> Self {
         let mut layout = Self::default();
         let (top_bar, rest) = split_top(area, 1);
         layout.top_bar = top_bar;
@@ -138,10 +154,6 @@ impl ScreenLayout {
         let mut middle =
             Rect { x: rest.x + MARGIN, width: rest.width.saturating_sub(2 * MARGIN), ..rest };
         for panel in view.panels() {
-            // Without a tab it is not there.
-            if view.shown_in(panel.kind).is_none() {
-                continue;
-            }
             if panel.visible {
                 if let Some((panel_area, remaining)) = dock(middle, *panel) {
                     layout.panels.push(panel_area);
@@ -155,15 +167,6 @@ impl ScreenLayout {
 
         layout.tab_card = middle;
         layout.main = card_inner(middle);
-        if let Some(tab) = view.active_tab(workspace)
-            && let Some(tab_layout) = tab.layout()
-        {
-            let mut path = Vec::new();
-            arrange(tab_layout, tab.id, layout.main, &mut path, &mut layout);
-            if let [only] = layout.panes.as_mut_slice() {
-                *only = PaneArea::new(only.pane, only.area, false);
-            }
-        }
         layout
     }
 
@@ -172,9 +175,21 @@ impl ScreenLayout {
         self.panes.iter().find(|area| area.pane == pane)
     }
 
+    /// The whole screen.
+    #[must_use]
+    pub fn screen(&self) -> Rect {
+        self.top_bar.union(self.status_bar)
+    }
+
     #[must_use]
     pub fn panel(&self, kind: PanelKind) -> Option<&PanelArea> {
         self.panels.iter().find(|area| area.kind == kind)
+    }
+
+    /// The rail of a sidebar, while it is hidden.
+    #[must_use]
+    pub fn rail(&self, kind: PanelKind) -> Option<&PanelRail> {
+        self.rails.iter().find(|rail| rail.kind == kind)
     }
 }
 
@@ -190,7 +205,7 @@ fn dock(area: Rect, panel: Panel) -> Option<(PanelArea, Rect)> {
     const MIN_MAIN: u16 = 20;
     let horizontal = matches!(panel.side, Side::Left | Side::Right);
     let available = if horizontal { area.width } else { area.height };
-    // Side panels need room for their content; top and bottom ones only a few rows.
+    // Sidebars need room for their content; top and bottom ones only a few rows.
     let min_size = if horizontal { Panel::MIN_SIZE } else { 4 };
     let size = panel.size.min(available.saturating_sub(MIN_MAIN + GAP));
     if size < min_size {
@@ -222,7 +237,7 @@ fn dock(area: Rect, panel: Panel) -> Option<(PanelArea, Rect)> {
     Some((PanelArea { kind: panel.kind, side: panel.side, card: panel_rect, inner, edge }, rest))
 }
 
-/// Places the rail of a hidden side panel at its side of `area`, with a gap
+/// Places the rail of a hidden sidebar at its side of `area`, with a gap
 /// to what follows; returns it and the remaining area.
 fn rail(area: Rect, panel: Panel) -> Option<(PanelRail, Rect)> {
     let (rail, rest) = match panel.side {

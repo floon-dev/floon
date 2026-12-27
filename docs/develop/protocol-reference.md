@@ -81,11 +81,11 @@ The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrp
 | [`view.reset_folders`](#viewreset_folders) | Folds every folder of the file browser back to how it starts. |
 | [`view.group_changes_by_folder`](#viewgroup_changes_by_folder) | Lists the git panel's changed files in their folders, or plainly. |
 | [`view.set_hiding`](#viewset_hiding) | Hides the projects marked hideable, or shows them again. |
-| [`view.select_tool`](#viewselect_tool) | Shows a tool in the sidebar that has its tab. |
-| [`view.select_plugin_panel`](#viewselect_plugin_panel) | Shows a plugin's panel in the sidebar that has its tab. |
+| [`view.select_tool`](#viewselect_tool) | Shows a tool in the sidebar that has its tab, hidden or not. |
+| [`view.select_plugin_panel`](#viewselect_plugin_panel) | Shows a plugin's panel in the sidebar that has its tab, hidden or not. |
 | [`view.show_panel_tab`](#viewshow_panel_tab) | Shows a tab of a sidebar, and that sidebar. |
-| [`view.keep_panel_tab`](#viewkeep_panel_tab) | Keeps a tab for something in a sidebar, or removes its tab. |
-| [`view.move_panel_tab`](#viewmove_panel_tab) | Moves a tab to a sidebar, to `index` among the others there, and keeps it. |
+| [`view.hide_panel_tab`](#viewhide_panel_tab) | Takes a tab from its sidebar, until it is shown again. |
+| [`view.move_panel_tab`](#viewmove_panel_tab) | Moves a tab to a sidebar, before another tab there or behind all, and gives it one if it has none. |
 | [`view.use_plugin`](#viewuse_plugin) | Remembers what the user opened or ran of a plugin, to offer it first. |
 | [`view.update_panel`](#viewupdate_panel) | Shows, hides or resizes a sidebar. |
 | [`terminal.input`](#terminalinput) | Input for the terminal of a pane. |
@@ -1045,7 +1045,7 @@ Result: `{}` · Right: `workspace`
 
 ### `view.select_tool`
 
-Shows a tool in the sidebar that has its tab.
+Shows a tool in the sidebar that has its tab, hidden or not. For interfaces that know no tabs, see `view.show_panel_tab`.
 
 | Parameter | Type | |
 |---|---|---|
@@ -1055,7 +1055,7 @@ Result: `{}` · Right: `workspace`
 
 ### `view.select_plugin_panel`
 
-Shows a plugin's panel in the sidebar that has its tab.
+Shows a plugin's panel in the sidebar that has its tab, hidden or not. For interfaces that know no tabs, see `view.show_panel_tab`.
 
 | Parameter | Type | |
 |---|---|---|
@@ -1066,7 +1066,7 @@ Result: `{}` · Right: `workspace`
 
 ### `view.show_panel_tab`
 
-Shows a tab of a sidebar, and that sidebar.
+Shows a tab of a sidebar, and that sidebar. What has no tab gets one, which stays.
 
 | Parameter | Type | |
 |---|---|---|
@@ -1074,26 +1074,25 @@ Shows a tab of a sidebar, and that sidebar.
 
 Result: `{}` · Right: `workspace`
 
-### `view.keep_panel_tab`
+### `view.hide_panel_tab`
 
-Keeps a tab for something in a sidebar, or removes its tab. It can still be shown then, and has a tab as long as it shows.
+Takes a tab from its sidebar, until it is shown again.
 
 | Parameter | Type | |
 |---|---|---|
-| `kept` | boolean | |
 | `tab` | PanelTab | |
 
 Result: `{}` · Right: `workspace`
 
 ### `view.move_panel_tab`
 
-Moves a tab to a sidebar, to `index` among the others there, and keeps it.
+Moves a tab to a sidebar, before another tab there or behind all, and gives it one if it has none.
 
 | Parameter | Type | |
 |---|---|---|
-| `index` | integer | |
 | `panel` | PanelKind | |
 | `tab` | PanelTab | |
+| `before` (optional) | PanelTab or null | |
 
 Result: `{}` · Right: `workspace`
 

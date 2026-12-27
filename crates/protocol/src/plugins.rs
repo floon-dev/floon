@@ -360,7 +360,18 @@ impl Plugin {
     /// Whether an agent can do something with it from the command line.
     #[must_use]
     pub fn is_for_agents(&self) -> bool {
-        self.state.is_usable() && !(self.commands.is_empty() && self.views.is_empty())
+        self.state.is_usable() && self.has_something_for_agents()
+    }
+
+    /// Whether there is something for an agent once it runs.
+    #[must_use]
+    pub fn has_something_for_agents(&self) -> bool {
+        self.commands_for_agents().next().is_some() || !self.views.is_empty()
+    }
+
+    /// The commands agents are told of.
+    pub fn commands_for_agents(&self) -> impl Iterator<Item = &PluginCommand> {
+        self.commands.iter().filter(|command| command.agents)
     }
 }
 
@@ -470,6 +481,14 @@ pub struct PluginCommand {
     /// The menus it is in, beside the list of all commands.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub menus: Vec<PluginMenu>,
+    /// Whether the user's coding agents are told of it. Not of what only
+    /// the user has use for, such as a game.
+    #[serde(default = "yes", skip_serializing_if = "Clone::clone")]
+    pub agents: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// A menu a plugin's command may be in.

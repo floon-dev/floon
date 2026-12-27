@@ -126,6 +126,10 @@ impl<'a> Seen<'a> {
         if !Arc::ptr_eq(&workspace, self.whole) {
             Arc::make_mut(&mut view).prune(&workspace);
         }
+        // Which plugins the user has is for those who may see them.
+        if !permit.has(Right::Plugins) && view.names_plugins() {
+            Arc::make_mut(&mut view).forget_plugins(|_| true);
+        }
         Event::Model { workspace, view }
     }
 }
@@ -636,6 +640,26 @@ impl Engine {
         let keeper = self.clients.iter().find(|(_, viewer)| viewer.options.keeps_view);
         if let Some((_, viewer)) = keeper {
             self.saved_view = Arc::clone(&viewer.view);
+        }
+    }
+
+    /// Has no view name the plugins that are `gone` for good.
+    pub(crate) fn forget_plugins(&mut self, gone: &[PluginId]) {
+        let is_gone = |id: &PluginId| gone.contains(id);
+        let mut changed = Vec::new();
+        for (id, viewer) in self.clients.iter_mut() {
+            let mut view = (*viewer.view).clone();
+            view.forget_plugins(is_gone);
+            if view != *viewer.view {
+                viewer.view = Arc::new(view);
+                changed.push(id);
+            }
+        }
+        Arc::make_mut(&mut self.saved_view).forget_plugins(is_gone);
+        self.unsaved = true;
+        let mut seen = Seen::new(&self.workspace);
+        for (id, viewer) in self.clients.iter().filter(|(id, _)| changed.contains(id)) {
+            self.clients.to(id, seen.model(viewer.permit(), &viewer.view));
         }
     }
 

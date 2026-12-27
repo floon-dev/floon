@@ -37,15 +37,17 @@ use std::{borrow::Cow, time::Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use protocol::{
-    Plugin, PluginId, PluginMenu, PluginPlace, PluginRequest, PluginSetting, PluginSettingKind,
-    PluginSource, PluginState, PluginView, Plugins, PluginsFound,
+    Plugin, PluginId, PluginRequest, PluginSetting, PluginSettingKind, PluginSource, PluginState,
+    PluginTarget, Plugins, PluginsFound,
 };
 use ratatui::layout::Rect;
 
 use self::discover::Discover;
 use super::form::Field;
 use crate::{
+    actions::Action,
     hit::{PluginsButton, PluginsHit},
+    plugin_uses::{PluginStart, starts},
     widgets::{ListScroll, TextInput},
 };
 
@@ -103,7 +105,7 @@ struct Wait {
 }
 
 /// What the user did in the dialog.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum PluginsOutcome {
     None,
     Close,
@@ -112,18 +114,13 @@ pub enum PluginsOutcome {
     Copy(String),
     /// Goes on in what a plugin shows, or with what its command does: the
     /// dialog is done.
-    Start(Start),
-}
-
-/// Something of a plugin the user can open or run.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Start {
-    View(PluginView),
-    Command { plugin: PluginId, command: String },
+    Start(Action),
 }
 
 #[derive(Debug)]
 pub struct PluginsDialog {
+    /// Where the user is: what is started is for this.
+    at: PluginTarget,
     side: Side,
     discover: Discover,
     chosen: Option<PluginId>,
@@ -149,10 +146,11 @@ pub struct PluginsDialog {
 
 impl PluginsDialog {
     #[must_use]
-    pub fn new(plugins: &Plugins) -> Self {
+    pub fn new(plugins: &Plugins, at: PluginTarget) -> Self {
         // One that waits for the user comes first.
         let waits = plugins.plugins.iter().find(|plugin| plugin.state == PluginState::Asks);
         let mut dialog = Self {
+            at,
             side: Side::Installed,
             discover: Discover::default(),
             chosen: waits.or(plugins.plugins.first()).map(|plugin| plugin.id.clone()),
@@ -385,25 +383,9 @@ impl PluginsDialog {
         }
     }
 
-    /// What `plugin` can be used for now, as the user reads it: its pages, its
-    /// panels, and its commands but for those that need a file.
-    fn starts(plugin: &Plugin) -> Vec<(Cow<'_, str>, Start)> {
-        if !plugin.enabled || !plugin.state.is_usable() {
-            return Vec::new();
-        }
-        let id = &plugin.id;
-        let views = [PluginPlace::Tab, PluginPlace::Panel].into_iter().flat_map(|place| {
-            plugin.views.iter().filter(move |view| view.place == place).map(|view| {
-                let open = PluginView { plugin: id.clone(), view: view.id.clone() };
-                (format!("Open {}", view.title).into(), Start::View(open))
-            })
-        });
-        let commands = plugin.commands.iter().filter(|command| command.menus != [PluginMenu::File]);
-        let commands = commands.map(|command| {
-            let run = Start::Command { plugin: id.clone(), command: command.id.clone() };
-            (command.title.as_str().into(), run)
-        });
-        views.chain(commands).collect()
+    /// What `plugin` can be used for where the user is.
+    fn starts<'a>(&self, plugin: &'a Plugin) -> Vec<PluginStart<'a>> {
+        starts(plugin, &self.at)
     }
 
     /// What can be done about the plugin that shows.
@@ -451,8 +433,8 @@ impl PluginsDialog {
                 vec![(B::Close, "Close", false), (B::Update, "Update", true)]
             }
             (Page::Details, Some(plugin)) => {
-                let first = Self::starts(plugin).into_iter().next();
-                let start = first.map(|(title, _)| (B::Use, title, true));
+                let first = self.starts(plugin).into_iter().next();
+                let start = first.map(|start| (B::Use, start.title().into(), true));
                 return [(B::Close, "Close".into(), false)].into_iter().chain(start).collect();
             }
             _ => vec![(B::Close, "Close", false)],
@@ -483,7 +465,7 @@ impl PluginsDialog {
         } else if let Some(plugin) = plugin {
             stops.push(Focus::List);
             stops.push(Focus::Button(if plugin.enabled { B::TurnOff } else { B::TurnOn }));
-            stops.extend((0..Self::starts(plugin).len()).map(|at| Focus::Button(B::Start(at))));
+            stops.extend((0..self.starts(plugin).len()).map(|at| Focus::Button(B::Start(at))));
             for (index, setting) in self.settings.iter().enumerate() {
                 stops.push(Focus::Field(index));
                 if setting.told.is_set {
@@ -895,8 +877,8 @@ impl PluginsDialog {
 
     /// Opens or runs what the plugin that shows has at `at`.
     fn start(&self, at: usize, plugins: &Plugins) -> PluginsOutcome {
-        let start = self.plugin(plugins).and_then(|one| Self::starts(one).into_iter().nth(at));
-        start.map_or(PluginsOutcome::None, |(_, start)| PluginsOutcome::Start(start))
+        let start = self.plugin(plugins).and_then(|one| self.starts(one).into_iter().nth(at));
+        start.map_or(PluginsOutcome::None, |start| PluginsOutcome::Start(start.action(&self.at)))
     }
 
     /// Whether `button` has to wait: plugins are fetched one after the other.
@@ -1160,7 +1142,7 @@ mod tests {
     #[test]
     fn a_change_counts_once_it_is_whole() {
         let all = plugins(vec![plugin("a", PluginState::Running)]);
-        let mut dialog = PluginsDialog::new(&all);
+        let mut dialog = PluginsDialog::new(&all, PluginTarget::default());
         let mut key = |code: KeyCode| asked(dialog.key(code.into(), &all));
         key(KeyCode::Enter);
         // Text with Enter, or by going on.
@@ -1190,7 +1172,7 @@ mod tests {
     #[test]
     fn a_secret_is_replaced_and_not_emptied_by_accident() {
         let all = plugins(vec![plugin("a", PluginState::Running)]);
-        let mut dialog = PluginsDialog::new(&all);
+        let mut dialog = PluginsDialog::new(&all, PluginTarget::default());
         dialog.click(PluginsHit::Field(3), &all);
         let mut key = |code: KeyCode| asked(dialog.key(code.into(), &all));
         key(KeyCode::Char('x'));
@@ -1208,7 +1190,7 @@ mod tests {
     #[test]
     fn esc_undoes_what_was_typed_and_then_closes() {
         let all = plugins(vec![plugin("a", PluginState::Running)]);
-        let mut dialog = PluginsDialog::new(&all);
+        let mut dialog = PluginsDialog::new(&all, PluginTarget::default());
         for code in [KeyCode::Enter, KeyCode::Char('b')] {
             dialog.key(code.into(), &all);
         }
@@ -1223,7 +1205,7 @@ mod tests {
     #[test]
     fn what_is_typed_stays_while_the_plugin_changes() {
         let before = plugins(vec![plugin("a", PluginState::Running)]);
-        let mut dialog = PluginsDialog::new(&before);
+        let mut dialog = PluginsDialog::new(&before, PluginTarget::default());
         for code in [KeyCode::Enter, KeyCode::Char('b')] {
             dialog.key(code.into(), &before);
         }
@@ -1241,7 +1223,7 @@ mod tests {
     fn one_that_asks_comes_first_and_is_not_allowed_by_accident() {
         let asks = plugin("b", PluginState::Asks);
         let before = plugins(vec![plugin("a", PluginState::Running), asks.clone()]);
-        let mut dialog = PluginsDialog::new(&before);
+        let mut dialog = PluginsDialog::new(&before, PluginTarget::default());
         assert_eq!(dialog.chosen, Some(asks.id.clone()));
         let grace = std::time::Duration::from_secs(5);
         assert!(!dialog.asks_anew(grace));
@@ -1259,7 +1241,7 @@ mod tests {
     #[test]
     fn removing_asks_first_and_goes_on_with_the_next() {
         let all = plugins(vec![plugin("a", PluginState::Off), plugin("b", PluginState::Running)]);
-        let mut dialog = PluginsDialog::new(&all);
+        let mut dialog = PluginsDialog::new(&all, PluginTarget::default());
         assert_eq!(asked(dialog.key(KeyCode::Delete.into(), &all)), []);
         // Enter keeps it; the other button removes it.
         dialog.key(KeyCode::Enter.into(), &all);
@@ -1280,7 +1262,7 @@ mod tests {
     #[test]
     fn a_log_stays_at_its_end_unless_looked_through() {
         let all = plugins(vec![plugin("a", PluginState::Running)]);
-        let mut dialog = PluginsDialog::new(&all);
+        let mut dialog = PluginsDialog::new(&all, PluginTarget::default());
         let reads = PluginRequest::ReadLog { plugin: PluginId("a".into()) };
         let log = PluginsHit::Button(PluginsButton::Log);
         assert_eq!(asked(dialog.click(log, &all)), [reads]);
@@ -1304,7 +1286,7 @@ mod tests {
     #[test]
     fn without_plugins_it_says_how_to_get_one() {
         let none = plugins(Vec::new());
-        let mut dialog = PluginsDialog::new(&none);
+        let mut dialog = PluginsDialog::new(&none, PluginTarget::default());
         dialog.key(KeyCode::Down.into(), &none);
         let copies = PluginsOutcome::Copy(new_command());
         assert_eq!(dialog.key(KeyCode::Enter.into(), &none), [copies]);
@@ -1326,7 +1308,7 @@ mod tests {
         let mut one = plugin("a", PluginState::Running);
         one.update = Some("1.1.0".into());
         let all = plugins(vec![one]);
-        let mut dialog = PluginsDialog::new(&all);
+        let mut dialog = PluginsDialog::new(&all, PluginTarget::default());
         dialog.key(KeyCode::Enter.into(), &all);
         let updates = PluginRequest::Update { plugin: PluginId("a".into()) };
         assert_eq!(asked(dialog.key(KeyCode::Enter.into(), &all)), [updates]);
@@ -1342,27 +1324,33 @@ mod tests {
 
     #[test]
     fn what_a_plugin_has_is_opened_and_run_from_here() {
-        use protocol::{PluginCommand, PluginViewInfo};
-        let command = |id: &str, menus| PluginCommand { id: id.into(), title: id.into(), menus };
+        use protocol::{PluginCommand, PluginMenu, PluginPlace, PluginViewInfo};
+        let command = |id: &str, menus| PluginCommand {
+            id: id.into(),
+            title: id.into(),
+            menus,
+            agents: true,
+        };
         let view = |id: &str, place| PluginViewInfo { id: id.into(), title: id.into(), place };
         let mut one = plugin("a", PluginState::Waiting);
         one.commands = vec![command("format", vec![PluginMenu::File]), command("run", vec![])];
         let mut all = Plugins { agents: Some(true), ..plugins(vec![one]) };
-        let run = Start::Command { plugin: PluginId("a".into()), command: "run".into() };
+        let at = PluginTarget::default();
+        let run = Action::RunPlugin { plugin: PluginId("a".into()), command: "run".into(), at };
         let run = PluginsOutcome::Start(run);
         // Enter goes to the button, and only the next one presses it; → goes
         // to the settings.
-        let mut dialog = PluginsDialog::new(&all);
+        let mut dialog = PluginsDialog::new(&all, PluginTarget::default());
         assert_eq!(dialog.key(KeyCode::Enter.into(), &all), [PluginsOutcome::None]);
         assert_eq!(dialog.key(KeyCode::Enter.into(), &all), std::slice::from_ref(&run));
-        let mut dialog = PluginsDialog::new(&all);
+        let mut dialog = PluginsDialog::new(&all, PluginTarget::default());
         dialog.key(KeyCode::Right.into(), &all);
         assert_eq!(dialog.focus, Focus::Field(0));
         // Its pages come first, then its panels.
         all.plugins[0].views = vec![view("p", PluginPlace::Panel), view("t", PluginPlace::Tab)];
         let titles = |all: &Plugins| -> Vec<String> {
-            let starts = PluginsDialog::starts(&all.plugins[0]);
-            starts.into_iter().map(|(title, _)| title.into_owned()).collect()
+            let starts = starts(&all.plugins[0], &PluginTarget::default());
+            starts.into_iter().map(PluginStart::title).collect()
         };
         assert_eq!(titles(&all), ["Open t", "Open p", "run"]);
         let last = PluginsHit::Button(PluginsButton::Start(2));
@@ -1379,21 +1367,26 @@ mod tests {
     #[test]
     fn it_asks_once_whether_agents_are_told_of_the_plugins() {
         let mut all = plugins(vec![plugin("a", PluginState::Running)]);
-        let command = protocol::PluginCommand { id: "x".into(), title: "X".into(), menus: vec![] };
+        let command = protocol::PluginCommand {
+            id: "x".into(),
+            title: "X".into(),
+            menus: vec![],
+            agents: true,
+        };
         all.plugins[0].commands = vec![command];
         let tell = |tell| PluginRequest::TellAgents { tell };
-        let mut dialog = PluginsDialog::new(&all);
+        let mut dialog = PluginsDialog::new(&all, PluginTarget::default());
         assert!(matches!(dialog.page, Page::Agents));
         // Put off, it is asked again; decided, it is not.
         assert_eq!(dialog.key(KeyCode::Esc.into(), &all), [PluginsOutcome::None]);
         assert!(matches!(dialog.page, Page::Details));
-        let mut dialog = PluginsDialog::new(&all);
+        let mut dialog = PluginsDialog::new(&all, PluginTarget::default());
         assert_eq!(asked(dialog.key(KeyCode::Enter.into(), &all)), [tell(true)]);
         let told = Plugins { agents: Some(true), ..all.clone() };
         dialog.follow(&told, &all);
         assert_eq!((dialog.focus, matches!(dialog.page, Page::Details)), (Focus::List, true));
         // The switch: off at once, on after it said what that is.
-        let mut dialog = PluginsDialog::new(&told);
+        let mut dialog = PluginsDialog::new(&told, PluginTarget::default());
         let off = PluginsHit::Button(PluginsButton::TellNoAgents);
         assert_eq!(asked(dialog.click(off, &told)), [tell(false)]);
         let quiet = Plugins { agents: Some(false), ..all.clone() };
@@ -1403,16 +1396,16 @@ mod tests {
         assert_eq!(asked(dialog.key(KeyCode::Enter.into(), &quiet)), [tell(true)]);
         // An update, and one that needs the user, come first.
         all.plugins[0].update = Some("2.0.0".into());
-        assert!(matches!(PluginsDialog::new(&all).page, Page::Details));
+        assert!(matches!(PluginsDialog::new(&all, PluginTarget::default()).page, Page::Details));
         all.plugins[0].update = None;
         all.plugins.push(plugin("b", PluginState::Asks));
-        assert!(matches!(PluginsDialog::new(&all).page, Page::Details));
+        assert!(matches!(PluginsDialog::new(&all, PluginTarget::default()).page, Page::Details));
     }
 
     #[test]
     fn a_folder_is_added() {
         let none = plugins(Vec::new());
-        let mut dialog = PluginsDialog::new(&none);
+        let mut dialog = PluginsDialog::new(&none, PluginTarget::default());
         let add = PluginsHit::Button(PluginsButton::Add);
         dialog.click(add, &none);
         assert_eq!(asked(dialog.key(KeyCode::Enter.into(), &none)), []);
@@ -1468,7 +1461,7 @@ mod tests {
     #[test]
     fn what_is_found_is_installed_with_what_was_shown() {
         let none = plugins(Vec::new());
-        let mut dialog = PluginsDialog::new(&none);
+        let mut dialog = PluginsDialog::new(&none, PluginTarget::default());
         // The first of the ways to begin.
         assert_eq!(asked(dialog.key(KeyCode::Enter.into(), &none)), [search("")]);
         dialog.take_found("", found(&["a", "b", "c"]));
@@ -1495,7 +1488,7 @@ mod tests {
     #[test]
     fn one_the_user_has_is_shown_and_not_installed_again() {
         let all = plugins(vec![plugin("a", PluginState::Running), plugin("b", PluginState::Off)]);
-        let mut dialog = PluginsDialog::new(&all);
+        let mut dialog = PluginsDialog::new(&all, PluginTarget::default());
         assert_eq!(asked(dialog.key(KeyCode::Char('/').into(), &all)), [search("")]);
         dialog.take_found("", found(&["b", "c"]));
         dialog.key(KeyCode::Enter.into(), &all);
@@ -1506,7 +1499,7 @@ mod tests {
     #[test]
     fn a_category_finds_others_and_esc_goes_back_step_by_step() {
         let none = plugins(Vec::new());
-        let mut dialog = PluginsDialog::new(&none);
+        let mut dialog = PluginsDialog::new(&none, PluginTarget::default());
         dialog.click(PluginsHit::Button(PluginsButton::Discover), &none);
         dialog.take_found("", found(&["a"]));
         let git = protocol::PluginCategory::Git.for_people();

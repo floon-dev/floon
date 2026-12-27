@@ -144,10 +144,8 @@ pub enum Hit {
     MissingFolder(ProjectId),
     /// Index into the picker's rows.
     PickerRow(usize),
-    /// Gives the panel of a row a tab, or takes it.
-    PanelTab(usize),
-    /// Moves the tab of a row to the other sidebar.
-    PanelSide(usize),
+    /// Hides the tab of a row.
+    PanelRowHide(usize),
     /// The way from the list of what plugins do to the Plugins dialog.
     ManagePlugins,
     /// The picker's scrollbar.
@@ -258,7 +256,7 @@ pub enum Hit {
     /// In what a plugin shows.
     Plugin(PluginSpot, PluginHit),
     /// A tab of a sidebar, by its place.
-    ToolTab(PanelKind, usize),
+    PanelTab(PanelKind, usize),
     /// The list of all the sidebars can show, behind the tabs of one.
     Panels(PanelKind),
     /// In a plugin's question.
@@ -687,7 +685,7 @@ impl Hit {
             | Self::Plugin(_, PluginHit::Scrollbar)
             | Self::PluginsDialog(PluginsHit::Scrollbar | PluginsHit::ListScrollbar)
             | Self::Sheet(SheetHit::Scrollbar | SheetHit::ValueScrollbar | SheetHit::Sideways) => "Drag to scroll",
-            Self::ToolTab(..) => "Drag to move it · right-click for more",
+            Self::PanelTab(..) => "Drag to move it, also to the other sidebar",
             Self::CloseTab(_) => "Close tab",
             Self::NewTab => "New tab",
             Self::NewProject => "New project",
@@ -695,7 +693,8 @@ impl Hit {
             Self::ExpandProjects(false) => "Collapse all projects",
             Self::ShowHidden => "Show hidden projects",
             Self::Database(DatabaseHit::Add) => "Add a database",
-            Self::Panels(_) => "Choose your tabs",
+            Self::Panels(_) => "Open or hide tabs",
+            Self::PanelRowHide(_) => "Hide this tab · Del",
             Self::ManagePlugins => "Settings, updates, and new plugins",
             Self::Plugin(_, PluginHit::More(_)) => "More · Space",
             Self::Database(DatabaseHit::Refresh) | Self::Sheet(SheetHit::Reload) => "Read again",
@@ -783,8 +782,6 @@ impl Hit {
             | Self::PaneBody(_)
             | Self::MenuItem(_)
             | Self::PickerRow(_)
-            | Self::PanelTab(_)
-            | Self::PanelSide(_)
             | Self::SwitcherRow(_)
             | Self::Starter(_)
             | Self::FileTree

@@ -12,7 +12,7 @@ use crate::{
     hit::{Hit, PluginsHit},
     views::{
         dialog::Dialog,
-        plugins_dialog::{PluginsDialog, PluginsOutcome, Start},
+        plugins_dialog::{PluginsDialog, PluginsOutcome},
         toast::ToastKind,
     },
 };
@@ -39,7 +39,7 @@ impl App {
             self.dialog = Some(Dialog::notice("Plugins", &lines));
             return;
         }
-        let mut dialog = PluginsDialog::new(&self.plugins);
+        let mut dialog = PluginsDialog::new(&self.plugins, self.here());
         let updating = self.plugins_asks.values().find_map(|ask| match ask {
             DialogAsk::Update(plugin) => Some(plugin.clone()),
             _ => None,
@@ -78,17 +78,9 @@ impl App {
             match outcome {
                 PluginsOutcome::None => {}
                 PluginsOutcome::Close => self.plugins_dialog = None,
-                PluginsOutcome::Start(start) => {
+                PluginsOutcome::Start(action) => {
                     self.plugins_dialog = None;
-                    let here = self.here();
-                    match start {
-                        Start::View(view) => {
-                            self.perform(Action::OpenPluginView { view, project: here.project });
-                        }
-                        Start::Command { plugin, command } => {
-                            self.run_plugin(plugin, command, here);
-                        }
-                    }
+                    self.perform(action);
                 }
                 PluginsOutcome::Copy(text) => {
                     self.perform(Action::CopyText(text));

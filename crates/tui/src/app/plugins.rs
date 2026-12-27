@@ -32,6 +32,7 @@ impl App {
         {
             self.ask_plugins(request);
         }
+        self.forget_what_is_gone();
         // The list of what they do may have shrunk.
         self.clamp_picker();
         self.follow_plugin_views();
@@ -90,8 +91,6 @@ impl App {
             Action::ActInPlugin { at, action } => self.act_in_plugin(at, action),
             Action::ManagePlugins => self.open_plugins(),
             Action::ListPlugins(at) => self.list_plugins(at),
-            Action::ListPanels(panel) => self.list_panels(panel),
-            Action::ArrangeTab(command) => self.arrange_tab(command),
             _ => {}
         }
     }

@@ -14,9 +14,9 @@ use protocol::{
 use ratatui::layout::{Position, Rect};
 use screen::{MouseAction, MouseButton, MouseInput, Scroll};
 
-use super::{App, Drag, disk::FileMenu, plugin_ui::PanelChange};
+use super::{App, Drag, Hint, disk::FileMenu};
 use crate::{
-    actions::{self, Action, MenuEntry},
+    actions::{self, Action, MenuEntry, PanelAction},
     hit::{
         DialogButton, GitCount, Hit, Movable, PaneButton, PluginHit, PluginSpot, PluginsHit,
         SheetHit, ShellButton,
@@ -43,13 +43,13 @@ impl App {
         let hit = self.hits.at(mouse.column, mouse.row);
         self.pointer_at = Position::new(mouse.column, mouse.row);
         if !matches!(mouse.kind, MouseEventKind::Moved) {
-            self.hover_since = None;
+            self.hint = Hint::None;
         }
         match mouse.kind {
             MouseEventKind::Moved => {
                 self.keys_lead = false;
-                if hit != self.hover {
-                    self.hover_since = Some(Instant::now());
+                if hit != self.hover || self.hint == Hint::AfterMove {
+                    self.hint = Hint::Since(Instant::now());
                 }
                 self.hover = hit;
                 if let Some(Hit::PaneBody(pane)) = hit {
@@ -309,11 +309,8 @@ impl App {
                 Some(Hit::PickerRow(index)) if button == CtButton::Left => {
                     self.choose_in_picker(index);
                 }
-                Some(Hit::PanelTab(index)) if button == CtButton::Left => {
-                    self.change_panel(index, PanelChange::Keep);
-                }
-                Some(Hit::PanelSide(index)) if button == CtButton::Left => {
-                    self.change_panel(index, PanelChange::Other);
+                Some(Hit::PanelRowHide(index)) if button == CtButton::Left => {
+                    self.hide_listed_tab(index);
                 }
                 Some(Hit::ManagePlugins) => {
                     self.picker = None;
@@ -331,7 +328,7 @@ impl App {
                             .map(|grab| Drag::PickerScrollbar { grab });
                     }
                 }
-                Some(Hit::Overlay | Hit::PickerRow(_) | Hit::PanelTab(_) | Hit::PanelSide(_)) => {}
+                Some(Hit::Overlay | Hit::PickerRow(_) | Hit::PanelRowHide(_)) => {}
                 _ => self.picker = None,
             }
             return false;
@@ -512,11 +509,11 @@ impl App {
                 return false;
             }
             Hit::Shell(button) => return self.on_shell_button(button),
-            Hit::ToolTab(panel, index) => {
-                self.press_tool_tab(panel, index);
+            Hit::PanelTab(panel, index) => {
+                self.press_panel_tab(panel, index);
                 return false;
             }
-            Hit::Panels(panel) => Action::ListPanels(panel),
+            Hit::Panels(panel) => Action::Panel(PanelAction::List(panel)),
             Hit::Plugin(spot, part) => {
                 let at = Position::new(mouse.column, mouse.row);
                 self.on_plugin_view_press(spot, part, at);
@@ -556,8 +553,7 @@ impl App {
             }
             Hit::MenuItem(_)
             | Hit::PickerRow(_)
-            | Hit::PanelTab(_)
-            | Hit::PanelSide(_)
+            | Hit::PanelRowHide(_)
             | Hit::ManagePlugins
             | Hit::PickerScrollbar
             | Hit::FetchBranches
@@ -631,7 +627,7 @@ impl App {
                 | Hit::ResetFolders
                 | Hit::Database(_)
                 | Hit::Plugin(PluginSpot::Panel(_), _)
-                | Hit::ToolTab(..)
+                | Hit::PanelTab(..)
                 | Hit::Panels(_)
         );
         if !in_tools {
@@ -930,7 +926,7 @@ impl App {
             // Another button let go while one is held: the drag goes on.
             drag @ Some(Drag::Forward(..)) => self.drag = drag,
             Some(Drag::PanelTab { tab, moved: true, .. }) if button == CtButton::Left => {
-                self.drop_tool_tab(tab);
+                self.drop_panel_tab(&tab);
             }
             // A project clicked, not moved: it folds or unfolds.
             Some(Drag::Project { project, moved: false, .. })
@@ -1209,7 +1205,7 @@ impl App {
                 };
                 self.file_menu(entry, Some(&found.root))
             }
-            Hit::ToolTab(panel, index) => self.tool_tab_menu(panel, index),
+            Hit::PanelTab(panel, index) => self.panel_tab_menu(panel, index),
             Hit::ChangeRow(index) | Hit::ChangeCheck(index) => {
                 self.tools.focus(Some(Tool::Git));
                 let _ = self.tools.changes.click(index, false);

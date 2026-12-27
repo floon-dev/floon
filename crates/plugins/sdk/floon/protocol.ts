@@ -689,14 +689,14 @@ export interface Methods {
     hiding: boolean;
   }; result: Done };
   /**
-   * Shows a tool in the sidebar that has its tab.
+   * Shows a tool in the sidebar that has its tab, hidden or not. For interfaces that know no tabs, see `view.show_panel_tab`.
    * Needs the right `workspace`.
    */
   "view.select_tool": { params: {
     tool: Tool;
   }; result: Done };
   /**
-   * Shows a plugin's panel in the sidebar that has its tab.
+   * Shows a plugin's panel in the sidebar that has its tab, hidden or not. For interfaces that know no tabs, see `view.show_panel_tab`.
    * Needs the right `workspace`.
    */
   "view.select_plugin_panel": { params: {
@@ -705,26 +705,25 @@ export interface Methods {
     view: string;
   }; result: Done };
   /**
-   * Shows a tab of a sidebar, and that sidebar.
+   * Shows a tab of a sidebar, and that sidebar. What has no tab gets one, which stays.
    * Needs the right `workspace`.
    */
   "view.show_panel_tab": { params: {
     tab: PanelTab;
   }; result: Done };
   /**
-   * Keeps a tab for something in a sidebar, or removes its tab. It can still be shown then, and has a tab as long as it shows.
+   * Takes a tab from its sidebar, until it is shown again.
    * Needs the right `workspace`.
    */
-  "view.keep_panel_tab": { params: {
-    kept: boolean;
+  "view.hide_panel_tab": { params: {
     tab: PanelTab;
   }; result: Done };
   /**
-   * Moves a tab to a sidebar, to `index` among the others there, and keeps it.
+   * Moves a tab to a sidebar, before another tab there or behind all, and gives it one if it has none.
    * Needs the right `workspace`.
    */
   "view.move_panel_tab": { params: {
-    index: number;
+    before?: PanelTab | null;
     panel: PanelKind;
     tab: PanelTab;
   }; result: Done };
@@ -3646,6 +3645,11 @@ export type PluginColumn = {
 
 /** Something the user may have a plugin do. */
 export type PluginCommand = {
+  /**
+   * Whether the user's coding agents are told of it. Not of what only
+   * the user has use for, such as a game.
+   */
+  agents?: boolean;
   /** Names it within the plugin, e.g. `run-tests`. */
   id: string;
   /** The menus it is in, beside the list of all commands. */
@@ -4610,15 +4614,10 @@ export type Side = "left" | "right" | "top" | "bottom";
 
 /** The tabs of a sidebar. */
 export type SidebarTabs = {
-  /** Those the user keeps, in order. */
-  kept: Array<PanelTab>;
-  /**
-   * Something opened that has no tab: it has one behind the others until
-   * something else is opened, one of floon's own only while it shows.
-   */
-  opened?: PanelTab | null;
   /** The one that shows; the first where it is not there. */
   shown?: PanelTab | null;
+  /** All, in order. */
+  tabs?: Array<PanelTab>;
 };
 
 /** Two layouts sharing an area. */
@@ -5023,6 +5022,9 @@ export type ValueOf = {
  * It refers to the workspace by id only, so it never contradicts it:
  * whatever it names that no longer exists is ignored, and a tab without a
  * chosen pane focuses its first one.
+ *
+ * It is read and written through `Deserialize` and `Serialize` below:
+ * what is read is put right first.
  */
 export type View = {
   active_project?: ProjectId | null;
@@ -5030,7 +5032,7 @@ export type View = {
   active_tabs?: Record<string, TabId>;
   /** Whether the git panel lists changed files in their folders. */
   changes_by_folder?: boolean;
-  /** Projects whose tabs are hidden in the projects panel. */
+  /** Projects whose tabs are folded in the list of projects. */
   collapsed?: Array<ProjectId>;
   /** The pane with the focus in each tab. */
   focused?: Record<string, PaneId>;
@@ -5062,7 +5064,10 @@ export type View = {
   recent_tabs?: Record<string, Array<TabId>>;
   /** The tabs of the right sidebar. */
   right?: SidebarTabs;
-  /** The tool shown last, for interfaces that show one at a time. */
+  /**
+   * The tool shown last. This and the plugin's panel are for older
+   * interfaces, which show one at a time: `Self.sidebars` says it all.
+   */
   tool?: Tool;
 };
 
@@ -5132,15 +5137,14 @@ export type ViewCommand = {
     tab: PanelTab;
   };
 } | {
-  method: "view.keep_panel_tab";
+  method: "view.hide_panel_tab";
   params: {
-    kept: boolean;
     tab: PanelTab;
   };
 } | {
   method: "view.move_panel_tab";
   params: {
-    index: number;
+    before?: PanelTab | null;
     panel: PanelKind;
     tab: PanelTab;
   };

@@ -8,7 +8,9 @@ pub fn text(plugins: &Plugins) -> String {
     let app = meta::APP_NAME;
     let found: Vec<_> = plugins.plugins.iter().filter(|one| one.is_for_agents()).collect();
     if found.is_empty() {
-        return format!("No plugin that runs has commands or pages. `{app} plugin list` has all.");
+        return format!(
+            "No plugin that runs has anything for agents. `{app} plugin list` has all."
+        );
     }
     let each = found.into_iter().map(about).collect::<String>();
     format!(
@@ -33,8 +35,7 @@ fn about(plugin: &Plugin) -> String {
     let (app, id) = (meta::APP_NAME, &plugin.id);
     let head = format!("\n## {}\n\n{}\n\n", plugin.about.name, plugin.about.description);
     let commands = plugin
-        .commands
-        .iter()
+        .commands_for_agents()
         .map(|command| format!("- `{app} plugin run {id} {}`: {}\n", command.id, command.title));
     let views = plugin
         .views
@@ -68,6 +69,7 @@ mod tests {
                 id: "today".into(),
                 title: "What today took".into(),
                 menus: Vec::new(),
+                agents: true,
             }],
             settings: Vec::new(),
             views: Vec::new(),
@@ -79,5 +81,9 @@ mod tests {
         assert!(said.contains(&format!("## ONE\n\nCounts\n\n- {command}\n")), "{said}");
         assert!(!said.contains("TWO"), "{said}");
         assert!(of(vec![plugin("two", PluginState::Asks)]).starts_with("No plugin"));
+        // One whose only command is for the user.
+        let mut game = plugin("game", PluginState::Waiting);
+        game.commands[0].agents = false;
+        assert!(of(vec![game]).starts_with("No plugin"));
     }
 }

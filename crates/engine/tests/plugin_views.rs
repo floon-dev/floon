@@ -4,10 +4,10 @@
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
 use engine::{Client, ClientOptions, ForPlugins, PluginServer};
-use model::{PluginView, Workspace};
+use model::{PanelKind, PanelTab, PluginView, View, Workspace};
 use protocol::{
     Command, Event, Grant, Plugin, PluginBlock, PluginContent, PluginId, PluginViewIn, Plugins,
-    Topics,
+    Topics, ViewCommand,
 };
 
 /// What `hears` next says that `picks` takes.
@@ -118,4 +118,71 @@ async fn a_view_goes_to_all_that_show_it_and_to_no_phone() {
             _ => {}
         }
     }
+}
+
+/// A plugin with a panel.
+fn with_panel(id: &str, enabled: bool) -> Plugin {
+    serde_json::from_value(serde_json::json!({
+        "id": id, "about": {"name": id, "description": "", "version": "1.0.0"},
+        "source": {"folder": "/plugin"}, "enabled": enabled, "state": {"is": "running"},
+        "access": {"rights": [], "net": [], "read": [], "write": [], "unlimited": false},
+        "full_access": false, "views": [{"id": "p", "title": "Panel", "place": "panel"}],
+    }))
+    .unwrap()
+}
+
+/// The first view `hears` is told of that `is_it`.
+async fn view(hears: &mut Client, is_it: impl Fn(&View) -> bool) -> Arc<View> {
+    next(hears, |event| match event {
+        Event::Model { view, .. } if is_it(&view) => Some(view),
+        _ => None,
+    })
+    .await
+}
+
+fn tabs(view: &View, panel: PanelKind) -> Vec<PanelTab> {
+    view.sidebars().tabs_in(panel).to_vec()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugins_tab_is_the_users_own_and_goes_with_the_plugin() {
+    let folder = tempfile::tempdir().unwrap();
+    let engine::Started { handle, client: mut first, .. } =
+        engine::start(store::Saved::default(), None, folder.path());
+    let mut plugins = handle.serve_plugins();
+    let publish = |plugins: &mut PluginServer, all: Vec<Plugin>| {
+        plugins.publish(Plugins { plugins: all, ..Plugins::default() });
+    };
+    publish(&mut plugins, vec![with_panel("logs", true), with_panel("ci", true)]);
+    let tab =
+        |id: &str| PanelTab::Plugin(PluginView { plugin: PluginId(id.into()), view: "p".into() });
+    let does = |command: ViewCommand| first.connection.send(command.into());
+    let [logs, ci] = ["logs", "ci"].map(tab);
+    does(ViewCommand::MovePanelTab {
+        tab: logs.clone(),
+        panel: PanelKind::Left,
+        before: Some(PanelTab::Projects),
+    });
+    does(ViewCommand::ShowPanelTab { tab: ci.clone() });
+    let shows_ci = |view: &View| view.sidebars().shown_in(PanelKind::Right) == Some(&ci);
+    let now = view(&mut first, shows_ci).await;
+    assert_eq!(tabs(&now, PanelKind::Left), [logs.clone(), PanelTab::Projects]);
+
+    // A phone may not know which plugins there are.
+    let mut phone = handle.connect(ClientOptions::device(Grant::Owner, Topics::INTERFACE));
+    let on_phone = view(&mut phone, |_| true).await;
+    assert!(!on_phone.names_plugins());
+    assert!(now.names_plugins());
+
+    // Turned off, it keeps its place.
+    publish(&mut plugins, vec![with_panel("logs", false), with_panel("ci", true)]);
+    first.connection.send(ViewCommand::ShowPanelTab { tab: PanelTab::Git }.into());
+    let shows_git =
+        |view: &View| view.sidebars().shown_in(PanelKind::Right) == Some(&PanelTab::Git);
+    let now = view(&mut first, shows_git).await;
+    assert_eq!(tabs(&now, PanelKind::Left), [logs, PanelTab::Projects]);
+    // Removed, it leaves nothing behind.
+    publish(&mut plugins, vec![with_panel("ci", true)]);
+    let now = view(&mut first, |view| tabs(view, PanelKind::Left).len() == 1).await;
+    assert_eq!(tabs(&now, PanelKind::Left), [PanelTab::Projects]);
 }

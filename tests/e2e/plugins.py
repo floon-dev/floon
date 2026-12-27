@@ -1384,7 +1384,7 @@ def tabs():
             f.plugin("add", folder, "--yes")
         f.see("project$", "FILES", "GIT", "DB")
         bar = lambda: f.screen().rstrip("\n").split("\n")[-1]
-        top = lambda: f.screen().split("\n")[1][112:]
+        top = lambda: f.screen().split("\n")[1].split("╭")[-1]
         # Of three messages the one that matters, and no tab nobody asked for.
         f.see("spoken 1")
         assert "spoken 0" not in bar() and "spoken 2" not in bar(), bar()
@@ -1393,51 +1393,45 @@ def tabs():
         row = lambda text: next(y for x, y in f.find(text) if y > 2)
         # Database goes, a plugin's comes.
         arrow()
-        # Files shows. Few enough to see at a glance: no search field yet.
-        f.see("Left sidebar", "Right sidebar", "Without a tab", "Say1  Says 1", "Hide tab", "Space hides it")
+        # Few enough to see at a glance: no search field yet.
+        f.see("Hidden", "Say1  Says 1", "Drag tabs to arrange them")
         assert "Search tabs" not in f.screen(), f.screen()
-        # The row of what was changed stays the lit one, wherever it goes.
-        f.until(lambda: row("Projects") < row("Files") < row("DB") < row("Without a tab") < row("Say1"), "each in its place")
-        for _ in range(2):
-            f.key("Down")
-        f.key("Space")
-        f.see("Show tab", "Space shows it")
-        assert row("DB") > row("Without a tab"), f.screen()
-        # The row under the pointer has the button.
-        x, y = f.find("Say1  Says 1")[0]
+        f.until(lambda: row("Projects") < row("Files") < row("DB") < row("Hidden") < row("Say1"), "each in its place")
+        # The cross of a row hides its tab, and the list stays.
+        x, y = next(at for at in f.find("DB") if at[1] > 2)
         f.mouse(35, x, y)
-        f.until(lambda: any(at[1] == y for at in f.find("Show tab")), "the button of the row pointed at")
-        f.click("Show tab")
-        f.until(lambda: row("Say1") < row("Without a tab"), "the tab in its sidebar")
-        f.key("Escape")
-        f.gone("Without a tab")
+        time.sleep(0.2)
+        cross = next(at for at in f.find("×") if at[1] == y)
+        f.mouse(0, *cross)
+        f.mouse(0, *cross, end="m")
+        f.until(lambda: row("Hidden") < row("DB"), "DB among the hidden ones")
+        f.click("Say1  Says 1")
+        f.see("This is 1")
+        f.gone("Hidden")
         assert "DB" not in top() and "SAY1" in top(), top()
-        # Opened without a tab, one stays behind the others until the next.
+        # What is opened stays, whatever is opened after it.
         for n in (0, 2):
             f.key("M-x")
             f.type(f"open say{n}")
             f.key("Enter")
             f.see(f"This is {n}")
-        assert "SAY0" not in top() and "SAY2" in top(), top()
-        f.click("FILES")
-        f.gone("This is 2")
-        assert "SAY2" in top(), top()
-        f.click("SAY2", button=2)
-        f.see("Keep this tab")
-        f.click("Hide this tab")
-        f.gone("SAY2")
-        # Database without its tab: there while it shows.
         arrow()
-        # What was found is lit, wherever the pointer rests.
+        f.see("Hidden")
+        assert max(row(f"Say{n}") for n in range(3)) < row("Hidden") < row("DB"), f.screen()
+        # What was found is lit, wherever the pointer rests; Del hides it.
         x, y = f.wait_at("Say1  Says 1")
         f.mouse(35, x, y)
-        f.type("db")
+        f.type("say0")
         f.gone("Says 1")
-        f.see("Show tab")
-        f.key("Enter")
-        f.see("DB")
-        f.click("GIT")
-        f.gone("DB")
+        f.key("Delete")
+        f.see("Hidden")
+        f.key("Escape")
+        f.gone("Hidden")
+        f.see("SAY2")
+        f.click("SAY2", button=2)
+        f.see("Move to the left sidebar")
+        f.click("Hide this tab")
+        f.gone("SAY2")
         f.quit()
         f.start()
         f.see("project$", "SAY1")
@@ -1458,8 +1452,8 @@ def tabs():
 
 
 def sidebars():
-    """Any tab goes to any place in either sidebar: dragged, from its menu,
-    and with keys in the list; and stays there."""
+    """Any tab goes to any place in either sidebar: dragged, or from its
+    menu; and stays there. A sidebar without tabs stays too, folded."""
     with Plugins("sidebar-tabs") as f:
         f.start()
         f.see("project$", "PROJECTS", "FILES", "GIT", "DB")
@@ -1488,38 +1482,65 @@ def sidebars():
         f.mouse(0, 20, 10, end="m")
         time.sleep(0.4)
         assert "GIT" in right() and "GIT" not in left(), top()
-        # The last ones go too, and the sidebar with them.
+        # The last ones go too, and the sidebar folds.
         for name in ("GIT", "DB"):
             f.click(name, button=2)
             f.click("Move to the left sidebar")
             f.gone("Move to the left sidebar")
         # It got as wide as its tabs need.
         f.until(lambda: in_order(top()[:36], "PROJECTS", "FILES", "GIT", "DB"), "all four on the left")
-        f.until(lambda: "GIT" not in right() and "DB" not in right(), "no right sidebar")
+        f.until(lambda: "GIT" not in right() and "DB" not in right(), "nothing on the right")
+        strip = lambda: f.screen().split("\n")[1].rstrip()[-3:]
+        f.until(lambda: strip() == "╭─╮", "its strip")
+        # It opens all the same, and says how to fill it.
         f.key("C-S-Right")
-        f.see("This sidebar has no tabs")
-        # While dragging there is a place for it.
+        f.see("No tabs here", "Open a tab")
+        f.click("Open a tab")
+        f.see("Choose one for this sidebar")
+        f.key("Escape")
+        f.gone("Choose one for this sidebar")
+        # Not after a restart; the strip is there.
+        f.quit()
+        f.start()
+        f.see("project$", "PROJECTS")
+        assert "No tabs here" not in f.screen() and strip() == "╭─╮", f.screen()
+        # Both hidden, both have their strip, and the key brings back what
+        # there is.
+        f.key("C-S-Up")
+        f.gone("PROJECTS")
+        assert strip() == "╭─╮" and f.screen().split("\n")[1].lstrip()[:3] == "╭─╮", f.screen()
+        f.key("C-S-Up")
+        f.see("PROJECTS")
+        assert strip() == "╭─╮", f.screen()
+        # A tab is let go at the strip, and nothing covers the terminal.
         f.click("PROJECTS")
-        f.see("PROJECTS", "project")
         drag("PROJECTS", (140, 30), drop=False)
         f.see("right sidebar")
         f.mouse(0, 140, 30, end="m")
         f.until(lambda: "PROJECTS" in right(), "the projects on the right")
-        # With keys: back, and to the front.
-        f.click("▾", within=(112, 150))
-        f.see("Left sidebar", "Right sidebar")
-        f.see("← Left")
-        f.key("Left")
-        f.until(lambda: "PROJECTS" not in right(), "the projects on the left again")
-        for _ in range(3):
-            f.key("S-Up")
-        f.key("Escape")
-        f.gone("Left sidebar")
+        # And back to the front.
+        x, y = f.find("FILES")[0]
+        drag("PROJECTS", (x, y))
         f.until(lambda: left().lstrip(" ╭").startswith("PROJECTS"), "the projects first")
         f.quit()
         f.start()
         f.see("project$")
         f.until(lambda: left().lstrip(" ╭").startswith("PROJECTS"), "the same after a restart")
+        # The projects can go as well, and every other: that stays too.
+        for name in ("PROJECTS", "FILES", "GIT", "DB"):
+            f.click(name, button=2)
+            f.click("Hide this tab")
+            f.gone("Hide this tab")
+        both = lambda: strip() == "╭─╮" and f.screen().split("\n")[1].lstrip()[:3] == "╭─╮"
+        f.until(both, "both strips")
+        f.quit()
+        f.start()
+        f.see("project$")
+        f.until(both, "both strips after a restart")
+        f.key("C-S-Left")
+        f.click("Open a tab")
+        f.click("Projects")
+        f.until(lambda: "PROJECTS" in left(), "the projects again")
         f.quit()
 
 

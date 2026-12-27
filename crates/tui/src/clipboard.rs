@@ -19,7 +19,9 @@ impl std::fmt::Debug for Clipboard {
 
 impl Clipboard {
     pub fn new() -> Self {
-        let system = if crate::desktop::over_ssh() { None } else { arboard::Clipboard::new().ok() };
+        // A test leaves the user's alone.
+        let none = cfg!(test) || crate::desktop::over_ssh();
+        let system = if none { None } else { arboard::Clipboard::new().ok() };
         Self { system }
     }
 

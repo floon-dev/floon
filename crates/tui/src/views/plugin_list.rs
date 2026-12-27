@@ -4,8 +4,8 @@
 //! much it has, and what was used last comes first: so it stays as easy to
 //! use with thirty plugins as with three. A search goes through everything.
 
-use model::{PluginId, PluginUse, PluginView};
-use protocol::{Plugin, PluginCommand, PluginMenu, PluginPlace, PluginState, PluginTarget};
+use model::PluginId;
+use protocol::{Plugin, PluginState, PluginTarget};
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
@@ -24,6 +24,7 @@ use super::{
 use crate::{
     actions::Action,
     hit::{Hit, HitMap},
+    plugin_uses::{PluginStart, starts},
     theme::symbols,
 };
 
@@ -32,7 +33,7 @@ const RECENT: usize = 4;
 /// Columns of a command's key ("Ctrl+Shift+T").
 const KEY_WIDTH: u16 = 12;
 /// Columns of a plugin's tile and the space after it.
-const TILE: u16 = 4;
+pub(super) const TILE: u16 = 4;
 /// Widest the plugins' names get before what they are about.
 const MAX_NAME: u16 = 24;
 /// What leads here from the menus.
@@ -49,34 +50,6 @@ pub struct PluginChoice {
     pub inside: Option<PluginId>,
 }
 
-/// Whether `command` goes with `at`: one for files needs a file, and one for
-/// terminals a terminal; one that is in no menu goes with all but files.
-fn fits(command: &PluginCommand, at: &PluginTarget) -> bool {
-    if at.file.is_some() {
-        return command.menus.contains(&PluginMenu::File);
-    }
-    command.menus.is_empty()
-        || command.menus.iter().any(|menu| match menu {
-            PluginMenu::Project => at.project.is_some(),
-            PluginMenu::Terminal => at.pane.is_some(),
-            PluginMenu::File => false,
-        })
-}
-
-/// What `plugin` can do for `at`: its pages, its panels, its commands.
-fn starts<'a>(plugin: &'a Plugin, at: &PluginTarget) -> Vec<Entry<'a>> {
-    if !plugin.enabled || !plugin.state.is_usable() {
-        return Vec::new();
-    }
-    let views = [PluginPlace::Tab, PluginPlace::Panel].into_iter().flat_map(|place| {
-        let shown = plugin.views.iter().filter(move |view| view.place == place);
-        shown.map(|view| Entry::PluginView(plugin, view))
-    });
-    let views = views.filter(|_| at.file.is_none());
-    let commands = plugin.commands.iter().filter(|command| fits(command, at));
-    views.chain(commands.map(|command| Entry::PluginCommand(plugin, command))).collect()
-}
-
 /// Whether any plugin can do something for `at`.
 #[must_use]
 pub fn has_some(plugins: &protocol::Plugins, at: &PluginTarget) -> bool {
@@ -88,23 +61,11 @@ fn needs_user(plugin: &Plugin) -> bool {
     matches!(plugin.state, PluginState::Asks | PluginState::Failed { .. })
 }
 
-fn title_of(entry: &Entry<'_>) -> String {
-    match entry {
-        Entry::PluginView(_, info) => format!("Open {}", info.title),
-        Entry::PluginCommand(_, command) => command.title.clone(),
-        _ => String::new(),
-    }
-}
-
-fn is_use(entry: &Entry<'_>, used: &PluginUse) -> bool {
-    match (entry, used) {
-        (Entry::PluginView(plugin, info), PluginUse::View(view)) => {
-            view.plugin == plugin.id && view.view == info.id
-        }
-        (Entry::PluginCommand(of, known), PluginUse::Command { plugin, command }) => {
-            of.id == *plugin && known.id == *command
-        }
-        _ => false,
+/// The key the user gave to it.
+pub(super) fn key_of<'a>(start: PluginStart<'_>, ctx: &ViewContext<'a>) -> Option<&'a str> {
+    match start {
+        PluginStart::Command(plugin, command) => ctx.plugin_keys.label_of(&plugin.id, &command.id),
+        PluginStart::View(..) => None,
     }
 }
 
@@ -113,17 +74,16 @@ impl PluginChoice {
     pub(super) fn entries<'a>(&self, query: &str, ctx: &ViewContext<'a>) -> Vec<Entry<'a>> {
         let plugins = &ctx.plugins.plugins;
         let all = plugins.iter().flat_map(|plugin| starts(plugin, &self.at));
-        let matches = |entry: &Entry<'_>| {
-            let name = entry.plugin().map_or("", |plugin| plugin.about.name.as_str());
-            matches_all(&format!("{} {name}", title_of(entry)), query)
+        let matches = |start: &PluginStart<'_>| {
+            matches_all(&format!("{} {}", start.title(), start.plugin().about.name), query)
         };
         if let Some(inside) = &self.inside {
-            let of = |entry: &Entry<'_>| entry.plugin().is_some_and(|one| one.id == *inside);
-            return all.filter(|entry| of(entry) && matches(entry)).collect();
+            let all = all.filter(|start| start.plugin().id == *inside && matches(start));
+            return all.map(Entry::PluginStart).collect();
         }
         if !query.trim().is_empty() {
             let manage = matches_all(MANAGE, query).then_some(Entry::ManagePlugins);
-            return all.filter(matches).chain(manage).collect();
+            return all.filter(matches).map(Entry::PluginStart).chain(manage).collect();
         }
         let mut entries: Vec<_> = plugins
             .iter()
@@ -132,11 +92,11 @@ impl PluginChoice {
             .collect();
         let all: Vec<_> = all.collect();
         let uses = ctx.state.view.plugin_uses().iter();
-        let recent = uses.filter_map(|used| all.iter().find(|entry| is_use(entry, used)).copied());
+        let recent = uses.filter_map(|used| all.iter().find(|start| start.is(used)).copied());
         let recent: Vec<_> = recent.take(RECENT).collect();
         if !recent.is_empty() {
             entries.push(Entry::Heading("Recent"));
-            entries.extend(recent);
+            entries.extend(recent.into_iter().map(Entry::PluginStart));
         }
         if !entries.is_empty() && !all.is_empty() {
             entries.push(Entry::Heading("All plugins"));
@@ -149,18 +109,10 @@ impl PluginChoice {
     /// What choosing `entry` does, unless it is a plugin to go into.
     pub(super) fn action(&self, entry: &Entry<'_>) -> Option<Action> {
         match entry {
-            Entry::PluginCommand(plugin, command) => Some(Action::RunPlugin {
-                plugin: plugin.id.clone(),
-                command: command.id.clone(),
-                at: self.at.clone(),
-            }),
-            Entry::PluginView(plugin, info) => {
-                let view = PluginView { plugin: plugin.id.clone(), view: info.id.clone() };
-                Some(Action::OpenPluginView { view, project: self.at.project })
-            }
+            Entry::PluginStart(start) => Some(start.action(&self.at)),
             // One with a single thing does it.
             Entry::Plugin(plugin) => match starts(plugin, &self.at).as_slice() {
-                [only] => self.action(only),
+                [only] => Some(only.action(&self.at)),
                 _ => None,
             },
             Entry::ManagePlugins | Entry::PluginNeeds(_) => Some(Action::ManagePlugins),
@@ -245,11 +197,7 @@ impl PluginChoice {
                 put(buf, x, row.y, &format!("{} {says}", plugin.about.name), style, right);
             }
             Entry::Plugin(plugin) => self.plugin_row(row, plugin, buf, ctx),
-            Entry::PluginView(plugin, _) => self.start_row(row, plugin, entry, None, buf, ctx),
-            Entry::PluginCommand(plugin, command) => {
-                let key = ctx.plugin_keys.label_of(&plugin.id, &command.id);
-                self.start_row(row, plugin, entry, key, buf, ctx);
-            }
+            Entry::PluginStart(start) => self.start_row(row, *start, buf, ctx),
             Entry::ManagePlugins => {
                 put(buf, row.x + 2, row.y, ctx.theme.icons.plugin, ctx.theme.muted, right);
                 put(buf, x, row.y, MANAGE, Style::new(), right);
@@ -266,10 +214,7 @@ impl PluginChoice {
         let right = row.right().saturating_sub(2);
         let starts = starts(plugin, &self.at);
         let (about, key) = match starts.as_slice() {
-            [only @ Entry::PluginCommand(_, command)] => {
-                (title_of(only), ctx.plugin_keys.label_of(&plugin.id, &command.id))
-            }
-            [only] => (title_of(only), None),
+            [only] => (only.title(), key_of(*only, ctx)),
             _ => (plugin.about.description.clone(), None),
         };
         let end = if starts.len() > 1 { "›" } else { key.unwrap_or_default() };
@@ -296,12 +241,11 @@ impl PluginChoice {
     fn start_row(
         &self,
         row: Rect,
-        plugin: &Plugin,
-        entry: &Entry<'_>,
-        key: Option<&str>,
+        start: PluginStart<'_>,
         buf: &mut Buffer,
         ctx: &ViewContext<'_>,
     ) {
+        let (plugin, key) = (start.plugin(), key_of(start, ctx));
         let right = row.right().saturating_sub(2);
         let mut text = Row::new(row, row.x + 1 + TILE, right).min_label(16);
         if self.inside.is_some() {
@@ -317,32 +261,6 @@ impl PluginChoice {
             let name = truncate(&plugin.about.name, wide.into());
             text.column(buf, wide, &name, ctx.theme.muted, Align::Left);
         }
-        text.label(buf, &title_of(entry), Style::new());
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::path::PathBuf;
-
-    use super::*;
-
-    #[test]
-    fn a_command_is_offered_where_it_can_be_used() {
-        let command = |menus: &[PluginMenu]| PluginCommand {
-            id: "c".into(),
-            title: "C".into(),
-            menus: menus.to_vec(),
-        };
-        let project = PluginTarget { project: Some(model::ProjectId::new()), ..Default::default() };
-        let pane = PluginTarget { pane: Some(model::PaneId::new()), ..project.clone() };
-        let file = PluginTarget { file: Some(PathBuf::from("/a")), ..project.clone() };
-        let fits = |menus: &[PluginMenu]| {
-            [&project, &pane, &file].map(|at| super::fits(&command(menus), at))
-        };
-        assert_eq!(fits(&[]), [true, true, false]);
-        assert_eq!(fits(&[PluginMenu::File]), [false, false, true]);
-        assert_eq!(fits(&[PluginMenu::Terminal]), [false, true, false]);
-        assert_eq!(fits(&[PluginMenu::Project, PluginMenu::File]), [true, true, true]);
+        text.label(buf, &start.title(), Style::new());
     }
 }

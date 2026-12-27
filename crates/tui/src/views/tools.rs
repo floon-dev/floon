@@ -2,8 +2,8 @@
 //! it what the active one shows: the projects, Files, Git, DB, or a plugin's
 //! panel. All there are are listed behind the tabs.
 
-use model::{PanelKind, PanelTab, PluginView, Tool, View};
-use protocol::{Plugin, PluginPlace, PluginState, Plugins, Status};
+use model::{PanelKind, PanelTab, Tool};
+use protocol::{Plugin, PluginState, Status};
 use ratatui::{
     buffer::Buffer,
     layout::{Position, Rect},
@@ -13,12 +13,13 @@ use ratatui::{
 use super::{
     Button, ViewContext, buttons_before, card, changes, database, files, panel_title,
     plugin_view::{self, PluginArea},
-    put, sidebar, text_width, truncate,
+    put, sidebar, text_width, truncate, wrap,
 };
 use crate::{
     geometry::{PanelArea, panel_content},
     hit::{DatabaseHit, GitButton, Hit, HitMap, PluginSpot},
     plugin_views::PluginViews,
+    sidebars::SeenTabs,
     widgets::ListScroll,
 };
 
@@ -105,14 +106,6 @@ impl ToolViews {
     }
 }
 
-/// The plugin's panel `view`, while there is that one.
-fn plugin_panel<'a>(view: &PluginView, plugins: &'a Plugins) -> Option<(&'a Plugin, &'a str)> {
-    let mut panels = plugins.views(PluginPlace::Panel);
-    panels
-        .find(|(plugin, info)| plugin.id == view.plugin && info.id == view.view)
-        .map(|(plugin, info)| (plugin, info.title.as_str()))
-}
-
 /// Why a view of `plugin` has nothing to show, where that is up to how the
 /// plugin is.
 #[must_use]
@@ -132,98 +125,56 @@ pub fn waits(plugin: Option<&Plugin>) -> Option<String> {
     }
 }
 
-/// The tabs of a sidebar, in order. A plugin's only while there is its
-/// panel, unless there would be none.
-#[must_use]
-pub fn tabs(view: &View, plugins: &Plugins, panel: PanelKind) -> Vec<PanelTab> {
-    let there = |tab: &&PanelTab| match tab {
-        PanelTab::Plugin(view) => plugin_panel(view, plugins).is_some(),
-        _ => true,
-    };
-    let tabs: Vec<_> = view.tabs_in(panel).filter(there).cloned().collect();
-    if tabs.is_empty() { view.tabs_in(panel).cloned().collect() } else { tabs }
-}
-
-/// The tab a sidebar shows.
-#[must_use]
-pub fn shown_tab(view: &View, plugins: &Plugins, panel: PanelKind) -> Option<PanelTab> {
-    let tabs = tabs(view, plugins, panel);
-    let shown = view.shown_in(panel).filter(|shown| tabs.contains(shown)).cloned();
-    shown.or_else(|| tabs.into_iter().next())
-}
-
-/// The place of `tab` in a sidebar, among the others there, so that it is
-/// right before `before`, or last.
-#[must_use]
-pub fn index_before(
-    view: &View,
-    panel: PanelKind,
-    tab: &PanelTab,
-    before: Option<&PanelTab>,
-) -> usize {
-    view.tabs_in(panel).filter(|known| *known != tab).take_while(|at| Some(*at) != before).count()
-}
-
-/// What a tab is called, everywhere.
-#[must_use]
-pub fn title<'a>(tab: &'a PanelTab, plugins: &'a Plugins) -> &'a str {
-    match tab {
-        PanelTab::Projects => "Projects",
-        PanelTab::Files => "Files",
-        PanelTab::Git => "Git",
-        PanelTab::Database => "DB",
-        PanelTab::Plugin(view) => {
-            plugin_panel(view, plugins).map_or(view.plugin.0.as_str(), |(_, title)| title)
-        }
-    }
-}
-
 /// What the tab says.
-pub(super) fn tab_name(tab: &PanelTab, plugins: &Plugins) -> String {
-    title(tab, plugins).to_uppercase()
+pub(super) fn tab_name(tab: &PanelTab, seen: SeenTabs<'_>) -> String {
+    seen.title(tab).to_uppercase()
 }
 
-/// How the tabs make do with the room there is.
+/// How much is said of the commits to sync, behind Git: the more, the better.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Counts {
+    Nothing,
+    /// That there are some.
+    Arrows,
+    /// How many there are.
+    Numbers,
+}
+
+/// How the tabs make do with the room there is. The line between them always
+/// stays: without it, they read as one.
 #[derive(Debug, Clone, PartialEq)]
 struct TabsFit {
-    /// Without the space between them.
-    tight: bool,
-    /// With the commits to sync behind Git.
-    counts: bool,
+    counts: Counts,
     /// Those with room, in order; the others are in the list behind them.
     shown: Vec<usize>,
 }
 
 impl TabsFit {
     /// The best that fits `room`: `names` are the columns of the tabs' names,
-    /// `counts` those of the commits to sync. The `active` one always shows.
-    fn of(room: u16, names: &[u16], counts: u16, active: usize) -> Self {
+    /// `arrows` how many ways there are commits to sync, and `numbers` the
+    /// columns of how many. The `active` one always shows.
+    fn of(room: u16, names: &[u16], (numbers, arrows): (u16, u16), active: usize) -> Self {
         let every: Vec<_> = (0..names.len()).collect();
-        let width = |fit: &Self, at: usize| names[at] + if fit.tight { 1 } else { 3 };
-        let fits = |fit: &Self| {
-            let counts = if fit.counts { counts } else { 0 };
-            // Tight, the list brings the space before it itself.
-            let list = u16::from(fit.tight);
-            every.iter().map(|at| width(fit, *at)).sum::<u16>() + counts + list <= room
-        };
-        let roomy = Self { tight: false, counts: true, shown: every.clone() };
-        let tight = Self { tight: true, ..roomy.clone() };
-        let bare = Self { counts: false, ..tight.clone() };
-        let fit = [roomy, tight].into_iter().find(&fits);
-        let mut fit = fit.unwrap_or(bare);
-        if !fits(&fit) {
-            let mut left = room.saturating_sub(width(&fit, active) + 1);
-            let others = every.iter().filter(|at| **at != active);
-            let others = others.take_while(|at| {
-                let rest = left.checked_sub(width(&fit, **at));
-                left = rest.unwrap_or(left);
-                rest.is_some()
-            });
-            let mut shown: Vec<_> = others.copied().chain([active]).collect();
-            shown.sort_unstable();
-            fit.shown = shown;
+        let width = |at: usize| names[at] + BETWEEN;
+        let all: u16 = every.iter().map(|at| width(*at)).sum();
+        let ways = [
+            (Counts::Numbers, numbers),
+            (Counts::Arrows, arrows * ARROW_WIDTH),
+            (Counts::Nothing, 0),
+        ];
+        if let Some((counts, _)) = ways.into_iter().find(|(_, counts)| all + counts <= room) {
+            return Self { counts, shown: every };
         }
-        fit
+        let mut left = room.saturating_sub(width(active) + MORE_WIDTH);
+        let others = every.iter().filter(|at| **at != active);
+        let others = others.take_while(|at| {
+            let rest = left.checked_sub(width(**at));
+            left = rest.unwrap_or(left);
+            rest.is_some()
+        });
+        let mut shown: Vec<_> = others.copied().chain([active]).collect();
+        shown.sort_unstable();
+        Self { counts: Counts::Nothing, shown }
     }
 }
 
@@ -249,7 +200,7 @@ fn waiting(ctx: &ViewContext<'_>) -> Option<(String, Style)> {
 struct Tabs {
     all: Vec<PanelTab>,
     active: usize,
-    /// Behind Git.
+    /// Behind Git: an arrow and how many.
     counts: Vec<(String, Style)>,
     /// Behind the projects.
     waiting: Option<(String, Style)>,
@@ -259,14 +210,14 @@ struct Tabs {
 
 impl Tabs {
     fn of(panel: PanelKind, shown: &PanelTab, views: &ToolViews, ctx: &ViewContext<'_>) -> Self {
-        let tabs = tabs(ctx.state.view, ctx.plugins, panel);
+        let tabs = ctx.seen_tabs().of(panel);
         let behind = |tab: PanelTab| tabs.contains(&tab) && *shown != tab;
         let counts =
             if behind(PanelTab::Git) { sync_counts(&views.changes, ctx) } else { Vec::new() };
         let waiting = if behind(PanelTab::Projects) { waiting(ctx) } else { None };
         let width = |tab: &PanelTab| {
             let waiting = waiting.as_ref().filter(|_| *tab == PanelTab::Projects);
-            text_width(&tab_name(tab, ctx.plugins))
+            text_width(&tab_name(tab, ctx.seen_tabs()))
                 + waiting.map_or(0, |(text, _)| text_width(text))
         };
         let widths = tabs.iter().map(width).collect();
@@ -274,16 +225,23 @@ impl Tabs {
         Self { all: tabs, active, counts, waiting, widths }
     }
 
-    /// How they fit into `room`, the space after the last one included,
-    /// which is the list's.
+    /// How they fit into `room`. The space after the last one is the list's,
+    /// and no line follows it.
     fn fit(&self, room: u16) -> TabsFit {
-        let counted = self.counts.iter().map(|(text, _)| text_width(text)).sum();
-        TabsFit::of(room + 1, &self.widths, counted, self.active)
+        let numbers = self.counts.iter().map(|(text, _)| text_width(text)).sum();
+        let arrows = u16::try_from(self.counts.len()).unwrap_or(0);
+        TabsFit::of(room + 2, &self.widths, (numbers, arrows), self.active)
     }
 }
 
 /// Columns of the button that lists all tabs, without the space before it.
 const LIST_WIDTH: u16 = 2;
+/// Columns between the names of two tabs: a space, the line, a space.
+const BETWEEN: u16 = 3;
+/// Columns of an arrow without its number, and the space after it.
+const ARROW_WIDTH: u16 = 2;
+/// Columns of how many tabs have no room, before the list's button.
+const MORE_WIDTH: u16 = 3;
 
 /// The tabs, and behind them the button that lists all there are, to choose
 /// from.
@@ -297,6 +255,8 @@ fn tabs_row(
 ) {
     let right = row.right().saturating_sub(LIST_WIDTH);
     let fit = tabs.fit(right.saturating_sub(row.x));
+    let more = tabs.all.len() - fit.shown.len();
+    let right = if more > 0 { right.saturating_sub(MORE_WIDTH) } else { right };
     let look = |hit: Hit, active: bool| {
         if active {
             panel_title(ctx)
@@ -311,26 +271,27 @@ fn tabs_row(
         let tab = &tabs.all[index];
         // The counts follow after a column of their own.
         let counts = match tab {
-            PanelTab::Git if fit.counts => &tabs.counts[..],
+            PanelTab::Git if fit.counts != Counts::Nothing => &tabs.counts[..],
             PanelTab::Projects => tabs.waiting.as_slice(),
             _ => &[],
         };
-        let end = if fit.tight && counts.is_empty() { "" } else { " " };
         let room = usize::from(right.saturating_sub(x + 1));
-        let label = format!(" {}{end}", truncate(&tab_name(tab, ctx.plugins), room));
-        let hit = Hit::ToolTab(panel, index);
-        let mut area = put(buf, x, row.y, &label, look(hit, index == tabs.active), right);
+        let label = format!(" {} ", truncate(&tab_name(tab, ctx.seen_tabs()), room));
+        let hit = Hit::PanelTab(panel, index);
+        let mut area = put(buf, x, row.y, &label, look(hit, index == tabs.active), right + 1);
         for (text, style) in counts {
-            // The next tab brings the column after it itself.
-            let text = if fit.tight { text.trim_end() } else { text };
-            let drawn = put(buf, area.right(), row.y, text, *style, right);
+            let arrow = text.chars().next().map(|arrow| format!("{arrow} "));
+            let arrow = arrow.filter(|_| fit.counts == Counts::Arrows && *tab == PanelTab::Git);
+            let text = arrow.as_ref().unwrap_or(text);
+            let drawn = put(buf, area.right(), row.y, text, *style, right + 1);
             area.width = drawn.right().saturating_sub(area.x);
         }
         hits.add(area, hit);
-        x = area.right() + u16::from(!fit.tight);
+        x = area.right() + 1;
     }
-    let x = if fit.tight { x } else { x.saturating_sub(1) };
-    let list = format!(" {} ", ctx.theme.icons.expanded);
+    let x = x.saturating_sub(2);
+    let more = if more > 0 { format!("+{more} ") } else { String::new() };
+    let list = format!(" {more}{} ", ctx.theme.icons.expanded);
     let hit = Hit::Panels(panel);
     let drawn = put(buf, x, row.y, &list, look(hit, false), row.right() + 1);
     hits.add(drawn, hit);
@@ -372,17 +333,53 @@ fn own_buttons(shown: &PanelTab, views: &ToolViews, ctx: &ViewContext<'_>) -> Ve
 const BUTTONS_FROM: u16 = 17;
 const THREE_FROM: u16 = 23;
 
-/// The columns a sidebar needs to show all its tabs and `more`, with two
-/// buttons beside them.
+/// From one button to the next where they are close: an icon and the line.
+const CLOSE: u16 = 2;
+/// The most buttons beside the one that hides a sidebar.
+const MOST_BUTTONS: u16 = 3;
+
+/// The columns a sidebar needs to show all its tabs and `more`, with every
+/// button beside them.
 #[must_use]
-pub fn width_with(view: &View, plugins: &Plugins, panel: PanelKind, more: &PanelTab) -> u16 {
-    let mut tabs = tabs(view, plugins, panel);
+pub fn width_with(seen: SeenTabs<'_>, panel: PanelKind, more: &PanelTab) -> u16 {
+    let mut tabs = seen.of(panel);
     if !tabs.contains(more) {
         tabs.push(more.clone());
     }
-    let names: u16 = tabs.iter().map(|tab| text_width(&tab_name(tab, plugins)) + 1).sum();
+    let names: u16 = tabs.iter().map(|tab| text_width(&tab_name(tab, seen)) + BETWEEN).sum();
     // The frame with the space inside it, and the list's button.
-    names + 2 * super::ICON_BUTTON + 5
+    names + MOST_BUTTONS * CLOSE + super::ICON_BUTTON + 3
+}
+
+/// What a sidebar without tabs shows: how it gets one.
+fn render_empty(
+    panel: &PanelArea,
+    content: Rect,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
+    let hide = super::panels::hide_button(panel.side, panel.kind, ctx);
+    hide.draw(buf, buttons_before(content.right(), 1), panel.card.y, ctx, hits);
+    let mut centered = |text: &str, y: u16, style: Style| {
+        let x = content.x + content.width.saturating_sub(text_width(text)) / 2;
+        put(buf, x, y, text, style, content.right())
+    };
+    let rows =
+        wrap("No tabs here. Drag one here, or open one:", usize::from(content.width.min(24)));
+    let height = u16::try_from(rows.len()).unwrap_or(0) + 2;
+    if panel.inner.height < height {
+        return;
+    }
+    let mut y = panel.inner.y + (panel.inner.height - height) / 2;
+    for row in &rows {
+        centered(row, y, ctx.theme.muted);
+        y += 1;
+    }
+    let hit = Hit::Panels(panel.kind);
+    let accent = ctx.theme.accent;
+    let style = if ctx.hovered(hit) { ctx.theme.filled_hover(accent) } else { ctx.theme.selected };
+    hits.add(centered(" Open a tab ", y + 1, style), hit);
 }
 
 /// Draws a sidebar.
@@ -394,9 +391,12 @@ pub fn render(
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
 ) {
-    let Some(shown) = shown_tab(ctx.state.view, ctx.plugins, panel.kind) else { return };
     let content = panel_content(panel.card);
     card(buf, panel.card, "", content.x, ctx.theme.border, ctx.theme.heading);
+    let Some(shown) = ctx.seen_tabs().shown(panel.kind) else {
+        render_empty(panel, content, buf, ctx, hits);
+        return;
+    };
     let mut buttons = own_buttons(&shown, views, ctx);
     if panel.card.width < BUTTONS_FROM {
         buttons.clear();
@@ -408,23 +408,27 @@ pub fn render(
     // hover.
     let tabs = Tabs::of(panel.kind, &shown, views, ctx);
     let x = content.x.saturating_sub(1).max(panel.card.x + 1);
-    let room = |buttons: usize| {
-        let buttons = u16::try_from(buttons + 1).unwrap_or(1) * super::ICON_BUTTON;
+    let room = |(buttons, step): (usize, u16)| {
+        let buttons = u16::try_from(buttons).unwrap_or(0) * step + super::ICON_BUTTON;
         content.right().saturating_sub(buttons).saturating_sub(x)
     };
-    // They come before the buttons: a tab without room would be forgotten.
-    // Adding a project stays.
-    let fits = |buttons| tabs.fit(room(buttons).saturating_sub(LIST_WIDTH)).shown.len();
+    // They come before the buttons, which move together before one goes: a
+    // tab without room would be forgotten. Adding a project stays.
     let stay = usize::from(shown == PanelTab::Projects).min(buttons.len());
-    let best = (stay..=buttons.len()).rev().max_by_key(|count| (fits(*count), *count));
-    buttons.drain(..buttons.len() - best.unwrap_or(stay));
-    let row = Rect::new(x, panel.card.y, room(buttons.len()), 1);
+    let ways =
+        (stay..=buttons.len()).flat_map(|count| [(count, CLOSE), (count, super::ICON_BUTTON)]);
+    let best = ways.max_by_key(|way| {
+        let fit = tabs.fit(room(*way).saturating_sub(LIST_WIDTH));
+        (fit.shown.len(), way.0, fit.counts, way.1)
+    });
+    let (count, step) = best.unwrap_or((stay, CLOSE));
+    buttons.drain(..buttons.len() - count);
+    let row = Rect::new(x, panel.card.y, room((count, step)), 1);
     tabs_row(row, panel.kind, &tabs, buf, ctx, hits);
     buttons.push(super::panels::hide_button(panel.side, panel.kind, ctx));
-    let count = u16::try_from(buttons.len()).unwrap_or(1);
-    let mut x = buttons_before(content.right(), count);
-    for button in buttons {
-        x = button.draw(buf, x, panel.card.y, ctx, hits).right();
+    let last = buttons_before(content.right(), 1);
+    for (button, before) in buttons.iter().rev().zip(0..) {
+        button.draw(buf, last.saturating_sub(before * step), panel.card.y, ctx, hits);
     }
     // The scrollbar lies on the card's right border, like the terminals'
     // one beside them.
@@ -437,7 +441,7 @@ pub fn render(
             database::render(&mut views.database, panel.inner, track, buf, ctx, hits);
         }
         PanelTab::Plugin(view) => {
-            let waits = waits(plugin_panel(view, ctx.plugins).map(|(plugin, _)| plugin));
+            let waits = waits(ctx.seen_tabs().plugin_panel(view).map(|(plugin, _)| plugin));
             let focused = views.plugins.focused == Some(panel.kind);
             let spot = PluginSpot::Panel(panel.kind);
             if let Some(viewer) = views.plugins.viewer(spot) {
@@ -450,6 +454,9 @@ pub fn render(
 
 #[cfg(test)]
 mod tests {
+    use model::View;
+    use protocol::Plugins;
+
     use super::*;
 
     #[test]
@@ -458,20 +465,22 @@ mod tests {
         let names = [5, 3, 2, 2];
         let fit = |room, tabs: usize, counts| {
             let fit = TabsFit::of(room, &names[..tabs], counts, 0);
-            (fit.tight, fit.counts, fit.shown.len())
+            (fit.counts, fit.shown.len())
         };
-        assert_eq!(fit(19, 3, 0), (false, true, 3));
-        assert_eq!(fit(21, 4, 3), (true, true, 4));
-        assert_eq!(fit(18, 4, 3), (true, false, 4));
+        assert_eq!(fit(19, 3, (0, 0)), (Counts::Numbers, 3));
+        assert_eq!(fit(28, 4, (4, 1)), (Counts::Numbers, 4));
+        assert_eq!(fit(27, 4, (4, 1)), (Counts::Arrows, 4));
+        assert_eq!(fit(25, 4, (4, 1)), (Counts::Nothing, 4));
+        assert_eq!(fit(23, 4, (4, 1)), (Counts::Nothing, 3));
     }
 
     #[test]
     fn the_tab_that_shows_is_never_left_out() {
         let names = [5, 3, 2, 9, 7];
-        let shown = |room, active| TabsFit::of(room, &names, 0, active).shown;
+        let shown = |room, active| TabsFit::of(room, &names, (0, 0), active).shown;
         assert_eq!(shown(22, 0), [0, 1, 2]);
-        assert_eq!(shown(22, 4), [0, 1, 2, 4]);
-        assert_eq!(shown(20, 4), [0, 1, 4]);
+        assert_eq!(shown(32, 4), [0, 1, 2, 4]);
+        assert_eq!(shown(27, 4), [0, 1, 4]);
         // Cut short where even it alone has no room.
         assert_eq!(shown(6, 3), [3]);
     }
@@ -480,33 +489,16 @@ mod tests {
     fn a_sidebar_as_wide_as_it_needs_shows_all_its_tabs() {
         let (mut view, plugins) = (View::default(), Plugins::default());
         for tab in &PanelTab::OWN[1..3] {
-            view.move_tab(tab.clone(), PanelKind::Left, 9);
+            view.move_tab(tab, PanelKind::Left, None);
         }
-        let width = width_with(&view, &plugins, PanelKind::Left, &PanelTab::Database);
-        let names = PanelTab::OWN.map(|tab| text_width(&tab_name(&tab, &plugins)));
-        // What the frame, two buttons and the list leave.
-        let shown =
-            |width: u16| TabsFit::of(width - 2 * super::super::ICON_BUTTON - 4, &names, 0, 0).shown;
+        let seen = SeenTabs { view: &view, plugins: &plugins };
+        let width = width_with(seen, PanelKind::Left, &PanelTab::Database);
+        let names = PanelTab::OWN.map(|tab| text_width(&tab_name(&tab, seen)));
+        // What the frame, the buttons and the list leave.
+        let shown = |width: u16| {
+            let room = width - MOST_BUTTONS * CLOSE - super::super::ICON_BUTTON - 3;
+            TabsFit::of(room, &names, (0, 0), 0).shown
+        };
         assert_eq!((shown(width).len(), shown(width - 1).len()), (4, 3));
-    }
-
-    #[test]
-    fn a_plugins_tab_shows_only_while_there_is_the_plugin() {
-        let (mut view, plugins) = (View::default(), Plugins::default());
-        let gone = PluginView { plugin: protocol::PluginId("gone".into()), view: "p".into() };
-        let gone = PanelTab::Plugin(gone);
-        view.keep_tab(gone.clone(), true);
-        view.show_tab(gone.clone());
-        assert_eq!(tabs(&view, &plugins, PanelKind::Right), PanelTab::OWN[1..]);
-        assert_eq!(shown_tab(&view, &plugins, PanelKind::Right), Some(PanelTab::Files));
-        // Its place is remembered: what goes last goes behind it.
-        let last = index_before(&view, PanelKind::Right, &PanelTab::Files, None);
-        assert_eq!(last, 3);
-        let first = index_before(&view, PanelKind::Right, &PanelTab::Git, Some(&PanelTab::Files));
-        assert_eq!(first, 0);
-        // Alone in its sidebar, it says that it is gone.
-        view.move_tab(PanelTab::Projects, PanelKind::Right, 0);
-        view.move_tab(gone.clone(), PanelKind::Left, 0);
-        assert_eq!(shown_tab(&view, &plugins, PanelKind::Left), Some(gone));
     }
 }

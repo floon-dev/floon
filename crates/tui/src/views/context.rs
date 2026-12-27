@@ -21,6 +21,7 @@ use crate::{
     hit::{Hit, HitMap},
     selection::Selection,
     sharing::Sharing,
+    sidebars::SeenTabs,
     theme::{Theme, symbols},
 };
 
@@ -57,6 +58,14 @@ pub struct ViewContext<'a> {
 #[must_use]
 pub fn unix_now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+impl<'a> ViewContext<'a> {
+    /// The tabs of the sidebars.
+    #[must_use]
+    pub fn seen_tabs(&self) -> SeenTabs<'a> {
+        SeenTabs { view: self.state.view, plugins: self.plugins }
+    }
 }
 
 impl ViewContext<'_> {

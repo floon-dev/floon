@@ -6,10 +6,10 @@
 
 use std::{iter, path::PathBuf};
 
-use model::{PanelTab, PluginView, ProjectId};
+use model::{PanelKind, PanelTab, ProjectId};
 use protocol::{
-    AgentSession, Branch, BranchPlace, Branches, Command, GitRequest, Plugin, PluginCommand,
-    PluginPlace, PluginTarget, PluginViewInfo, SyncedVersion,
+    AgentSession, Branch, BranchPlace, Branches, Command, GitRequest, Plugin, PluginPlace,
+    PluginTarget, PluginViewInfo, SyncedVersion,
 };
 use ratatui::{
     buffer::Buffer,
@@ -29,8 +29,9 @@ use super::{
     put, round_ends, text_width, truncate,
 };
 use crate::{
-    actions::Action,
+    actions::{Action, PanelAction},
     hit::{Hit, HitMap, Movable},
+    plugin_uses::PluginStart,
     widgets::{TextInput, scrollbar},
 };
 
@@ -42,12 +43,11 @@ const MAX_ROWS: u16 = 14;
 /// than shows at first.
 const PLUGINS_WIDTH: u16 = 84;
 const MIN_ROWS: u16 = 8;
-/// Columns of the list of panels, and its fewest rows.
-const PANELS_WIDTH: u16 = 56;
-const MIN_PANELS: u16 = 3;
-/// Up to so many rows of panels are seen at a glance: without the search field, until
-/// something is typed.
-const GLANCE: u16 = 11;
+/// Columns of the list of tabs.
+const PANELS_WIDTH: u16 = 46;
+/// Up to so many rows of panels are seen at a glance: without the search
+/// field, until something is typed.
+const GLANCE: u16 = 12;
 /// Rows besides the list: frame, blank, footer; and the search field with the
 /// blank below it.
 const CHROME: u16 = 4;
@@ -88,9 +88,8 @@ pub enum Entry<'a> {
     Branch(BranchPlace, &'a Branch),
     /// Makes a branch: named like the search, where one is typed.
     NewBranch(&'a str),
-    PluginCommand(&'a Plugin, &'a PluginCommand),
-    /// Shows a view of a plugin's.
-    PluginView(&'a Plugin, &'a PluginViewInfo),
+    /// Opens or runs something of a plugin.
+    PluginStart(PluginStart<'a>),
     /// A plugin: what it does, or the one thing it does.
     Plugin(&'a Plugin),
     /// Opens the Plugins dialog, for the plugin that needs the user.
@@ -115,8 +114,7 @@ impl Entry<'_> {
             Self::Branch(BranchPlace::Current, _)
             | Self::NewTab(_)
             | Self::NewBranch(_)
-            | Self::PluginCommand(..)
-            | Self::PluginView(..)
+            | Self::PluginStart(_)
             | Self::Plugin(_)
             | Self::PluginNeeds(_)
             | Self::ManagePlugins
@@ -141,11 +139,10 @@ impl Entry<'_> {
     /// The plugin it is of.
     pub(super) fn plugin(&self) -> Option<&Plugin> {
         match self {
-            Self::PluginCommand(plugin, _)
-            | Self::PluginView(plugin, _)
-            | Self::PluginPanel(plugin, _)
-            | Self::Plugin(plugin)
-            | Self::PluginNeeds(plugin) => Some(plugin),
+            Self::PluginStart(start) => Some(start.plugin()),
+            Self::PluginPanel(plugin, _) | Self::Plugin(plugin) | Self::PluginNeeds(plugin) => {
+                Some(plugin)
+            }
             _ => None,
         }
     }
@@ -198,11 +195,11 @@ impl Picker {
         Self::sized(of, PLUGINS_WIDTH, MIN_ROWS, ctx)
     }
 
-    /// What the sidebars can show, below `at`.
+    /// What the sidebars can show, below `at`; what is opened comes to
+    /// `panel`.
     #[must_use]
-    pub fn panels(at: Position, ctx: &ViewContext<'_>) -> Self {
-        let of = Choice::Panels(PanelChoice { at, moved: None });
-        Self::sized(of, PANELS_WIDTH, MIN_PANELS, ctx)
+    pub fn panels(at: Position, panel: PanelKind, ctx: &ViewContext<'_>) -> Self {
+        Self::sized(Choice::Panels(PanelChoice { at, panel }), PANELS_WIDTH, 1, ctx)
     }
 
     fn sized(of: Choice, width: u16, least: u16, ctx: &ViewContext<'_>) -> Self {
@@ -258,6 +255,13 @@ impl Picker {
         matches!(&self.of, Choice::Plugins(choice) if choice.inside.is_some())
     }
 
+    /// The row of `plugin` in the list of all.
+    #[must_use]
+    pub fn row_of(&self, plugin: &model::PluginId, ctx: &ViewContext<'_>) -> Option<usize> {
+        let is_it = |entry: &Entry<'_>| matches!(entry, Entry::Plugin(one) if one.id == *plugin);
+        self.entries(ctx).iter().position(is_it)
+    }
+
     /// The plugin at `index` that has more behind it.
     #[must_use]
     pub fn plugin_at(&self, index: usize, ctx: &ViewContext<'_>) -> Option<model::PluginId> {
@@ -271,17 +275,6 @@ impl Picker {
     #[must_use]
     pub fn panel_at(&self, index: usize, ctx: &ViewContext<'_>) -> Option<PanelTab> {
         panel_list::tab_of(self.entries(ctx).get(index)?)
-    }
-
-    /// Lights the row of what was moved, where it is among the `entries` now.
-    pub fn follow_moved(&mut self, entries: &[Option<PanelTab>], rows: usize) -> bool {
-        let Choice::Panels(choice) = &mut self.of else { return false };
-        let Some(moved) = choice.moved.take() else { return false };
-        let at = entries.iter().position(|tab| tab.as_ref() == Some(&moved));
-        let Some(at) = at else { return false };
-        self.selected = at;
-        self.move_selection(0, entries.len(), rows);
-        true
     }
 
     /// The branches it offers, if it offers branches.
@@ -352,11 +345,12 @@ impl Picker {
         let entry = *self.entries(ctx).get(index)?;
         match &self.of {
             Choice::Plugins(choice) => choice.action(&entry),
-            Choice::Panels(_) => panel_list::tab_of(&entry).map(panel_list::show),
+            Choice::Panels(PanelChoice { panel, .. }) => panel_list::tab_of(&entry)
+                .map(|tab| Action::Panel(PanelAction::Show { tab, panel: *panel })),
             Choice::NewTab(project) => match entry {
-                Entry::PluginView(plugin, info) => {
-                    let view = PluginView { plugin: plugin.id.clone(), view: info.id.clone() };
-                    Some(Action::OpenPluginView { view, project: Some(*project) })
+                Entry::PluginStart(start) => {
+                    let project = Some(*project);
+                    Some(start.action(&PluginTarget { project, ..PluginTarget::default() }))
                 }
                 Entry::AllPlugins => {
                     let project = Some(*project);
@@ -476,8 +470,7 @@ impl Picker {
         match hover {
             Some(
                 Hit::PickerRow(index)
-                | Hit::PanelTab(index)
-                | Hit::PanelSide(index)
+                | Hit::PanelRowHide(index)
                 | Hit::BranchHistory(index)
                 | Hit::BranchDelete(index),
             ) => index,
@@ -590,46 +583,7 @@ pub fn render(
         if index == highlighted {
             fill_rounded(buf, row, ctx.theme.highlight, outside);
         }
-        match entry {
-            Entry::NewTab(NewTab::Resume(session)) => {
-                session_row(row, session, columns, buf, ctx);
-            }
-            Entry::Synced(version) => synced_row(row, version, columns, buf, ctx),
-            Entry::NewTab(entry) => {
-                let (icon, label) = entry.label(ctx.theme.icons);
-                start_row(row, icon, &label, buf, ctx);
-            }
-            Entry::Branch(place, branch) => branches::row(row, *place, branch, buf, ctx),
-            Entry::PluginView(_, info) if matches!(picker.of, Choice::NewTab(_)) => {
-                start_row(row, ctx.theme.icons.plugin, &info.title, buf, ctx);
-            }
-            Entry::AllPlugins => {
-                start_row(row, ctx.theme.icons.plugin, plugin_list::NAME, buf, ctx);
-            }
-            _ if matches!(picker.of, Choice::Panels(_)) => {
-                panel_list::row(row, entry, index == highlighted, buf, ctx);
-            }
-            Entry::PluginCommand(..)
-            | Entry::PluginView(..)
-            | Entry::Plugin(_)
-            | Entry::PluginNeeds(_)
-            | Entry::ManagePlugins
-            | Entry::Panel(_)
-            | Entry::PluginPanel(..)
-            | Entry::Heading(_) => {
-                if let Choice::Plugins(choice) = &picker.of {
-                    choice.row(row, entry, buf, ctx);
-                }
-            }
-            Entry::NewBranch(name) => {
-                let current = match &picker.of {
-                    Choice::Branch(choice) => choice.branches.as_ref(),
-                    _ => None,
-                };
-                let current = current.and_then(|branches| branches.current.as_deref());
-                branches::new_branch_row(row, name, current, buf, ctx);
-            }
-        }
+        entry_row(picker, row, entry, columns, buf, ctx);
         if index == highlighted {
             lift_text(buf, row, ctx.theme.highlight);
         }
@@ -653,6 +607,58 @@ pub fn render(
     cursor
 }
 
+/// One row: what `entry` is, in the way this picker lists it.
+fn entry_row(
+    picker: &Picker,
+    row: Rect,
+    entry: &Entry<'_>,
+    columns: Columns,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+) {
+    match entry {
+        Entry::NewTab(NewTab::Resume(session)) => {
+            session_row(row, session, columns, buf, ctx);
+        }
+        Entry::Synced(version) => synced_row(row, version, columns, buf, ctx),
+        Entry::NewTab(entry) => {
+            let (icon, label) = entry.label(ctx.theme.icons);
+            start_row(row, icon, &label, buf, ctx);
+        }
+        Entry::Branch(place, branch) => branches::row(row, *place, branch, buf, ctx),
+        Entry::PluginStart(PluginStart::View(_, info))
+            if matches!(picker.of, Choice::NewTab(_)) =>
+        {
+            start_row(row, ctx.theme.icons.plugin, &info.title, buf, ctx);
+        }
+        Entry::AllPlugins => {
+            start_row(row, ctx.theme.icons.plugin, plugin_list::NAME, buf, ctx);
+        }
+        _ if matches!(picker.of, Choice::Panels(_)) => {
+            panel_list::row(row, entry, buf, ctx);
+        }
+        Entry::PluginStart(_)
+        | Entry::Plugin(_)
+        | Entry::PluginNeeds(_)
+        | Entry::ManagePlugins
+        | Entry::Panel(_)
+        | Entry::PluginPanel(..)
+        | Entry::Heading(_) => {
+            if let Choice::Plugins(choice) = &picker.of {
+                choice.row(row, entry, buf, ctx);
+            }
+        }
+        Entry::NewBranch(name) => {
+            let current = match &picker.of {
+                Choice::Branch(choice) => choice.branches.as_ref(),
+                _ => None,
+            };
+            let current = current.and_then(|branches| branches.current.as_deref());
+            branches::new_branch_row(row, name, current, buf, ctx);
+        }
+    }
+}
+
 /// The lit row's own buttons, over its end.
 fn lit_buttons(
     row: Rect,
@@ -664,7 +670,7 @@ fn lit_buttons(
     match entry {
         Entry::Branch(place, _) => branches::row_buttons(row, index, *place, buf, ctx, hits),
         Entry::Panel(_) | Entry::PluginPanel(..) => {
-            panel_list::buttons(row, (index, entry), buf, ctx, hits);
+            panel_list::lit_sign(row, (index, entry), buf, ctx, hits);
         }
         _ => {}
     }
@@ -678,7 +684,7 @@ fn title(picker: &Picker, ctx: &ViewContext<'_>) -> String {
         }
         Choice::Branch(choice) => branches::title(choice),
         Choice::Plugins(choice) => choice.title(ctx),
-        Choice::Panels(_) => "Sidebar tabs".to_owned(),
+        Choice::Panels(_) => "Tabs".to_owned(),
     }
 }
 
@@ -756,8 +762,9 @@ fn plugin_pages<'a>(
 ) -> impl Iterator<Item = Entry<'a>> + use<'a> {
     let query = query.to_owned();
     ctx.plugins.views(PluginPlace::Tab).filter_map(move |(plugin, info)| {
-        let listed = matches_all(&format!("Open {} {}", info.title, plugin.about.name), &query);
-        listed.then_some(Entry::PluginView(plugin, info))
+        let start = PluginStart::View(plugin, info);
+        let text = format!("{} {}", start.title(), plugin.about.name);
+        matches_all(&text, &query).then_some(Entry::PluginStart(start))
     })
 }
 
@@ -792,10 +799,7 @@ fn footer(picker: &Picker, entries: &[Entry<'_>], rows: usize, ctx: &ViewContext
             (branches.count(), "branch", "branches")
         }
         Choice::Plugins(choice) => return choice.footer(picker.query.value(), entries),
-        Choice::Panels(_) => {
-            let lit = entries.get(picker.lit(ctx.hover));
-            return panel_list::footer(lit, !picker.query.value().is_empty(), ctx);
-        }
+        Choice::Panels(choice) => return choice.footer(ctx).to_owned(),
     };
     let counted = format!("{counted} {}", if counted == 1 { one } else { many });
     match &picker.of {

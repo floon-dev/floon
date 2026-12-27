@@ -173,6 +173,8 @@ plugin with a view one to three commands**:
   something: fetch first, if what you know is older than that.
 - **Ask before what cannot be undone,** with [`floon.ask`](#questions), as for the
   user.
+- **What is only for the user is not for agents:** `agents = false` leaves a
+  command such as "Play" out of what they are told.
 - **Keep what the user chose in a view with [`keep`](#panels-and-pages):** then an
   agent that searches in it does not change what the user sees.
 
@@ -586,6 +588,7 @@ images = ["images/one.png", "images/two.png"]
 id = "run"
 title = "Check now"
 menus = ["project"]            # or "terminal", "file"; may be left out
+agents = true                  # false: agents are not told of it; may be left out
 
 [[views]]
 id = "checks"

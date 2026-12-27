@@ -1,4 +1,4 @@
-//! The side panels, and the edges that resize them.
+//! The sidebars, and the edges that resize them.
 
 use model::{PanelKind, Side};
 use ratatui::{buffer::Buffer, layout::Rect, style::Style};
@@ -9,7 +9,7 @@ use crate::{
     hit::{Hit, HitMap, ShellButton},
 };
 
-/// The button in a side panel's header that hides it: a chevron towards
+/// The button in a sidebar's header that hides it: a chevron towards
 /// the side it goes to.
 #[must_use]
 pub fn hide_button<'a>(side: Side, kind: PanelKind, ctx: &ViewContext<'_>) -> Button<'a> {
@@ -18,22 +18,22 @@ pub fn hide_button<'a>(side: Side, kind: PanelKind, ctx: &ViewContext<'_>) -> Bu
     Button::new(icon, Hit::Shell(ShellButton::TogglePanel(kind)), ctx)
 }
 
-/// The rail of a hidden panel: a slim card with a chevron half way down,
-/// pointing to where the panel comes back; all of it shows the panel.
-fn render_rail(rail: &PanelRail, buf: &mut Buffer, ctx: &ViewContext<'_>, hits: &mut HitMap) {
-    let hit = Hit::Shell(ShellButton::TogglePanel(rail.kind));
+/// Draws the rail of a hidden panel: a slim card with a sign half way down.
+/// It is `lit` while it is pointed at, and its sign in colour also where it
+/// `waits` for something.
+pub(super) fn render_rail(
+    rail: &PanelRail,
+    (sign, lit, waits): (&str, bool, bool),
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+) {
     let area = rail.area;
-    let hovered = ctx.hovered(hit);
-    let border = if hovered { ctx.theme.border_active } else { ctx.theme.border };
+    let border = if lit { ctx.theme.border_active } else { ctx.theme.border };
     card(buf, area, "", area.x, border, ctx.theme.heading);
-    // The text font's chevron: icon fonts set theirs off the middle of the
-    // cell, which shows in so narrow a card.
-    let icon = if rail.side == Side::Right { "‹" } else { "›" };
-    let icon_style = if hovered { Style::new().fg(ctx.theme.accent) } else { ctx.theme.button };
+    let style = if lit || waits { Style::new().fg(ctx.theme.accent) } else { ctx.theme.button };
     // In the middle of the strip, half way down.
     let middle = area.y + area.height / 2;
-    put(buf, area.x + 1, middle, icon, icon_style, area.right().saturating_sub(1));
-    hits.add(area, hit);
+    put(buf, area.x + 1, middle, sign, style, area.right().saturating_sub(1));
 }
 
 /// Draws the panels of `layout`. A panel's border towards the main area,
@@ -48,7 +48,13 @@ pub fn render(
     hits: &mut HitMap,
 ) {
     for rail in &layout.rails {
-        render_rail(rail, buf, ctx, hits);
+        // All of it shows the panel; the chevron points to where that comes.
+        // It is the text font's: icon fonts set theirs off the middle of the
+        // cell, which shows in so narrow a card.
+        let hit = Hit::Shell(ShellButton::TogglePanel(rail.kind));
+        let sign = if rail.side == Side::Right { "‹" } else { "›" };
+        render_rail(rail, (sign, ctx.hovered(hit), false), buf, ctx);
+        hits.add(rail.area, hit);
     }
     for panel in &layout.panels {
         tools::render(panel, projects, tool_views, buf, ctx, hits);

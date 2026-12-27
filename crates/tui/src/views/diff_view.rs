@@ -429,7 +429,7 @@ pub fn render(
     let (left, right) = (area.x, area.right().saturating_sub(1));
     let (top, bottom) = (area.y, area.bottom().saturating_sub(1));
 
-    // The title, like a side panel's, and what is shown.
+    // The title, like a sidebar's, and what is shown.
     let title_end = right.saturating_sub(5);
     let drawn = put(buf, left + 2, top, " CHANGES ", panel_title(ctx), title_end);
     put(buf, drawn.right(), top, &format!(" {} ", viewer.title), ctx.theme.secondary, title_end);

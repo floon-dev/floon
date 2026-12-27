@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use model::{Axis, PaneId, PanelKind, PluginView, ProjectId, TabId, Target};
+use model::{Axis, PaneId, PanelKind, PanelTab, PluginView, ProjectId, TabId, Target};
 use protocol::{Command, EntryKind, PluginId, PluginTarget, PluginViewIn, SyncMode, ViewCommand};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -100,10 +100,8 @@ pub enum Action {
     },
     /// List what the plugins do, to do it for this.
     ListPlugins(PluginTarget),
-    /// Change where a tab of a sidebar is, or whether it has one.
-    ArrangeTab(ViewCommand),
-    /// List what the sidebars can show, below the tabs of this one.
-    ListPanels(PanelKind),
+    /// Do something with the tabs of the sidebars.
+    Panel(PanelAction),
     /// Show the devices paired, to pair another.
     Devices,
     /// Join a session someone shares.
@@ -154,14 +152,26 @@ impl Action {
             | Self::ShowInFiles(_)
             | Self::ShowChanges(_)
             | Self::ManagePlugins
-            | Self::ArrangeTab(_)
-            | Self::ListPanels(_)
+            | Self::Panel(_)
             | Self::Devices
             | Self::Join
             | Self::RequestQuit
             | Self::Quit => None,
         }
     }
+}
+
+/// What can be done with the tabs of the sidebars.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PanelAction {
+    /// Show it and give it the keys; what has no tab gets one in `panel`.
+    Show { tab: PanelTab, panel: PanelKind },
+    /// Move it to the other sidebar.
+    Move { tab: PanelTab, to: PanelKind },
+    /// Take it from its sidebar.
+    Hide(PanelTab),
+    /// List all there are, below the tabs of this sidebar.
+    List(PanelKind),
 }
 
 /// What can be done with the databases of a project.

@@ -12,7 +12,7 @@ use protocol::{Command, GitStatus, PaneInput, Snapshot, Status};
 use ratatui::layout::Rect;
 use screen::{CursorShape, GridSize};
 
-use super::{App, Drag, SPINNER_FRAME, Shown};
+use super::{App, Drag, Hint, SPINNER_FRAME, Shown};
 use crate::{
     Result,
     animation::Anim,
@@ -40,7 +40,10 @@ impl App {
             return None;
         }
         self.hover_text()?;
-        self.hover_since.map(|since| since + TOOLTIP_DELAY)
+        match self.hint {
+            Hint::Since(since) => Some(since + TOOLTIP_DELAY),
+            Hint::None | Hint::AfterMove => None,
+        }
     }
 
     /// What the pointer lights up: nothing while the keyboard moves through
@@ -228,6 +231,7 @@ impl App {
         let size = guard.size()?;
         let screen = Rect::new(0, 0, size.width, size.height);
         let layout = ScreenLayout::compute(screen, &self.workspace, &self.view);
+        self.free_unseen_keys(&layout);
         let mut hits = HitMap::default();
         let mut cursor = None;
         let tooltip = self.tooltip();
@@ -492,13 +496,13 @@ impl App {
 
     /// What is under the pointer in the frame just drawn: elements move
     /// under a resting pointer, e.g. when a menu opens or a tab closes.
-    fn refresh_hover(&mut self) {
+    pub(super) fn refresh_hover(&mut self) {
         let hover = self.hits.at(self.pointer_at.x, self.pointer_at.y);
         if hover != self.hover {
             self.hover = hover;
             // What comes to lie under a resting pointer, e.g. after a click,
             // was not pointed at: its hint would only be in the way.
-            self.hover_since = None;
+            self.hint = Hint::AfterMove;
         }
         self.update_pointer();
     }

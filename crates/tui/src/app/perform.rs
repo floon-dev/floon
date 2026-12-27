@@ -118,9 +118,8 @@ impl App {
             | Action::OpenPluginView { .. }
             | Action::ActInPlugin { .. }
             | Action::ManagePlugins
-            | Action::ListPlugins(_)
-            | Action::ArrangeTab(_)
-            | Action::ListPanels(_) => self.perform_for_plugins(action),
+            | Action::ListPlugins(_) => self.perform_for_plugins(action),
+            Action::Panel(action) => self.perform_on_panels(action),
             Action::Devices => self.open_phone(),
             Action::Join => self.open_join(),
             Action::AskToSync(pane) => self.ask_to_sync(pane),
@@ -518,8 +517,7 @@ impl App {
 
     /// Switches to the file browser and shows `path` in it.
     fn show_in_files(&mut self, path: &Path) {
-        self.engine.send(ViewCommand::ShowPanelTab { tab: PanelTab::Files }.into());
-        self.tools.focus(Some(Tool::Files));
+        self.show_tab(PanelTab::Files);
         self.reveal_in_tree(path, EntryKind::File);
     }
 

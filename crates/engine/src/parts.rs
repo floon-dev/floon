@@ -230,7 +230,14 @@ impl Engine {
 
     pub(crate) fn on_plugins(&mut self, from: FromPart<ForPlugins, Plugins>) {
         let serves = matches!(from, FromPart::Serving(_));
+        let before = Arc::clone(&self.plugins.state);
         if let Some(plugins) = self.plugins.hear(from) {
+            let is_there = |id: &PluginId| plugins.plugins.iter().any(|plugin| plugin.id == *id);
+            let known = before.plugins.iter().map(|plugin| plugin.id.clone());
+            let gone: Vec<_> = known.filter(|id| !is_there(id)).collect();
+            if !gone.is_empty() {
+                self.forget_plugins(&gone);
+            }
             self.emit(&Event::Plugins { plugins });
         }
         // Interfaces may show some already.

@@ -10,10 +10,11 @@ use ratatui::{
     style::{Modifier, Style},
 };
 
-use super::{Focus, Page, PluginsDialog, Setting, Side, Start, has, new_command};
+use super::{Focus, Page, PluginsDialog, Setting, Side, has, new_command};
 use crate::{
     hit::{Hit, HitMap, PluginsButton, PluginsHit},
     theme::symbols,
+    views::plugin_list::key_of,
     views::{
         ViewContext, centered, display_path, fill_rounded, floating_card,
         form::{FieldAt, fields_from, label_style, section, switch_ending, text_box},
@@ -332,13 +333,9 @@ fn agents_card(
     let app = meta::APP_DISPLAY_NAME;
     let room = card_room(screen);
     let asks = wrap("Let your agents use your plugins?", room);
-    let usable = ctx.plugins.plugins.iter().filter(|plugin| plugin.is_for_agents());
-    let names: Vec<&str> = usable.map(|plugin| plugin.about.name.as_str()).collect();
-    let of = if names.is_empty() { String::new() } else { format!(": {}", either(&names)) };
-    let about = format!(
-        "When you ask an agent for something a plugin can do, it then uses that plugin for you{of}."
-    );
-    let mut about = wrap(&about, room);
+    let about = "When you ask an agent for something that one of your plugins can do, it uses the \
+                 plugin by itself.";
+    let mut about = wrap(about, room);
     about.push(String::new());
     let how = format!(
         "{app} saves a short guide for this in your home folder, where agents find it. Your \
@@ -351,17 +348,6 @@ fn agents_card(
     put_lines(buf, area, &asks, bold());
     let after = u16::try_from(asks.len() + 1).unwrap_or(u16::MAX);
     put_lines(buf, below(area, after), &about, ctx.theme.secondary);
-}
-
-/// The first of `names` as a sentence has them, and how many more there are.
-fn either(names: &[&str]) -> String {
-    let more = names.len().saturating_sub(3);
-    let more = (more > 0).then(|| format!("one of {more} more"));
-    let mut all: Vec<&str> = names.iter().take(3).copied().chain(more.as_deref()).collect();
-    match all.pop() {
-        Some(last) if !all.is_empty() => format!("{} or {last}", all.join(", ")),
-        last => last.unwrap_or_default().to_owned(),
-    }
 }
 
 /// Asks whether to remove `plugin`.
@@ -836,7 +822,7 @@ impl Lines<'_, '_> {
             self.marked((mark, accent), (&says, accent), 2, fill);
             self.all.push(Line::Texts(Vec::new(), fill));
         }
-        self.starts(plugin);
+        self.starts(dialog, plugin);
         if plugin.state == PluginState::Asks {
             let wants = format!("{} wants to", about.name);
             let trust = "So it could do all you can. Only allow it if you trust it.";
@@ -872,9 +858,9 @@ impl Lines<'_, '_> {
 
     /// What the plugin can be used for, to do it from here; what it could be
     /// used for if it ran is only told.
-    fn starts(&mut self, plugin: &Plugin) {
+    fn starts(&mut self, dialog: &PluginsDialog, plugin: &Plugin) {
         let theme = self.ctx.theme;
-        let starts = PluginsDialog::starts(plugin);
+        let starts = dialog.starts(plugin);
         if starts.is_empty() {
             if !plugin.commands.is_empty() {
                 self.section("Commands");
@@ -885,15 +871,9 @@ impl Lines<'_, '_> {
             return;
         }
         self.section("Use it");
-        for (index, (title, start)) in starts.into_iter().enumerate() {
-            let key = match &start {
-                Start::Command { plugin, command } => {
-                    self.ctx.plugin_keys.label_of(plugin, command)
-                }
-                Start::View(_) => None,
-            };
-            let key = key.unwrap_or_default().to_owned();
-            self.all.push(Line::Start(index, title.into_owned(), key));
+        for (index, start) in starts.into_iter().enumerate() {
+            let key = key_of(start, self.ctx).unwrap_or_default().to_owned();
+            self.all.push(Line::Start(index, start.title(), key));
         }
         if let Some(list) = &self.ctx.plugin_keys.list {
             self.text(

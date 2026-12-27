@@ -123,6 +123,7 @@ struct WrittenCommand {
     title: String,
     #[serde(default)]
     menus: Vec<PluginMenu>,
+    agents: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -144,10 +145,10 @@ enum Access {
 }
 
 impl Manifest {
-    /// Whether it has something to look at, and no command.
+    /// Whether it has something to look at, and no command for agents.
     #[must_use]
     pub fn has_views_alone(&self) -> bool {
-        self.commands.is_empty() && !self.views.is_empty()
+        !self.views.is_empty() && !self.commands.iter().any(|command| command.agents)
     }
 
     /// Whether it is run by Bun, with the module `floon` to import.
@@ -294,9 +295,9 @@ impl Wrong {
 
     fn commands(&mut self, written: Vec<WrittenCommand>) -> Vec<PluginCommand> {
         self.ids("commands", written.iter().map(|command| &command.id));
-        let command = |WrittenCommand { id, title, menus }| {
+        let command = |WrittenCommand { id, title, menus, agents }| {
             self.line("commands", Some(&title), 40);
-            PluginCommand { id, title, menus }
+            PluginCommand { id, title, menus, agents: agents.unwrap_or(true) }
         };
         written.into_iter().map(command).collect()
     }
@@ -613,6 +614,9 @@ options = ["always", "never"]
         let manifest = read(&folder(), &text).unwrap();
         assert_eq!(manifest.starts, Starts::WhenUsed);
         assert_eq!(manifest.commands[0].menus, [PluginMenu::Project, PluginMenu::Terminal]);
+        assert!(manifest.commands[0].agents);
+        let kept = text.replace("menus = [", "agents = false\nmenus = [");
+        assert!(!read(&folder(), &kept).unwrap().commands[0].agents);
         assert_eq!(manifest.settings[0].value, None);
         assert_eq!(manifest.settings[1].value, Some(PluginValue::Text("always".into())));
     }

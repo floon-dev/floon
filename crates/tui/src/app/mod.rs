@@ -15,7 +15,12 @@ mod plugins;
 mod plugins_dialog;
 mod requests;
 mod share;
+mod sidebars;
+#[cfg(test)]
+mod sidebars_tests;
 mod sync;
+#[cfg(test)]
+mod testing;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -255,6 +260,17 @@ struct Shown {
     toast: Option<u64>,
 }
 
+/// When the hovered element shows its hint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Hint {
+    /// Not after a click, until the pointer is on something else.
+    None,
+    /// The element came under the resting pointer: once that moves.
+    AfterMove,
+    /// The pointer is on it since then.
+    Since(Instant),
+}
+
 struct App {
     engine: requests::Requests,
     screens: Arc<dyn ScreenSource>,
@@ -313,9 +329,11 @@ struct App {
     keys_lead: bool,
     /// Last mouse position.
     pointer_at: Position,
-    /// Since when the pointer rests on the hovered element; `None` after a
-    /// click, which hides the tooltip until the pointer moves on.
-    hover_since: Option<Instant>,
+    /// When the hint of the hovered element is due.
+    hint: Hint,
+    /// The request that brings what was given the keys on the screen, until
+    /// it is answered.
+    showing: Option<RequestId>,
     /// Pointer shape last sent to the outer terminal.
     pointer: Pointer,
     /// Start of the application; the spinner's frame derives from it.
@@ -452,7 +470,8 @@ impl App {
             hover: None,
             keys_lead: false,
             pointer_at: Position::ORIGIN,
-            hover_since: None,
+            hint: Hint::None,
+            showing: None,
             pointer: Pointer::Default,
             started: Instant::now(),
             drag: None,
@@ -705,7 +724,7 @@ impl App {
                 self.follow_sheets();
                 self.update_title();
                 self.refresh_tools();
-                self.follow_moved_panel();
+                self.clamp_picker();
             }
             Event::Answer { request, answer } => return self.on_answer(request, answer),
             Event::Problem { message } => {
@@ -794,6 +813,7 @@ impl App {
     /// whether the UI has to be redrawn.
     fn on_answer(&mut self, request: RequestId, answer: Answer) -> bool {
         self.engine.answered(request);
+        self.showing.take_if(|showing| *showing == request);
         match answer {
             Answer::Git(reply) => self.on_git_reply(request, reply),
             Answer::Database(reply) => return self.on_database_reply(request, reply),
@@ -908,6 +928,7 @@ impl App {
                 workspace.find_tab(*tab).is_some()
             }
             Some(Drag::Project { project, .. }) => workspace.project(*project).is_some(),
+            Some(Drag::PanelTab { tab, .. }) => self.has_dragged_tab(tab),
             _ => true,
         };
         if !drag_valid {
@@ -922,18 +943,12 @@ impl App {
     /// switching is instant.
     fn refresh_tools(&mut self) {
         let of_files = |tab: &PanelTab| matches!(tab, PanelTab::Files | PanelTab::Git);
-        let shown = PanelKind::ALL
-            .into_iter()
-            .any(|panel| self.shows_panel(panel) && self.view.tabs_in(panel).any(of_files));
+        let shown = PanelKind::ALL.into_iter().any(|panel| {
+            self.shows_panel(panel) && self.view.sidebars().tabs_in(panel).iter().any(of_files)
+        });
         let roots = if shown { self.snapshot().file_roots() } else { Vec::new() };
         if !shown {
             self.tools.files.search.close();
-        }
-        // What went out of sight has no keys.
-        let focused = self.tools.focused_tab().and_then(|tab| self.view.sidebar_of(&tab));
-        let focused = focused.or(self.tools.plugins.focused);
-        if focused.is_some_and(|panel| !self.shows_panel(panel)) {
-            self.tools.focus(None);
         }
         let view = Arc::clone(&self.view);
         let watch = self
