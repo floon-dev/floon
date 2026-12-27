@@ -1,7 +1,8 @@
 //! Draws the Plugins dialog.
 
 use protocol::{
-    Plugin, PluginAbout, PluginAccess, PluginFound, PluginSource, PluginState, PluginTone,
+    Plugin, PluginAbout, PluginAccess, PluginFound, PluginSettingKind, PluginSource, PluginState,
+    PluginTone,
 };
 use ratatui::{
     buffer::Buffer,
@@ -30,7 +31,9 @@ const CARD: u16 = 64;
 /// Columns between a frame and the content.
 const PAD: u16 = 3;
 /// Columns of the list, with the frame before and the line after it.
-const LIST: u16 = 31;
+const LIST: u16 = 36;
+/// Columns that "Agents use plugins" and its switch take in one row.
+const AGENTS: u16 = 31;
 /// Rows of a plugin in the list, with the blank one after it.
 const ITEM: usize = 3;
 /// Columns of a letter tile and the space after it.
@@ -86,7 +89,8 @@ fn hit_of(button: PluginsButton) -> Hit {
 fn state_of(plugin: &Plugin) -> (&'static str, PluginTone) {
     match plugin.state {
         PluginState::Running => ("Running", PluginTone::Good),
-        PluginState::Waiting => ("Starts when used", PluginTone::Good),
+        // Nothing runs yet: not green, which is for what does.
+        PluginState::Waiting => ("Starts when used", PluginTone::Quiet),
         PluginState::Preparing => ("Getting ready", PluginTone::Quiet),
         PluginState::Starting => ("Starting", PluginTone::Quiet),
         PluginState::Asks => ("Needs your OK", PluginTone::Warning),
@@ -411,10 +415,13 @@ fn render_plugins(
     render_sides(dialog, Rect { height: height.min(1), ..list }, buf, ctx, hits);
     render_add(dialog, Rect { y: bottom - 1, height: 1, ..list }, buf, ctx, hits);
     let mut list = below(list, 2);
-    if list.height > 5 {
+    // Where it is narrow, the switch has a row of its own below what it is.
+    let rows = if list.width < AGENTS { 2 } else { 1 };
+    if list.height > 3 + rows {
         // Right above that, with a blank row before it.
-        list.height -= 2;
-        render_agents(dialog, Rect { y: bottom - 3, height: 2, ..list }, buf, ctx, hits);
+        list.height -= rows;
+        let area = Rect { y: bottom - 1 - rows, height: rows, ..list };
+        render_agents(dialog, area, buf, ctx, hits);
     }
     let mut cursor = None;
     if dialog.side == Side::Discover {
@@ -616,7 +623,7 @@ fn render_add(
     put(buf, row.x + 1 + TILE, row.y, "Add a plugin", ctx.theme.secondary, right);
 }
 
-/// Whether the user's agents use the plugins: what it is, and the switch below.
+/// Whether the user's agents use the plugins, with its switch.
 fn render_agents(
     dialog: &PluginsDialog,
     area: Rect,
@@ -637,11 +644,9 @@ fn render_agents(
     let on = ctx.plugins.agents == Some(true);
     let (icon, right) = (Style::new().fg(ctx.theme.accent), area.right().saturating_sub(1));
     put(buf, area.x + 2, area.y, ctx.theme.icons.terminal, icon, right);
-    let x = area.x + 1 + TILE;
-    let whole = "Agents use plugins";
-    let label = if x + text_width(whole) <= right { whole } else { "Agents" };
-    put(buf, x, area.y, label, ctx.theme.secondary, right);
-    switch_ending(on, focused || ctx.hovered(hit), (right, area.y + 1), buf, ctx);
+    put(buf, area.x + 1 + TILE, area.y, "Agents use plugins", ctx.theme.secondary, right);
+    let lit = focused || ctx.hovered(hit);
+    switch_ending(on, lit, (right, area.bottom() - 1), buf, ctx);
 }
 
 /// What the plugin is, how it is, and its switch.
@@ -847,7 +852,9 @@ impl Lines<'_, '_> {
                 }
                 self.all.push(Line::Setting(index));
                 if let Some(about) = &setting.told.description {
-                    self.text(self.from + 1, about, theme.muted, None);
+                    // Below what is filled in: fields have a space before it.
+                    let is_switch = setting.told.kind == PluginSettingKind::Switch;
+                    self.text(self.from + u16::from(!is_switch), about, theme.muted, None);
                 }
             }
         }
