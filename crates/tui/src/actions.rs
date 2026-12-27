@@ -98,8 +98,14 @@ pub enum Action {
         at: PluginViewIn,
         action: String,
     },
-    /// List the plugins' commands, to run one for this.
-    ListPluginCommands(PluginTarget),
+    /// List what the plugins do, to do it for this.
+    ListPlugins(PluginTarget),
+    /// List what the tools panel can show.
+    ListPanels,
+    /// Show the devices paired, to pair another.
+    Devices,
+    /// Join a session someone shares.
+    Join,
     /// Opens the Plugins dialog.
     ManagePlugins,
     /// Quit after confirmation if programs are running.
@@ -125,7 +131,7 @@ impl Action {
             | Self::AskToSync(pane)
             | Self::ClosePane(pane)
             | Self::PasteScreenshot { pane: Some(pane), .. } => Some(Target::Pane(*pane)),
-            Self::RunPlugin { at, .. } | Self::ListPluginCommands(at) => {
+            Self::RunPlugin { at, .. } | Self::ListPlugins(at) => {
                 at.pane.map(Target::Pane).or(at.project.map(Target::Project))
             }
             Self::OpenPluginView { project, .. } => project.map(Target::Project),
@@ -146,6 +152,9 @@ impl Action {
             | Self::ShowInFiles(_)
             | Self::ShowChanges(_)
             | Self::ManagePlugins
+            | Self::ListPanels
+            | Self::Devices
+            | Self::Join
             | Self::RequestQuit
             | Self::Quit => None,
         }

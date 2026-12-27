@@ -1,6 +1,6 @@
 # Protocol reference
 
-Every method and event of version 3, revision 4. [protocol.md](protocol.md) says how they are used. Generated from the code: do not edit.
+Every method and event of version 3, revision 5. [protocol.md](protocol.md) says how they are used. Generated from the code: do not edit.
 
 The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrpc.json), which also describes all of this for programs ([OpenRPC](https://open-rpc.org)).
 
@@ -83,6 +83,8 @@ The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrp
 | [`view.set_hiding`](#viewset_hiding) | Hides the projects marked hideable, or shows them again. |
 | [`view.select_tool`](#viewselect_tool) | Chooses what the tools panel shows. |
 | [`view.select_plugin_panel`](#viewselect_plugin_panel) | Shows a plugin's panel in the tools panel. |
+| [`view.keep_tool_tab`](#viewkeep_tool_tab) | Keeps a tab for something in the tools panel, or removes its tab. |
+| [`view.use_plugin`](#viewuse_plugin) | Remembers what the user opened or ran of a plugin, to offer it first. |
 | [`view.update_panel`](#viewupdate_panel) | Shows, hides or resizes a panel. |
 | [`terminal.input`](#terminalinput) | Input for the terminal of a pane. |
 | [`terminal.watch`](#terminalwatch) | The panes whose screens the client shows: floon tells each now and whenever it changes, in `terminal.screen`, and stops for those not named any more. |
@@ -1057,6 +1059,27 @@ Shows a plugin's panel in the tools panel.
 |---|---|---|
 | `plugin` | PluginId | |
 | `view` | string | Its id within the plugin. |
+
+Result: `{}` · Right: `workspace`
+
+### `view.keep_tool_tab`
+
+Keeps a tab for something in the tools panel, or removes its tab. It can still be shown then, and has a tab as long as it shows.
+
+| Parameter | Type | |
+|---|---|---|
+| `kept` | boolean | |
+| `tab` | ToolTab | |
+
+Result: `{}` · Right: `workspace`
+
+### `view.use_plugin`
+
+Remembers what the user opened or ran of a plugin, to offer it first.
+
+| Parameter | Type | |
+|---|---|---|
+| `used` | PluginUse | |
 
 Result: `{}` · Right: `workspace`
 

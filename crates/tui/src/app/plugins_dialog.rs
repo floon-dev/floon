@@ -12,7 +12,7 @@ use crate::{
     hit::{Hit, PluginsHit},
     views::{
         dialog::Dialog,
-        plugins_dialog::{PluginsDialog, PluginsOutcome},
+        plugins_dialog::{PluginsDialog, PluginsOutcome, Start},
         toast::ToastKind,
     },
 };
@@ -24,8 +24,8 @@ pub(super) enum DialogAsk {
     Log(PluginId),
     /// What the public list has for this text.
     Search(String),
-    /// A newer version, which the dialog waits for.
-    Update,
+    /// The plugin's newer version, which the dialog waits for.
+    Update(PluginId),
     /// Something to do, which shows in how the plugins are.
     Done,
 }
@@ -39,7 +39,15 @@ impl App {
             self.dialog = Some(Dialog::notice("Plugins", &lines));
             return;
         }
-        self.plugins_dialog = Some(PluginsDialog::new(&self.plugins));
+        let mut dialog = PluginsDialog::new(&self.plugins);
+        let updating = self.plugins_asks.values().find_map(|ask| match ask {
+            DialogAsk::Update(plugin) => Some(plugin.clone()),
+            _ => None,
+        });
+        if let Some(plugin) = updating {
+            dialog.updating(plugin);
+        }
+        self.plugins_dialog = Some(dialog);
     }
 
     pub(super) fn on_plugins_dialog_key(&mut self, key: KeyEvent) {
@@ -70,6 +78,18 @@ impl App {
             match outcome {
                 PluginsOutcome::None => {}
                 PluginsOutcome::Close => self.plugins_dialog = None,
+                PluginsOutcome::Start(start) => {
+                    self.plugins_dialog = None;
+                    let here = self.here();
+                    match start {
+                        Start::View(view) => {
+                            self.perform(Action::OpenPluginView { view, project: here.project });
+                        }
+                        Start::Command { plugin, command } => {
+                            self.run_plugin(plugin, command, here);
+                        }
+                    }
+                }
                 PluginsOutcome::Copy(text) => {
                     self.perform(Action::CopyText(text));
                 }
@@ -89,7 +109,7 @@ impl App {
         let ask = match &request {
             PluginRequest::ReadLog { plugin } => DialogAsk::Log(plugin.clone()),
             PluginRequest::Search { text } => DialogAsk::Search(text.clone()),
-            PluginRequest::Update { .. } => DialogAsk::Update,
+            PluginRequest::Update { plugin } => DialogAsk::Update(plugin.clone()),
             _ => DialogAsk::Done,
         };
         let id = self.engine.send(Command::Plugin(request));
@@ -113,7 +133,7 @@ impl App {
     }
 
     pub(super) fn on_plugins_done(&mut self, request: RequestId) {
-        if self.plugins_asks.remove(&request) == Some(DialogAsk::Update)
+        if let Some(DialogAsk::Update(_)) = self.plugins_asks.remove(&request)
             && let Some(dialog) = &mut self.plugins_dialog
         {
             dialog.done();

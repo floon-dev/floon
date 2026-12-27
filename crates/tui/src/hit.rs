@@ -3,7 +3,7 @@
 //! Views register the areas they draw; mouse events are resolved against
 //! the map of the last frame. Later registrations lie on top.
 
-use model::{PaneId, PanelKind, ProjectId, TabId, Tool};
+use model::{PaneId, PanelKind, ProjectId, TabId};
 use ratatui::layout::{Position, Rect};
 
 /// Buttons in a pane header.
@@ -32,12 +32,11 @@ pub enum ShellButton {
     Shortcuts,
     /// Shows or hides the screenshots.
     Screenshots,
-    /// Opens the phone dialog: pairing, the phones paired.
-    Phone,
-    /// Opens the Plugins dialog.
+    /// Offers the ways to connect: the user's own devices, or a session
+    /// someone shares.
+    Connect,
+    /// Lists what the plugins do.
     Plugins,
-    /// Joins a session someone shares, with its link.
-    Join,
     Quit,
 }
 
@@ -145,6 +144,10 @@ pub enum Hit {
     MissingFolder(ProjectId),
     /// Index into the picker's rows.
     PickerRow(usize),
+    /// Whether the panel of a row has a tab.
+    PickerCheck(usize),
+    /// The way from the list of what plugins do to the Plugins dialog.
+    ManagePlugins,
     /// The picker's scrollbar.
     PickerScrollbar,
     /// Index into the tab switcher's tabs.
@@ -174,8 +177,6 @@ pub enum Hit {
     JoinClose,
     /// Closes pairing with another floon, or stops it.
     PairClose,
-    /// The tab of a tool in the tools panel.
-    Tool(Tool),
     /// Index into the file browser's rows.
     FileRow(usize),
     /// The file browser below its rows.
@@ -254,9 +255,10 @@ pub enum Hit {
     Connection(ConnectionHit),
     /// In what a plugin shows.
     Plugin(PluginSpot, PluginHit),
-    /// The plugin's panel, behind the tools; `true` where there are several
-    /// to choose from.
-    PluginPanel(bool),
+    /// A tab of the tools panel, by its place.
+    ToolTab(usize),
+    /// The list of all the tools panel can show, behind its tabs.
+    Panels,
     /// In a plugin's question.
     Question(QuestionHit),
 }
@@ -329,6 +331,10 @@ pub enum PluginsButton {
     AddTyped,
     /// Has the plugin be of its newest version.
     Update,
+    /// Uses the plugin: the first of what can be opened or run.
+    Use,
+    /// Opens or runs one of what the plugin has, by its place there.
+    Start(usize),
     /// Allows the plugin what it asks for.
     Allow,
     TurnOn,
@@ -686,7 +692,8 @@ impl Hit {
             Self::ExpandProjects(false) => "Collapse all projects",
             Self::ShowHidden => "Show hidden projects",
             Self::Database(DatabaseHit::Add) => "Add a database",
-            Self::PluginPanel(true) => "Panels of plugins",
+            Self::Panels => "Choose your tabs",
+            Self::ManagePlugins => "Settings, updates, and new plugins",
             Self::Plugin(_, PluginHit::More(_)) => "More · Space",
             Self::Database(DatabaseHit::Refresh) | Self::Sheet(SheetHit::Reload) => "Read again",
             Self::Sheet(SheetHit::Header(_)) => "Sort by this column",
@@ -745,12 +752,10 @@ impl Hit {
             Self::Shell(ShellButton::TabList) => "All tabs",
             Self::Shell(ShellButton::Shortcuts) => "Keyboard shortcuts",
             Self::Shell(ShellButton::Screenshots) => "Show or hide screenshots",
-            Self::Shell(ShellButton::Phone) => "Your phones and computers",
-            Self::Shell(ShellButton::Plugins) => "Your plugins and their settings",
+            Self::Shell(ShellButton::Connect) => "Your devices, or someone's session",
+            Self::Shell(ShellButton::Plugins) => "What your plugins can do",
             Self::PluginsDialog(PluginsHit::Reset(_)) => "Back to its default",
             Self::PluginsDialog(PluginsHit::Category(_)) => "Find others of this kind",
-
-            Self::Shell(ShellButton::Join) => "Join a session shared with you",
             Self::Visiting(VisitButton::WebApp) => "Open their web app in your browser",
             Self::Visiting(VisitButton::AskToWrite) => "Ask the owner to let you write",
             Self::Visiting(VisitButton::GiveBack) => "Stop writing",
@@ -775,9 +780,9 @@ impl Hit {
             | Self::PaneBody(_)
             | Self::MenuItem(_)
             | Self::PickerRow(_)
+            | Self::PickerCheck(_)
             | Self::SwitcherRow(_)
             | Self::Starter(_)
-            | Self::Tool(_)
             | Self::FileTree
             | Self::ChangesArea
             | Self::CommitMessage
@@ -816,7 +821,7 @@ impl Hit {
             )
             // Labelled where they are.
             | Self::Connection(_)
-            | Self::PluginPanel(false)
+            | Self::ToolTab(_)
             | Self::Plugin(_, PluginHit::Area | PluginHit::Stop(_) | PluginHit::Point(..))
             | Self::PluginMark(_)
             | Self::Question(_)

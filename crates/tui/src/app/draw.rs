@@ -154,14 +154,11 @@ impl App {
                         Cow::Owned(format!("{text} · {}", crate::keys::label(key)))
                     })
                 }
-                Hit::Shell(ShellButton::Phone) => {
+                Hit::Shell(ShellButton::Plugins) => {
                     let text = hit.hint().unwrap_or_default();
-                    let key = &self.options.config.keys.phone;
-                    Some(if key.is_empty() {
-                        Cow::Borrowed(text)
-                    } else {
-                        Cow::Owned(format!("{text} · {}", crate::keys::label(key)))
-                    })
+                    let key = self.plugin_keys.list.as_ref();
+                    let key = key.filter(|_| !self.plugins.plugins.is_empty());
+                    Some(key.map_or(Cow::Borrowed(text), |key| format!("{text} · {key}").into()))
                 }
                 Hit::Shell(ShellButton::Screenshots) => {
                     let text =
@@ -221,6 +218,11 @@ impl App {
                     self.tools.plugins.shown(spot)?.point_hint(block, point).map(Cow::Owned)
                 }
                 Hit::PickerRow(index) => self.picker_hint(index).map(Cow::Borrowed),
+                Hit::PickerCheck(index) => {
+                    let tab = self.picker.as_ref()?.panel_at(index, &self.view_context())?;
+                    let kept = self.view.tool_tabs().contains(&tab);
+                    Some(Cow::Borrowed(if kept { "Remove its tab" } else { "Give it a tab" }))
+                }
                 _ => hit.hint().map(Cow::Borrowed),
             }
         })

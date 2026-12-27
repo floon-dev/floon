@@ -177,8 +177,8 @@ pub enum Action {
     },
     /// Print how your coding agents use your plugins, from their terminal.
     Guide {
-        /// Have your agents know about it by themselves, on or off: by a
-        /// skill, a small file in the folder each agent reads.
+        /// Let your agents use your plugins when you ask for it, on or off:
+        /// saves a short guide where each agent looks for its skills.
         #[arg(long, value_name = "ON|OFF", value_parser = on_or_off)]
         agents: Option<bool>,
     },
@@ -312,9 +312,9 @@ async fn ask_floon(paths: &meta::Paths, folders: &Folders, action: Action) -> mi
 async fn tell_agents(floon: &mut Running, tell: bool) -> miette::Result<()> {
     floon.ask(request(PluginRequest::TellAgents { tell })).await?;
     if tell {
-        ui::step("On", "Your agents know how to use your plugins, from their next session");
+        ui::step("On", "Agents you start from now on use your plugins when you ask for it");
     } else {
-        ui::step("Off", "Your agents are not told about your plugins");
+        ui::step("Off", "Agents you start from now on do not know your plugins");
     }
     Ok(())
 }
@@ -421,7 +421,7 @@ async fn add(floon: &mut Running, source: PluginSource, yes: bool) -> miette::Re
     // Said while it is not decided, as the dialog asks.
     if floon.plugins.agents.is_none() && find(floon, &added.plugin.0)?.is_for_agents() {
         ui::note(&format!(
-            "`{} plugin guide --agents on` has your agents know how to use it.",
+            "`{} plugin guide --agents on` lets your agents use it.",
             meta::APP_NAME
         ));
     }

@@ -1,6 +1,6 @@
 //! The status bar at the bottom: the version, how the check for a new one
-//! goes, and the buttons for the phone, screenshots, shortcuts and
-//! quitting.
+//! goes, what plugins say, and the buttons to connect, for plugins,
+//! screenshots, shortcuts and quitting.
 
 use protocol::{Managed, PluginState, PluginTone, UpdateProgress as Progress, Updates};
 use ratatui::{
@@ -75,8 +75,6 @@ pub fn render(
     let unseen = screenshots.unseen().to_string();
     let unseen = (unseen != "0").then_some((unseen.as_str(), accent.add_modifier(Modifier::BOLD)));
     before("Screenshots", unseen, screenshots.shown().then_some(accent), ShellButton::Screenshots);
-    // The devices paired, with a dot while one is connected.
-    before("Devices", phone_connected.then_some(("●", accent)), None, ShellButton::Phone);
     // The plugins, with a dot while one waits for the user or does not run.
     let waits = ctx.plugins.plugins.iter().find_map(|plugin| match plugin.state {
         PluginState::Asks => Some(PluginTone::Warning),
@@ -85,8 +83,9 @@ pub fn render(
     });
     let waits = waits.map(|tone| ("●", tone_style(tone, ctx)));
     before("Plugins", waits, None, ShellButton::Plugins);
-    // Joining a session someone shares.
-    before("Join", None, None, ShellButton::Join);
+    // The user's devices and others' sessions, with a dot while a device is
+    // connected.
+    before("Connect", phone_connected.then_some(("●", accent)), None, ShellButton::Connect);
     let end = x.saturating_sub(1);
 
     let logo = Style::new().fg(LOGO_COLOR);
@@ -113,19 +112,33 @@ pub fn render(
         Rect { x: start, width: link.right().saturating_sub(start), ..area },
         Hit::UpdateStatus,
     );
-    // What plugins say about nothing in particular.
+    // The most important of what plugins say about nothing in particular:
+    // one, however many there are. The list of plugins has the others.
     x = link.right();
-    for (index, mark) in ctx.plugins.marks(None) {
+    let says = ctx.plugins.marks(None).min_by_key(|(_, mark)| by_weight(mark.tone));
+    if let Some((index, mark)) = says {
         let text = if mark.sign { sign(mark.tone, ctx) } else { &mark.text };
-        if x + 5 + text_width(text) > end {
-            break;
+        if x + 5 + text_width(text) <= end {
+            x = put(buf, x, area.y, "  ·  ", ctx.theme.muted, end).right();
+            let drawn = put(buf, x, area.y, text, ctx.mark_style(index, mark), end);
+            if mark.sign || mark.panel.is_some() {
+                hits.add(drawn, Hit::PluginMark(index));
+            }
         }
-        x = put(buf, x, area.y, "  ·  ", ctx.theme.muted, end).right();
-        let drawn = put(buf, x, area.y, text, ctx.mark_style(index, mark), end);
-        if mark.sign || mark.panel.is_some() {
-            hits.add(drawn, Hit::PluginMark(index));
-        }
-        x = drawn.right();
+    }
+}
+
+/// Where what is said in `tone` comes among others: what needs the user
+/// first.
+#[must_use]
+pub fn by_weight(tone: PluginTone) -> u8 {
+    match tone {
+        PluginTone::Bad => 0,
+        PluginTone::Warning => 1,
+        PluginTone::Busy => 2,
+        PluginTone::Good => 3,
+        PluginTone::Plain => 4,
+        PluginTone::Quiet => 5,
     }
 }
 

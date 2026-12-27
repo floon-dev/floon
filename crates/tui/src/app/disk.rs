@@ -145,7 +145,7 @@ impl App {
         root: Option<&Path>,
     ) -> Vec<actions::MenuEntry> {
         let project = self.snapshot().active_project().map(|project| project.id);
-        let of_plugins = self.file_plugin_entries(entry.path);
+        let of_plugins = self.file_plugin_entry(entry.path);
         let mut entries = actions::file_menu(entry, root, project);
         entries.extend(of_plugins);
         entries

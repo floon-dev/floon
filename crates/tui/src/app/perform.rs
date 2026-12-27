@@ -75,6 +75,14 @@ impl App {
         self.hits.area_of(hit).map_or(Position::ORIGIN, |a| Position::new(a.x + dx, a.y + 1))
     }
 
+    fn open_sessions(&mut self, project: ProjectId) {
+        self.picker = Some(Picker::new_tab(project));
+        // Synced elsewhere since they were last listed: listed again.
+        if self.sync.available {
+            self.engine.send(Command::ListSynced);
+        }
+    }
+
     /// Carries out an action; returns whether the application should quit.
     pub(super) fn perform(&mut self, action: Action) -> bool {
         match action {
@@ -103,20 +111,17 @@ impl App {
                 }
             }
             Action::ProjectSettings(project) => self.open_project_settings(project),
-            Action::OpenSessions(project) => {
-                self.picker = Some(Picker::new_tab(project));
-                // Synced elsewhere since they were last listed: listed again.
-                if self.sync.available {
-                    self.engine.send(Command::ListSynced);
-                }
-            }
+            Action::OpenSessions(project) => self.open_sessions(project),
             Action::Pair(link) => self.start_pairing(link),
             Action::Share(pane) => self.open_share(pane),
-            Action::RunPlugin { plugin, command, at } => self.run_plugin(plugin, command, at),
-            Action::OpenPluginView { view, project } => self.open_plugin_view(view, project),
-            Action::ActInPlugin { at, action } => self.act_in_plugin(at, action),
-            Action::ManagePlugins => self.open_plugins(),
-            Action::ListPluginCommands(at) => self.list_plugin_commands(at),
+            Action::RunPlugin { .. }
+            | Action::OpenPluginView { .. }
+            | Action::ActInPlugin { .. }
+            | Action::ManagePlugins
+            | Action::ListPlugins(_)
+            | Action::ListPanels => self.perform_for_plugins(action),
+            Action::Devices => self.open_phone(),
+            Action::Join => self.open_join(),
             Action::AskToSync(pane) => self.ask_to_sync(pane),
             Action::CopySelection => self.perform_copy(),
             Action::Paste(pane) => match self.clipboard.paste() {

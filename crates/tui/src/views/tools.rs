@@ -1,7 +1,8 @@
-//! The tools panel: a card whose top border holds a tab per tool, and the
-//! active tool inside it: Files, Git, Database, or a plugin's panel.
+//! The tools panel: a card whose top border holds the tabs the user keeps,
+//! and what the active one shows inside it: Files, Git, Database, or a
+//! plugin's panel. All there are are listed behind the tabs.
 
-use model::{PanelKind, PluginView, Tool, View};
+use model::{PanelKind, PluginView, Tool, ToolTab, View};
 use protocol::{Plugin, PluginPlace, PluginState, Plugins};
 use ratatui::{
     buffer::Buffer,
@@ -135,79 +136,94 @@ pub fn waits(plugin: Option<&Plugin>) -> Option<String> {
     }
 }
 
-/// What the tab of the plugins' panels says, and the columns of the sign
-/// after it where there are several; none without a panel.
-fn panels_label(ctx: &ViewContext<'_>) -> Option<(String, u16)> {
-    let mut panels = ctx.plugins.views(PluginPlace::Panel);
-    let (_, first) = panels.next()?;
-    let title = plugin_panel(ctx.state.view, ctx.plugins).map_or(&*first.title, |(_, title)| title);
-    let sign = text_width(ctx.theme.icons.expanded) + 1;
-    Some((title.to_uppercase(), if panels.next().is_some() { sign } else { 0 }))
+/// The tab of what shows.
+#[must_use]
+pub fn shown_tab(view: &View, plugins: &Plugins) -> ToolTab {
+    match view.tool_tab() {
+        ToolTab::Plugin(_) if plugin_panel(view, plugins).is_none() => ToolTab::Files,
+        tab => tab,
+    }
 }
 
-/// The tab of the plugins' panels behind the tools': the one that shows or
-/// showed last, with a sign where there are others. Without the room for its
-/// title, only the sign.
-fn plugin_tab(
-    (x, y, right): (u16, u16, u16),
-    active: bool,
-    buf: &mut Buffer,
-    ctx: &ViewContext<'_>,
-    hits: &mut HitMap,
-) {
-    let Some((whole, more)) = panels_label(ctx) else { return };
-    let hit = Hit::PluginPanel(more > 0);
-    let style = if active {
-        panel_title(ctx)
-    } else if ctx.hovered(hit) {
-        ctx.theme.heading.patch(ctx.theme.secondary)
-    } else {
-        ctx.theme.heading
+/// The tabs, in order: those the user keeps, and behind them the plugin's
+/// panel opened last and what shows, where they have none. A plugin's only
+/// while there is its panel.
+#[must_use]
+pub fn tabs(view: &View, plugins: &Plugins) -> Vec<ToolTab> {
+    let there = |tab: &&ToolTab| match tab {
+        ToolTab::Plugin(panel) => {
+            let is_it = |(plugin, info): (&Plugin, &protocol::PluginViewInfo)| {
+                plugin.id == panel.plugin && info.id == panel.view
+            };
+            plugins.views(PluginPlace::Panel).any(is_it)
+        }
+        _ => true,
     };
-    let room = usize::from(right.saturating_sub(x + 2 + more));
-    let more = if more > 0 { format!("{} ", ctx.theme.icons.expanded) } else { String::new() };
-    // Cut short only where it names what shows.
-    let label = if usize::from(text_width(&whole)) <= room {
-        format!(" {whole} {more}")
-    } else if active && room >= 4 {
-        format!(" {} {more}", truncate(&whole, room))
-    } else {
-        format!(" {} ", ctx.theme.icons.expanded)
+    let mut tabs: Vec<_> = view.tool_tabs().iter().filter(there).cloned().collect();
+    let opened = view.plugin_panel().cloned().map(ToolTab::Plugin).filter(|tab| there(&tab));
+    for tab in opened.into_iter().chain([shown_tab(view, plugins)]) {
+        if !tabs.contains(&tab) {
+            tabs.push(tab);
+        }
+    }
+    tabs
+}
+
+/// What the tab says.
+fn tab_name(tab: &ToolTab, short: bool, plugins: &Plugins) -> String {
+    let name = match tab {
+        ToolTab::Plugin(panel) => plugins.view(panel).map_or("", |(_, info)| info.title.as_str()),
+        own => tool_name(own.tool(), short),
     };
-    let area = put(buf, x, y, &label, style, right);
-    hits.add(area, hit);
+    name.to_uppercase()
 }
 
 /// How the tabs make do with the room there is.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, PartialEq)]
 struct TabsFit {
     /// The short names of the tools.
     short: bool,
-    /// Without the line between them.
+    /// Without the space between them.
     tight: bool,
     /// With the commits to sync behind Git.
     counts: bool,
+    /// Those with room, in order; the others are in the list behind them.
+    shown: Vec<usize>,
 }
 
 impl TabsFit {
-    /// The best that fits `room`, where `counts` and the plugins' panels take
-    /// that many columns. A plugin's tab goes before the counts: without it,
-    /// nothing leads there.
-    fn of(room: u16, counts: u16, plugins: u16) -> Self {
-        let fits = |fit: &Self| {
-            let names = Tool::ALL.iter().map(|tool| text_width(tool_name(*tool, fit.short)));
-            let apart = if fit.tight { 1 } else { 3 };
-            let counts = if fit.counts { counts } else { 0 };
-            names.map(|name| name + apart).sum::<u16>() + counts + plugins <= room
+    /// The best that fits `room`: `names` are the columns of the tabs' names,
+    /// whole and short, `counts` those of the commits to sync. The `active`
+    /// one always shows.
+    fn of(room: u16, names: &[(u16, u16)], counts: u16, active: usize) -> Self {
+        let every: Vec<_> = (0..names.len()).collect();
+        let width = |fit: &Self, at: usize| {
+            let (whole, short) = names[at];
+            (if fit.short { short } else { whole }) + if fit.tight { 1 } else { 3 }
         };
-        let roomy = Self { short: false, tight: false, counts: true };
-        let short = Self { short: true, ..roomy };
-        if plugins == 0 {
-            return if fits(&roomy) { roomy } else { short };
+        let fits = |fit: &Self| {
+            let counts = if fit.counts { counts } else { 0 };
+            every.iter().map(|at| width(fit, *at)).sum::<u16>() + counts <= room
+        };
+        let roomy = Self { short: false, tight: false, counts: true, shown: every.clone() };
+        let short = Self { short: true, ..roomy.clone() };
+        let tight = Self { tight: true, ..short.clone() };
+        let bare = Self { counts: false, ..tight.clone() };
+        let fit = [roomy, short, tight].into_iter().find(&fits);
+        let mut fit = fit.unwrap_or(bare);
+        if !fits(&fit) {
+            let mut left = room.saturating_sub(width(&fit, active));
+            let others = every.iter().filter(|at| **at != active);
+            let others = others.take_while(|at| {
+                let rest = left.checked_sub(width(&fit, **at));
+                left = rest.unwrap_or(left);
+                rest.is_some()
+            });
+            let mut shown: Vec<_> = others.copied().chain([active]).collect();
+            shown.sort_unstable();
+            fit.shown = shown;
         }
-        let tight = Self { tight: true, ..short };
-        let bare = Self { counts: false, ..tight };
-        [roomy, short, tight].into_iter().find(fits).unwrap_or(bare)
+        fit
     }
 }
 
@@ -220,6 +236,62 @@ fn sync_counts(changes: &changes::ChangesView, ctx: &ViewContext<'_>) -> Vec<(St
         .filter(|(count, ..)| *count > 0)
         .map(|(count, arrow, color)| (format!("{arrow}{count} "), Style::new().fg(color)))
         .collect()
+}
+
+/// The tabs, and behind them the button that lists all there are, to choose
+/// from.
+fn tabs_row(
+    row: Rect,
+    views: &ToolViews,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
+    let tabs = tabs(ctx.state.view, ctx.plugins);
+    let shown = shown_tab(ctx.state.view, ctx.plugins);
+    let active = tabs.iter().position(|tab| *tab == shown).unwrap_or(0);
+    // Behind the Git tab, while another one is open.
+    let git = tabs.contains(&ToolTab::Git) && shown != ToolTab::Git;
+    let counts = if git { sync_counts(&views.changes, ctx) } else { Vec::new() };
+    let counted = counts.iter().map(|(text, _)| text_width(text)).sum();
+    let name = |tab: &ToolTab, short: bool| tab_name(tab, short, ctx.plugins);
+    let widths = |tab: &ToolTab| (text_width(&name(tab, false)), text_width(&name(tab, true)));
+    let widths: Vec<_> = tabs.iter().map(widths).collect();
+    let list = format!(" {} ", ctx.theme.icons.expanded);
+    let right = row.right().saturating_sub(text_width(&list) - 1);
+    // The space after the last one is the list's.
+    let fit = TabsFit::of((right + 1).saturating_sub(row.x), &widths, counted, active);
+    let look = |hit: Hit, active: bool| {
+        if active {
+            panel_title(ctx)
+        } else if ctx.hovered(hit) {
+            ctx.theme.heading.patch(ctx.theme.secondary)
+        } else {
+            ctx.theme.heading
+        }
+    };
+    let mut x = row.x;
+    for index in fit.shown {
+        let tab = &tabs[index];
+        // The counts follow after a column of their own.
+        let counts = if *tab == ToolTab::Git && fit.counts { &counts[..] } else { &[] };
+        let end = if fit.tight && counts.is_empty() { "" } else { " " };
+        let room = usize::from(right.saturating_sub(x + 1));
+        let label = format!(" {}{end}", truncate(&name(tab, fit.short), room));
+        let hit = Hit::ToolTab(index);
+        let mut area = put(buf, x, row.y, &label, look(hit, index == active), right);
+        for (text, style) in counts {
+            // The next tab brings the column after it itself.
+            let text = if fit.tight { text.trim_end() } else { text };
+            let drawn = put(buf, area.right(), row.y, text, *style, right);
+            area.width = drawn.right().saturating_sub(area.x);
+        }
+        hits.add(area, hit);
+        x = area.right() + u16::from(!fit.tight);
+    }
+    let x = if fit.tight { x } else { x.saturating_sub(1) };
+    let drawn = put(buf, x, row.y, &list, look(Hit::Panels, false), row.right() + 1);
+    hits.add(drawn, Hit::Panels);
 }
 
 pub fn render(
@@ -240,46 +312,14 @@ pub fn render(
     let history =
         active == Tool::Git && panel.card.width > 22 && views.changes.repository().is_some();
     let icons_after = match active {
-        Tool::Git if history => 3,
-        Tool::Database => 3,
+        Tool::Git if history => 4,
+        Tool::Git | Tool::Database => 3,
         Tool::Plugin => 1,
-        _ => 2,
+        Tool::Files => 2,
     };
     let right = content.right().saturating_sub(icons_after * super::ICON_BUTTON);
-    let mut x = content.x.saturating_sub(1).max(panel.card.x + 1);
-    let plugins = panels_label(ctx).map_or(0, |(title, more)| text_width(&title) + more + 3);
-    // Behind the Git tab, while another tool is open.
-    let counts = if active == Tool::Git { Vec::new() } else { sync_counts(&views.changes, ctx) };
-    let counted = counts.iter().map(|(text, _)| text_width(text)).sum();
-    let fit = TabsFit::of((right + 1).saturating_sub(x), counted, plugins);
-    for tool in Tool::ALL {
-        let name = tool_name(tool, fit.short).to_uppercase();
-        // The counts follow after a column of their own.
-        let counts = if tool == Tool::Git && fit.counts { &counts[..] } else { &[] };
-        let end = if fit.tight && counts.is_empty() { "" } else { " " };
-        let label = format!(" {name}{end}");
-        if x + text_width(&label) > right {
-            break;
-        }
-        let hit = Hit::Tool(tool);
-        let style = if tool == active {
-            panel_title(ctx)
-        } else if ctx.hovered(hit) {
-            ctx.theme.heading.patch(ctx.theme.secondary)
-        } else {
-            ctx.theme.heading
-        };
-        let mut area = put(buf, x, panel.card.y, &label, style, right);
-        for (text, style) in counts {
-            // The next tab brings the column after it itself.
-            let text = if fit.tight { text.trim_end() } else { text };
-            let drawn = put(buf, area.right(), panel.card.y, text, *style, right);
-            area.width = drawn.right().saturating_sub(area.x);
-        }
-        hits.add(area, hit);
-        x = area.right() + u16::from(!fit.tight);
-    }
-    plugin_tab((x, panel.card.y, right), active == Tool::Plugin, buf, ctx, hits);
+    let x = content.x.saturating_sub(1).max(panel.card.x + 1);
+    tabs_row(Rect::new(x, panel.card.y, right.saturating_sub(x), 1), views, buf, ctx, hits);
     // The scrollbar lies on the card's right border, like the terminals'
     // one beside them.
     let track = Rect { x: panel.card.right().saturating_sub(1), width: 1, ..panel.inner };
@@ -347,17 +387,41 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_plugins_tab_keeps_its_place() {
-        let fit = |room, counts, plugins| {
-            let TabsFit { short, tight, counts } = TabsFit::of(room, counts, plugins);
-            (short, tight, counts)
+    fn the_tabs_make_do_with_the_room_there_is() {
+        // FILES, GIT, DATABASE or DB, and a plugin's.
+        let names = [(5, 5), (3, 3), (8, 2), (2, 2)];
+        let fit = |room, tabs: usize, counts| {
+            let fit = TabsFit::of(room, &names[..tabs], counts, 0);
+            (fit.short, fit.tight, fit.counts, fit.shown.len())
         };
-        // " FILES ─ GIT ─ DATABASE ─", and "DB" in place of the last.
-        assert_eq!(fit(25, 0, 0), (false, false, true));
-        assert_eq!(fit(24, 3, 0), (true, false, true));
-        // " CI ─" behind them.
-        assert_eq!(fit(24, 0, 5), (true, false, true));
-        assert_eq!(fit(21, 3, 5), (true, true, true));
-        assert_eq!(fit(20, 3, 5), (true, true, false));
+        assert_eq!(fit(25, 3, 0), (false, false, true, 3));
+        assert_eq!(fit(24, 3, 3), (true, false, true, 3));
+        assert_eq!(fit(21, 4, 3), (true, true, true, 4));
+        assert_eq!(fit(18, 4, 3), (true, true, false, 4));
+    }
+
+    #[test]
+    fn the_tab_that_shows_is_never_left_out() {
+        let names = [(5, 5), (3, 3), (8, 2), (9, 9), (7, 7)];
+        let shown = |room, active| TabsFit::of(room, &names, 0, active).shown;
+        assert_eq!(shown(22, 0), [0, 1, 2]);
+        assert_eq!(shown(22, 4), [0, 1, 2, 4]);
+        assert_eq!(shown(20, 4), [0, 1, 4]);
+        // Cut short where even it alone has no room.
+        assert_eq!(shown(6, 3), [3]);
+    }
+
+    #[test]
+    fn what_shows_without_a_tab_has_one_behind_the_others() {
+        let (mut view, plugins) = (View::default(), Plugins::default());
+        view.keep_tool_tab(ToolTab::Database, false);
+        assert_eq!(tabs(&view, &plugins), [ToolTab::Files, ToolTab::Git]);
+        view.select_tool(Tool::Database);
+        assert_eq!(tabs(&view, &plugins), [ToolTab::Files, ToolTab::Git, ToolTab::Database]);
+        // A plugin's that is gone has none, but is remembered.
+        let gone = PluginView { plugin: protocol::PluginId("gone".into()), view: "p".into() };
+        view.keep_tool_tab(ToolTab::Plugin(gone), true);
+        view.select_tool(Tool::Git);
+        assert_eq!(tabs(&view, &plugins), [ToolTab::Files, ToolTab::Git]);
     }
 }

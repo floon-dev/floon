@@ -402,7 +402,10 @@ impl App {
         let screenshots_key = parse_binding(&options.config.keys.screenshots);
         let phone_key = parse_binding(&options.config.keys.phone);
         let commands_key = parse_binding(&options.config.keys.plugin_commands);
-        let plugin_keys = PluginKeys::of(&options.config.keys.plugins);
+        let plugin_keys = {
+            let keys = &options.config.keys;
+            PluginKeys::of(&keys.plugins, &keys.plugin_commands)
+        };
         let hide_key = parse_binding(&options.config.keys.hide_projects);
         let animations = Animations::new(options.config.ui.animations);
         Self {
@@ -613,6 +616,7 @@ impl App {
             || self.tools.changes.is_busy()
             || self.tools.plugins.is_busy()
             || self.connection_dialog.as_ref().is_some_and(ConnectionDialog::is_busy)
+            || self.plugins_dialog.as_ref().is_some_and(PluginsDialog::is_busy)
             || self.updates.busy()
             || self.mark_spins()
     }
@@ -968,7 +972,8 @@ impl App {
                 self.screenshots_key = parse_binding(&config.keys.screenshots);
                 self.phone_key = parse_binding(&config.keys.phone);
                 self.commands_key = parse_binding(&config.keys.plugin_commands);
-                self.plugin_keys = PluginKeys::of(&config.keys.plugins);
+                self.plugin_keys =
+                    PluginKeys::of(&config.keys.plugins, &config.keys.plugin_commands);
                 self.hide_key = parse_binding(&config.keys.hide_projects);
                 self.animations.set_enabled(config.ui.animations);
                 self.theme = self.theme.with_icons(Icons::of(config.ui.icons));
@@ -1056,6 +1061,7 @@ impl App {
         } else if let Some(picker) = &mut self.picker {
             picker.query.insert(&text);
             picker.reset();
+            self.settle_picker(true);
         } else if self.tools.changes.focused && self.tools.changes.part == Part::Message {
             self.tools.changes.message.insert(&text);
             self.tools.changes.error = None;

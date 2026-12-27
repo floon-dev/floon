@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 
 use model::{
-    Axis, Branch, Origin, PaneId, PanelKind, PersonId, PluginView, Preview, ProjectColor,
-    ProjectId, Sheet, TabId, Target, Tool,
+    Axis, Branch, Origin, PaneId, PanelKind, PersonId, PluginUse, PluginView, Preview,
+    ProjectColor, ProjectId, Sheet, TabId, Target, Tool, ToolTab,
 };
 use screen::{GridSize, KeyInput, MouseInput, Scroll};
 use serde::{Deserialize, Serialize};
@@ -402,6 +402,13 @@ pub enum ViewCommand {
         #[serde(flatten)]
         panel: PluginView,
     },
+    /// Keeps a tab for something in the tools panel, or removes its tab. It
+    /// can still be shown then, and has a tab as long as it shows.
+    #[serde(rename = "view.keep_tool_tab")]
+    KeepToolTab { tab: ToolTab, kept: bool },
+    /// Remembers what the user opened or ran of a plugin, to offer it first.
+    #[serde(rename = "view.use_plugin")]
+    UsePlugin { used: PluginUse },
     /// Unfolds or folds a folder in the file browser.
     #[serde(rename = "view.set_folder_expanded")]
     SetFolderExpanded { folder: PathBuf, expanded: bool },
@@ -632,6 +639,8 @@ impl ViewCommand {
             | Self::UpdatePanel { .. }
             | Self::SelectTool { .. }
             | Self::SelectPluginPanel { .. }
+            | Self::KeepToolTab { .. }
+            | Self::UsePlugin { .. }
             | Self::SetFolderExpanded { .. }
             | Self::ResetFolders
             | Self::SetHiding { .. }

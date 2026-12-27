@@ -286,8 +286,8 @@ How blocks go to and fro:
 | Kind | Example | Needs |
 |---|---|---|
 | **Reacts to events** | "Claude needs you" to Slack; tests after each turn | Built: events and methods |
-| **Commands**, in menus, by shortcut, in a command list, on the command line | "Send failed check to agent" | Built |
-| **Panels**, a tab beside Files, Git and Database | Pull requests, issues, containers | Built |
+| **Commands**, in the list of plugins, by shortcut, on the command line | "Send failed check to agent" | Built |
+| **Panels**, for a tab beside Files, Git and Database | Pull requests, issues, containers | Built |
 | **Tabs**, a whole page in the main area | A task board | Built |
 | **Marks** on a project, tab, agent or commit, and in the status bar | "CI failed" | Built |
 | **Notices and questions** to the user | "Deploy to production?" | Built |
@@ -300,6 +300,26 @@ How blocks go to and fro:
 ### What the protocol gains
 
 - **More that floon asks of plugins**, for hooks and providers.
+
+### Where plugins show up
+
+Built for thirty plugins, not three: **a plugin offers, the user decides.**
+Installing one adds nothing to a menu, a bar or the tabs.
+
+- **One list has everything plugins do,** behind **Plugins** in the bottom bar,
+  Alt+X, and one entry, **Plugins…**, in the menu of a project, a terminal, a
+  file and the `+` of the tabs. It has what goes with the thing it was opened
+  for. Each plugin is one row, however many commands it has, and says there
+  what it has to say; what was used last comes first, and a search goes
+  through all commands, pages and panels.
+- **The tabs of the right panel are the user's.** **▾** behind them lists all
+  there are, floon's own too: whoever has no database removes that tab. A
+  plugin's panel opened without a tab gets one behind the others, until
+  another is opened.
+- **The bottom bar has one message of plugins,** the most important. The list
+  has the others.
+- **What the tabs are and what was used last is part of the view** the service
+  keeps for each window (`view.keep_tool_tab`, `view.use_plugin`).
 
 ### The Plugins dialog
 
@@ -320,6 +340,9 @@ it.
   once if it asks for no more than that; else it waits, as any other does.
 - **The search has the keys at first,** and the arrows go through what was found
   meanwhile. Enter goes to the button, and only the next one presses it.
+- **A plugin is used from its page.** **Use it** lists its pages, panels and
+  commands, and the button at the end does the first of them, so that whoever
+  just installed one sees what to do with it. The dialog closes for it.
 - **Everything in it goes through the protocol,** the end of a log too
   (`plugin.read_log`), and how rights and states read is said in the
   protocol crate. A desktop app has only to draw it.

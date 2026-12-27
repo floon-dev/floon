@@ -109,7 +109,7 @@ impl App {
     /// computer has a sync key already. Returns what is wrong with it.
     pub(super) fn pair_link(&mut self, link: &str) -> Option<String> {
         if Purpose::of(link) != Some(Purpose::Pair) {
-            return Some("That isn't a link from Devices › Add a computer.".into());
+            return Some("That isn't a link for adding a computer.".into());
         }
         if !self.guest.state.served {
             return Some("Pairing works in the first window.".into());

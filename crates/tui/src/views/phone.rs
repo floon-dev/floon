@@ -339,7 +339,7 @@ fn render_computer(
     // Either way round: this computer's link to give…
     put(buf, x, y, "THIS COMPUTER'S LINK", heading, right);
     y += 1;
-    let paste_there = "Paste it on the other computer, in Devices › Add a computer.";
+    let paste_there = "Paste it on the other computer, in Connect › Your phone or computer.";
     put(buf, x, y, paste_there, Style::new(), right);
     y += 1;
     match invite.filter(|_| state == RelayState::Connected) {

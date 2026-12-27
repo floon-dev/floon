@@ -33,12 +33,12 @@ mod draw;
 
 pub use draw::render;
 
-use std::time::Instant;
+use std::{borrow::Cow, time::Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use protocol::{
-    Plugin, PluginId, PluginRequest, PluginSetting, PluginSettingKind, PluginSource, PluginState,
-    Plugins, PluginsFound,
+    Plugin, PluginId, PluginMenu, PluginPlace, PluginRequest, PluginSetting, PluginSettingKind,
+    PluginSource, PluginState, PluginView, Plugins, PluginsFound,
 };
 use ratatui::layout::Rect;
 
@@ -81,7 +81,7 @@ enum Page {
     Remove,
     /// Where the plugin to add is: a folder or an address.
     Add(TextInput),
-    /// Whether the user's agents are told of the plugins.
+    /// Whether the user's agents use the plugins.
     Agents,
 }
 
@@ -94,6 +94,14 @@ struct Setting {
     changed: bool,
 }
 
+/// What was pressed, and floon is not done with yet: the button says so.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Wait {
+    button: PluginsButton,
+    /// The plugin it is about; none for one that is only typed.
+    plugin: Option<PluginId>,
+}
+
 /// What the user did in the dialog.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PluginsOutcome {
@@ -102,6 +110,16 @@ pub enum PluginsOutcome {
     /// Wants this done; what comes of it shows in the dialog.
     Ask(PluginRequest),
     Copy(String),
+    /// Goes on in what a plugin shows, or with what its command does: the
+    /// dialog is done.
+    Start(Start),
+}
+
+/// Something of a plugin the user can open or run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Start {
+    View(PluginView),
+    Command { plugin: PluginId, command: String },
 }
 
 #[derive(Debug)]
@@ -115,7 +133,7 @@ pub struct PluginsDialog {
     /// What went wrong with what the user wanted.
     error: Option<String>,
     /// What floon is at for the user, as long as that takes.
-    waits: Option<&'static str>,
+    waits: Option<Wait>,
     list: ListScroll,
     details: ListScroll,
     /// How many lines the details have.
@@ -319,6 +337,29 @@ impl PluginsDialog {
         self.error = Some(why);
     }
 
+    /// floon is at the plugin's newer version, since before this was opened.
+    pub fn updating(&mut self, plugin: PluginId) {
+        self.waits = Some(Wait { button: PluginsButton::Update, plugin: Some(plugin) });
+    }
+
+    /// Whether it waits for floon, so its spinner needs frames.
+    #[must_use]
+    pub fn is_busy(&self) -> bool {
+        self.waits.is_some()
+    }
+
+    /// What `button` says while floon is at what it does, for what shows.
+    fn waits_for(&self, button: PluginsButton) -> Option<&'static str> {
+        let wait = self.waits.as_ref().filter(|wait| wait.button == button)?;
+        let found = || self.discover.plugin().map(|plugin| &plugin.id);
+        let (shown, says) = match button {
+            PluginsButton::Update => (self.chosen.as_ref(), "Updating…"),
+            PluginsButton::Install => (found(), "Installing…"),
+            _ => (None, "Fetching…"),
+        };
+        (wait.plugin.as_ref() == shown).then_some(says)
+    }
+
     /// What the user wanted is done.
     pub fn done(&mut self) {
         self.waits = None;
@@ -344,6 +385,27 @@ impl PluginsDialog {
         }
     }
 
+    /// What `plugin` can be used for now, as the user reads it: its pages, its
+    /// panels, and its commands but for those that need a file.
+    fn starts(plugin: &Plugin) -> Vec<(Cow<'_, str>, Start)> {
+        if !plugin.enabled || !plugin.state.is_usable() {
+            return Vec::new();
+        }
+        let id = &plugin.id;
+        let views = [PluginPlace::Tab, PluginPlace::Panel].into_iter().flat_map(|place| {
+            plugin.views.iter().filter(move |view| view.place == place).map(|view| {
+                let open = PluginView { plugin: id.clone(), view: view.id.clone() };
+                (format!("Open {}", view.title).into(), Start::View(open))
+            })
+        });
+        let commands = plugin.commands.iter().filter(|command| command.menus != [PluginMenu::File]);
+        let commands = commands.map(|command| {
+            let run = Start::Command { plugin: id.clone(), command: command.id.clone() };
+            (command.title.as_str().into(), run)
+        });
+        views.chain(commands).collect()
+    }
+
     /// What can be done about the plugin that shows.
     fn actions(&self, plugins: &Plugins) -> Vec<(PluginsButton, &'static str)> {
         use PluginsButton as B;
@@ -360,12 +422,12 @@ impl PluginsDialog {
 
     /// The buttons that end what shows, and whether one is the one to press
     /// unless another has the keys.
-    fn answers(&self, plugins: &Plugins) -> Vec<(PluginsButton, &'static str, bool)> {
+    fn answers<'a>(&self, plugins: &'a Plugins) -> Vec<(PluginsButton, Cow<'a, str>, bool)> {
         use PluginsButton as B;
-        match (&self.page, self.plugin(plugins)) {
+        let answers = match (&self.page, self.plugin(plugins)) {
             (Page::Add(_), _) => vec![(B::Back, "Cancel", false), (B::AddTyped, "Add", true)],
             (Page::Agents, _) => {
-                vec![(B::TellNoAgents, "No", false), (B::TellAgents, "Tell them", true)]
+                vec![(B::TellNoAgents, "No", false), (B::TellAgents, "Yes", true)]
             }
             _ if self.side == Side::Discover => {
                 let own = match self.discover.plugin() {
@@ -388,8 +450,16 @@ impl PluginsDialog {
             (Page::Details, Some(plugin)) if plugin.update.is_some() => {
                 vec![(B::Close, "Close", false), (B::Update, "Update", true)]
             }
+            (Page::Details, Some(plugin)) => {
+                let first = Self::starts(plugin).into_iter().next();
+                let start = first.map(|(title, _)| (B::Use, title, true));
+                return [(B::Close, "Close".into(), false)].into_iter().chain(start).collect();
+            }
             _ => vec![(B::Close, "Close", false)],
-        }
+        };
+        let whole =
+            |(button, label, primary): (_, &'static str, _)| (button, label.into(), primary);
+        answers.into_iter().map(whole).collect()
     }
 
     /// What the switch below the list does: turning it on says first what
@@ -413,6 +483,7 @@ impl PluginsDialog {
         } else if let Some(plugin) = plugin {
             stops.push(Focus::List);
             stops.push(Focus::Button(if plugin.enabled { B::TurnOff } else { B::TurnOn }));
+            stops.extend((0..Self::starts(plugin).len()).map(|at| Focus::Button(B::Start(at))));
             for (index, setting) in self.settings.iter().enumerate() {
                 stops.push(Focus::Field(index));
                 if setting.told.is_set {
@@ -631,10 +702,17 @@ impl PluginsDialog {
             KeyCode::Up | KeyCode::Char('k') => self.step(-1, plugins),
             KeyCode::Down | KeyCode::Char('j') => self.step(1, plugins),
             KeyCode::Enter | KeyCode::Right => {
-                // Straight to what it waits for, or to its settings.
+                // Straight to what it waits for; else Enter goes to using it,
+                // and → to its settings.
                 let stops = self.stops(plugins);
-                let button = [PluginsButton::Allow, PluginsButton::Update].map(Focus::Button);
-                let to = [button[0], button[1], Focus::Field(0)];
+                let [allow, update, uses] =
+                    [PluginsButton::Allow, PluginsButton::Update, PluginsButton::Use]
+                        .map(Focus::Button);
+                let settings = Focus::Field(0);
+                let to = match key.code {
+                    KeyCode::Enter => [allow, update, uses, settings],
+                    _ => [allow, update, settings, uses],
+                };
                 match to.into_iter().find(|to| stops.contains(to)) {
                     Some(to) => self.focus = to,
                     None => self.go(1, plugins),
@@ -815,15 +893,32 @@ impl PluginsDialog {
         })
     }
 
+    /// Opens or runs what the plugin that shows has at `at`.
+    fn start(&self, at: usize, plugins: &Plugins) -> PluginsOutcome {
+        let start = self.plugin(plugins).and_then(|one| Self::starts(one).into_iter().nth(at));
+        start.map_or(PluginsOutcome::None, |(_, start)| PluginsOutcome::Start(start))
+    }
+
+    /// Whether `button` has to wait: plugins are fetched one after the other.
+    fn is_held_up(&mut self, button: PluginsButton) -> bool {
+        use PluginsButton as B;
+        let waits = self.waits.is_some() && matches!(button, B::AddTyped | B::Update | B::Install);
+        if waits && self.waits_for(button).is_none() {
+            self.error = Some("Another plugin is not ready yet. Try again in a moment.".into());
+        }
+        waits
+    }
+
     fn press(&mut self, button: PluginsButton, plugins: &Plugins) -> PluginsOutcome {
         use PluginsButton as B;
         self.error = None;
-        // One after the other.
-        if self.waits.is_some() && matches!(button, B::AddTyped | B::Update | B::Install) {
+        if self.is_held_up(button) {
             return PluginsOutcome::None;
         }
         match button {
             B::Close => return PluginsOutcome::Close,
+            B::Use => return self.start(0, plugins),
+            B::Start(at) => return self.start(at, plugins),
             B::Back => return self.back(),
             B::CopyNew => return PluginsOutcome::Copy(new_command()),
             B::Installed => return self.turn_to(Side::Installed),
@@ -834,7 +929,8 @@ impl PluginsDialog {
             }
             B::Install => {
                 let Some(install) = self.discover.install() else { return PluginsOutcome::None };
-                self.waits = Some("Installing…");
+                let plugin = self.discover.plugin().map(|plugin| plugin.id.clone());
+                self.waits = Some(Wait { button, plugin });
                 return PluginsOutcome::Ask(install);
             }
             B::ShowInstalled => {
@@ -857,7 +953,7 @@ impl PluginsDialog {
                 }
                 let source = PluginSource::typed(typed.value());
                 if source.is_fetched() {
-                    self.waits = Some("Fetching…");
+                    self.waits = Some(Wait { button, plugin: None });
                 }
                 return PluginsOutcome::Ask(PluginRequest::Add { source, allow: None });
             }
@@ -882,7 +978,7 @@ impl PluginsDialog {
             B::TurnOff => PluginRequest::Enable { plugin: id, enabled: false },
             B::Restart => PluginRequest::Restart { plugin: id },
             B::Update => {
-                self.waits = Some("Updating…");
+                self.updating(id.clone());
                 PluginRequest::Update { plugin: id }
             }
             B::Remove => PluginRequest::Remove { plugin: id },
@@ -910,6 +1006,8 @@ impl PluginsDialog {
             | B::AskAgents
             | B::TellAgents
             | B::TellNoAgents
+            | B::Use
+            | B::Start(_)
             | B::TryAgain => return PluginsOutcome::None,
         })
     }
@@ -1050,7 +1148,7 @@ mod tests {
     fn asked(outcomes: Vec<PluginsOutcome>) -> Vec<PluginRequest> {
         let asked = outcomes.into_iter().filter_map(|outcome| match outcome {
             PluginsOutcome::Ask(request) => Some(request),
-            PluginsOutcome::None | PluginsOutcome::Close | PluginsOutcome::Copy(_) => None,
+            _ => None,
         });
         asked.collect()
     }
@@ -1232,10 +1330,50 @@ mod tests {
         dialog.key(KeyCode::Enter.into(), &all);
         let updates = PluginRequest::Update { plugin: PluginId("a".into()) };
         assert_eq!(asked(dialog.key(KeyCode::Enter.into(), &all)), [updates]);
+        // The button says so meanwhile, and does it once.
+        assert_eq!(dialog.waits_for(PluginsButton::Update), Some("Updating…"));
+        assert!(dialog.is_busy());
+        assert_eq!(asked(dialog.key(KeyCode::Enter.into(), &all)), []);
         let now = plugins(vec![plugin("a", PluginState::Starting)]);
         dialog.follow(&now, &all);
         dialog.done();
         assert_eq!((dialog.focus, dialog.waits), (Focus::List, None));
+    }
+
+    #[test]
+    fn what_a_plugin_has_is_opened_and_run_from_here() {
+        use protocol::{PluginCommand, PluginViewInfo};
+        let command = |id: &str, menus| PluginCommand { id: id.into(), title: id.into(), menus };
+        let view = |id: &str, place| PluginViewInfo { id: id.into(), title: id.into(), place };
+        let mut one = plugin("a", PluginState::Waiting);
+        one.commands = vec![command("format", vec![PluginMenu::File]), command("run", vec![])];
+        let mut all = Plugins { agents: Some(true), ..plugins(vec![one]) };
+        let run = Start::Command { plugin: PluginId("a".into()), command: "run".into() };
+        let run = PluginsOutcome::Start(run);
+        // Enter goes to the button, and only the next one presses it; → goes
+        // to the settings.
+        let mut dialog = PluginsDialog::new(&all);
+        assert_eq!(dialog.key(KeyCode::Enter.into(), &all), [PluginsOutcome::None]);
+        assert_eq!(dialog.key(KeyCode::Enter.into(), &all), std::slice::from_ref(&run));
+        let mut dialog = PluginsDialog::new(&all);
+        dialog.key(KeyCode::Right.into(), &all);
+        assert_eq!(dialog.focus, Focus::Field(0));
+        // Its pages come first, then its panels.
+        all.plugins[0].views = vec![view("p", PluginPlace::Panel), view("t", PluginPlace::Tab)];
+        let titles = |all: &Plugins| -> Vec<String> {
+            let starts = PluginsDialog::starts(&all.plugins[0]);
+            starts.into_iter().map(|(title, _)| title.into_owned()).collect()
+        };
+        assert_eq!(titles(&all), ["Open t", "Open p", "run"]);
+        let last = PluginsHit::Button(PluginsButton::Start(2));
+        assert!(dialog.click(last, &all).contains(&run));
+        // Nothing of one that is off or waits for the user.
+        for state in [PluginState::Off, PluginState::Asks] {
+            all.plugins[0].enabled = state != PluginState::Off;
+            all.plugins[0].state = state;
+            assert_eq!(titles(&all), Vec::<String>::new());
+            assert!(!dialog.click(last, &all).contains(&run));
+        }
     }
 
     #[test]

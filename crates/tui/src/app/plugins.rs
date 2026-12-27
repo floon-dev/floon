@@ -1,12 +1,12 @@
-//! What plugins add to the interface: their commands, in menus, in a list
-//! and on the keys the user gave them. floon runs them; nothing here waits
+//! What plugins add to the interface: what they do, in one list, and on the
+//! keys the user gave them. floon runs them; nothing here waits
 //! for a plugin.
 
 use std::{path::Path, sync::Arc, time::Duration};
 
 use crossterm::event::KeyEvent;
-use model::PaneId;
-use protocol::{Command, PluginId, PluginMenu, PluginRequest, PluginTarget, Plugins, RequestId};
+use model::{PaneId, PluginUse, ProjectId};
+use protocol::{Command, PluginId, PluginRequest, PluginTarget, Plugins, RequestId, ViewCommand};
 
 use super::{
     App,
@@ -16,15 +16,13 @@ use crate::{
     actions::{Action, MenuEntry},
     views::{
         picker::Picker,
+        plugin_list,
         toast::{Toast, ToastKind},
     },
 };
 
 /// How long what a plugin says shows: it may come as a surprise.
 pub(super) const SAID_FOR: Duration = Duration::from_secs(6);
-
-/// The plugins' commands a menu has room for; the list has all.
-pub(super) const IN_MENU: usize = 6;
 
 impl App {
     pub(super) fn on_plugins(&mut self, plugins: Arc<Plugins>) {
@@ -34,11 +32,8 @@ impl App {
         {
             self.ask_plugins(request);
         }
-        // The list of commands may have shrunk.
-        let (total, rows) = self.picker_size();
-        if let Some(picker) = &mut self.picker {
-            picker.clamp(total, rows);
-        }
+        // The list of what they do may have shrunk.
+        self.clamp_picker();
         self.follow_plugin_views();
     }
 
@@ -47,48 +42,35 @@ impl App {
         known.map_or_else(|| plugin.to_string(), |known| known.about.name.clone())
     }
 
-    /// The plugins' entries of a menu, to put below floon's own.
-    pub(super) fn plugin_entries(&self, menu: PluginMenu, at: &PluginTarget) -> Vec<MenuEntry> {
-        let commands = self.plugins.commands();
-        let of_menu = commands.filter(|(_, command)| command.menus.contains(&menu));
-        let mut entries = Vec::new();
-        for (index, (plugin, command)) in of_menu.enumerate() {
-            if index == IN_MENU {
-                let list = Action::ListPluginCommands(at.clone());
-                entries.push(MenuEntry::new("More commands…", list));
-                break;
-            }
-            let run = Action::RunPlugin {
-                plugin: plugin.id.clone(),
-                command: command.id.clone(),
-                at: at.clone(),
-            };
-            let mut entry = MenuEntry::new(&command.title, run);
-            entry.divided = index == 0;
-            let key = self.plugin_keys.label_of(&plugin.id, &command.id);
-            entry.shortcut = key.map(|key| key.to_owned().into());
-            entries.push(entry);
+    /// The plugins' entry of a menu, to put below floon's own: one, however
+    /// many there are and whatever they do. None where nothing goes with
+    /// `at`.
+    fn plugin_entry(&self, at: PluginTarget) -> Option<MenuEntry> {
+        if !plugin_list::has_some(&self.plugins, &at) {
+            return None;
         }
-        entries
+        Some(MenuEntry::new(plugin_list::NAME, Action::ListPlugins(at)).divided())
     }
 
-    /// Those of a terminal's menu; none for one of someone else's.
-    pub(super) fn pane_plugin_entries(&self, pane: PaneId) -> Vec<MenuEntry> {
-        let Some((project, _, _)) = self.workspace.find_pane(pane) else { return Vec::new() };
-        let at = PluginTarget { project: Some(project.id), pane: Some(pane), file: None };
-        self.plugin_entries(PluginMenu::Terminal, &at)
+    pub(super) fn project_plugin_entry(&self, project: ProjectId) -> Option<MenuEntry> {
+        self.plugin_entry(PluginTarget { project: Some(project), ..PluginTarget::default() })
     }
 
-    /// Those of a file's or folder's menu.
-    pub(super) fn file_plugin_entries(&self, file: &Path) -> Vec<MenuEntry> {
+    /// That of a terminal's menu; none for one of someone else's.
+    pub(super) fn pane_plugin_entry(&self, pane: PaneId) -> Option<MenuEntry> {
+        let (project, _, _) = self.workspace.find_pane(pane)?;
+        self.plugin_entry(PluginTarget { project: Some(project.id), pane: Some(pane), file: None })
+    }
+
+    /// That of a file's or folder's menu.
+    pub(super) fn file_plugin_entry(&self, file: &Path) -> Option<MenuEntry> {
         let project = self.snapshot().active_project().map(|project| project.id);
-        let at = PluginTarget { project, pane: None, file: Some(file.to_owned()) };
-        self.plugin_entries(PluginMenu::File, &at)
+        self.plugin_entry(PluginTarget { project, pane: None, file: Some(file.to_owned()) })
     }
 
     /// What a command is for that was not chosen from a menu: where the
     /// user is.
-    fn here(&self) -> PluginTarget {
+    pub(super) fn here(&self) -> PluginTarget {
         let state = self.snapshot();
         PluginTarget {
             project: state.active_project().map(|project| project.id),
@@ -97,9 +79,33 @@ impl App {
         }
     }
 
-    /// Opens the list of the plugins' commands, to run one for `at`.
-    pub(super) fn list_plugin_commands(&mut self, at: PluginTarget) {
-        self.picker = Some(Picker::plugin_commands(at, &self.view_context()));
+    /// Carries out what has to do with plugins and their panels.
+    pub(super) fn perform_for_plugins(&mut self, action: Action) {
+        match action {
+            Action::RunPlugin { plugin, command, at } => self.run_plugin(plugin, command, at),
+            Action::OpenPluginView { view, project } => {
+                self.remember_use(PluginUse::View(view.clone()));
+                self.open_plugin_view(view, project);
+            }
+            Action::ActInPlugin { at, action } => self.act_in_plugin(at, action),
+            Action::ManagePlugins => self.open_plugins(),
+            Action::ListPlugins(at) => self.list_plugins(at),
+            Action::ListPanels => self.list_panels(),
+            _ => {}
+        }
+    }
+
+    /// Opens the list of what the plugins do, to do it for `at`.
+    pub(super) fn list_plugins(&mut self, at: PluginTarget) {
+        self.picker = Some(Picker::plugins(at, &self.view_context()));
+    }
+
+    /// Remembers what the user chose of a plugin, for the list to offer it
+    /// first.
+    pub(super) fn remember_use(&mut self, used: PluginUse) {
+        if self.view.plugin_uses().first() != Some(&used) {
+            self.engine.tell(ViewCommand::UsePlugin { used }.into());
+        }
     }
 
     /// Runs the plugin's command `key` was given to, or opens the list of
@@ -109,7 +115,7 @@ impl App {
             return false;
         }
         if self.commands_key.is_some_and(|binding| binding.matches(key)) {
-            self.list_plugin_commands(self.here());
+            self.list_plugins(self.here());
             return true;
         }
         let chosen = self
@@ -123,6 +129,7 @@ impl App {
     }
 
     pub(super) fn run_plugin(&mut self, plugin: PluginId, command: String, at: PluginTarget) {
+        self.remember_use(PluginUse::Command { plugin: plugin.clone(), command: command.clone() });
         let name = self.plugin_name(&plugin);
         let run = PluginRequest::Run { plugin, command, at };
         let request = self.engine.send(Command::Plugin(run));

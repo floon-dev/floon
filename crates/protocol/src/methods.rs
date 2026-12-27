@@ -99,6 +99,8 @@ methods! {
     "view.set_hiding",
     "view.select_tool",
     "view.select_plugin_panel",
+    "view.keep_tool_tab",
+    "view.use_plugin",
     "view.update_panel",
     "terminal.input" [NotFound],
     "terminal.watch",

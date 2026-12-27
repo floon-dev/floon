@@ -9,7 +9,7 @@ use ratatui::{
     style::{Modifier, Style},
 };
 
-use super::{Focus, Page, PluginsDialog, Setting, Side, has, new_command};
+use super::{Focus, Page, PluginsDialog, Setting, Side, Start, has, new_command};
 use crate::{
     hit::{Hit, HitMap, PluginsButton, PluginsHit},
     theme::symbols,
@@ -37,6 +37,8 @@ const ITEM: usize = 3;
 const TILE: u16 = 4;
 /// Widest the titles of settings get.
 const MAX_LABEL: u16 = 22;
+/// Columns the button that uses a plugin has at least.
+const MIN_USE: u16 = 12;
 /// Columns kept for the button that resets a setting.
 const RESET: u16 = 8;
 
@@ -110,10 +112,11 @@ pub(super) fn list_lines(plugins: usize) -> usize {
 // The buttons.
 
 /// The buttons at the end of what shows, the last of them ending at `end`;
-/// returns where the first starts.
+/// returns where the first starts. What a plugin calls its own is cut short
+/// for all of them to have room after `from`.
 fn render_answers(
     dialog: &PluginsDialog,
-    (end, y): (u16, u16),
+    (from, end, y): (u16, u16, u16),
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
@@ -121,12 +124,27 @@ fn render_answers(
     let focused = |button| dialog.focus == Focus::Button(button);
     let answers = dialog.answers(ctx.plugins);
     let elsewhere = answers.iter().any(|(button, ..)| focused(*button));
+    let own = |button: PluginsButton| button == PluginsButton::Use;
+    let others = answers.iter().filter(|(button, ..)| !own(*button));
+    let others: u16 = others.map(|(_, label, _)| text_width(label) + 4).sum();
+    let room = end.saturating_sub(from + others + 2).max(MIN_USE);
     let mut x = end;
     for (button, label, primary) in answers.into_iter().rev() {
-        let width = text_width(label) + 2;
+        let waits = dialog.waits_for(button);
+        let label = match waits {
+            Some(says) => format!("{} {says}", ctx.spinner).into(),
+            None if own(button) => truncate(&label, room.into()).into(),
+            None => label,
+        };
+        let width = text_width(&label) + 2;
         x = x.saturating_sub(width);
-        let pressed = focused(button) || primary && !elsewhere;
-        render_button(button, label, pressed, (x, y), buf, ctx, hits);
+        if waits.is_some() {
+            // Nothing to press until floon is done.
+            put(buf, x, y, &format!(" {label} "), Style::new().fg(ctx.theme.accent), end);
+        } else {
+            let pressed = focused(button) || primary && !elsewhere;
+            render_button(button, &label, pressed, (x, y), buf, ctx, hits);
+        }
         x = x.saturating_sub(2);
     }
     x + 2
@@ -179,7 +197,7 @@ fn open_card(
     floating_card(buf, area, (title, inner.x, bold()), ctx.theme.float_border, ctx.theme.surface);
     hits.add(area, Hit::PluginsDialog(PluginsHit::Pane));
     let last = inner.bottom().saturating_sub(1);
-    render_answers(dialog, (inner.right(), last), buf, ctx, hits);
+    render_answers(dialog, (inner.x, inner.right(), last), buf, ctx, hits);
     Rect { y: inner.y + 1, height: inner.height.saturating_sub(3), ..inner }
 }
 
@@ -279,10 +297,9 @@ fn add_card(
 ) -> Option<Position> {
     const LABEL: u16 = 6;
     let Page::Add(typed) = &dialog.page else { return None };
-    let (says, style) = match (&dialog.error, dialog.waits) {
-        (Some(error), _) => (error.as_str(), Style::new().fg(ctx.theme.danger)),
-        (None, Some(waits)) => (waits, Style::new().fg(ctx.theme.accent)),
-        (None, None) => {
+    let (says, style) = match &dialog.error {
+        Some(error) => (error.as_str(), Style::new().fg(ctx.theme.danger)),
+        None => {
             ("The address of its git repository, or its folder on this computer.", ctx.theme.muted)
         }
     };
@@ -300,7 +317,7 @@ fn add_card(
     text_box(typed, (true, false), Some("github.com/someone/their-plugin"), field, buf, ctx)
 }
 
-/// Whether the user's agents are told of the plugins, and what that is.
+/// Asks whether the user's agents may use the plugins, and says what that is.
 fn agents_card(
     dialog: &PluginsDialog,
     screen: Rect,
@@ -310,17 +327,37 @@ fn agents_card(
 ) {
     let app = meta::APP_DISPLAY_NAME;
     let room = card_room(screen);
-    let asks = wrap("Your agents can use your plugins too. Tell them how?", room);
+    let asks = wrap("Let your agents use your plugins?", room);
+    let usable = ctx.plugins.plugins.iter().filter(|plugin| plugin.is_for_agents());
+    let names: Vec<&str> = usable.map(|plugin| plugin.about.name.as_str()).collect();
+    let of = if names.is_empty() { String::new() } else { format!(": {}", either(&names)) };
     let about = format!(
-        "They then look something up in a plugin, or do something with it, when you ask for it. \
-         {app} adds a small skill for this where your agents read theirs.",
+        "When you ask an agent for something a plugin can do, it then uses that plugin for you{of}."
     );
-    let about = wrap(&about, room);
+    let mut about = wrap(&about, room);
+    about.push(String::new());
+    let how = format!(
+        "{app} saves a short guide for this in your home folder, where agents find it. Your \
+         projects stay as they are. Agents that run already need a restart. You can turn this \
+         off again at any time."
+    );
+    about.extend(wrap(&how, room));
     let rows = asks.len() + about.len() + 1;
     let area = open_card(dialog, ("Plugins", rows), screen, buf, ctx, hits);
     put_lines(buf, area, &asks, bold());
     let after = u16::try_from(asks.len() + 1).unwrap_or(u16::MAX);
     put_lines(buf, below(area, after), &about, ctx.theme.secondary);
+}
+
+/// The first of `names` as a sentence has them, and how many more there are.
+fn either(names: &[&str]) -> String {
+    let more = names.len().saturating_sub(3);
+    let more = (more > 0).then(|| format!("one of {more} more"));
+    let mut all: Vec<&str> = names.iter().take(3).copied().chain(more.as_deref()).collect();
+    match all.pop() {
+        Some(last) if !all.is_empty() => format!("{} or {last}", all.join(", ")),
+        last => last.unwrap_or_default().to_owned(),
+    }
 }
 
 /// Asks whether to remove `plugin`.
@@ -374,10 +411,10 @@ fn render_plugins(
     render_sides(dialog, Rect { height: height.min(1), ..list }, buf, ctx, hits);
     render_add(dialog, Rect { y: bottom - 1, height: 1, ..list }, buf, ctx, hits);
     let mut list = below(list, 2);
-    if list.height > 4 {
-        // Right above that, with the blank row before it.
-        list.height -= 1;
-        render_agents(dialog, Rect { y: bottom - 2, height: 1, ..list }, buf, ctx, hits);
+    if list.height > 5 {
+        // Right above that, with a blank row before it.
+        list.height -= 2;
+        render_agents(dialog, Rect { y: bottom - 3, height: 2, ..list }, buf, ctx, hits);
     }
     let mut cursor = None;
     if dialog.side == Side::Discover {
@@ -579,31 +616,32 @@ fn render_add(
     put(buf, row.x + 1 + TILE, row.y, "Add a plugin", ctx.theme.secondary, right);
 }
 
-/// Whether the user's agents are told of the plugins.
+/// Whether the user's agents use the plugins: what it is, and the switch below.
 fn render_agents(
     dialog: &PluginsDialog,
-    row: Rect,
+    area: Rect,
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
 ) {
     let button = PluginsDialog::agents(ctx.plugins);
     let hit = hit_of(button);
-    hits.add(row, hit);
+    hits.add(area, hit);
     let focused = dialog.focus == Focus::Button(button);
     let fill = if focused { Some(ctx.theme.highlight) } else { None };
     if let Some(fill) = fill.or(ctx.hovered(hit).then_some(ctx.theme.hover)) {
-        fill_rounded(buf, row, fill, ctx.theme.surface_color());
+        for y in area.y..area.bottom() {
+            fill_rounded(buf, Rect { y, height: 1, ..area }, fill, ctx.theme.surface_color());
+        }
     }
     let on = ctx.plugins.agents == Some(true);
-    let end = row.right().saturating_sub(1);
-    let switch = switch_ending(on, focused || ctx.hovered(hit), (end, row.y), buf, ctx);
-    let (icon, right) = (Style::new().fg(ctx.theme.accent), switch.x.saturating_sub(1));
-    put(buf, row.x + 2, row.y, ctx.theme.icons.terminal, icon, right);
-    let x = row.x + 1 + TILE;
-    let whole = "Tell agents";
+    let (icon, right) = (Style::new().fg(ctx.theme.accent), area.right().saturating_sub(1));
+    put(buf, area.x + 2, area.y, ctx.theme.icons.terminal, icon, right);
+    let x = area.x + 1 + TILE;
+    let whole = "Agents use plugins";
     let label = if x + text_width(whole) <= right { whole } else { "Agents" };
-    put(buf, x, row.y, label, ctx.theme.secondary, right);
+    put(buf, x, area.y, label, ctx.theme.secondary, right);
+    switch_ending(on, focused || ctx.hovered(hit), (right, area.y + 1), buf, ctx);
 }
 
 /// What the plugin is, how it is, and its switch.
@@ -660,22 +698,21 @@ fn render_footer(
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
 ) {
-    let answers = render_answers(dialog, (row.right(), row.y), buf, ctx, hits);
+    let actions = dialog.actions(ctx.plugins);
+    let others: u16 = actions.iter().map(|(_, label)| text_width(label) + 3).sum();
+    let from = row.x + others;
+    let answers = render_answers(dialog, (from, row.right(), row.y), buf, ctx, hits);
     let mut x = row.x.saturating_sub(1);
-    for (button, label) in dialog.actions(ctx.plugins) {
+    for (button, label) in actions {
         if x + text_width(label) + 2 > answers {
             break;
         }
         let pressed = dialog.focus == Focus::Button(button);
         x = render_button(button, label, pressed, (x, row.y), buf, ctx, hits).right() + 1;
     }
-    let says = match (&dialog.error, dialog.waits) {
-        (Some(error), _) => Some((error.as_str(), ctx.theme.danger)),
-        (None, waits) => waits.map(|waits| (waits, ctx.theme.accent)),
-    };
-    if let Some((says, color)) = says {
-        let says = truncate(says, usize::from(row.width));
-        let style = Style::new().fg(color);
+    if let Some(error) = &dialog.error {
+        let says = truncate(error, usize::from(row.width));
+        let style = Style::new().fg(ctx.theme.danger);
         put(buf, row.x, row.y.saturating_sub(1), &says, style, row.right());
     }
 }
@@ -727,6 +764,9 @@ enum Line {
     Section(&'static str),
     /// By its place among the settings.
     Setting(usize),
+    /// Something of the plugin to open or run: its place among them, what it is
+    /// called, and its key.
+    Start(usize, String, String),
     /// Of the plugin found: from which of them, and what they are called.
     Categories(usize, Vec<&'static str>),
 }
@@ -784,9 +824,14 @@ impl Lines<'_, '_> {
             let fill = Some(theme.wash(theme.accent, 0.14));
             self.blank();
             self.all.push(Line::Texts(Vec::new(), fill));
-            self.marked(("↑", accent), (&format!("Version {newer} is out"), accent), 2, fill);
+            let (mark, says) = match dialog.waits_for(PluginsButton::Update) {
+                Some(_) => (self.ctx.spinner, format!("Updating to {newer}…")),
+                None => ("↑", format!("Version {newer} is out")),
+            };
+            self.marked((mark, accent), (&says, accent), 2, fill);
             self.all.push(Line::Texts(Vec::new(), fill));
         }
+        self.starts(plugin);
         if plugin.state == PluginState::Asks {
             let wants = format!("{} wants to", about.name);
             let trust = "So it could do all you can. Only allow it if you trust it.";
@@ -806,20 +851,6 @@ impl Lines<'_, '_> {
                 }
             }
         }
-        if !plugin.commands.is_empty() {
-            self.section("Commands");
-            for command in &plugin.commands {
-                let key = self.ctx.plugin_keys.label_of(&plugin.id, &command.id).unwrap_or("");
-                let end = self.width.saturating_sub(text_width(key));
-                let title = truncate(&command.title, usize::from(end.saturating_sub(4)));
-                let texts = vec![
-                    (0, theme.icons.collapsed.to_owned(), theme.muted),
-                    (2, title, Style::new()),
-                    (end, key.to_owned(), theme.secondary),
-                ];
-                self.all.push(Line::Texts(texts, None));
-            }
-        }
         let from = plugin.source.for_people(display_path);
         let label = match plugin.source {
             PluginSource::Folder(_) => "Folder",
@@ -830,6 +861,41 @@ impl Lines<'_, '_> {
             ("Website", about.homepage.as_ref()),
             ("Code", about.repository.as_ref()),
         ]);
+    }
+
+    /// What the plugin can be used for, to do it from here; what it could be
+    /// used for if it ran is only told.
+    fn starts(&mut self, plugin: &Plugin) {
+        let theme = self.ctx.theme;
+        let starts = PluginsDialog::starts(plugin);
+        if starts.is_empty() {
+            if !plugin.commands.is_empty() {
+                self.section("Commands");
+                for command in &plugin.commands {
+                    self.text(0, &command.title, theme.muted, None);
+                }
+            }
+            return;
+        }
+        self.section("Use it");
+        for (index, (title, start)) in starts.into_iter().enumerate() {
+            let key = match &start {
+                Start::Command { plugin, command } => {
+                    self.ctx.plugin_keys.label_of(plugin, command)
+                }
+                Start::View(_) => None,
+            };
+            let key = key.unwrap_or_default().to_owned();
+            self.all.push(Line::Start(index, title.into_owned(), key));
+        }
+        if let Some(list) = &self.ctx.plugin_keys.list {
+            self.text(
+                2,
+                &format!("Press {list} to find these anywhere in {}", meta::APP_DISPLAY_NAME),
+                theme.muted,
+                None,
+            );
+        }
     }
 
     /// What there is to know about one found, before it is installed.
@@ -1009,29 +1075,28 @@ fn render_details(
     let mut lines = Lines { all: Vec::new(), width: area.width, from, ctx };
     lines.details(dialog, plugin);
     let lines = lines.all;
-    let focused = match dialog.focus {
-        Focus::Field(index) | Focus::Reset(index) => Some(index),
-        Focus::List | Focus::Search | Focus::Button(_) => None,
-    };
-    render_lines(dialog, (&lines, from), area, focused, buf, ctx, hits)
+    let focus = dialog.focus;
+    let selected = lines.iter().position(|line| match (line, focus) {
+        (Line::Setting(index), Focus::Field(at) | Focus::Reset(at))
+        | (Line::Start(index, ..), Focus::Button(PluginsButton::Start(at))) => *index == at,
+        _ => false,
+    });
+    render_lines(dialog, (&lines, from), area, selected, buf, ctx, hits)
 }
 
-/// The lines about a plugin, scrolled so that the setting at `focused`
-/// shows; what is filled in starts at `from`. Returns where the cursor is.
+/// The lines about a plugin, scrolled so that the one at `selected` shows with
+/// the next; what is filled in starts at `from`. Returns where the cursor is.
 fn render_lines(
     dialog: &mut PluginsDialog,
     (lines, from): (&[Line], u16),
     area: Rect,
-    focused: Option<usize>,
+    selected: Option<usize>,
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
 ) -> Option<Position> {
     dialog.lines = lines.len();
-    let selected = lines
-        .iter()
-        .position(|line| matches!(line, Line::Setting(index) if Some(*index) == focused))
-        .map(|at| at..at + 2);
+    let selected = selected.map(|at| at..at + 2);
     let track = Rect { x: area.right() + 1, width: 1, ..area };
     let first = dialog.details.layout_lines(area.height, track, lines.len(), selected);
     let mut cursor = None;
@@ -1045,6 +1110,24 @@ fn render_lines(
                 for (x, text, style) in texts {
                     put(buf, area.x + x, y, text, *style, area.right());
                 }
+            }
+            Line::Start(index, title, key) => {
+                let button = PluginsButton::Start(*index);
+                let hit = hit_of(button);
+                // Its text lines up with the others, so the row reaches out.
+                let whole = Rect { x: row.x.saturating_sub(1), width: row.width + 1, ..row };
+                hits.add(whole, hit);
+                let pressed = dialog.focus == Focus::Button(button);
+                let fill = pressed.then_some(ctx.theme.highlight);
+                if let Some(fill) = fill.or(ctx.hovered(hit).then_some(ctx.theme.hover)) {
+                    fill_rounded(buf, whole, fill, ctx.theme.surface_color());
+                }
+                let end = area.right().saturating_sub(text_width(key) + 1);
+                let accent = Style::new().fg(ctx.theme.accent);
+                put(buf, area.x, y, ctx.theme.icons.collapsed, accent, end);
+                let room = usize::from(end.saturating_sub(area.x + 3));
+                put(buf, area.x + 2, y, &truncate(title, room), Style::new(), end);
+                put(buf, end, y, key, ctx.theme.secondary, area.right());
             }
             Line::Section(title) => section(row, None, title, "", buf, ctx),
             Line::Setting(index) => {

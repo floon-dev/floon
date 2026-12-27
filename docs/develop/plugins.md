@@ -122,9 +122,12 @@ floon.command("run", async ({ project, pane, file }) => {
 });
 ```
 
-- The user finds it in the `menus` named, of a `project`, a `terminal` or a
-  `file` (folders too), and in the list of commands (Alt+X), except one for
-  files alone. A script runs it with `floon plugin run ci-status run`.
+- The user finds it in the list of plugins: **Plugins** in the status bar, or
+  Alt+X. Right-clicking a project, a terminal or a file and choosing
+  **Plugins…** opens the same list with what goes with it. `menus` says what
+  that is: a `project`, a `terminal` or a `file` (folders too). Without it, a
+  command goes with projects and terminals; one for files alone is only
+  offered for a file. A script runs it with `floon plugin run ci-status run`.
 - **`project`, `pane` and `file` say what it was chosen for**: two ids, to
   look up in the workspace as above, and a path. Each may be missing: from
   the list or a key, it is where the user is, without a file.
@@ -153,7 +156,7 @@ view shows, or a command, an action or a question is not done, it runs on.
 Coding agents use plugins from their terminal, as you do. floon tells them
 how: `floon plugin guide` prints all plugins with their commands and views, made
 from the manifests, and a user can have each agent know about it
-(**Tell agents** in the Plugins dialog, or `floon plugin guide --agents on`).
+(**Agents use plugins** in the Plugins dialog, or `floon plugin guide --agents on`).
 Views work without anything from you. Commands make it easy, so **give a
 plugin with a view one to three commands**:
 
@@ -240,8 +243,9 @@ setInterval(() => load().then(() => floon.refresh("checks"), console.error), 60_
   An error it throws is said to the user.
 - An error `render` throws shows in place of the view, so throw one that
   says what to do.
-- The user finds panels in the tools panel, and pages in a project's menu,
-  behind the `+` of the tabs and in the list (Alt+X).
+- The user opens panels and pages from the list of plugins (Alt+X), and pages
+  from the `+` of the tabs too. A panel gets a tab beside Files and Git for as
+  long as the user wants one: they choose their tabs behind the **▾** there.
 
 **See what you made** without the window, and choose something in it by its
 title, one in a row's menu after the row's:
@@ -378,7 +382,8 @@ as full access.
 ### Marks
 
 A word or two about a project, tab, terminal or commit, shown wherever that
-is listed. One without `at` stands in the status bar:
+is listed. One without `at` stands beside the plugin in the list of plugins,
+and the most important one of all plugins in the status bar:
 
 ```ts
 await floon.marks([

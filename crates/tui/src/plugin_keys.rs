@@ -8,14 +8,18 @@ use protocol::PluginId;
 
 use crate::keys::{KeyBinding, label};
 
-/// Bindings by `<plugin>.<command>`, as in `[keys.plugins]`.
 #[derive(Debug, Default)]
-pub struct PluginKeys(BTreeMap<String, (KeyBinding, String)>);
+pub struct PluginKeys {
+    /// Bindings by `<plugin>.<command>`, as in `[keys.plugins]`.
+    commands: BTreeMap<String, (KeyBinding, String)>,
+    /// The key that lists all commands, as people read it.
+    pub list: Option<String>,
+}
 
 impl PluginKeys {
-    /// Those of `keys` that can be read.
+    /// Those of `keys` that can be read; `list`, the key of the list.
     #[must_use]
-    pub fn of(keys: &BTreeMap<String, String>) -> Self {
+    pub fn of(keys: &BTreeMap<String, String>, list: &str) -> Self {
         let read = |(command, key): (&String, &String)| match KeyBinding::parse(key) {
             Ok(binding) => Some((command.clone(), (binding?, label(key)))),
             Err(err) => {
@@ -23,11 +27,12 @@ impl PluginKeys {
                 None
             }
         };
-        Self(keys.iter().filter_map(read).collect())
+        let is_key = matches!(KeyBinding::parse(list), Ok(Some(_)));
+        Self { commands: keys.iter().filter_map(read).collect(), list: is_key.then(|| label(list)) }
     }
 
     fn get(&self, plugin: &PluginId, command: &str) -> Option<&(KeyBinding, String)> {
-        self.0.get(&format!("{plugin}.{command}"))
+        self.commands.get(&format!("{plugin}.{command}"))
     }
 
     /// The key of a command, as people read it.
@@ -47,7 +52,9 @@ fn a_key_is_a_commands_of_one_plugin() {
     use crossterm::event::{KeyCode, KeyModifiers};
     let keys = [("tests.run", "alt+t"), ("tests.stop", "nokey+x"), ("tests.watch", "")];
     let keys = keys.map(|(command, key)| (command.to_owned(), key.to_owned()));
-    let keys = PluginKeys::of(&keys.into());
+    let keys = PluginKeys::of(&keys.into(), "alt+x");
+    assert_eq!(keys.list.as_deref(), Some("Alt+X"));
+    assert_eq!(PluginKeys::of(&BTreeMap::new(), "").list, None);
     let (tests, other) = (PluginId("tests".into()), PluginId("other".into()));
     let pressed = KeyEvent::new(KeyCode::Char('t'), KeyModifiers::ALT);
     assert!(keys.matches(&pressed, &tests, "run") && !keys.matches(&pressed, &other, "run"));

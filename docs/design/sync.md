@@ -235,7 +235,7 @@ compress.
   move them to another.
 - The sync key is made by the first computer, and given to the others
   when they are paired: a computer pairs like a phone, with the
-  same kind of link, in *Devices › Add a computer*. It is
+  same kind of link, in *Connect › Your phone or computer › Add a computer*. It is
   kept in a file only the user can read (`sync/identity` in floon's data
   folder).
 - Piece sizes stay visible to the host. For conversations this tells

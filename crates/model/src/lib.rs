@@ -29,7 +29,7 @@ pub use plugin::{PluginId, PluginPage, PluginView};
 pub use preview::{Address, AddressError, Origin, Preview};
 pub use sharing::{NAME_CHARS, Person, Share};
 pub use sync::SyncMode;
-pub use view::{Panel, PanelKind, Side, Tool, View};
+pub use view::{Panel, PanelKind, PluginUse, Side, Tool, ToolTab, View};
 pub use workspace::{
     Body, Error, Pane, Project, ProjectColor, Result, Sheet, Tab, TabKind, Target, Workspace,
 };

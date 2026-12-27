@@ -53,7 +53,7 @@ floon key.
 
 ## Pairing
 
-1. In floon, **Devices** in the status bar (or Alt+P), then *Add your
+1. In floon, **Connect › Your phone or computer** in the status bar (or Alt+P), then *Add your
    phone*. floon makes a one-time secret, tells the relay to expect the
    token made from it, and, once the relay knows it, shows a QR code for 5
    minutes, good for one pairing. For a floon without a window, `floon

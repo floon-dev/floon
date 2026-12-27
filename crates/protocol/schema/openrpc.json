@@ -9056,6 +9056,49 @@
           }
         ]
       },
+      "PluginUse": {
+        "description": "Something of a plugin the user opened or ran.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "A panel or a page.",
+            "properties": {
+              "view": {
+                "$ref": "#/components/schemas/PluginView"
+              }
+            },
+            "required": [
+              "view"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "command": {
+                "properties": {
+                  "command": {
+                    "description": "Its id within the plugin.",
+                    "type": "string"
+                  },
+                  "plugin": {
+                    "$ref": "#/components/schemas/PluginId"
+                  }
+                },
+                "required": [
+                  "plugin",
+                  "command"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "command"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "PluginValue": {
         "anyOf": [
           {
@@ -11650,6 +11693,32 @@
           }
         ]
       },
+      "ToolTab": {
+        "description": "Something the tools panel can have a tab for.",
+        "oneOf": [
+          {
+            "enum": [
+              "files",
+              "git",
+              "database"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A plugin's panel.",
+            "properties": {
+              "plugin": {
+                "$ref": "#/components/schemas/PluginView"
+              }
+            },
+            "required": [
+              "plugin"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "Topic": {
         "description": "An event a client subscribes to, by its method's name.",
         "oneOf": [
@@ -12439,6 +12508,13 @@
             ],
             "description": "The plugin's panel it shows, or showed last."
           },
+          "plugin_uses": {
+            "description": "What the user used of plugins, the latest first.",
+            "items": {
+              "$ref": "#/components/schemas/PluginUse"
+            },
+            "type": "array"
+          },
           "recent_panes": {
             "additionalProperties": {
               "items": {
@@ -12463,6 +12539,18 @@
             "$ref": "#/components/schemas/Tool",
             "default": "files",
             "description": "What the tools panel shows."
+          },
+          "tool_tabs": {
+            "default": [
+              "files",
+              "git",
+              "database"
+            ],
+            "description": "The tabs the user keeps in the tools panel, in order.",
+            "items": {
+              "$ref": "#/components/schemas/ToolTab"
+            },
+            "type": "array"
           }
         },
         "type": "object"
@@ -12735,6 +12823,60 @@
                 "required": [
                   "plugin",
                   "view"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "method",
+              "params"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Keeps a tab for something in the tools panel, or removes its tab. It\ncan still be shown then, and has a tab as long as it shows.",
+            "properties": {
+              "method": {
+                "const": "view.keep_tool_tab",
+                "type": "string"
+              },
+              "params": {
+                "properties": {
+                  "kept": {
+                    "type": "boolean"
+                  },
+                  "tab": {
+                    "$ref": "#/components/schemas/ToolTab"
+                  }
+                },
+                "required": [
+                  "tab",
+                  "kept"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "method",
+              "params"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Remembers what the user opened or ran of a plugin, to offer it first.",
+            "properties": {
+              "method": {
+                "const": "view.use_plugin",
+                "type": "string"
+              },
+              "params": {
+                "properties": {
+                  "used": {
+                    "$ref": "#/components/schemas/PluginUse"
+                  }
+                },
+                "required": [
+                  "used"
                 ],
                 "type": "object"
               }
@@ -13289,7 +13431,7 @@
       "name": "MIT"
     },
     "title": "floon",
-    "version": "3.4.0"
+    "version": "3.5.0"
   },
   "methods": [
     {
@@ -16044,6 +16186,58 @@
         }
       },
       "summary": "Shows a plugin's panel in the tools panel.",
+      "x-right": "workspace"
+    },
+    {
+      "description": "Keeps a tab for something in the tools panel, or removes its tab. It can still be shown then, and has a tab as long as it shows.",
+      "errors": [],
+      "name": "view.keep_tool_tab",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "kept",
+          "required": true,
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "tab",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/ToolTab"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Done"
+        }
+      },
+      "summary": "Keeps a tab for something in the tools panel, or removes its tab.",
+      "x-right": "workspace"
+    },
+    {
+      "errors": [],
+      "name": "view.use_plugin",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "used",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/PluginUse"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Done"
+        }
+      },
+      "summary": "Remembers what the user opened or ran of a plugin, to offer it first.",
       "x-right": "workspace"
     },
     {

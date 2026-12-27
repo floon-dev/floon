@@ -11,11 +11,15 @@ use e2e::link::Purpose;
 use model::PaneId;
 use protocol::{Command, FloonId, PaneInput, SharedSession, VisitRequest, VisitedFloon, Visits};
 
+use ratatui::layout::Position;
+
 use super::App;
 use crate::{
-    hit::VisitButton,
+    actions::{Action, MenuEntry},
+    hit::{Hit, ShellButton, VisitButton},
     views::{
         dialog::Dialog,
+        menu::Menu,
         toast::{Toast, ToastKind},
     },
 };
@@ -58,6 +62,18 @@ pub(super) struct Visit {
 }
 
 impl App {
+    /// The ways to connect, above their button.
+    pub(super) fn open_connect(&mut self) {
+        let mut devices = MenuEntry::new("Your phone or computer…", Action::Devices);
+        let key = &self.options.config.keys.phone;
+        devices.shortcut = (!key.is_empty()).then(|| crate::keys::label(key).into());
+        let entries = vec![devices, MenuEntry::new("Join someone's session…", Action::Join)];
+        let button = self.below(Hit::Shell(ShellButton::Connect), 0);
+        let above = u16::try_from(entries.len() + 3).unwrap_or_default();
+        let at = Position { y: button.y.saturating_sub(above), ..button };
+        self.menu = Some(Menu::new(at, entries));
+    }
+
     /// Asks for the link of a session to join.
     pub(super) fn open_join(&mut self) {
         if !self.guest.state.served {

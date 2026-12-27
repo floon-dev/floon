@@ -4,10 +4,10 @@
 use std::{sync::Arc, time::Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use model::{PanelKind, PluginView, ProjectId, TabId, Tool};
+use model::{PanelKind, PluginView, ProjectId, TabId, Tool, ToolTab};
 use protocol::{
-    Command, Plugin, PluginContent, PluginId, PluginMarkAt, PluginPlace, PluginRequest, PluginTone,
-    PluginViewIn, PluginViewInfo, ViewCommand,
+    Command, PluginContent, PluginId, PluginMarkAt, PluginPlace, PluginRequest, PluginTone,
+    PluginViewIn, ViewCommand,
 };
 use ratatui::layout::Position;
 
@@ -18,9 +18,11 @@ use crate::{
     hit::{Hit, PluginHit, PluginSpot, QuestionHit},
     views::{
         menu::Menu,
+        picker::Picker,
         plugin_view::{PluginOutcome, PluginViewer},
         question_dialog::{QuestionDialog, QuestionOutcome},
         toast::{Toast, ToastKind},
+        tools,
     },
 };
 
@@ -103,7 +105,10 @@ impl App {
             (Some(PluginPlace::Tab), Some(project)) => {
                 self.engine.send(Command::OpenPage { project, view });
             }
-            _ => {}
+            (Some(PluginPlace::Tab), None) => {
+                self.toast("Open a project first".to_owned(), ToastKind::Info);
+            }
+            (None, _) => {}
         }
     }
 
@@ -163,46 +168,52 @@ impl App {
         }
     }
 
-    /// A click on the plugins' tab of the tools panel: shows the panel it
-    /// names; where that shows, or it names none, the list of them.
-    pub(super) fn press_plugin_panels(&mut self, several: bool) {
-        let named = self.view.plugin_panel().filter(|view| self.plugins.view(view).is_some());
-        if let Some(view) = named.cloned().filter(|_| self.shown_tool() != Tool::Plugin) {
-            self.open_plugin_view(view, None);
-        } else if several || self.shown_tool() != Tool::Plugin {
-            self.open_plugin_panels(Hit::PluginPanel(several));
-        } else {
-            self.tools.focus(Some(Tool::Plugin));
+    /// A click on the tab at `index` of the tools panel.
+    pub(super) fn press_tool_tab(&mut self, index: usize) {
+        let mut tabs = tools::tabs(&self.view, &self.plugins).into_iter();
+        match tabs.nth(index) {
+            Some(ToolTab::Plugin(view)) => self.open_plugin_view(view, None),
+            Some(own) => {
+                let tool = own.tool();
+                self.tools.focus(Some(tool));
+                self.engine.send(ViewCommand::SelectTool { tool }.into());
+            }
+            None => {}
         }
     }
 
-    /// The panels of plugins, to choose one from.
-    fn open_plugin_panels(&mut self, from: Hit) {
-        let panels = self.plugins.views(PluginPlace::Panel);
-        let entries: Vec<_> = panels
-            .map(|(plugin, info)| {
-                let view = PluginView { plugin: plugin.id.clone(), view: info.id.clone() };
-                MenuEntry::new(&info.title, Action::OpenPluginView { view, project: None })
-            })
-            .collect();
-        if let [only] = entries.as_slice() {
-            self.perform(only.action.clone());
-        } else {
-            self.open_menu_below(from, 0, entries);
-        }
-    }
-
-    /// The plugins' tabs a project can open, for its menu.
-    pub(super) fn plugin_page_entries(&self, project: ProjectId) -> Vec<MenuEntry> {
-        let pages = self.plugins.views(PluginPlace::Tab).take(super::plugins::IN_MENU);
-        let entry = |(index, (plugin, info)): (usize, (&Plugin, &PluginViewInfo))| {
-            let view = PluginView { plugin: plugin.id.clone(), view: info.id.clone() };
-            let open = Action::OpenPluginView { view, project: Some(project) };
-            let mut entry = MenuEntry::new(&format!("Open {}", info.title), open);
-            entry.divided = index == 0;
-            entry
+    /// The menu of the tab at `index`: whether it stays.
+    pub(super) fn tool_tab_menu(&self, index: usize) -> Vec<MenuEntry> {
+        let kept = self.view.tool_tabs();
+        let Some(tab) = tools::tabs(&self.view, &self.plugins).into_iter().nth(index) else {
+            return Vec::new();
         };
-        pages.enumerate().map(entry).collect()
+        let is_kept = kept.contains(&tab);
+        // The last one stays, and what has a tab as it shows is just left.
+        let removes = if is_kept { kept.len() > 1 } else { matches!(tab, ToolTab::Plugin(_)) };
+        let entry = |label, kept| {
+            let command = ViewCommand::KeepToolTab { tab: tab.clone(), kept };
+            MenuEntry::new(label, Action::Command(command.into()))
+        };
+        let keep = (!is_kept).then(|| entry("Keep this tab", true));
+        let remove = removes.then(|| entry("Remove this tab", false));
+        let choose = MenuEntry::new("Choose your tabs…", Action::ListPanels);
+        keep.into_iter().chain(remove).chain([choose]).collect()
+    }
+
+    /// Lists what the tools panel can show, below its tabs.
+    pub(super) fn list_panels(&mut self) {
+        // As far left as it takes to end with the panel.
+        let below = self.below(Hit::Panels, 0);
+        self.picker = Some(Picker::panels(below, &self.view_context()));
+    }
+
+    /// Gives the panel at `index` of that list a tab, or takes it.
+    pub(super) fn toggle_panel(&mut self, index: usize) {
+        let Some(picker) = &self.picker else { return };
+        let Some(tab) = picker.panel_at(index, &self.view_context()) else { return };
+        let kept = !self.view.tool_tabs().contains(&tab);
+        self.engine.send(ViewCommand::KeepToolTab { tab, kept }.into());
     }
 
     /// Keys for the plugin's panel while it has them; Esc gives them back,

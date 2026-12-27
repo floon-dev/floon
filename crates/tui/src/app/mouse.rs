@@ -9,8 +9,7 @@ use std::{
 use crossterm::event::{KeyModifiers, MouseButton as CtButton, MouseEvent, MouseEventKind};
 use model::{Axis, PaneId, PanelKind, ProjectId, Side, TabId, Target, Tool};
 use protocol::{
-    ChangeRowKind, Command, EntryKind, FileStatus, PaneInput, PluginMarkAt, PluginMenu,
-    PluginTarget, RowKind, ViewCommand,
+    ChangeRowKind, Command, EntryKind, FileStatus, PaneInput, PluginMarkAt, RowKind, ViewCommand,
 };
 use ratatui::layout::{Position, Rect};
 use screen::{MouseAction, MouseButton, MouseInput, Scroll};
@@ -136,6 +135,7 @@ impl App {
             if let Some(picker) = &mut self.picker {
                 picker.scroll_by(delta, total, rows);
             }
+            self.settle_picker(delta >= 0);
             return;
         }
         if self.modal() {
@@ -297,6 +297,13 @@ impl App {
                 Some(Hit::PickerRow(index)) if button == CtButton::Left => {
                     self.choose_in_picker(index);
                 }
+                Some(Hit::PickerCheck(index)) if button == CtButton::Left => {
+                    self.toggle_panel(index);
+                }
+                Some(Hit::ManagePlugins) => {
+                    self.picker = None;
+                    self.open_plugins();
+                }
                 Some(Hit::FetchBranches) => self.fetch_branches(),
                 Some(Hit::BranchHistory(index)) => self.branch_history(index),
                 Some(Hit::BranchDelete(index)) => self.delete_branch(index),
@@ -309,7 +316,7 @@ impl App {
                             .map(|grab| Drag::PickerScrollbar { grab });
                     }
                 }
-                Some(Hit::Overlay | Hit::PickerRow(_)) => {}
+                Some(Hit::Overlay | Hit::PickerRow(_) | Hit::PickerCheck(_)) => {}
                 _ => self.picker = None,
             }
             return false;
@@ -490,14 +497,11 @@ impl App {
                 return false;
             }
             Hit::Shell(button) => return self.on_shell_button(button),
-            Hit::Tool(tool) => {
-                self.tools.focus(Some(tool));
-                Action::Command(ViewCommand::SelectTool { tool }.into())
-            }
-            Hit::PluginPanel(several) => {
-                self.press_plugin_panels(several);
+            Hit::ToolTab(index) => {
+                self.press_tool_tab(index);
                 return false;
             }
+            Hit::Panels => Action::ListPanels,
             Hit::Plugin(spot, part) => {
                 let at = Position::new(mouse.column, mouse.row);
                 self.on_plugin_view_press(spot, part, at);
@@ -537,6 +541,8 @@ impl App {
             }
             Hit::MenuItem(_)
             | Hit::PickerRow(_)
+            | Hit::PickerCheck(_)
+            | Hit::ManagePlugins
             | Hit::PickerScrollbar
             | Hit::FetchBranches
             | Hit::BranchHistory(_)
@@ -609,8 +615,8 @@ impl App {
                 | Hit::ResetFolders
                 | Hit::Database(_)
                 | Hit::Plugin(PluginSpot::Panel, _)
-                | Hit::PluginPanel(_)
-                | Hit::Tool(_)
+                | Hit::ToolTab(_)
+                | Hit::Panels
         );
         if !in_tools {
             self.tools.focus(None);
@@ -692,18 +698,13 @@ impl App {
                 self.shelf.toggle();
                 return false;
             }
-            ShellButton::Phone => {
-                self.open_phone();
+            ShellButton::Connect => {
+                self.open_connect();
                 return false;
             }
-            ShellButton::Plugins => {
-                self.open_plugins();
-                return false;
-            }
-            ShellButton::Join => {
-                self.open_join();
-                return false;
-            }
+            // Without any, there are only those to install.
+            ShellButton::Plugins if self.plugins.plugins.is_empty() => Action::ManagePlugins,
+            ShellButton::Plugins => Action::ListPlugins(self.here()),
         };
         self.perform(action)
     }
@@ -1189,13 +1190,14 @@ impl App {
                 };
                 self.file_menu(entry, Some(&found.root))
             }
+            Hit::ToolTab(index) => self.tool_tab_menu(index),
             Hit::ChangeRow(index) | Hit::ChangeCheck(index) => {
                 self.tools.focus(Some(Tool::Git));
                 let _ = self.tools.changes.click(index, false);
                 let Some(row) = self.tools.changes.list.rows.get(index) else { return };
                 let ChangeRowKind::File { path, status, .. } = &row.kind else { return };
                 let cwd = self.tools.files.root_containing(path).or(Some(&row.repository));
-                let of_plugins = self.file_plugin_entries(path);
+                let of_plugins = self.file_plugin_entry(path);
                 let mut entries = actions::change_menu(path, *status == FileStatus::Deleted, cwd);
                 entries.extend(of_plugins);
                 entries
@@ -1235,24 +1237,22 @@ impl App {
     }
 
     fn project_menu(&self, project: ProjectId) -> Vec<MenuEntry> {
-        let at = PluginTarget { project: Some(project), ..PluginTarget::default() };
         let mut entries = actions::project_menu(project);
-        entries.extend(self.plugin_page_entries(project));
-        entries.extend(self.plugin_entries(PluginMenu::Project, &at));
+        entries.extend(self.project_plugin_entry(project));
         entries
     }
 
     /// `only` is the terminal of a tab with one.
     fn tab_menu(&self, tab: TabId, only: Option<PaneId>) -> Vec<MenuEntry> {
         let mut entries = actions::tab_menu(tab, only.map(|pane| (pane, self.offers(pane))));
-        entries.extend(only.into_iter().flat_map(|pane| self.pane_plugin_entries(pane)));
+        entries.extend(only.and_then(|pane| self.pane_plugin_entry(pane)));
         entries
     }
 
     fn pane_menu(&self, pane: PaneId) -> Vec<MenuEntry> {
         let selected = self.selection.is_some_and(|s| s.pane == pane && !s.is_empty());
         let mut entries = actions::pane_menu(pane, selected, self.alone(pane), self.offers(pane));
-        entries.extend(self.pane_plugin_entries(pane));
+        entries.extend(self.pane_plugin_entry(pane));
         entries
     }
 }

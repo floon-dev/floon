@@ -705,6 +705,21 @@ export interface Methods {
     view: string;
   }; result: Done };
   /**
+   * Keeps a tab for something in the tools panel, or removes its tab. It can still be shown then, and has a tab as long as it shows.
+   * Needs the right `workspace`.
+   */
+  "view.keep_tool_tab": { params: {
+    kept: boolean;
+    tab: ToolTab;
+  }; result: Done };
+  /**
+   * Remembers what the user opened or ran of a plugin, to offer it first.
+   * Needs the right `workspace`.
+   */
+  "view.use_plugin": { params: {
+    used: PluginUse;
+  }; result: Done };
+  /**
    * Shows, hides or resizes a panel.
    * Needs the right `workspace`.
    */
@@ -3994,6 +4009,17 @@ export type PluginState = {
 /** How something is meant; each interface has its look for it. */
 export type PluginTone = "plain" | "quiet" | "good" | "warning" | "bad" | "busy";
 
+/** Something of a plugin the user opened or ran. */
+export type PluginUse = {
+  view: PluginView;
+} | {
+  command: {
+    /** Its id within the plugin. */
+    command: string;
+    plugin: PluginId;
+  };
+};
+
 /** What a setting is set to. */
 export type PluginValue = boolean | number | string;
 
@@ -4784,6 +4810,11 @@ export type Tool = "files" | "git" | "database" | "plugin";
 /** How a tool call went. */
 export type ToolState = "done" | "failed" | "running" | "denied";
 
+/** Something the tools panel can have a tab for. */
+export type ToolTab = "files" | "git" | "database" | {
+  plugin: PluginView;
+};
+
 /** An event a client subscribes to, by its method's name. */
 export type Topic = "workspace.changed" | "workspace.activity" | "workspace.overview" | "agent.attention" | "agent.sessions" | "git.busy" | "sharing.changed" | "sharing.joined" | "sharing.shared" | "sharing.unshared" | "sync.changed" | "device.changed" | "visit.changed" | "update.changed" | "plugin.changed" | "plugin.notice" | "database.edits" | "screenshot.changed" | "floon.failed" | "floon.problem";
 
@@ -4981,6 +5012,8 @@ export type View = {
   panels?: Array<Panel>;
   /** The plugin's panel it shows, or showed last. */
   plugin_panel?: PluginView | null;
+  /** What the user used of plugins, the latest first. */
+  plugin_uses?: Array<PluginUse>;
   /**
    * The panes of each tab in the order they last had the focus, the
    * latest last: closing the focused pane gives it back to the one
@@ -4995,6 +5028,8 @@ export type View = {
   recent_tabs?: Record<string, Array<TabId>>;
   /** What the tools panel shows. */
   tool?: Tool;
+  /** The tabs the user keeps in the tools panel, in order. */
+  tool_tabs?: Array<ToolTab>;
 };
 
 /**
@@ -5056,6 +5091,17 @@ export type ViewCommand = {
     plugin: PluginId;
     /** Its id within the plugin. */
     view: string;
+  };
+} | {
+  method: "view.keep_tool_tab";
+  params: {
+    kept: boolean;
+    tab: ToolTab;
+  };
+} | {
+  method: "view.use_plugin";
+  params: {
+    used: PluginUse;
   };
 } | {
   method: "view.set_folder_expanded";

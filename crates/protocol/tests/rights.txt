@@ -73,6 +73,8 @@ view.group_changes_by_folder             yes            | -     -     -
 view.set_hiding                          yes            | -     -     -
 view.select_tool                         yes            | -     -     -
 view.select_plugin_panel                 yes            | -     -     -
+view.keep_tool_tab                       yes            | -     -     -
+view.use_plugin                          yes            | -     -     -
 view.update_panel                        yes            | -     -     -
 terminal.input key                       yes            | -     yes   -
 terminal.input mouse                     yes            | -     yes   -

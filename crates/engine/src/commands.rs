@@ -151,6 +151,14 @@ fn apply_view(
             view.select_plugin_panel(panel);
             Ok(())
         }
+        ViewCommand::KeepToolTab { tab, kept } => {
+            view.keep_tool_tab(tab, kept);
+            Ok(())
+        }
+        ViewCommand::UsePlugin { used } => {
+            view.use_plugin(used);
+            Ok(())
+        }
         ViewCommand::SetFolderExpanded { folder, expanded } => {
             view.set_folder_expanded(folder, expanded);
             Ok(())

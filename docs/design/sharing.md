@@ -136,7 +136,8 @@ is away, and keeps to what the relay takes. Interfaces get the state and
 the screens watched through floon's protocol. Only the first floon window
 joins.
 
-- **Joining.** *Join* in the status bar, paste the link, then the name
+- **Joining.** *Connect › Join someone's session* in the status
+  bar, paste the link, then the name
   the first time. While the owner decides, the dialog shows the code;
   a refusal or a link run out says so there. A QR code does not help
   between two computers.

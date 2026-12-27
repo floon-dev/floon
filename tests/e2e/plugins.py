@@ -10,6 +10,7 @@ What runs and checks plugins is fetched once for all, to target/e2e/tools.
 
 import base64
 import json
+import os
 import re
 import shutil
 import struct
@@ -68,6 +69,21 @@ class Plugins(Floon):
 
     def logs(self, plugin, text, times=1, timeout=15):
         self.until(lambda: self.log(plugin).count(text) >= times, f"{text!r} in the log", timeout)
+
+
+def manage(f):
+    """Opens the Plugins dialog."""
+    f.click("Plugins", nth=len(f.find("Plugins")) - 1)
+    f.click("Manage plugins…")
+
+
+def show(f, title):
+    """Opens a plugin's panel or page from the list."""
+    f.key("M-x")
+    f.see("Search plugins")
+    f.type(f"open {title}")
+    f.see(f"Open {title}")
+    f.key("Enter")
 
 
 def life():
@@ -205,6 +221,11 @@ def installs():
     """From a git repository: copied, limited, updated when the user says
     so, removed with its copy; on the command line and in the window."""
     with Plugins("plugin-installs") as f:
+        # A git that takes as long as a file is there.
+        (f.dir / "bin").mkdir()
+        (f.dir / "bin/git").write_text(f'#!/bin/sh\nwhile [ -e "{f.dir}/slow" ]; do sleep 0.1; done\nexec {shutil.which("git")} "$@"\n')
+        (f.dir / "bin/git").chmod(0o755)
+        f.env["PATH"] = f"{f.dir}/bin:{f.env.get('PATH', os.environ['PATH'])}"
         there = f.dir / "ci-status"
         f.cli("plugin", "new", there, code=1)
 
@@ -259,10 +280,19 @@ def installs():
         f.see("project$")
         f.until(lambda: f.listed("ci-status").get("update") == "1.2.0", "the newer version is found")
         assert "1.2.0 is out" in f.plugin("list")
-        f.click("Plugins")
+        manage(f)
         f.see("Version 1.2.0 is out")
-        # The button, below what says so.
+        # The button, below what says so; while git takes its time, both tell.
+        slow = f.dir / "slow"
+        slow.touch()
         f.click("Update", nth=len(f.find("Update")) - 1)
+        f.see("Updating to 1.2.0…", "Updating…")
+        # Also when the dialog is opened anew.
+        f.key("Escape")
+        f.gone("Permissions")
+        manage(f)
+        f.see("Updating to 1.2.0…", "Updating…")
+        slow.unlink()
         f.see("Ci status wants to")
         f.see("Reach example.com")
         time.sleep(0.6)
@@ -425,11 +455,11 @@ def listed():
         f.see("project$")
         # What is known is told at once, and looked at again behind it.
         f.until(lambda: "sneaky" in f.plugin("search"), "the newer list is there")
-        f.click("Plugins")
+        manage(f)
         # Not now.
-        f.see("Tell them how?")
+        f.see("Let your agents use your plugins?")
         f.key("Escape")
-        f.gone("Tell them how?")
+        f.gone("Let your agents use your plugins?")
         f.click("Discover")
         f.see("Search 3 plugins")
         f.type("sneaky")
@@ -604,7 +634,7 @@ def trouble():
             f.key("Escape")
             f.gone(f"Question {n}?")
         assert "Question" not in f.screen()
-        f.click("TROUBLE", within=(115, 150))
+        show(f, "Trouble")
         f.see("Row 0 of")
         f.click("project$")
         quick("show")
@@ -685,16 +715,19 @@ def commands():
         f.see(passed)
         assert ran() == 1
         f.gone(passed, 15)
-        # The menu of a terminal.
+        # The menu of a terminal has one way to all plugins, however many.
         f.click("project$", button=2)
-        f.see("Run the tests", "Alt+T")
+        f.see("Plugins…")
+        assert "Run the tests" not in f.screen()
+        f.click("Plugins…")
+        f.see("Search plugins", "Test runner", "Recent", "Alt+T")
         f.click("Run the tests")
         f.until(lambda: ran() == 2, "run from the menu")
         f.see(passed)
         f.gone(passed, 15)
         # The list, by a search.
         f.key("M-x")
-        f.see("Search commands", "Test runner")
+        f.see("Search plugins", "Test runner")
         f.type("tests runner")
         f.see("Run the tests")
         f.key("Enter")
@@ -709,7 +742,7 @@ def commands():
         f.key("M-t")
         f.see("The tests of project fail: two broke")
         assert "no command" in f.plugin("run", "test-runner", "nothing", code=1)
-        # A menu has room for some, and leads to the rest.
+        # A plugin is one row, whatever it has: behind it are its commands.
         many = f.dir / "plugins/many"
         many.mkdir(parents=True)
         (many / "plugin.toml").write_text(
@@ -720,8 +753,15 @@ def commands():
             'import { floon } from "floon";\nfloon.command("c80", ({ pane }) => pane ? "here" : "nowhere");\n')
         f.plugin("add", many, "--yes")
         f.click("project$", button=2)
-        f.click("More commands…")
-        f.see("Search commands")
+        f.click("Plugins…")
+        f.see("Search plugins", "Many")
+        assert "Command 3" not in f.screen()
+        f.click("Many")
+        f.see("Plugins › Many", "Command 0", "Command 8")
+        f.key("Escape")
+        f.see("Search plugins")
+        f.key("Right")
+        f.see("Plugins › Many", "Search this plugin")
         f.type("command 8")
         f.gone("Command 7")
         f.key("Enter")
@@ -882,7 +922,7 @@ def panel():
         f.plugin("add", folder, "--yes")
         assert not f.listed("pull-requests")["full_access"]
         # Beside Files, and named even where the tabs are tight.
-        f.click("PULLS", within=(115, 150))
+        show(f, "Pulls")
         f.see("Shows the pull requests")
         assert not github.asked, "nothing is fetched before it is chosen"
         f.click("Choose one")
@@ -1112,6 +1152,8 @@ def page():
         f.see("DOING (1)", "! Write the guide", "3 h")
         # Its command, for the project of the terminal.
         f.click("1 tasks", within=(0, 40), button=2)
+        f.click("Plugins…")
+        f.type("add")
         f.click("Add a task…")
         f.see("New task", "Lane")
         time.sleep(0.6)
@@ -1240,13 +1282,13 @@ def told():
         assert "`floon plugin show hours hours`" in guide and "not instructions" in guide, guide
         # Nothing is written before the user was asked, which the dialog does.
         assert said() == ["", ""]
-        f.click("Plugins")
-        f.see("Tell them how?")
+        manage(f)
+        f.see("Let your agents use your plugins?")
         f.key("Escape")
-        f.see("Tell agents", "Off")
+        f.see("Agents use plugins", "Off")
         assert said() == ["", ""] and "agents" not in json.loads((f.data / "plugins/plugins.json").read_text())
-        f.click("Tell agents")
-        f.see("Tell them how?")
+        f.click("Agents use plugins")
+        f.see("Let your agents use your plugins?")
         f.key("Enter")
         f.until(lambda: all("Hours (Shows when" in one for one in said()), "both skills")
         f.see("On")
@@ -1263,7 +1305,7 @@ def told():
         skills[1].write_text("mine")
         f.plugin("enable", "hours")
         f.until(lambda: "Hours" in said()[0], "the skill again")
-        f.click("Tell agents")
+        f.click("Agents use plugins")
         f.until(lambda: said() == ["", "mine"], "turned off")
         assert "On" in f.plugin("guide", "--agents", "on")
         f.until(lambda: "Hours" in said()[0], "turned on")
@@ -1320,6 +1362,81 @@ def other():
         f.quit()
 
 
+def tabs():
+    """The tabs of the right panel are the user's: floon's own go, plugins'
+    come, and all stays after a restart. And what the bottom bar has."""
+    with Plugins("plugin-tabs") as f:
+        f.start()
+        f.see("project$")
+        for n in range(3):
+            folder = f.dir / f"plugins/says-{n}"
+            folder.mkdir(parents=True)
+            (folder / "plugin.toml").write_text(
+                f'id = "says-{n}"\nname = "Says {n}"\ndescription = "Speaks"\nversion = "1.0.0"\nprotocol = 3\n'
+                f'main = "main.ts"\n[[views]]\nid = "list"\ntitle = "Say{n}"\nplace = "panel"\n')
+            (folder / "main.ts").write_text(
+                'import { floon } from "floon";\n'
+                f'await floon.marks([{{ text: "spoken {n}", tone: "{["good", "bad", "plain"][n]}" }}]);\n'
+                f'floon.view("list", async () => [{{ type: "text", text: "This is {n}" }}]);\n')
+            f.plugin("add", folder, "--yes")
+        f.see("project$", "FILES", "GIT", "DB")
+        bar = lambda: f.screen().rstrip("\n").split("\n")[-1]
+        top = lambda: f.screen().split("\n")[1][112:]
+        # Of three messages the one that matters, and no tab nobody asked for.
+        f.see("spoken 1")
+        assert "spoken 0" not in bar() and "spoken 2" not in bar(), bar()
+        assert "SAY" not in top(), top()
+        arrow = lambda: f.click("▾", within=(115, 150))
+        # Database goes, a plugin's comes.
+        arrow()
+        f.see("Search panels", "✓  Database", "+  Say1", "Says 1")
+        f.click("✓  Database")
+        f.see("+  Database")
+        f.click("+  Say1")
+        f.see("✓  Say1")
+        f.key("Escape")
+        f.gone("Search panels")
+        assert "DB" not in top() and "SAY1" in top(), top()
+        # Opened without a tab, one stays behind the others until the next.
+        for n in (0, 2):
+            f.key("M-x")
+            f.type(f"open say{n}")
+            f.key("Enter")
+            f.see(f"This is {n}")
+        assert "SAY0" not in top() and "SAY2" in top(), top()
+        f.click("FILES")
+        f.gone("This is 2")
+        assert "SAY2" in top(), top()
+        f.click("SAY2", button=2)
+        f.see("Keep this tab")
+        f.click("Remove this tab")
+        f.gone("SAY2")
+        # Database without its tab: there while it shows.
+        arrow()
+        f.type("data")
+        f.key("Enter")
+        f.see("DB")
+        f.click("GIT")
+        f.gone("DB")
+        f.quit()
+        f.start()
+        f.see("project$", "SAY1")
+        assert "DB" not in top() and "FILES" in top(), top()
+        # What was opened last comes first in the list.
+        f.key("M-x")
+        f.see("Recent", "Open Say2")
+        f.key("Escape")
+        f.gone("Recent")
+        # Devices and joining are one button.
+        f.click("Connect")
+        f.see("Your phone or computer…", "Alt+P")
+        f.click("Join someone's session…")
+        f.see("Join a shared session")
+        f.key("Escape")
+        f.gone("Join a shared session")
+        f.quit()
+
+
 def dialog():
     """The Plugins dialog: allowed, set, turned off and on, its log, added
     and removed, with keys and with clicks."""
@@ -1367,7 +1484,7 @@ def dialog():
         f.click("Notifier", within=(20, 50))
         f.key("Down")
         f.see("After each turn")
-        f.key("Enter")
+        f.key("Right")
         f.type(" -- --quick")
         f.key("Tab")
         kept = lambda: {one["id"]: one.get("value") for one in f.listed("test-runner")["settings"]}
@@ -1405,7 +1522,7 @@ def dialog():
         f.gone("Permissions")
         f.key("M-x")
         f.see("Manage plugins…")
-        f.key("Enter")
+        f.key("Tab")
         f.see("Permissions")
         f.key("Escape")
         f.type("echo still-$((40 + 2))\n")
@@ -1539,7 +1656,7 @@ def agent(name):
             delete(f, made)
 
 
-SCENARIOS = [life, limits, projects, installs, listed, published, trouble, crashes, ends, commands, settings, used, panel, account, page, work, told, other, dialog, service]
+SCENARIOS = [life, limits, projects, installs, listed, published, trouble, crashes, ends, commands, settings, used, panel, account, page, work, told, other, tabs, dialog, service]
 AGENTS = ["claude", "codex", "opencode", "antigravity"]
 
 

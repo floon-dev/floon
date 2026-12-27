@@ -13,7 +13,10 @@ use crate::{
     hit::PluginSpot,
     input,
     views::{
-        empty::Starters, file_search::SearchKey, picker::Choice, tab_switcher::TabSwitcher,
+        empty::Starters,
+        file_search::SearchKey,
+        picker::{Choice, Entry, Picker},
+        tab_switcher::TabSwitcher,
         toast::ToastKind,
     },
 };
@@ -427,11 +430,26 @@ impl App {
             picker.selected = picker.lit(hover);
             picker.move_selection(delta, total, rows);
             self.keys_lead = true;
+            self.settle_picker(delta > 0);
             return;
         }
         let index = picker.lit(hover);
         let branches = matches!(picker.of, Choice::Branch(_));
+        let unsearched = picker.query.value().is_empty();
         match key.code {
+            KeyCode::Esc | KeyCode::Left | KeyCode::Backspace
+                if picker.is_inside() && (unsearched || key.code == KeyCode::Esc) =>
+            {
+                self.leave_plugin();
+            }
+            KeyCode::Right if unsearched => {
+                self.enter_plugin(index);
+            }
+            KeyCode::Tab if matches!(picker.of, Choice::Panels(_)) => self.toggle_panel(index),
+            KeyCode::Tab if matches!(picker.of, Choice::Plugins(_)) => {
+                self.picker = None;
+                self.open_plugins();
+            }
             KeyCode::Esc => self.picker = None,
             KeyCode::Enter => self.choose_in_picker(index),
             KeyCode::Char('l') if branches && key.modifiers == KeyModifiers::CONTROL => {
@@ -440,7 +458,8 @@ impl App {
             _ => {
                 let before = picker.query.value().to_owned();
                 let typed = picker.query.handle_key(key);
-                if picker.query.value() != before {
+                let searched = picker.query.value() != before;
+                if searched {
                     picker.reset();
                 }
                 // Delete with nothing after the cursor to delete deletes
@@ -448,7 +467,64 @@ impl App {
                 if !typed && branches && key.code == KeyCode::Delete {
                     self.delete_branch(index);
                 }
+                if searched {
+                    self.settle_picker(true);
+                }
             }
+        }
+    }
+
+    /// Goes into the plugin at `index` of the list, for what it does; whether
+    /// it does several things.
+    fn enter_plugin(&mut self, index: usize) -> bool {
+        let ctx = self.view_context();
+        let Some(picker) = &self.picker else { return false };
+        let one = picker.plugin_action(index, &ctx).is_some();
+        let Some(plugin) = picker.plugin_at(index, &ctx).filter(|_| !one) else { return false };
+        if let Some(picker) = &mut self.picker {
+            picker.go_into(Some(plugin));
+        }
+        let (total, _) = self.picker_size();
+        if let Some(picker) = &mut self.picker {
+            picker.grow(total);
+        }
+        self.settle_picker(true);
+        true
+    }
+
+    /// Back to the list of all plugins, on the one that was gone into.
+    fn leave_plugin(&mut self) {
+        let Some(plugin) = self.picker.as_mut().and_then(Picker::go_back) else { return };
+        let (total, rows) = self.picker_size();
+        let ctx = self.view_context();
+        let Some(picker) = &self.picker else { return };
+        let is_it = |index: &usize| picker.plugin_at(*index, &ctx).as_ref() == Some(&plugin);
+        let at = (0..total).find(is_it).and_then(|at| isize::try_from(at).ok());
+        if let Some(picker) = &mut self.picker {
+            picker.move_selection(at.unwrap_or(0), total, rows);
+        }
+        self.settle_picker(true);
+    }
+
+    /// Keeps the picker within its list, which may have changed.
+    pub(super) fn clamp_picker(&mut self) {
+        let (total, rows) = self.picker_size();
+        if let Some(picker) = &mut self.picker {
+            picker.clamp(total, rows);
+        }
+        self.settle_picker(true);
+    }
+
+    /// Takes the picker's row on from a heading.
+    pub(super) fn settle_picker(&mut self, forward: bool) {
+        let Some(picker) = &self.picker else { return };
+        if !matches!(picker.of, Choice::Plugins(_)) {
+            return;
+        }
+        let ctx = self.view_context();
+        let choices: Vec<_> = picker.entries(&ctx).iter().map(Entry::is_choice).collect();
+        if let Some(picker) = &mut self.picker {
+            picker.settle(forward, &choices);
         }
     }
 
@@ -469,6 +545,10 @@ impl App {
             self.open_continue(project, &version);
             return;
         }
+        if self.enter_plugin(index) {
+            return;
+        }
+        let Some(picker) = &self.picker else { return };
         if let Some(action) = picker.plugin_action(index, &self.view_context()) {
             self.picker = None;
             self.perform(action);

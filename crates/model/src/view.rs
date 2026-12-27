@@ -13,7 +13,9 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, PaneId, PluginView, Project, ProjectId, Result, Tab, TabId, Workspace};
+use crate::{
+    Error, PaneId, PluginId, PluginView, Project, ProjectId, Result, Tab, TabId, Workspace,
+};
 
 /// Screen edge a panel is docked to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
@@ -70,6 +72,48 @@ impl Tool {
     pub const ALL: [Self; 3] = [Self::Files, Self::Git, Self::Database];
 }
 
+/// Something the tools panel can have a tab for.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolTab {
+    Files,
+    Git,
+    Database,
+    /// A plugin's panel.
+    Plugin(PluginView),
+}
+
+impl ToolTab {
+    /// floon's own, in the order of their tabs.
+    pub const OWN: [Self; 3] = [Self::Files, Self::Git, Self::Database];
+
+    #[must_use]
+    pub fn tool(&self) -> Tool {
+        match self {
+            Self::Files => Tool::Files,
+            Self::Git => Tool::Git,
+            Self::Database => Tool::Database,
+            Self::Plugin(_) => Tool::Plugin,
+        }
+    }
+}
+
+/// Something of a plugin the user opened or ran.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginUse {
+    /// A panel or a page.
+    View(PluginView),
+    Command {
+        plugin: PluginId,
+        /// Its id within the plugin.
+        command: String,
+    },
+}
+
+/// How many of the plugins' things used last are remembered.
+const RECENT_USES: usize = 8;
+
 /// A docked panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Panel {
@@ -121,6 +165,12 @@ pub struct View {
     /// The plugin's panel it shows, or showed last.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     plugin_panel: Option<PluginView>,
+    /// The tabs the user keeps in the tools panel, in order.
+    #[serde(default = "default_tool_tabs")]
+    tool_tabs: Vec<ToolTab>,
+    /// What the user used of plugins, the latest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    plugin_uses: Vec<PluginUse>,
     /// Folders of the file browser unfolded or folded by the user; others
     /// are as by default.
     #[serde(default)]
@@ -145,11 +195,17 @@ impl Default for View {
             panels: default_panels(),
             tool: Tool::default(),
             plugin_panel: None,
+            tool_tabs: default_tool_tabs(),
+            plugin_uses: Vec::new(),
             folders: BTreeMap::new(),
             hiding: false,
             changes_by_folder: false,
         }
     }
+}
+
+fn default_tool_tabs() -> Vec<ToolTab> {
+    ToolTab::OWN.to_vec()
 }
 
 fn default_panels() -> Vec<Panel> {
@@ -300,6 +356,31 @@ impl View {
         self.plugin_panel.as_ref()
     }
 
+    /// What the user keeps a tab for in the tools panel, in order. Another
+    /// has one while it shows, and the plugin's panel opened last until
+    /// another one is.
+    #[must_use]
+    pub fn tool_tabs(&self) -> &[ToolTab] {
+        &self.tool_tabs
+    }
+
+    /// What the tools panel shows, as its tab.
+    #[must_use]
+    pub fn tool_tab(&self) -> ToolTab {
+        match (self.tool, &self.plugin_panel) {
+            (Tool::Git, _) => ToolTab::Git,
+            (Tool::Database, _) => ToolTab::Database,
+            (Tool::Plugin, Some(panel)) => ToolTab::Plugin(panel.clone()),
+            (Tool::Files | Tool::Plugin, _) => ToolTab::Files,
+        }
+    }
+
+    /// What the user used of plugins, the latest first.
+    #[must_use]
+    pub fn plugin_uses(&self) -> &[PluginUse] {
+        &self.plugin_uses
+    }
+
     /// Whether the file browser shows what `folder` contains; `default`
     /// tells whether it does until the user unfolds or folds it.
     #[must_use]
@@ -317,6 +398,49 @@ impl View {
     pub fn select_plugin_panel(&mut self, panel: PluginView) {
         self.tool = Tool::Plugin;
         self.plugin_panel = Some(panel);
+    }
+
+    /// Keeps a tab for `tab`, or has none any more: floon's own come first,
+    /// plugins' after them as they were added. The last one kept stays, and
+    /// what shows goes with its tab.
+    pub fn keep_tool_tab(&mut self, tab: ToolTab, kept: bool) {
+        let at = self.tool_tabs.iter().position(|known| *known == tab);
+        if kept {
+            if at.is_none() {
+                let place = |tab: &ToolTab| ToolTab::OWN.iter().position(|own| own == tab);
+                let new = place(&tab).unwrap_or(usize::MAX);
+                let before = |known: &&ToolTab| place(known).unwrap_or(usize::MAX) <= new;
+                let at = self.tool_tabs.iter().take_while(before).count();
+                self.tool_tabs.insert(at, tab);
+            }
+            return;
+        }
+        if at.is_some() && self.tool_tabs.len() == 1 {
+            return;
+        }
+        if let Some(at) = at {
+            self.tool_tabs.remove(at);
+        }
+        if self.tool_tab() == tab {
+            // The one that takes its place.
+            let next = at.unwrap_or(usize::MAX).min(self.tool_tabs.len() - 1);
+            match self.tool_tabs[next].clone() {
+                ToolTab::Plugin(panel) => self.select_plugin_panel(panel),
+                own => self.select_tool(own.tool()),
+            }
+        }
+        if let ToolTab::Plugin(panel) = &tab
+            && self.plugin_panel.as_ref() == Some(panel)
+        {
+            self.plugin_panel = None;
+        }
+    }
+
+    /// Remembers what the user used of a plugin.
+    pub fn use_plugin(&mut self, used: PluginUse) {
+        self.plugin_uses.retain(|known| *known != used);
+        self.plugin_uses.insert(0, used);
+        self.plugin_uses.truncate(RECENT_USES);
     }
 
     pub fn set_folder_expanded(&mut self, folder: PathBuf, expanded: bool) {
@@ -501,6 +625,9 @@ impl View {
     /// Forgets what no longer exists in `workspace`, and restores the
     /// panels a hand-edited file lost.
     pub fn prune(&mut self, workspace: &Workspace) {
+        if self.tool_tabs.is_empty() {
+            self.tool_tabs = default_tool_tabs();
+        }
         if self.active_project.is_some_and(|id| workspace.project(id).is_none()) {
             self.active_project = workspace.projects.first().map(|project| project.id);
         }
@@ -574,6 +701,64 @@ mod tests {
         let mut view = View::default();
         view.select_project(&workspace, project).unwrap();
         (workspace, view, project)
+    }
+
+    #[test]
+    fn the_user_chooses_the_tabs_of_the_tools_panel() {
+        let panel = |id: &str| PluginView { plugin: PluginId(id.into()), view: "p".into() };
+        let of = |id: &str| ToolTab::Plugin(panel(id));
+        let mut view = View::default();
+        view.keep_tool_tab(of("ci"), true);
+        view.keep_tool_tab(of("tests"), true);
+        view.keep_tool_tab(ToolTab::Git, false);
+        view.keep_tool_tab(ToolTab::Database, false);
+        assert_eq!(view.tool_tabs(), [ToolTab::Files, of("ci"), of("tests")]);
+        // floon's own go back to their place.
+        view.keep_tool_tab(ToolTab::Git, true);
+        assert_eq!(view.tool_tabs(), [ToolTab::Files, ToolTab::Git, of("ci"), of("tests")]);
+        // What shows goes with its tab; one without a tab shows all the same.
+        view.select_plugin_panel(panel("ci"));
+        view.keep_tool_tab(of("ci"), false);
+        assert_eq!(view.tool_tab(), of("tests"));
+        view.select_tool(Tool::Database);
+        assert_eq!(view.tool_tab(), ToolTab::Database);
+        for tab in [ToolTab::Files, ToolTab::Git, of("tests")] {
+            view.keep_tool_tab(tab, false);
+        }
+        assert_eq!(view.tool_tabs(), [of("tests")], "the last one stays");
+    }
+
+    #[test]
+    fn a_plugins_panel_without_a_tab_is_remembered_until_removed() {
+        let panel = PluginView { plugin: PluginId("ci".into()), view: "p".into() };
+        let mut view = View::default();
+        view.select_plugin_panel(panel.clone());
+        view.select_tool(Tool::Git);
+        assert_eq!(view.plugin_panel(), Some(&panel));
+        view.keep_tool_tab(ToolTab::Plugin(panel.clone()), false);
+        assert_eq!((view.plugin_panel(), view.tool_tab()), (None, ToolTab::Git));
+        // Also while it shows.
+        view.select_plugin_panel(panel.clone());
+        view.keep_tool_tab(ToolTab::Plugin(panel), false);
+        assert_eq!((view.plugin_panel(), view.tool_tab()), (None, ToolTab::Database));
+    }
+
+    #[test]
+    fn a_view_an_older_floon_saved_has_the_tabs_it_had() {
+        let view: View = serde_json::from_str(r#"{"tool": "git"}"#).unwrap();
+        assert_eq!(view.tool_tabs(), ToolTab::OWN);
+    }
+
+    #[test]
+    fn what_was_used_last_comes_first() {
+        let used = |id: usize| PluginUse::Command {
+            plugin: PluginId("a".into()),
+            command: id.to_string(),
+        };
+        let mut view = View::default();
+        (0..12).chain([9]).for_each(|id| view.use_plugin(used(id)));
+        assert_eq!(view.plugin_uses()[..3], [used(9), used(11), used(10)]);
+        assert_eq!(view.plugin_uses().len(), RECENT_USES);
     }
 
     #[test]
