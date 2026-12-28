@@ -77,7 +77,7 @@ pub enum Source {
     },
 }
 
-/// Where counting the rows is, to go to the last.
+/// Where counting the rows is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Counting {
     No,
@@ -162,9 +162,9 @@ pub struct Grid {
     rows: ListScroll,
     /// The selected cell's value, while it is shown whole.
     value: Option<ValueView>,
-    /// Going to the last row, which is not known yet: the rows are
-    /// counted, and then it goes there.
-    to_end: Counting,
+    counting: Counting,
+    /// Whether to go to the last row once they are counted.
+    to_last: bool,
     /// The selected column moved: the next frame scrolls to it.
     reveal_column: bool,
     /// The sideways scrollbar of the last frame, while the columns are
@@ -207,7 +207,8 @@ impl Grid {
             left: 0,
             rows: ListScroll::default(),
             value: None,
-            to_end: Counting::No,
+            counting: Counting::No,
+            to_last: false,
             reveal_column: true,
             sideways: None,
             released: Vec::new(),
@@ -246,7 +247,8 @@ impl Grid {
         self.row = 0;
         self.rows.reset();
         self.value = None;
-        self.to_end = Counting::No;
+        self.counting = Counting::No;
+        self.to_last = false;
         if let Some(editing) = &mut self.editing {
             editing.editor = None;
         }
@@ -385,8 +387,8 @@ impl Grid {
             }
         }
         let statement = matches!(self.source, Source::Statement { .. });
-        if self.to_end == Counting::Wanted {
-            self.to_end = Counting::Asked;
+        if self.counting == Counting::Wanted {
+            self.counting = Counting::Asked;
             wanted.push(self.request(Want::Count));
         }
         if statement && !self.asked.is_empty() {
@@ -556,16 +558,36 @@ impl Grid {
         self.chunks.retain(|chunk, _| chunk.abs_diff(around) <= KEEP);
     }
 
-    /// The count asked for to go to the last row, none if it failed: it
-    /// goes there, if still asked.
+    /// Whether how many rows there are is not known yet, but can be.
+    #[must_use]
+    pub fn can_count(&self) -> bool {
+        self.end.is_none()
+            && self.counting == Counting::No
+            && !self.columns.is_empty()
+            && self.error.is_none()
+    }
+
+    /// Counts the rows, unless their number is known or on its way.
+    fn count(&mut self) {
+        if self.can_count() {
+            self.counting = Counting::Wanted;
+        }
+    }
+
+    /// The rows counted, none if that failed: it goes to the last one, if
+    /// still asked to.
     fn counted(&mut self, rows: Option<u64>) {
-        if self.to_end != Counting::Asked {
+        if self.counting != Counting::Asked {
             return;
         }
-        self.to_end = Counting::No;
+        self.counting = Counting::No;
+        let to_last = std::mem::take(&mut self.to_last);
         let Some(rows) = rows else { return };
         self.end = Some(rows);
         self.known = rows;
+        if !to_last {
+            return;
+        }
         let shown = usize::try_from(rows).unwrap_or(usize::MAX).saturating_add(self.added());
         self.row = shown.saturating_sub(1);
         self.rows.reveal();
@@ -646,7 +668,7 @@ impl Grid {
             return outcome;
         }
         let page = isize::try_from(self.rows.page()).unwrap_or(1);
-        self.to_end = Counting::No;
+        self.to_last = false;
         match key.code {
             KeyCode::Up => self.move_to(-1, 0),
             KeyCode::Down => self.move_to(1, 0),
@@ -657,9 +679,8 @@ impl Grid {
             KeyCode::Home if ctrl => self.move_to(isize::MIN, 0),
             KeyCode::End if ctrl => {
                 self.move_to(isize::MAX, 0);
-                if self.end.is_none() && !self.columns.is_empty() {
-                    self.to_end = Counting::Wanted;
-                }
+                self.to_last = self.end.is_none();
+                self.count();
             }
             KeyCode::Home => self.move_to(0, isize::MIN),
             KeyCode::End => self.move_to(0, isize::MAX),
@@ -696,6 +717,7 @@ impl Grid {
             }
         }
         match hit {
+            SheetHit::Count => self.count(),
             SheetHit::Header(column) => {
                 self.column = column;
                 return self.sort(column);
@@ -901,7 +923,8 @@ impl Grid {
             (None, Some(estimate)) if estimate >= self.known => format!("~{}", grouped(estimate)),
             (None, _) => format!("{}+", grouped(self.known)),
         };
-        format!("{}–{} of {of}", grouped(first), grouped(last.min(total)))
+        let counting = if self.counting == Counting::No { "" } else { "Counting…  " };
+        format!("{counting}{}–{} of {of}", grouped(first), grouped(last.min(total)))
     }
 }
 
@@ -1302,6 +1325,40 @@ mod tests {
         grid.key(KeyEvent::new(KeyCode::End, KeyModifiers::CONTROL));
         assert_eq!(grid.row, 29);
         assert_eq!(grid.key(KeyEvent::from(KeyCode::Char('c'))), GridOutcome::Copy("29".into()));
+    }
+
+    #[test]
+    fn counts_the_rows_when_asked_and_stays_where_it_is() {
+        let mut grid = table();
+        let asked = grid.requests();
+        assert!(!grid.can_count(), "nothing is read yet");
+        grid.answer(asked[0].generation, Want::Chunk(0), &rows(page(0, CHUNK, true)));
+        assert!(grid.can_count());
+        grid.click(SheetHit::Count, false);
+        assert!(grid.position().starts_with("Counting…  1–"), "{}", grid.position());
+        assert!(!grid.can_count(), "once at a time");
+        let asked = grid.requests();
+        let count = asked.iter().find(|asked| asked.want == Want::Count).expect("asked");
+        // Keys on the way do not stop it.
+        grid.key(KeyEvent::from(KeyCode::Down));
+        let reply = DatabaseReply::Count { rows: 70_000, cursor: None };
+        grid.answer(count.generation, Want::Count, &reply);
+        assert_eq!((grid.row, grid.end), (1, Some(70_000)));
+        assert!(grid.position().ends_with("of 70,000"), "{}", grid.position());
+        assert!(!grid.can_count());
+    }
+
+    #[test]
+    fn a_count_that_fails_can_be_asked_again() {
+        let mut grid = table();
+        let asked = grid.requests();
+        grid.answer(asked[0].generation, Want::Chunk(0), &rows(page(0, CHUNK, true)));
+        grid.key(KeyEvent::new(KeyCode::End, KeyModifiers::CONTROL));
+        let asked = grid.requests();
+        let count = asked.iter().find(|asked| asked.want == Want::Count).expect("asked");
+        let reply = DatabaseReply::Failed { message: "too slow".into() };
+        grid.answer(count.generation, Want::Count, &reply);
+        assert!(grid.can_count());
     }
 
     #[test]

@@ -51,6 +51,7 @@ pub mod status_bar;
 pub mod sync;
 pub mod tab_drag;
 pub mod tab_switcher;
+pub mod table_info;
 pub mod table_view;
 pub mod text;
 pub mod toast;

@@ -834,7 +834,7 @@ pub fn render(
         Rect { y: split_y + 1, height: shared.bottom().saturating_sub(split_y + 1), ..shared };
     let cursor = render_text(console, text_area, buf, ctx, hits);
     render_results(console, results, buf, ctx, hits);
-    render_footer(console, frame.footer, buf, ctx);
+    render_footer(console, frame.footer, buf, ctx, hits);
     let value = console.grid.as_ref().is_some_and(Grid::showing_value);
     cursor.filter(|_| console.focus == Focus::Editor && !value)
 }
@@ -1075,7 +1075,13 @@ fn one_line(sql: &str) -> String {
     sql.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn render_footer(console: &Console, area: Rect, buf: &mut Buffer, ctx: &ViewContext<'_>) {
+fn render_footer(
+    console: &Console,
+    area: Rect,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
     let keys: &[(&str, &str)] = match console.focus {
         Focus::Editor if console.shows_rows() => {
             &[("Alt+Enter", "run"), ("Ctrl+/", "comment"), ("Esc", "results")]
@@ -1092,7 +1098,10 @@ fn render_footer(console: &Console, area: Rect, buf: &mut Buffer, ctx: &ViewCont
         _ => String::new(),
     };
     let status = status.as_deref().map(|text| (text, ctx.theme.muted));
-    sheet::footer(&console.database, &position, keys, status, area, buf, ctx);
+    let shown = sheet::footer(&console.database, &position, keys, status, area, buf, ctx);
+    if console.shows_rows() && console.grid.as_ref().is_some_and(Grid::can_count) {
+        hits.add(shown, Hit::Sheet(SheetHit::Count));
+    }
 }
 
 #[cfg(test)]

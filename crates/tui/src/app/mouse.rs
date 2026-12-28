@@ -234,6 +234,10 @@ impl App {
                     self.open_running(pane);
                     false
                 }
+                Some(Hit::CountTable) => {
+                    self.count_table();
+                    false
+                }
                 Some(hit @ (Hit::SettingsField(_) | Hit::SettingsColor(_))) => {
                     if let Some(dialog) = &mut self.dialog
                         && let Some(settings) = &mut dialog.settings
@@ -576,6 +580,7 @@ impl App {
             | Hit::MoveHandle(_)
             | Hit::DialogButton(_)
             | Hit::Running(_)
+            | Hit::CountTable
             | Hit::SettingsField(_)
             | Hit::SettingsColor(_)
             | Hit::CommitsRow(_)

@@ -23,7 +23,8 @@ use std::sync::Arc;
 
 use futures::future::BoxFuture;
 use protocol::{
-    CELL_CHARS, Cell, ColumnInfo, DatabaseKind, Order, Page, RowsQuery, TableInfo, VALUE_CHARS,
+    CELL_CHARS, Cell, ColumnInfo, DatabaseKind, Order, Page, RowsQuery, TableDetails, TableInfo,
+    VALUE_CHARS,
 };
 
 use crate::target::{Place, Target};
@@ -37,6 +38,9 @@ pub trait Driver: Send + Sync {
 
     /// The columns of `table`, in order.
     fn columns<'a>(&'a self, table: &'a str) -> BoxFuture<'a, Result<Vec<ColumnInfo>>>;
+
+    /// The size of `table`, and what else it knows of it.
+    fn details<'a>(&'a self, table: &'a str) -> BoxFuture<'a, Result<TableDetails>>;
 
     /// Rows of `table`, whose columns are `columns`.
     fn rows<'a>(

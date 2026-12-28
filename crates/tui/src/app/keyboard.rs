@@ -408,6 +408,15 @@ impl App {
             }
             return false;
         }
+        if let Some(table) = self.dialog.as_mut().and_then(|dialog| dialog.table.as_mut()) {
+            match key.code {
+                KeyCode::Down | KeyCode::Up | KeyCode::Tab | KeyCode::BackTab => table.step(),
+                KeyCode::Enter if table.lit => self.count_table(),
+                KeyCode::Enter | KeyCode::Esc => self.dialog = None,
+                _ => {}
+            }
+            return false;
+        }
         match key.code {
             KeyCode::Esc => self.dialog = None,
             KeyCode::Enter => return self.confirm_dialog(),

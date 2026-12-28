@@ -164,6 +164,8 @@ pub enum Hit {
     DialogButton(DialogButton),
     /// A program a dialog would end, by its terminal.
     Running(PaneId),
+    /// Counts the rows of the table a dialog tells of.
+    CountTable,
     /// An element of the Connect dialog.
     Connect(ConnectHit),
     /// An element of the Share dialog.
@@ -385,6 +387,8 @@ pub enum DatabaseHit {
 pub enum SheetHit {
     /// Reads the rows again.
     Reload,
+    /// Which rows show, of about how many: counts them.
+    Count,
     /// A column's name, which sorts by it.
     Header(usize),
     /// A cell: its row and column.
@@ -703,6 +707,7 @@ impl Hit {
             Self::ManagePlugins => "Settings, updates, and new plugins",
             Self::Plugin(_, PluginHit::More(_)) => "More · Space",
             Self::Database(DatabaseHit::Refresh) | Self::Sheet(SheetHit::Reload) => "Read again",
+            Self::Sheet(SheetHit::Count) => "Count exactly",
             Self::Sheet(SheetHit::Header(_)) => "Sort by this column",
             Self::Sheet(SheetHit::Run) => "Run the statement at the cursor (Alt+Enter)",
             Self::Sheet(SheetHit::ValueCopy) => "Copy what is shown (C)",
@@ -801,6 +806,7 @@ impl Hit {
             | Self::Screenshot(_)
             | Self::DialogButton(_)
             | Self::Running(_)
+            | Self::CountTable
             | Self::Connect(_)
             | Self::Share(_)
             | Self::Visit(_)

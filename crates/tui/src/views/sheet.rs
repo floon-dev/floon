@@ -131,7 +131,7 @@ pub fn rule(tab_card: Rect, y: u16, style: Style, buf: &mut Buffer) {
 }
 
 /// The footer: `keys` on the left, which rows show and `status` on the
-/// right, and the database after them.
+/// right, and the database after them. Returns where it says which rows.
 pub fn footer(
     database: &DatabaseConnection,
     position: &str,
@@ -140,7 +140,7 @@ pub fn footer(
     area: Rect,
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
-) {
+) -> Rect {
     let mut area = database_label(database, area, buf, ctx);
     // A production database stands out.
     if database.production {
@@ -149,7 +149,7 @@ pub fn footer(
         pill(buf, x, area.y, label, ctx.theme.tint(ctx.theme.danger), area.right());
         area.width = x.saturating_sub(area.x + 1);
     }
-    keys_and_position(position, area, keys, status, buf, ctx);
+    keys_and_position(position, area, keys, status, buf, ctx)
 }
 
 /// A table's or a console's tab whose database is not there to show:
@@ -250,7 +250,7 @@ fn keys_and_position(
     status: Option<(&str, Style)>,
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
-) {
+) -> Rect {
     let right = area.right().saturating_sub(1);
     let width = text_width(position);
     // At the right, before the status if there is one.
@@ -263,7 +263,9 @@ fn keys_and_position(
         None => right,
     };
     let position_x = end.saturating_sub(width);
-    put(buf, position_x, area.y, position, ctx.theme.secondary, right);
+    let counts = ctx.hovered(Hit::Sheet(SheetHit::Count));
+    let style = if counts { ctx.theme.hover } else { ctx.theme.secondary };
+    let shown = put(buf, position_x, area.y, position, style, right);
     let end = position_x.saturating_sub(2);
     let mut x = area.x + 1;
     for (key, label) in keys {
@@ -274,4 +276,5 @@ fn keys_and_position(
         x = put(buf, x, area.y, key, Style::new().add_modifier(Modifier::BOLD), end).right() + 1;
         x = put(buf, x, area.y, label, ctx.theme.muted, end).right() + 3;
     }
+    shown
 }

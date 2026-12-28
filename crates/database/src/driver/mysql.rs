@@ -35,6 +35,16 @@ impl Dialect for MySql {
          FROM information_schema.KEY_COLUMN_USAGE \
          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? \
          AND REFERENCED_TABLE_NAME IS NOT NULL ORDER BY ORDINAL_POSITION";
+    const DETAILS: &'static str = "SELECT CAST(TABLE_ROWS AS SIGNED), \
+         CAST(DATA_LENGTH AS SIGNED), CAST(INDEX_LENGTH AS SIGNED), CAST(ENGINE AS CHAR), \
+         CAST(UNIX_TIMESTAMP(CREATE_TIME) AS SIGNED), \
+         CAST(UNIX_TIMESTAMP(UPDATE_TIME) AS SIGNED) FROM information_schema.TABLES \
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?";
+    /// MySQL 8 keeps them for a day.
+    const FRESH: Option<[&'static str; 2]> = Some([
+        "SET SESSION information_schema_stats_expiry = 0",
+        "SET SESSION information_schema_stats_expiry = DEFAULT",
+    ]);
     const VERSION: &'static str = "SELECT CAST(VERSION() AS CHAR)";
     const NUMBERS: &'static [&'static str] = &[
         "tinyint",

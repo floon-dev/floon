@@ -61,7 +61,7 @@ pub fn ago(now: u64, then: u64) -> String {
 }
 
 /// A size like Claude Code's session list shows it: "812B", "534.9KB",
-/// "1.1MB".
+/// "1.1MB", "1.1GB".
 pub fn file_size(bytes: u64) -> String {
     const KB: u64 = 1024;
     let tenths = |unit: u64| (bytes * 10 + unit / 2) / unit;
@@ -71,9 +71,13 @@ pub fn file_size(bytes: u64) -> String {
             let tenths = tenths(KB);
             format!("{}.{}KB", tenths / 10, tenths % 10)
         }
-        _ => {
+        1_048_576..1_073_741_824 => {
             let tenths = tenths(KB * KB);
             format!("{}.{}MB", tenths / 10, tenths % 10)
+        }
+        _ => {
+            let tenths = tenths(KB * KB * KB);
+            format!("{}.{}GB", tenths / 10, tenths % 10)
         }
     }
 }
@@ -183,6 +187,7 @@ mod tests {
         assert_eq!(file_size(812), "812B");
         assert_eq!(file_size(547_736), "534.9KB");
         assert_eq!(file_size(1_101_915), "1.1MB");
+        assert_eq!(file_size(1_147_207_680), "1.1GB");
     }
 
     #[test]

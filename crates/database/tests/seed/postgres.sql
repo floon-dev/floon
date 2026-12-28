@@ -11,3 +11,8 @@ SELECT 'User ' || g, 'user' || g || '@example.com',
   g / 10.0, jsonb_build_object('n', g), ARRAY['a','b'], g % 2 = 0, '2024-02-15 10:52:27', gen_random_uuid()
 FROM generate_series(1, 1200) g;
 INSERT INTO orders (user_id, total) SELECT id, id * 1.5 FROM users WHERE id <= 50;
+DROP TABLE IF EXISTS events;
+CREATE TABLE events (id bigint PRIMARY KEY, message text NOT NULL) PARTITION BY RANGE (id);
+CREATE TABLE events_1 PARTITION OF events FOR VALUES FROM (1) TO (501);
+CREATE TABLE events_2 PARTITION OF events FOR VALUES FROM (501) TO (2001);
+INSERT INTO events SELECT g, repeat('event ', 40) FROM generate_series(1, 2000) g;

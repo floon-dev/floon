@@ -64,8 +64,8 @@ pub use conversation::{
 pub use database::{
     Access, CELL_CHARS, Cell, ColumnChange, ColumnInfo, ConnectionSettings, ConnectionSource,
     DatabaseConnection, DatabaseKind, DatabaseReply, DatabaseRequest, ForeignKey, KeyValues, Order,
-    Page, RowChange, RowsQuery, SshAuth, SshSettings, Statement, StatementResult, TableInfo,
-    TableKind, VALUE_CHARS, Value, ValueOf,
+    Page, RowChange, RowsQuery, SshAuth, SshSettings, Statement, StatementResult, TableDetails,
+    TableInfo, TableKind, VALUE_CHARS, Value, ValueOf,
 };
 pub use devices::{
     DeviceId, DeviceRequest, Devices, PairedDevice, PairingAsk, PairingInvite, RelayState,

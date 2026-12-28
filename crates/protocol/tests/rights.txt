@@ -18,6 +18,7 @@ database.open_sheet                      -              | -     -     -
 database.connections                     -              | -     -     -
 database.tables                          -              | -     -     -
 database.columns                         -              | -     -     -
+database.table_details                   -              | -     -     -
 database.rows                            -              | -     -     -
 database.count                           -              | -     -     -
 database.count_run                       -              | -     -     -

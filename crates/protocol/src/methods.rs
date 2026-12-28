@@ -10,8 +10,8 @@ use crate::{
     SessionWork, Subscribed,
     database::{
         DatabaseColumns, DatabaseConnections, DatabaseConsole, DatabaseCount, DatabaseEdited,
-        DatabaseEdits, DatabaseRan, DatabaseRows, DatabaseSaved, DatabaseSettings, DatabaseTables,
-        DatabaseTested, DatabaseTransaction, DatabaseValue,
+        DatabaseEdits, DatabaseRan, DatabaseRows, DatabaseSaved, DatabaseSettings,
+        DatabaseTableDetails, DatabaseTables, DatabaseTested, DatabaseTransaction, DatabaseValue,
     },
     disk::{CheckedFolder, FoundFolders, InspectedFile, Picture},
     results::{CommitFiles, DeleteCheck, Done, GitDone, PushCheck, SwitchCheck, UpdateCheck},
@@ -242,6 +242,8 @@ methods! {
     "database.tables" [DatabaseFailed, UnknownHost],
     DatabaseColumns => of_database;
     "database.columns" [DatabaseFailed, UnknownHost],
+    DatabaseTableDetails => of_database;
+    "database.table_details" [DatabaseFailed, UnknownHost],
     DatabaseRows => of_database;
     "database.rows" [DatabaseFailed, UnknownHost],
     DatabaseCount => of_database;

@@ -141,6 +141,10 @@ impl Databases {
                 let columns = opened.read_columns(&table).await?;
                 DatabaseReply::Columns { columns: columns.to_vec() }
             }
+            DatabaseRequest::Details { connection, table, .. } => {
+                let opened = self.ready(root, &connection).await?;
+                DatabaseReply::Details { details: opened.driver.details(&table).await? }
+            }
             DatabaseRequest::Rows { connection, table, query, .. } => {
                 let opened = self.ready(root, &connection).await?;
                 policy::check_filter(opened.target.kind.dialect(), &query.filter)?;

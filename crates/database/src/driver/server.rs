@@ -3,7 +3,9 @@
 //! how they write a few things, is their [`Dialect`].
 
 use futures::{FutureExt, TryStreamExt, future::BoxFuture};
-use protocol::{CELL_CHARS, Cell, ColumnInfo, ForeignKey, Page, RowsQuery, TableInfo, VALUE_CHARS};
+use protocol::{
+    CELL_CHARS, Cell, ColumnInfo, ForeignKey, Page, RowsQuery, TableDetails, TableInfo, VALUE_CHARS,
+};
 use sqlx::{
     AssertSqlSafe, ColumnIndex, Connection, Database, Decode, Either, Encode, Executor,
     IntoArguments, Pool, Row, Type, query::Query,
@@ -29,6 +31,14 @@ pub(super) trait Dialect: Send + Sync + 'static {
     /// The foreign keys of a table, named by its one parameter: each
     /// column's name, and the table and column it refers to.
     const FOREIGN: &'static str;
+    /// What it knows of a table, named by its one parameter: its rows as
+    /// estimated, the bytes of its rows and of its indexes, its engine,
+    /// and when it was made and last changed, in seconds since 1970.
+    const DETAILS: &'static str;
+    /// Has a connection tell [`Self::DETAILS`] as they are now and not as
+    /// kept from before, and undoes that. Older servers refuse it: they
+    /// keep nothing.
+    const FRESH: Option<[&'static str; 2]> = None;
     /// Its version, as it says it.
     const VERSION: &'static str;
     /// Its types of numbers, and of binary data, by their base names.
@@ -213,6 +223,39 @@ where
                 }
             }
             Ok(columns)
+        }
+        .boxed()
+    }
+
+    fn details<'a>(&'a self, table: &'a str) -> BoxFuture<'a, Result<TableDetails>> {
+        async move {
+            let mut connection = self.pool.acquire().await.map_err(sql_message)?;
+            if let Some([fresh, _]) = D::FRESH {
+                let _ = (&mut *connection).execute(fresh).await;
+            }
+            let row = bound::<D>(sqlx::query(D::DETAILS), &[table])
+                .fetch_optional(&mut *connection)
+                .await
+                .map_err(sql_message)?;
+            if let Some([_, kept]) = D::FRESH {
+                let _ = (&mut *connection).execute(kept).await;
+            }
+            let row = row.ok_or_else(|| Error::NoTable(table.to_owned()))?;
+            let number = |index: usize| -> sqlx::Result<Option<u64>> {
+                let number: Option<i64> = row.try_get(index)?;
+                Ok(number.and_then(|number| u64::try_from(number).ok()))
+            };
+            let details = || {
+                Ok(TableDetails {
+                    rows: number(0)?,
+                    data: number(1)?,
+                    indexes: number(2)?,
+                    engine: row.try_get(3)?,
+                    created: number(4)?,
+                    changed: number(5)?,
+                })
+            };
+            Ok(details().map_err(sql_message)?)
         }
         .boxed()
     }

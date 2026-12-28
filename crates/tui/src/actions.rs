@@ -181,6 +181,11 @@ pub enum DatabaseAction {
         connection: String,
         table: Option<String>,
     },
+    /// Tells the size of a table, and what else its database knows of it.
+    TableInfo {
+        connection: String,
+        table: String,
+    },
     /// Lists the databases and their tables again.
     Refresh,
     /// Changes a saved database.
@@ -304,6 +309,14 @@ pub fn database_menu(project: ProjectId, item: DatabaseItem<'_>) -> Vec<MenuEntr
             )
             .shortcut("Enter"),
             console(connection, Some(table)),
+            MenuEntry::new(
+                "Table info…",
+                action(DatabaseAction::TableInfo {
+                    connection: connection.to_owned(),
+                    table: table.to_owned(),
+                }),
+            )
+            .divided(),
             MenuEntry::new("Copy name", Action::CopyText(table.to_owned())),
             refresh.divided(),
         ],

@@ -3136,6 +3136,39 @@
             "type": "object"
           },
           {
+            "description": "The size of a table, and what else its database knows of it.",
+            "properties": {
+              "method": {
+                "const": "database.table_details",
+                "type": "string"
+              },
+              "params": {
+                "properties": {
+                  "connection": {
+                    "type": "string"
+                  },
+                  "project": {
+                    "$ref": "#/components/schemas/ProjectId"
+                  },
+                  "table": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "project",
+                  "connection",
+                  "table"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "method",
+              "params"
+            ],
+            "type": "object"
+          },
+          {
             "description": "Rows of a table.",
             "properties": {
               "method": {
@@ -3859,6 +3892,18 @@
         },
         "required": [
           "settings"
+        ],
+        "type": "object"
+      },
+      "DatabaseTableDetails": {
+        "description": "What a database knows of a table.",
+        "properties": {
+          "details": {
+            "$ref": "#/components/schemas/TableDetails"
+          }
+        },
+        "required": [
+          "details"
         ],
         "type": "object"
       },
@@ -11759,6 +11804,64 @@
         "description": "Identifies a tab.",
         "type": "string"
       },
+      "TableDetails": {
+        "description": "What a database knows of a table without reading its rows; what it\ndoes not say is left out.",
+        "properties": {
+          "changed": {
+            "description": "When its rows last changed, in seconds since 1970.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "created": {
+            "description": "When it was made, or last rebuilt: in seconds since 1970.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "data": {
+            "description": "Bytes its rows take.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "engine": {
+            "description": "What stores it, where a database has several, e.g. `InnoDB`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "indexes": {
+            "description": "Bytes its indexes take, besides the one its rows are in.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "rows": {
+            "description": "About how many rows it has, as the database estimates.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "TableInfo": {
         "description": "A table of a database.",
         "properties": {
@@ -13661,7 +13764,7 @@
       "name": "MIT"
     },
     "title": "floon",
-    "version": "3.5.0"
+    "version": "3.6.0"
   },
   "methods": [
     {
@@ -14388,6 +14491,49 @@
         }
       },
       "summary": "The columns of a table.",
+      "x-right": "databases.read"
+    },
+    {
+      "errors": [
+        {
+          "$ref": "#/components/errors/database_failed"
+        },
+        {
+          "$ref": "#/components/errors/unknown_host"
+        }
+      ],
+      "name": "database.table_details",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "connection",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "project",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/ProjectId"
+          }
+        },
+        {
+          "name": "table",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/DatabaseTableDetails"
+        }
+      },
+      "summary": "The size of a table, and what else its database knows of it.",
       "x-right": "databases.read"
     },
     {

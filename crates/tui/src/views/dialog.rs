@@ -27,6 +27,7 @@ use crate::{
 use super::{
     project_settings::{self, ProjectSettings},
     running::{self, Running},
+    table_info::{self, TableInfo},
 };
 
 /// Columns and rows between the dialog's frame and its content: a frame
@@ -41,7 +42,7 @@ const NOTICE_WIDTH: usize = 60;
 const NAME_ERROR_WIDTH: u16 = 56;
 
 /// What confirming a dialog does.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub enum OnConfirm {
     Rename(Target),
     /// Saves what changed in the project's settings.
@@ -63,14 +64,15 @@ pub enum OnConfirm {
     /// Joins the session of `link`, by the name typed.
     JoinAs(String),
     /// Nothing: the dialog only tells something.
+    #[default]
     Close,
 }
 
-/// An open dialog.
 /// The words of a line of SQL, where they are in it.
 pub type SqlWords = Vec<(Range<usize>, TokenKind)>;
 
-#[derive(Debug, Clone, PartialEq)]
+/// An open dialog.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Dialog {
     pub title: String,
     pub lines: Vec<String>,
@@ -88,6 +90,8 @@ pub struct Dialog {
     pub sql: Vec<(usize, SqlWords)>,
     /// What would be ended, listed above the lines.
     pub running: Option<Running>,
+    /// What is told of a database's table.
+    pub table: Option<TableInfo>,
 }
 
 impl Dialog {
@@ -97,14 +101,9 @@ impl Dialog {
             title: "Rename".into(),
             lines: vec!["Leave empty to use the default name.".into()],
             input: Some(TextInput::new(current)),
-            settings: None,
-            error: None,
             confirm_label: "Rename".into(),
-            danger: false,
-            offset: Offset::default(),
-            sql: Vec::new(),
-            running: None,
             on_confirm: OnConfirm::Rename(target),
+            ..Self::default()
         }
     }
 
@@ -115,15 +114,10 @@ impl Dialog {
         Self {
             title: "Project settings".into(),
             lines: Vec::new(),
-            input: None,
             settings: Some(Box::new(ProjectSettings::new(project, folder, hide_key))),
-            error: None,
             confirm_label: "Save".into(),
-            danger: false,
-            offset: Offset::default(),
-            sql: Vec::new(),
-            running: None,
             on_confirm: OnConfirm::ProjectSettings(project.id),
+            ..Self::default()
         }
     }
 
@@ -132,15 +126,10 @@ impl Dialog {
         Self {
             title: title.into(),
             lines,
-            input: None,
-            settings: None,
-            error: None,
             confirm_label: confirm_label.into(),
             danger: true,
-            offset: Offset::default(),
-            sql: Vec::new(),
-            running: None,
             on_confirm: OnConfirm::Perform(action),
+            ..Self::default()
         }
     }
 
@@ -215,14 +204,9 @@ impl Dialog {
             title: "Join a shared session".into(),
             lines: vec!["Your name, as the owner sees it when you ask to join:".into()],
             input: Some(TextInput::new("")),
-            settings: None,
-            error: None,
             confirm_label: "Join".into(),
-            danger: false,
-            offset: Offset::default(),
-            sql: Vec::new(),
-            running: None,
             on_confirm: OnConfirm::JoinAs(link.to_owned()),
+            ..Self::default()
         }
     }
 
@@ -232,15 +216,9 @@ impl Dialog {
         Self {
             title: title.into(),
             lines,
-            input: None,
-            settings: None,
-            error: None,
             confirm_label: "OK".into(),
-            danger: false,
-            offset: Offset::default(),
-            sql: Vec::new(),
-            running: None,
             on_confirm: OnConfirm::Close,
+            ..Self::default()
         }
     }
 
@@ -249,6 +227,12 @@ impl Dialog {
     #[must_use]
     pub fn table(title: &str, lines: Vec<String>) -> Self {
         Self { lines, confirm_label: "Close".into(), ..Self::notice(title, &[]) }
+    }
+
+    /// Tells what the database knows of a table.
+    #[must_use]
+    pub fn table_info(title: &str, table: TableInfo) -> Self {
+        Self { table: Some(table), ..Self::table(title, Vec::new()) }
     }
 
     /// Asks for the name of a new file or folder in `folder`, which
@@ -263,14 +247,9 @@ impl Dialog {
             title: title.into(),
             lines: vec![format!("In {place}"), nested.into()],
             input: Some(TextInput::new("")),
-            settings: None,
-            error: None,
             confirm_label: "Create".into(),
-            danger: false,
-            offset: Offset::default(),
-            sql: Vec::new(),
-            running: None,
             on_confirm: OnConfirm::NewEntry { folder: folder.to_owned(), kind },
+            ..Self::default()
         }
     }
 
@@ -288,14 +267,9 @@ impl Dialog {
             title: "Rename".into(),
             lines: vec![format!("New name for “{name}”:")],
             input: Some(TextInput::with_selection(&name, 0..stem)),
-            settings: None,
-            error: None,
             confirm_label: "Rename".into(),
-            danger: false,
-            offset: Offset::default(),
-            sql: Vec::new(),
-            running: None,
             on_confirm: OnConfirm::RenameEntry(path.to_owned()),
+            ..Self::default()
         }
     }
 
@@ -314,17 +288,12 @@ impl Dialog {
                 "uncommitted changes come along, as they are.".into(),
             ],
             input: Some(TextInput::new(name)),
-            settings: None,
-            error: None,
             confirm_label: "Create".into(),
-            danger: false,
-            offset: Offset::default(),
-            sql: Vec::new(),
-            running: None,
             on_confirm: OnConfirm::NewBranch {
                 repository: repository.to_owned(),
                 branches: Box::new(branches),
             },
+            ..Self::default()
         };
         dialog.check_typed();
         dialog
@@ -420,6 +389,7 @@ impl Dialog {
             OnConfirm::NewBranch { .. } => content.max(NAME_ERROR_WIDTH),
             OnConfirm::ProjectSettings(_) => content.max(project_settings::WIDTH),
             _ if self.running.is_some() => content.max(running::WIDTH),
+            _ if self.table.is_some() => content.max(table_info::WIDTH),
             _ => content,
         };
         let width = content.saturating_add(2 * PAD.0);
@@ -428,7 +398,8 @@ impl Dialog {
         // buttons.
         let input_rows = self.input_rows();
         let lines = u16::try_from(self.lines.len()).unwrap_or(0);
-        let height = self.running_rows() + lines + input_rows + 2 + 2 * PAD.1;
+        let table = self.table.as_ref().map_or(0, TableInfo::height);
+        let height = self.running_rows() + table + lines + input_rows + 2 + 2 * PAD.1;
         centered(screen, width, height.min(screen.height))
     }
 }
@@ -471,6 +442,12 @@ pub fn render(
         running.render(Rect { height: rows, ..inner }, buf, ctx, hits);
         y += rows;
         room = room.saturating_sub(rows);
+    }
+    if let Some(table) = &dialog.table {
+        let rows = table.height().min(room);
+        table.render(Rect { height: rows, ..inner }, buf, ctx, hits);
+        y += rows;
+        room -= rows;
     }
     let room = usize::from(room);
     let cut = dialog.lines.len() > room;
@@ -533,8 +510,9 @@ pub fn render(
     if dialog.on_confirm == OnConfirm::Close {
         buttons.remove(0);
     }
-    // Enter opens the program the keys are on, not the button.
-    let elsewhere = dialog.running.as_ref().is_some_and(|running| running.lit.is_some());
+    // Enter is for what the keys are on, not for the button.
+    let elsewhere = dialog.running.as_ref().is_some_and(|running| running.lit.is_some())
+        || dialog.table.as_ref().is_some_and(|table| table.lit);
     for (button, x, label) in buttons {
         let hit = Hit::DialogButton(button);
         let color = if dialog.danger { ctx.theme.danger } else { ctx.theme.accent };

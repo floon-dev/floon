@@ -204,6 +204,30 @@ pub struct TableInfo {
     pub rows: Option<u64>,
 }
 
+/// What a database knows of a table without reading its rows; what it
+/// does not say is left out.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct TableDetails {
+    /// About how many rows it has, as the database estimates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rows: Option<u64>,
+    /// Bytes its rows take.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<u64>,
+    /// Bytes its indexes take, besides the one its rows are in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indexes: Option<u64>,
+    /// What stores it, where a database has several, e.g. `InnoDB`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<String>,
+    /// When it was made, or last rebuilt: in seconds since 1970.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created: Option<u64>,
+    /// When its rows last changed, in seconds since 1970.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed: Option<u64>,
+}
+
 /// The column of another table a column refers to, by a foreign key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ForeignKey {
@@ -529,6 +553,9 @@ pub enum DatabaseRequest {
     /// The columns of a table.
     #[serde(rename = "database.columns")]
     Columns { project: ProjectId, connection: String, table: String },
+    /// The size of a table, and what else its database knows of it.
+    #[serde(rename = "database.table_details")]
+    Details { project: ProjectId, connection: String, table: String },
     /// Rows of a table.
     #[serde(rename = "database.rows")]
     Rows { project: ProjectId, connection: String, table: String, query: RowsQuery },
@@ -650,6 +677,7 @@ impl DatabaseRequest {
             Self::Connections { project }
             | Self::Tables { project, .. }
             | Self::Columns { project, .. }
+            | Self::Details { project, .. }
             | Self::Rows { project, .. }
             | Self::Count { project, .. }
             | Self::Test { project, .. }
@@ -681,6 +709,7 @@ impl DatabaseRequest {
             Self::Connections { .. }
                 | Self::Tables { .. }
                 | Self::Columns { .. }
+                | Self::Details { .. }
                 | Self::Rows { .. }
                 | Self::Count { .. }
         )
@@ -692,6 +721,7 @@ impl DatabaseRequest {
         match self {
             Self::Tables { connection, .. }
             | Self::Columns { connection, .. }
+            | Self::Details { connection, .. }
             | Self::Rows { connection, .. }
             | Self::Count { connection, .. }
             | Self::Run { connection, .. }
@@ -713,6 +743,8 @@ crate::results::replies! {
         Tables as DatabaseTables { tables: Vec<TableInfo>, },
         /// The columns of a table.
         Columns as DatabaseColumns { columns: Vec<ColumnInfo>, },
+        /// What a database knows of a table.
+        Details as DatabaseTableDetails { details: TableDetails, },
         /// Rows of a table.
         Rows as DatabaseRows { page: Arc<Page>, },
         /// How many rows there are.

@@ -14,7 +14,8 @@
 //! each with a table `users` (`id` its key, `name`, `email`, `bio` text,
 //! `avatar` binary) of more rows than one page, `orders` (`user_id` a
 //! foreign key of `users`, `tax` generated from `total`), `logs` without
-//! a primary key, and a view. Changes are made: seed them afresh first.
+//! a primary key, and a view; PostgreSQL also `events`, partitioned. Changes
+//! are made: seed them afresh first.
 //! `tests/seed/seed.sh up` starts such databases in Docker, and
 //! `tests/seed/seed.sh` seeds them again.
 
@@ -65,6 +66,8 @@ async fn browse(env: &str, table: &str) {
     };
     assert!(tables.iter().any(|t| t.name == table && t.kind == TableKind::Table), "{tables:?}");
     assert!(tables.iter().any(|t| t.kind == TableKind::View), "{tables:?}");
+
+    details(&databases, root.path(), table).await;
 
     let first = RowsQuery { offset: 0, limit: 500, order: Vec::new(), filter: String::new() };
     let started = std::time::Instant::now();
@@ -148,6 +151,41 @@ async fn browse(env: &str, table: &str) {
 }
 
 /// A long text of `page` whole, found by its key.
+/// What the database knows of `table`, without reading its rows.
+async fn known(databases: &Databases, root: &Path, table: &str) -> DatabaseReply {
+    let request = DatabaseRequest::Details {
+        project: model::ProjectId::default(),
+        connection: ENV_CONNECTION.into(),
+        table: table.into(),
+    };
+    ask(databases, root, request).await
+}
+
+async fn details(databases: &Databases, root: &Path, table: &str) {
+    let started = std::time::Instant::now();
+    let DatabaseReply::Details { details } = known(databases, root, table).await else {
+        panic!("no details");
+    };
+    eprintln!("{table}: {details:?} in {:?}", started.elapsed());
+    // 1200 rows, a third with a kilobyte of binary data.
+    assert!(details.data.is_some_and(|size| (300_000..5_000_000).contains(&size)), "{details:?}");
+    assert!(details.indexes.is_some_and(|size| size > 8_000), "{details:?}");
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
+    for at in [details.created, details.changed].into_iter().flatten() {
+        assert!((now - 86_400..now + 60).contains(&at), "{at}, now {now}");
+    }
+    assert_eq!(details.engine.is_some(), details.created.is_some());
+    let DatabaseReply::Details { details: view } = known(databases, root, "active_users").await
+    else {
+        panic!("no details of a view");
+    };
+    assert_eq!((view.rows, view.data, view.indexes, view.engine), (None, None, None, None));
+    for table in ["gone", "users'; DROP TABLE users; --"] {
+        let reply = known(databases, root, table).await;
+        assert!(matches!(reply, DatabaseReply::Failed { .. }), "{reply:?}");
+    }
+}
+
 async fn read_whole(databases: &Databases, root: &Path, table: &str, page: &protocol::Page) {
     let id = page.columns.iter().position(|c| c.name == "id").unwrap();
     let bio = page.columns.iter().position(|c| c.name == "bio").unwrap();
@@ -678,6 +716,13 @@ async fn postgres() {
     console(&format!("DATABASE_URL={url}\n"), false).await;
     writes(&format!("DATABASE_URL={url}\n"), DatabaseKind::Postgres).await;
     test(DatabaseKind::Postgres, &url, "PostgreSQL ").await;
+    // A partitioned table is as large as its partitions.
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join(".env"), format!("DATABASE_URL={url}\n")).unwrap();
+    let reply = known(&Databases::new(None), root.path(), "events").await;
+    let DatabaseReply::Details { details } = reply else { panic!("{reply:?}") };
+    assert!(details.data.is_some_and(|size| size > 400_000), "{details:?}");
+    assert!(details.indexes.is_some_and(|size| size > 40_000), "{details:?}");
 }
 
 #[tokio::test]

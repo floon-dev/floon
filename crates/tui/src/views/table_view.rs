@@ -577,7 +577,10 @@ pub fn render(
         render_changes(viewer, Rect::new(body.x, y, body.width, 1), buf, ctx, hits);
     }
     let position = viewer.grid.position();
-    sheet::footer(&viewer.database, &position, &keys, None, frame.footer, buf, ctx);
+    let shown = sheet::footer(&viewer.database, &position, &keys, None, frame.footer, buf, ctx);
+    if viewer.grid.can_count() {
+        hits.add(shown, Hit::Sheet(SheetHit::Count));
+    }
     if viewer.grid.showing_value() {
         return None;
     }

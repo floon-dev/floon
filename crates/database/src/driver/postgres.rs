@@ -51,6 +51,17 @@ impl Dialect for Postgres {
            JOIN pg_namespace n ON n.oid = c.relnamespace \
            WHERE n.nspname = current_schema() AND c.relname = $1) \
          ORDER BY c.conname, a.attnum";
+    // What a partitioned table holds is in its partitions.
+    const DETAILS: &'static str = "WITH RECURSIVE found AS (SELECT c.oid, c.reltuples, \
+           c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
+           WHERE n.nspname = current_schema() AND c.relname = $1 \
+           AND c.relkind IN ('r', 'p', 'v', 'm', 'f')), \
+         parts AS (SELECT oid FROM found WHERE relkind IN ('r', 'p', 'm') UNION ALL \
+           SELECT i.inhrelid FROM pg_inherits i JOIN parts p ON i.inhparent = p.oid) \
+         SELECT CASE WHEN reltuples < 0 OR relkind = 'v' THEN NULL ELSE reltuples::int8 END, \
+         (SELECT sum(pg_table_size(oid))::int8 FROM parts), \
+         (SELECT sum(pg_indexes_size(oid))::int8 FROM parts), \
+         NULL::text, NULL::int8, NULL::int8 FROM found";
     const VERSION: &'static str = "SHOW server_version";
     const NUMBERS: &'static [&'static str] = &[
         "smallint", "integer", "bigint", "int2", "int4", "int8", "float4", "float8", "real",

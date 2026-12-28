@@ -189,6 +189,16 @@ export interface Methods {
     table: string;
   }; result: DatabaseColumns };
   /**
+   * The size of a table, and what else its database knows of it.
+   * Needs the right `databases.read`.
+   * Fails with `database_failed`, `unknown_host`.
+   */
+  "database.table_details": { params: {
+    connection: string;
+    project: ProjectId;
+    table: string;
+  }; result: DatabaseTableDetails };
+  /**
    * Rows of a table.
    * Needs the right `databases.read`.
    * Fails with `database_failed`, `unknown_host`.
@@ -2407,6 +2417,13 @@ export type DatabaseRequest = {
     table: string;
   };
 } | {
+  method: "database.table_details";
+  params: {
+    connection: string;
+    project: ProjectId;
+    table: string;
+  };
+} | {
   method: "database.rows";
   params: {
     connection: string;
@@ -2568,6 +2585,11 @@ export type DatabaseSaved = {
 /** How a connection is set up. */
 export type DatabaseSettings = {
   settings: ConnectionSettings;
+};
+
+/** What a database knows of a table. */
+export type DatabaseTableDetails = {
+  details: TableDetails;
 };
 
 /** The tables and views of a database. */
@@ -4879,6 +4901,25 @@ export type Tab = {
 
 /** Identifies a tab. */
 export type TabId = string;
+
+/**
+ * What a database knows of a table without reading its rows; what it
+ * does not say is left out.
+ */
+export type TableDetails = {
+  /** When its rows last changed, in seconds since 1970. */
+  changed?: number | null;
+  /** When it was made, or last rebuilt: in seconds since 1970. */
+  created?: number | null;
+  /** Bytes its rows take. */
+  data?: number | null;
+  /** What stores it, where a database has several, e.g. `InnoDB`. */
+  engine?: string | null;
+  /** Bytes its indexes take, besides the one its rows are in. */
+  indexes?: number | null;
+  /** About how many rows it has, as the database estimates. */
+  rows?: number | null;
+};
 
 /** A table of a database. */
 export type TableInfo = {

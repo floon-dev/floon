@@ -17,6 +17,7 @@ use crate::{
         dialog::Dialog,
         grid::Want,
         sheet::SheetOutcome,
+        table_info::{TableInfo, TableOf},
         toast::ToastKind,
     },
 };
@@ -42,6 +43,8 @@ pub(super) enum DatabaseAsk {
     /// Saving the dialog's database.
     Save,
     Remove,
+    /// What is known of the table a dialog tells of, or its rows counted.
+    Table(TableOf),
     /// A saved database's settings, to change them.
     Settings(ProjectId),
     /// Trusting the SSH server the dialog's test found.
@@ -87,6 +90,7 @@ impl App {
             | DatabaseRequest::Value { .. }
             | DatabaseRequest::Console { .. }
             | DatabaseRequest::Columns { .. }
+            | DatabaseRequest::Details { .. }
             | DatabaseRequest::Begin { .. }
             | DatabaseRequest::Commit { .. }
             | DatabaseRequest::Rollback { .. }
@@ -257,6 +261,7 @@ impl App {
                     }
                 }
             }
+            (DatabaseAsk::Table(of), reply) => self.on_table_told(&of, reply),
             (DatabaseAsk::Writable(project), DatabaseReply::Done) => {
                 self.ask_database(DatabaseRequest::Connections { project });
             }
@@ -281,6 +286,12 @@ impl App {
         (generation, want): (u64, Want),
         reply: &DatabaseReply,
     ) {
+        // Counted below the rows, a failure has no place of its own.
+        if let (Want::Count, DatabaseReply::Failed { message }) = (want, reply)
+            && self.sheets.get(tab).is_some()
+        {
+            self.toast(message.clone(), ToastKind::Error);
+        }
         match self.sheets.get_mut(tab) {
             Some(open) => {
                 let outcome = open.view.answer(generation, want, reply);
@@ -370,6 +381,10 @@ impl App {
                 self.open_console(&connection, table.as_deref());
                 DatabaseOutcome::None
             }
+            DatabaseAction::TableInfo { connection, table } => {
+                self.show_table_info(TableOf { project, connection, table });
+                DatabaseOutcome::None
+            }
             DatabaseAction::Refresh => {
                 self.tools.database.refresh().map_or(DatabaseOutcome::None, DatabaseOutcome::Ask)
             }
@@ -384,6 +399,42 @@ impl App {
             DatabaseAction::SetWritable { .. } => DatabaseOutcome::None,
         };
         self.on_database_outcome(outcome);
+    }
+
+    /// Opens the dialog that tells what the database knows of a table.
+    fn show_table_info(&mut self, of: TableOf) {
+        let Some(info) = self.tools.database.info(&of.connection) else { return };
+        self.dialog = Some(Dialog::table_info(&of.table, TableInfo::new(of.clone(), info.kind)));
+        let request = DatabaseRequest::Details {
+            project: of.project,
+            connection: of.connection.clone(),
+            table: of.table.clone(),
+        };
+        self.send_database(request, DatabaseAsk::Table(of));
+    }
+
+    /// Counts the rows of the table the dialog tells of.
+    pub(super) fn count_table(&mut self) {
+        let table = self.dialog.as_mut().and_then(|dialog| dialog.table.as_mut());
+        if let Some((of, request)) = table.and_then(TableInfo::count) {
+            self.send_database(request, DatabaseAsk::Table(of));
+        }
+    }
+
+    /// The database told of the table `of`: to the dialog, if it still
+    /// shows it.
+    fn on_table_told(&mut self, of: &TableOf, reply: DatabaseReply) {
+        let table = self.dialog.as_mut().and_then(|dialog| dialog.table.as_mut());
+        let Some(table) = table.filter(|table| table.is_of(of)) else { return };
+        match reply {
+            DatabaseReply::Details { details } => table.answered(details),
+            DatabaseReply::Count { rows, .. } => table.counted(rows),
+            DatabaseReply::Failed { message } => {
+                table.failed();
+                self.toast(message, ToastKind::Error);
+            }
+            _ => {}
+        }
     }
 
     fn ask_to_remove_database(&mut self, project: ProjectId, connection: String, name: &str) {

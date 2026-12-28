@@ -10,7 +10,7 @@ use std::{
 };
 
 use futures::{FutureExt, future::BoxFuture};
-use protocol::{Cell, ColumnInfo, ForeignKey, Page, RowsQuery, TableInfo, TableKind};
+use protocol::{Cell, ColumnInfo, ForeignKey, Page, RowsQuery, TableDetails, TableInfo, TableKind};
 use rusqlite::{Connection, InterruptHandle, OpenFlags, types::ValueRef};
 
 use super::{
@@ -442,6 +442,32 @@ impl Driver for Sqlite {
             Ok(read)
         });
         async move { Ok(page(columns, read.await?, query)) }.boxed()
+    }
+
+    fn details<'a>(&'a self, table: &'a str) -> BoxFuture<'a, Result<TableDetails>> {
+        let table = table.to_owned();
+        self.with(move |connection| {
+            let there = "SELECT COUNT(*) FROM sqlite_schema \
+                         WHERE name = ?1 AND type IN ('table', 'view')";
+            let there: i64 =
+                connection.query_row(there, [&table], |row| row.get(0)).map_err(message)?;
+            if there == 0 {
+                return Err(Error::NoTable(table));
+            }
+            // The pages of the table alone are read, not the whole file.
+            let size = |of: &str| -> Result<Option<u64>> {
+                let sql = format!(
+                    "SELECT SUM(pgsize) FROM dbstat WHERE aggregate = TRUE AND name IN \
+                     (SELECT name FROM sqlite_schema WHERE type = '{of}' AND tbl_name = ?1)"
+                );
+                let size: Option<i64> =
+                    connection.query_row(&sql, [&table], |row| row.get(0)).map_err(message)?;
+                Ok(size.and_then(|size| u64::try_from(size).ok()))
+            };
+            let data = size("table")?;
+            let indexes = size("index")?.or(data.map(|_| 0));
+            Ok(TableDetails { data, indexes, ..TableDetails::default() })
+        })
     }
 
     fn count<'a>(&'a self, table: &'a str, condition: &'a str) -> BoxFuture<'a, Result<u64>> {

@@ -1,6 +1,6 @@
 # Protocol reference
 
-Every method and event of version 3, revision 5. [protocol.md](protocol.md) says how they are used. Generated from the code: do not edit.
+Every method and event of version 3, revision 6. [protocol.md](protocol.md) says how they are used. Generated from the code: do not edit.
 
 The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrpc.json), which also describes all of this for programs ([OpenRPC](https://open-rpc.org)).
 
@@ -28,6 +28,7 @@ The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrp
 | [`database.connections`](#databaseconnections) | The databases of the project: the one its `.env` names, if any, and those saved for it. |
 | [`database.tables`](#databasetables) | The tables of a database. |
 | [`database.columns`](#databasecolumns) | The columns of a table. |
+| [`database.table_details`](#databasetable_details) | The size of a table, and what else its database knows of it. |
 | [`database.rows`](#databaserows) | Rows of a table. |
 | [`database.count`](#databasecount) | How many rows of a table meet `filter`, as after `WHERE`; all when empty. |
 | [`database.count_run`](#databasecount_run) | How many rows a statement gives, read on from `cursor`. |
@@ -461,6 +462,18 @@ The columns of a table.
 | `table` | string | |
 
 Result: DatabaseColumns · Right: `databases.read` · Errors: `database_failed`, `unknown_host`
+
+### `database.table_details`
+
+The size of a table, and what else its database knows of it.
+
+| Parameter | Type | |
+|---|---|---|
+| `connection` | string | |
+| `project` | ProjectId | |
+| `table` | string | |
+
+Result: DatabaseTableDetails · Right: `databases.read` · Errors: `database_failed`, `unknown_host`
 
 ### `database.rows`
 
