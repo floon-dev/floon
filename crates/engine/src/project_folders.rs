@@ -422,8 +422,8 @@ mod tests {
 
     #[test]
     fn those_worked_in_lately_are_offered_first() {
-        let (dir, folders) = home(&["Code/a*", "Code/b*", "Code/c", "old/d*", "Music", "here/now"]);
-        for (at, folder) in ["Code/c", "old/d", "Code/b", "Music"].into_iter().enumerate() {
+        let (dir, folders) = home(&["Code/a*", "Code/b*", "Code/c", "old/d*", "Notes", "here/now"]);
+        for (at, folder) in ["Code/c", "old/d", "Code/b", "Notes"].into_iter().enumerate() {
             change(&dir, folder, 1_000 * (at as u64 + 1));
         }
         let some = places(&dir, &["Code/a"], &["Code/a", "here/now"]);
@@ -432,7 +432,7 @@ mod tests {
         assert_eq!(shown(&found), ["~/here/now", "~/Code/b", "~/old/d", "~/Code/c"]);
         assert_eq!(found.create, None);
         // Where nothing tells, the home folder's.
-        let (dir, folders) = home(&["Code/new", "Music"]);
+        let (dir, folders) = home(&["Code/new", "Notes"]);
         let found = folders.find("", &places(&dir, &[], &[]));
         assert_eq!(found.folders.len(), 2);
     }
