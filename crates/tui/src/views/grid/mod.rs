@@ -19,6 +19,7 @@
 //! see [`edit`].
 
 mod edit;
+mod laid;
 
 pub use edit::CellChoices;
 
@@ -785,6 +786,10 @@ impl Grid {
     /// The wheel turned by `delta`: the value shown whole scrolls, else
     /// the rows.
     pub fn wheel(&mut self, delta: isize) {
+        if let Some(editor) = self.full_editor() {
+            editor.scroll(delta);
+            return;
+        }
         match &mut self.value {
             Some(value) => value.wheel(delta),
             None => self.rows.by(delta),
@@ -841,6 +846,9 @@ impl Grid {
         if let Some(value) = &mut self.value {
             return value.grab(row);
         }
+        if let Some(editor) = self.full_editor() {
+            return editor.grab(row);
+        }
         let total = self.total_rows();
         self.rows.grab(row, total)
     }
@@ -848,6 +856,10 @@ impl Grid {
     pub fn drag(&mut self, row: u16, grab: u16) {
         if let Some(value) = &mut self.value {
             value.drag(row, grab);
+            return;
+        }
+        if let Some(editor) = self.full_editor() {
+            editor.drag_bar(row, grab);
             return;
         }
         let total = self.total_rows();

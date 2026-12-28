@@ -96,6 +96,48 @@ pub fn is_json(text: &str) -> bool {
         && tokens(text).iter().all(|token| token.kind != Kind::Other)
 }
 
+/// Whether `text` is an object or an array of JSON, whole and without a
+/// mistake: then its tokens are all there is to it.
+#[must_use]
+pub fn is_whole(text: &str) -> bool {
+    text.trim_start().starts_with(['{', '['])
+        && serde_json::from_str::<&serde_json::value::RawValue>(text).is_ok()
+}
+
+/// Whether a space follows the commas and the colons of JSON on one line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Spacing {
+    comma: bool,
+    colon: bool,
+}
+
+impl Spacing {
+    /// As after the first of each in `text`.
+    #[must_use]
+    pub fn of(text: &str) -> Self {
+        let tokens = tokens(text);
+        let spaced = |mark: &str| {
+            let after = tokens.iter().find(|token| &text[token.range.clone()] == mark);
+            after.is_some_and(|token| text[token.range.end..].starts_with(' '))
+        };
+        Self { comma: spaced(","), colon: spaced(":") }
+    }
+}
+
+/// The JSON `text` on one line, spaced by `spacing`.
+#[must_use]
+pub fn one_line(text: &str, spacing: Spacing) -> String {
+    let mut line = String::with_capacity(text.len());
+    for token in tokens(text) {
+        let piece = &text[token.range];
+        line.push_str(piece);
+        if (piece == "," && spacing.comma) || (piece == ":" && spacing.colon) {
+            line.push(' ');
+        }
+    }
+    line
+}
+
 /// A line laid out: its indent and its pieces.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Line {

@@ -273,6 +273,55 @@ def edits():
         assert f.shell(names) == "Anna,Ben,Cleo\n"
 
 
+def json_values():
+    """JSON on one line, edited laid out: untouched it is no change, and set
+    it is one line again."""
+    with open_floon("json_values") as f:
+        stored = json.dumps([{"cols": n, "rows": 1, "widget": f"widget-{n}", "settings": []} for n in range(1, 21)])
+        f.shell(f"sqlite3 shop.sqlite \"create table boards(id integer primary key, layout text);\" "
+                f"\"insert into boards(layout) values('{stored.replace(chr(34), chr(92) + chr(34))}')\"")
+        value = "sqlite3 -cmd '.timeout 2000' shop.sqlite 'select layout from boards'"
+        assert f.shell(value) == stored + "\n"
+        f.click("DB", within=RIGHT)
+        f.click("boards", double=True, within=RIGHT)
+        f.click("Read only")
+        f.see("llow")
+        f.key("Enter")
+        f.gone("Read only")
+        f.click('[{"cols"', double=True)
+        f.see('"widget": "widget-1",', '"widget": "widget-3",', "Unchanged", f"{len(stored)} characters")
+        # The wheel scrolls the text, not the rows behind it.
+        x, y = f.wait_at('"widget": "widget-3",')
+        for _ in range(8):
+            f.mouse(65, x, y)
+        f.see('"widget": "widget-6",')
+        f.gone('"widget": "widget-1",')
+        # The scrollbar, at the box's right edge, drags to the end and back.
+        x, y = f.wait_at("Unchanged")
+        x = f.wait_at("Set Alt+Enter")[0] + len("Set Alt+Enter ")
+        top = f.wait_at("text · NULL allowed")[1] + 2
+        f.mouse(0, x, y - 1)
+        f.mouse(32, x, y + 5)
+        f.see('"widget": "widget-20",')
+        f.mouse(32, x, top - 5)
+        f.mouse(0, x, top - 5, "m")
+        f.see('"widget": "widget-1",')
+        f.key("M-Enter")
+        f.gone("Unchanged")
+        assert not f.find("1 row changed"), "only looked at"
+        f.click('[{"cols"', double=True)
+        f.key("Down", "Down", "End", "BSpace")
+        f.type("5")
+        f.see("Not valid JSON")
+        f.type(",")
+        f.see("Edited")
+        f.key("M-Enter")
+        f.see("1 row changed")
+        f.click("Submit")
+        changed = stored.replace('"cols": 1,', '"cols": 15,', 1)
+        f.until(lambda: f.shell(value) == changed + "\n", "submitted on one line")
+
+
 def screenshots():
     """A screenshot taken shows, and a click pastes its path."""
     f = Floon("screenshots")
@@ -429,4 +478,4 @@ def startup():
         assert len(kept) == 1, kept
 
 
-ALL = [workspace, startup, files, git, database, edits, screenshots, updates, sharing, devices]
+ALL = [workspace, startup, files, git, database, edits, json_values, screenshots, updates, sharing, devices]

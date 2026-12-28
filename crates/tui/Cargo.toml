@@ -24,6 +24,7 @@ qrcode.workspace = true
 ratatui.workspace = true
 ratatui-image.workspace = true
 screen.workspace = true
+serde_json.workspace = true
 tachyonfx.workspace = true
 terminal-colorsaurus.workspace = true
 thiserror.workspace = true

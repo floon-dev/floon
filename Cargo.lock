@@ -5665,6 +5665,7 @@ dependencies = [
  "ratatui",
  "ratatui-image",
  "screen",
+ "serde_json",
  "sql",
  "tachyonfx",
  "terminal-colorsaurus",

@@ -538,6 +538,8 @@ pub fn render(
     let null = viewer.grid.selected_nullable().then_some(("Ctrl+Alt+N", "NULL"));
     let keys: Vec<(&str, &str)> = match viewer.focus {
         Focus::Filter | Focus::Order => vec![("Enter", "apply"), ("Tab", "next"), ("Esc", "back")],
+        // The larger editor has its keys on its buttons.
+        Focus::Grid if viewer.grid.editing_full() => Vec::new(),
         Focus::Grid if viewer.grid.is_editing() => [("Enter", "set"), ("Shift+F2", "larger")]
             .into_iter()
             .chain(null)
@@ -1085,6 +1087,32 @@ mod tests {
         typed(&mut viewer, "!");
         viewer.key(enter);
         assert_eq!(viewer.grid.shown_cell(0, 2), Some(Cell::Text(format!("{whole}!"))));
+    }
+
+    #[test]
+    fn json_is_edited_laid_out_and_set_on_one_line() {
+        let (mut viewer, asked) = with_a_long_value();
+        let stored = r#"[{"cols": 2, "rows": 1}, {"cols": 3}]"#;
+        let reply = DatabaseReply::Value { cell: Cell::Text(stored.into()), cursor: None };
+        viewer.answer(asked.generation, asked.want, &reply);
+        // Looked at, it is no change.
+        viewer.key(key(KeyCode::Enter, KeyModifiers::ALT));
+        assert!(!viewer.has_changes());
+        // The cursor starts at the top: `"cols": 2` is on the third line.
+        viewer.key(KeyEvent::from(KeyCode::Enter));
+        let asked = viewer.requests().into_iter().find(|asked| asked.want == Want::Value(0, 2));
+        let asked = asked.expect("asks for the whole");
+        viewer.answer(asked.generation, asked.want, &reply);
+        for code in [KeyCode::Down, KeyCode::Down, KeyCode::End, KeyCode::Left] {
+            viewer.key(KeyEvent::from(code));
+        }
+        typed(&mut viewer, "4");
+        viewer.key(key(KeyCode::Enter, KeyModifiers::ALT));
+        let set = r#"[{"cols": 24, "rows": 1}, {"cols": 3}]"#;
+        assert_eq!(viewer.grid.shown_cell(0, 2), Some(Cell::Text(set.into())));
+        // Short enough for its cell, it is laid out all the same.
+        viewer.key(KeyEvent::from(KeyCode::Enter));
+        assert!(viewer.grid.editing_full());
     }
 
     #[test]

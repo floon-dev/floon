@@ -15,6 +15,8 @@ use ratatui::{
 };
 use unicode_width::UnicodeWidthChar;
 
+use super::ListScroll;
+
 /// Spaces an indent is.
 const INDENT: usize = 4;
 
@@ -89,6 +91,8 @@ pub struct CodeEditor {
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
     last: Edit,
+    /// Its scrollbar, where the caller draws one.
+    bar: ListScroll,
     /// Raised by every change of the text.
     version: u64,
     /// The text's area as last drawn, past the gutter.
@@ -109,6 +113,7 @@ impl Default for CodeEditor {
             goal: None,
             top: 0,
             left: 0,
+            bar: ListScroll::default(),
             undo: Vec::new(),
             redo: Vec::new(),
             last: Edit::Other,
@@ -672,6 +677,36 @@ impl CodeEditor {
     pub fn scroll(&mut self, lines: isize) {
         let last = self.lines.len().saturating_sub(usize::from(self.area.height.max(1)));
         self.top = self.top.saturating_add_signed(lines).min(last);
+        self.scrolled = true;
+    }
+
+    /// Its scrollbar in `track`, to draw once the text is, and how many
+    /// lines it is of.
+    pub fn scrollbar(&mut self, track: Rect) -> (&ListScroll, usize) {
+        let lines = self.lines.len();
+        self.bar.offset = self.top;
+        self.bar.layout(self.area.height, track, lines, None);
+        (&self.bar, lines)
+    }
+
+    /// A press on its scrollbar at screen row `row`: how far below the
+    /// thumb's top it is held, if there is one.
+    pub fn grab(&mut self, row: u16) -> Option<u16> {
+        let grab = self.bar.grab(row, self.lines.len())?;
+        self.follow_bar();
+        Some(grab)
+    }
+
+    /// Drags the scrollbar's thumb, held `grab` rows below its top, to
+    /// screen row `row`.
+    pub fn drag_bar(&mut self, row: u16, grab: u16) {
+        self.bar.drag(row, grab, self.lines.len());
+        self.follow_bar();
+    }
+
+    /// The lines scroll to where the scrollbar is; the cursor stays.
+    fn follow_bar(&mut self) {
+        self.top = self.bar.offset;
         self.scrolled = true;
     }
 

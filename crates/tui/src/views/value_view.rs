@@ -266,7 +266,7 @@ pub fn render(
     for (y, row) in (text_area.y..text_area.bottom()).zip(view.rows.iter().skip(first)) {
         let mut x = text_area.x + u16::try_from(row.indent).unwrap_or(0);
         for (kind, piece) in &row.pieces {
-            let style = if readable { style(*kind, ctx) } else { ctx.theme.muted };
+            let style = if readable { json_style(*kind, ctx) } else { ctx.theme.muted };
             x = put(buf, x, y, piece, style, text_area.right()).right();
         }
     }
@@ -326,7 +326,7 @@ fn render_modes(
 }
 
 /// The colour of a piece of JSON, as the console colours SQL.
-fn style(kind: Kind, ctx: &ViewContext<'_>) -> Style {
+pub(super) fn json_style(kind: Kind, ctx: &ViewContext<'_>) -> Style {
     let colour = |color| Style::new().fg(ctx.theme.project_color(color));
     match kind {
         Kind::Key => colour(ProjectColor::Violet),

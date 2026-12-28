@@ -23,10 +23,10 @@ use ratatui::{
     style::{Modifier, Style},
 };
 
-use super::{CHUNK, Grid, GridOutcome};
+use super::{CHUNK, Grid, GridOutcome, laid::Laid};
 use crate::{
     hit::{Hit, HitMap, SheetHit},
-    views::{ViewContext, centered, floating_card, put, text_width, truncate},
+    views::{ViewContext, centered, floating_card, list_scrollbar, put, text_width, truncate},
     widgets::{CodeEditor, Decoration, EditorOutcome, EditorStyle, TextInput},
 };
 
@@ -76,6 +76,8 @@ pub(super) enum EditorKind {
     /// In an editor of its own, over the rows.
     Full {
         editor: Box<CodeEditor>,
+        /// JSON shown laid out, not as stored.
+        laid: Option<Box<Laid>>,
         /// Why the value can't be edited, once it was read whole.
         error: Option<String>,
         /// The value whole, where the cell holds only its start.
@@ -112,9 +114,11 @@ impl Load {
 }
 
 impl EditorKind {
-    /// The editor of its own, with `text`.
+    /// The editor of its own, with `text`; JSON on one line laid out.
     fn full(text: &str, load: Load) -> Self {
-        Self::Full { editor: Box::new(CodeEditor::exact(text)), error: None, load }
+        let laid = Laid::new(text).map(Box::new);
+        let editor = laid.as_ref().map_or_else(|| CodeEditor::exact(text), |laid| laid.editor());
+        Self::Full { editor: Box::new(editor), laid, error: None, load }
     }
 }
 
@@ -415,14 +419,16 @@ impl Grid {
             }
             _ => String::new(),
         };
-        // On one line, a line break or a tab would be lost. A value cut
+        // On one line, a line break or a tab would be lost, and JSON is
+        // hard to read. A value cut
         // is read whole first, typed over or not: only then is it known
         // what it was, and set only while it still is.
-        let kind = if full || cut || text.contains(char::is_control) {
-            let load = if cut { Load::Wanted } else { Load::Done };
-            EditorKind::full(&typed.map_or(text, String::from), load)
+        let long = full || cut || text.contains(char::is_control);
+        let text = typed.map_or(text, String::from);
+        let kind = if long || Laid::new(&text).is_some() {
+            EditorKind::full(&text, if cut { Load::Wanted } else { Load::Done })
         } else {
-            EditorKind::Line(TextInput::new(&typed.map_or(text, String::from)))
+            EditorKind::Line(TextInput::new(&text))
         };
         let editing = self.editing.as_mut().expect("editable");
         editing.editor = Some(CellEditor { row, column, id, was, touched: typed.is_some(), kind });
@@ -438,8 +444,7 @@ impl Grid {
         if (editor.row, editor.column) != (row, column) {
             return;
         }
-        let EditorKind::Full { editor: text, load: load @ Load::Asked, error } = &mut editor.kind
-        else {
+        let EditorKind::Full { load: load @ Load::Asked, error, .. } = &mut editor.kind else {
             return;
         };
         // Cut still, it is too long; its start alone is never set.
@@ -451,7 +456,7 @@ impl Grid {
         *load = Load::Done;
         // Typed over, what was typed stays.
         if !editor.touched {
-            text.set_text(whole);
+            editor.kind = EditorKind::full(whole, Load::Done);
         }
         editor.was = Some(was);
     }
@@ -573,6 +578,7 @@ impl Grid {
             EditorKind::Full { load: Load::Wanted | Load::Asked, .. } => return false,
             EditorKind::Line(input) => input.value().to_owned(),
             // Whether it fits its column, the database says on submit.
+            EditorKind::Full { editor: text, laid: Some(laid), .. } => laid.stored(text.text()),
             EditorKind::Full { editor: text, .. } => text.text(),
         };
         let editor = editing.editor.take().expect("editing");
@@ -793,11 +799,18 @@ impl Grid {
         GridOutcome::None
     }
 
+    /// The text of the editor of its own, while a value is edited there:
+    /// the wheel and the scrollbar are its.
+    pub(super) fn full_editor(&mut self) -> Option<&mut CodeEditor> {
+        match &mut self.editing.as_mut()?.editor.as_mut()?.kind {
+            EditorKind::Full { editor, .. } => Some(editor),
+            EditorKind::Line(_) => None,
+        }
+    }
+
     /// A press in the editor of its own at `at`.
     pub fn press_editor(&mut self, at: Position, extend: bool) {
-        if let Some(CellEditor { kind: EditorKind::Full { editor, .. }, .. }) =
-            self.editing.as_mut().and_then(|editing| editing.editor.as_mut())
-        {
+        if let Some(editor) = self.full_editor() {
             editor.press(at.x, at.y, extend);
         }
     }
@@ -895,14 +908,20 @@ pub(super) fn render_full(
     hits: &mut HitMap,
 ) -> Option<Position> {
     let typed = editor.touched;
-    let EditorKind::Full { editor: text, error, load } = &mut editor.kind else { return None };
+    let EditorKind::Full { editor: text, laid, error, load } = &mut editor.kind else {
+        return None;
+    };
     let value = text.text();
+    if let Some(laid) = laid {
+        laid.read(text.version(), &value);
+    }
     let lines = value.lines().count().max(1);
     let longest = value.lines().map(text_width).max().unwrap_or(0);
     let max_rows = (area.height * 3 / 4).saturating_sub(CHROME).max(3);
     let rows = u16::try_from(lines + 1).unwrap_or(u16::MAX).clamp(3, max_rows);
     let gutter = u16::try_from(lines.to_string().len() + 3).unwrap_or(6);
-    let fits = longest.saturating_add(gutter + 6);
+    // With the cursor past the longest line, and the scrollbar.
+    let fits = longest.saturating_add(gutter + 8);
     let width = fits.clamp(60, 100).min(area.width.saturating_sub(4));
     let card = centered(area, width, (rows + CHROME).min(area.height));
     let inner = card.inner(Margin::new(2, 1));
@@ -922,8 +941,13 @@ pub(super) fn render_full(
             selection: ctx.theme.selection,
             current_line: Style::new(),
         };
-        let decoration = Decoration { styles: &[], marked: None, note: None };
-        let cursor = text.render(inset, buf, &style, &decoration);
+        let styles = laid.as_ref().map(|laid| laid.styles(ctx)).unwrap_or_default();
+        let decoration = Decoration { styles: &styles, marked: None, note: None };
+        let room = Rect { width: inset.width.saturating_sub(2), ..inset };
+        let cursor = text.render(room, buf, &style, &decoration);
+        let track = Rect { x: inset.right().saturating_sub(1), width: 1, ..inset };
+        let (bar, lines) = text.scrollbar(track);
+        list_scrollbar(bar, lines, Hit::Sheet(SheetHit::ValueScrollbar), buf, ctx, hits);
         if value.is_empty() {
             let x = inset.x + gutter;
             put(buf, x, inset.y, "Empty text", ctx.theme.muted, inset.right());
@@ -935,21 +959,25 @@ pub(super) fn render_full(
         }
         None
     };
-    // What to say: why not, or whether it changed; and how long it is.
+    // What to say: why not, or whether it changed; and how long it is
+    // as stored.
     let say_y = inset.bottom();
-    let length = value.chars().count();
+    let length = laid.as_ref().map_or_else(|| value.chars().count(), |laid| laid.length());
+    let broken = laid.as_ref().is_some_and(|laid| !laid.valid());
     let (count, over) = match limit(&column.type_name) {
         Some(limit) => (format!("{length} / {limit}"), length > limit),
         None if column.numeric || column.binary => (String::new(), false),
         None => (format!("{length} characters"), false),
     };
-    let count_style = if over { Style::new().fg(ctx.theme.danger) } else { ctx.theme.muted };
+    let danger = Style::new().fg(ctx.theme.danger);
+    let count_style = if over { danger } else { ctx.theme.muted };
     let count_x = inner.right().saturating_sub(text_width(&count));
     put(buf, count_x, say_y, &count, count_style, inner.right());
     let room = count_x.saturating_sub(2);
     match error {
-        Some(error) => put(buf, inner.x, say_y, error, Style::new().fg(ctx.theme.danger), room),
+        Some(error) => put(buf, inner.x, say_y, error, danger, room),
         None if over => put(buf, inner.x, say_y, "Longer than the column holds", count_style, room),
+        None if broken => put(buf, inner.x, say_y, "Not valid JSON", danger, room),
         None if typed => put(buf, inner.x, say_y, "Edited", ctx.theme.secondary, room),
         None => put(buf, inner.x, say_y, "Unchanged", ctx.theme.muted, room),
     };
