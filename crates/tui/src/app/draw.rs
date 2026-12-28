@@ -73,7 +73,7 @@ impl App {
     /// Whether an overlay takes the input.
     pub(super) fn modal(&self) -> bool {
         self.dialog.is_some()
-            || self.phone.is_some()
+            || self.connect.is_some()
             || self.share.is_some()
             || self.join_shown()
             || self.pairing_shown()
@@ -412,10 +412,10 @@ impl App {
                     cursor = views::question_dialog::render(question, screen, buf, &ctx, &mut hits);
                     shown.question = Some(question.area(screen));
                 }
-                if let Some(phone) = &self.phone {
+                if let Some(dialog) = &self.connect {
                     let (area, typing) =
-                        views::phone::render(phone, &self.devices, screen, buf, &ctx, &mut hits);
-                    shown.phone = Some(area);
+                        views::connect::render(dialog, &self.devices, screen, buf, &ctx, &mut hits);
+                    shown.connect = Some(area);
                     cursor = typing;
                 }
                 if let Some(dialog) = &self.share {
@@ -569,7 +569,7 @@ fn animate_new(
         (Anim::Menu, shown.menu, previous.menu),
         (Anim::Dialog, shown.dialog, previous.dialog),
         (Anim::Dialog, shown.picker, previous.picker),
-        (Anim::Dialog, shown.phone, previous.phone),
+        (Anim::Dialog, shown.connect, previous.connect),
         (Anim::Dialog, shown.share, previous.share),
         (Anim::Dialog, shown.commits, previous.commits),
         (Anim::Dialog, shown.diff, previous.diff),

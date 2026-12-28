@@ -1,6 +1,7 @@
 //! The application: the event loop and the interface's state. Input
 //! handling, actions and drawing live in the submodules.
 
+mod connect;
 mod database;
 mod disk;
 mod draw;
@@ -11,7 +12,6 @@ mod guest;
 mod keyboard;
 mod mouse;
 mod perform;
-mod phone;
 mod plugin_ui;
 mod plugins;
 mod plugins_dialog;
@@ -59,11 +59,11 @@ use crate::{
     views::{
         changes::Part,
         commits_dialog::CommitsDialog,
+        connect::ConnectDialog,
         connection_dialog::ConnectionDialog,
         dialog::Dialog,
         diff_view::DiffViewer,
         menu::Menu,
-        phone::PhoneDialog,
         picker::Picker,
         placement::Offset,
         plugins_dialog::PluginsDialog,
@@ -256,7 +256,7 @@ struct Shown {
     diff: Option<Rect>,
     connection: Option<Rect>,
     question: Option<Rect>,
-    phone: Option<Rect>,
+    connect: Option<Rect>,
     plugins: Option<Rect>,
     share: Option<Rect>,
     join: Option<Rect>,
@@ -300,7 +300,7 @@ struct App {
     panel_keys: PanelKeys,
     /// Shows or hides the screenshots.
     screenshots_key: Option<KeyBinding>,
-    /// Opens the phone dialog.
+    /// Opens the Connect dialog.
     phone_key: Option<KeyBinding>,
     /// Opens the list of plugins' commands.
     commands_key: Option<KeyBinding>,
@@ -397,8 +397,8 @@ struct App {
     devices: Arc<protocol::Devices>,
     /// When the engine was last told that the user uses the window.
     said_used: Option<Instant>,
-    /// The phone dialog, when open.
-    phone: Option<PhoneDialog>,
+    /// The Connect dialog, when open.
+    connect: Option<ConnectDialog>,
     /// The Plugins dialog, when open, and what it waits for.
     plugins_dialog: Option<PluginsDialog>,
     plugins_asks: HashMap<RequestId, plugins_dialog::DialogAsk>,
@@ -508,7 +508,7 @@ impl App {
             toasts: Vec::new(),
             devices: Arc::default(),
             said_used: None,
-            phone: None,
+            connect: None,
             plugins_dialog: None,
             plugins_asks: HashMap::new(),
             sharing: crate::sharing::Sharing::default(),
@@ -604,7 +604,7 @@ impl App {
                     self.reload_config();
                     needs_draw = true;
                 }
-                () = tokio::time::sleep(Duration::from_secs(1)), if self.phone_counting_down() || self.share_counting_down() => {
+                () = tokio::time::sleep(Duration::from_secs(1)), if self.invite_counting_down() || self.share_counting_down() => {
                     needs_draw = true;
                 }
                 () = tokio::time::sleep(Duration::from_secs(1)), if self.follows_plugin_log() => {
@@ -1086,8 +1086,8 @@ impl App {
         } else if let Some(tab) = self.shown_sheet() {
             tab.view.paste(&text);
             self.keep_console_text(false);
-        } else if self.phone.is_some() {
-            self.paste_into_phone(&text);
+        } else if self.connect.is_some() {
+            self.paste_into_connect(&text);
         } else if self.share.is_some()
             || self.join_shown()
             || self.pairing_shown()

@@ -1,4 +1,4 @@
-//! What the dialogs of those linked through the relay, the phone dialog
+//! What the dialogs of those linked through the relay, the Connect dialog
 //! and the Share dialog, have in common: a row for each phone or person,
 //! with its state or its buttons; how long an invite still holds; and how
 //! the relay is reached.

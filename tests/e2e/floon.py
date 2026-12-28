@@ -181,6 +181,10 @@ class Floon:
     def type(self, text, window="main"):
         self.tmux("send-keys", "-t", window, "-l", text)
 
+    def paste(self, text, window="main"):
+        """Pastes `text` as a terminal does."""
+        self.type(f"\x1b[200~{text}\x1b[201~", window)
+
     def run(self, command):
         """Types `command` into the focused terminal, then Enter."""
         self.type(command)

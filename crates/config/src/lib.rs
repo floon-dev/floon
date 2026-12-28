@@ -146,7 +146,7 @@ pub struct KeyConfig {
     /// Shows or hides the screenshots taken since floon started, to paste
     /// them with a click, e.g. `"alt+s"`. Empty disables the shortcut.
     pub screenshots: String,
-    /// Opens the phone dialog, to pair a phone or see the phones paired,
+    /// Opens the Connect dialog: the devices paired, and the ways to connect,
     /// e.g. `"alt+p"`. Empty disables the shortcut.
     pub phone: String,
     /// Opens the list of your plugins' commands, e.g. `"alt+x"`; without

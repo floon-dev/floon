@@ -46,8 +46,8 @@ impl App {
             self.on_plugins_dialog_key(key);
             return false;
         }
-        if self.phone.is_some() {
-            self.on_phone_key(key);
+        if self.connect.is_some() {
+            self.on_connect_key(key);
             return false;
         }
         if self.share.is_some() {
@@ -148,7 +148,7 @@ impl App {
                 self.dialog.is_some()
                     || self.question.is_some()
                     || self.commits.is_some()
-                    || self.phone.is_some()
+                    || self.connect.is_some()
                     || self.share.is_some()
             }
             KeyCode::Esc => self.question.is_some(),
@@ -205,7 +205,7 @@ impl App {
             return Some(false);
         }
         if self.phone_key.is_some_and(|binding| binding.matches(&key)) {
-            self.open_phone();
+            self.open_connect();
             return Some(false);
         }
         if self.hide_key.is_some_and(|binding| binding.matches(&key)) {

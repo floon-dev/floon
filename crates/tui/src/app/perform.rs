@@ -108,8 +108,6 @@ impl App {
             | Action::ManagePlugins
             | Action::ListPlugins(_) => self.perform_for_plugins(action),
             Action::Panel(action) => self.perform_on_panels(action),
-            Action::Devices => self.open_phone(),
-            Action::Join => self.open_join(),
             Action::AskToSync(pane) => self.ask_to_sync(pane),
             Action::CopySelection => self.perform_copy(),
             Action::Paste(pane) => match self.clipboard.paste() {
@@ -291,7 +289,6 @@ impl App {
                 problem
             }
             OnConfirm::Perform(action) => return self.perform(action.clone()),
-            OnConfirm::JoinLink => self.join_link(&value),
             OnConfirm::JoinAs(link) if value.is_empty() => Some("Enter your name".to_owned()),
             OnConfirm::JoinAs(link) => {
                 self.join_as(link, &value);

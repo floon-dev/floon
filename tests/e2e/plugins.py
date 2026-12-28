@@ -1445,13 +1445,11 @@ def tabs():
         f.see("Recent", "Open Say2")
         f.key("Escape")
         f.gone("Recent")
-        # Devices and joining are one button.
+        # Devices and joining are one dialog.
         f.click("Connect")
-        f.see("Your phone or computer…", "Alt+P")
-        f.click("Join someone's session…")
-        f.see("Join a shared session")
+        f.see("YOUR DEVICES", "GOT A LINK?")
         f.key("Escape")
-        f.gone("Join a shared session")
+        f.gone("YOUR DEVICES")
         f.quit()
 
 

@@ -55,7 +55,7 @@ impl App {
             .collect();
         self.sharing = Sharing { invites, asks, presence };
         let Some(ask) = new.first() else { return };
-        if self.share.is_none() && self.phone.is_none() {
+        if self.share.is_none() && self.connect.is_none() {
             self.share = Some(ShareDialog { pane: ask.pane, selected: 0 });
             self.popped_up = Some(Instant::now());
         }

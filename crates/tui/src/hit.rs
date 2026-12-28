@@ -32,8 +32,7 @@ pub enum ShellButton {
     Shortcuts,
     /// Shows or hides the screenshots.
     Screenshots,
-    /// Offers the ways to connect: the user's own devices, or a session
-    /// someone shares.
+    /// Shows the user's devices, and the ways to connect.
     Connect,
     /// Lists what the plugins do.
     Plugins,
@@ -163,8 +162,8 @@ pub enum Hit {
     /// Inside a menu or dialog, but not on an element.
     Overlay,
     DialogButton(DialogButton),
-    /// An element of the phone dialog.
-    Phone(PhoneHit),
+    /// An element of the Connect dialog.
+    Connect(ConnectHit),
     /// An element of the Share dialog.
     Share(ShareHit),
     /// A part of the Plugins dialog.
@@ -607,15 +606,17 @@ pub enum DialogButton {
     Confirm,
 }
 
-/// The elements of the Devices dialog.
+/// The elements of the Connect dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum PhoneHit {
+pub enum ConnectHit {
     /// Shows the code a phone scans to pair.
     AddPhone,
-    /// Shows this computer's link, and a field for the other's.
+    /// Shows this computer's link, for the other one.
     AddComputer,
-    /// Pairs with the link of the other computer, pasted.
-    PairLink,
+    /// The field for a link from elsewhere.
+    Link,
+    /// Joins or pairs with the link in the field.
+    FollowLink,
     StopPairing,
     /// Copies the link to pair: to open on a phone without a camera, or
     /// to paste on the other computer.
@@ -765,9 +766,9 @@ impl Hit {
             Self::Visiting(VisitButton::AskToWrite) => "Ask the owner to let you write",
             Self::Visiting(VisitButton::GiveBack) => "Stop writing",
             Self::Visiting(VisitButton::Leave) => "Leave this session",
-            Self::Phone(PhoneHit::Remove(_)) => "Unpair this device",
-            Self::Phone(PhoneHit::Pause(_)) => "Let it connect again",
-            Self::Phone(PhoneHit::CopyLink) => "Copy the link to pair",
+            Self::Connect(ConnectHit::Remove(_)) => "Unpair this device",
+            Self::Connect(ConnectHit::Pause(_)) => "Let it connect again",
+            Self::Connect(ConnectHit::CopyLink) => "Copy the link to pair",
             Self::Share(ShareHit::Remove(_)) => "Remove from this session",
             Self::Share(ShareHit::StopSharing) => "End it for everyone",
             Self::Share(ShareHit::WebApp) => "Let them open this project's web app",
@@ -797,7 +798,7 @@ impl Hit {
             // Its caption says what a click does.
             | Self::Screenshot(_)
             | Self::DialogButton(_)
-            | Self::Phone(_)
+            | Self::Connect(_)
             | Self::Share(_)
             | Self::Visit(_)
             | Self::JoinClose

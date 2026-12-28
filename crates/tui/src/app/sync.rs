@@ -4,7 +4,6 @@
 
 use std::sync::Arc;
 
-use e2e::link::Purpose;
 use model::{PaneId, ProjectId, TabId};
 use protocol::{Command, Pairing, SyncMode, SyncState, VisitRequest, Visits};
 
@@ -105,12 +104,9 @@ impl App {
         self.dialog = Some(Dialog::offer("Continue session", &lines, "Continue", action));
     }
 
-    /// The pairing link typed: pairs, after a word of warning where this
-    /// computer has a sync key already. Returns what is wrong with it.
+    /// Pairs with the other computer's `link`, after a word of warning
+    /// where this one has a sync key already. Returns why it can't.
     pub(super) fn pair_link(&mut self, link: &str) -> Option<String> {
-        if Purpose::of(link) != Some(Purpose::Pair) {
-            return Some("That isn't a link for adding a computer.".into());
-        }
         if !self.guest.state.served {
             return Some("Pairing works in the first window.".into());
         }

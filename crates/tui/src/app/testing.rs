@@ -169,6 +169,9 @@ impl TestApp {
         if let Some(picker) = &app.picker {
             views::picker::render(picker, self.screen, &mut buf, &ctx, &mut hits);
         }
+        if let Some(dialog) = &app.connect {
+            views::connect::render(dialog, &app.devices, self.screen, &mut buf, &ctx, &mut hits);
+        }
         (app.tools, app.project_list) = (tools, projects);
         (app.layout, app.hits, app.screen) = (layout, hits, self.screen);
         app.refresh_hover();

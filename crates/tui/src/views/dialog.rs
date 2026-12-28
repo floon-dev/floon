@@ -57,8 +57,6 @@ pub enum OnConfirm {
         branches: Box<Branches>,
     },
     Perform(Action),
-    /// Joins the session of the link typed.
-    JoinLink,
     /// Joins the session of `link`, by the name typed.
     JoinAs(String),
     /// Nothing: the dialog only tells something.
@@ -196,14 +194,12 @@ impl Dialog {
     /// Tells something, e.g. why an operation is not carried out; only
     /// closes. Long lines wrap.
     /// Asks for the link of a session to join.
+    /// Asks for the name the owner sees, the first time.
     #[must_use]
-    pub fn join_link() -> Self {
+    pub fn join_name(link: &str) -> Self {
         Self {
             title: "Join a shared session".into(),
-            lines: vec![
-                "Someone shared an agent session with you.".into(),
-                "Paste their link: you watch it live, and can ask to write.".into(),
-            ],
+            lines: vec!["Your name, as the owner sees it when you ask to join:".into()],
             input: Some(TextInput::new("")),
             settings: None,
             error: None,
@@ -211,18 +207,7 @@ impl Dialog {
             danger: false,
             offset: Offset::default(),
             sql: Vec::new(),
-            on_confirm: OnConfirm::JoinLink,
-        }
-    }
-
-    /// Asks for the name the owner sees, the first time.
-    #[must_use]
-    pub fn join_name(link: &str) -> Self {
-        Self {
-            title: "Join a shared session".into(),
-            lines: vec!["Your name, as the owner sees it when you ask to join:".into()],
             on_confirm: OnConfirm::JoinAs(link.to_owned()),
-            ..Self::join_link()
         }
     }
 
@@ -375,7 +360,6 @@ impl Dialog {
             OnConfirm::NewEntry { .. }
             | OnConfirm::RenameEntry(_)
             | OnConfirm::NewBranch { .. }
-            | OnConfirm::JoinLink
             | OnConfirm::JoinAs(_)
             | OnConfirm::Close => None,
             OnConfirm::Perform(action) => action.target(),

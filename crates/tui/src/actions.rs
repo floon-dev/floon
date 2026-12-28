@@ -101,10 +101,6 @@ pub enum Action {
     ListPlugins(PluginTarget),
     /// Do something with the tabs of the sidebars.
     Panel(PanelAction),
-    /// Show the devices paired, to pair another.
-    Devices,
-    /// Join a session someone shares.
-    Join,
     /// Opens the Plugins dialog.
     ManagePlugins,
     /// Quit after confirmation if programs are running.
@@ -152,8 +148,6 @@ impl Action {
             | Self::ShowChanges(_)
             | Self::ManagePlugins
             | Self::Panel(_)
-            | Self::Devices
-            | Self::Join
             | Self::RequestQuit
             | Self::Quit => None,
         }

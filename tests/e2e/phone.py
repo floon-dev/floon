@@ -171,8 +171,8 @@ def pair_by_command(phone, floon):
 
 def pair(phone, floon):
     floon.key("M-p")
-    floon.see("PHONES")
-    floon.key("p")
+    floon.see("GOT A LINK?")
+    floon.key("Enter")
     floon.see("Copy link", timeout=15)
     floon.key("c")
     floon.until(lambda: "://" in floon.copied(), "the link copied")
@@ -181,7 +181,7 @@ def pair(phone, floon):
     floon.key("y")
     phone.see("Paired with")
     phone.tap("^Done$")
-    floon.see("PHONES · 1")
+    floon.see("Phone · ")
     floon.gone("Connecting to")
     floon.key("Escape")
     floon.gone("PHONES")
@@ -243,9 +243,11 @@ def main():
                 f.cli("device", "remove", device["id"])
             else:
                 f.key("M-p")
-                f.see("PHONES · 1")
+                f.see("Phone · ")
+                f.key("Up")
+                f.see("Remove")
                 f.key("Delete")
-                f.see("None yet")
+                f.gone("Remove")
             phone.see("^Offline · ")
             phone.tap("^Agents$")
             phone.see("^Offline$")

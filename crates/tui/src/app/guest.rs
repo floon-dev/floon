@@ -7,19 +7,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use e2e::link::Purpose;
 use model::PaneId;
 use protocol::{Command, FloonId, PaneInput, SharedSession, VisitRequest, VisitedFloon, Visits};
 
-use ratatui::layout::Position;
-
 use super::App;
 use crate::{
-    actions::{Action, MenuEntry},
-    hit::{Hit, ShellButton, VisitButton},
+    hit::VisitButton,
     views::{
         dialog::Dialog,
-        menu::Menu,
         toast::{Toast, ToastKind},
     },
 };
@@ -62,36 +57,11 @@ pub(super) struct Visit {
 }
 
 impl App {
-    /// The ways to connect, above their button.
-    pub(super) fn open_connect(&mut self) {
-        let mut devices = MenuEntry::new("Your phone or computer…", Action::Devices);
-        let key = &self.options.config.keys.phone;
-        devices.shortcut = (!key.is_empty()).then(|| crate::keys::label(key).into());
-        let entries = vec![devices, MenuEntry::new("Join someone's session…", Action::Join)];
-        let button = self.below(Hit::Shell(ShellButton::Connect), 0);
-        let above = u16::try_from(entries.len() + 3).unwrap_or_default();
-        let at = Position { y: button.y.saturating_sub(above), ..button };
-        self.menu = Some(Menu::new(at, entries));
-    }
-
-    /// Asks for the link of a session to join.
-    pub(super) fn open_join(&mut self) {
-        if !self.guest.state.served {
-            let lines = [format!(
-                "Joining works in the first {} window. Use that one to join.",
-                meta::APP_DISPLAY_NAME
-            )];
-            self.dialog = Some(Dialog::notice("Join", &lines));
-            return;
-        }
-        self.dialog = Some(Dialog::join_link());
-    }
-
-    /// The link typed: on to the name, unless the user gave one before.
-    /// Returns what is wrong with it.
+    /// Joins with `link`: on to the name, unless the user gave one before.
+    /// Returns why it can't.
     pub(super) fn join_link(&mut self, link: &str) -> Option<String> {
-        if Purpose::of(link) != Some(Purpose::Join) {
-            return Some("That isn't a link to a shared session.".into());
+        if !self.guest.state.served {
+            return Some("Joining works in the first window.".into());
         }
         match self.guest.state.me.clone() {
             Some(name) => self.join_as(link, &name),

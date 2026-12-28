@@ -175,7 +175,7 @@ def devices():
         f.see("▀▀▀", "Scan it", "://", window="add")
         link = "".join(re.search(r"https://\S+(?:\n\S+)*", f.screen("add"))[0].split())
         away.key("M-p")
-        away.key("a")
+        away.see("GOT A LINK?")
         away.type(link)
         away.key("Enter")
         f.see("wants to pair", "[y/N]", timeout=15, window="add")

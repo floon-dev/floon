@@ -256,8 +256,8 @@ impl App {
         {
             tab.view.close_value();
         }
-        if self.phone.is_some() {
-            self.on_phone_press(hit);
+        if self.connect.is_some() {
+            self.on_connect_press(hit);
             return false;
         }
         if self.share.is_some() {
@@ -579,7 +579,7 @@ impl App {
             | Hit::DiffClose
             | Hit::DiffFold(..)
             | Hit::DiffScrollbar(_)
-            | Hit::Phone(_)
+            | Hit::Connect(_)
             | Hit::Share(_)
             | Hit::PluginsDialog(_)
             | Hit::JoinClose
