@@ -222,6 +222,7 @@ pub fn start_with(
         asked_for: HashSet::new(),
         failed: HashMap::new(),
         hidden: HashSet::new(),
+        unfocused: HashSet::new(),
         unstarted: VecDeque::new(),
         ticks: 0,
         // Written back once, so that a migrated or repaired state is
@@ -344,6 +345,8 @@ struct Engine {
     /// Terminals told that no one sees them: they take snapshots of
     /// their screen less often.
     hidden: HashSet<PaneId>,
+    /// The panes whose terminals were told that they lost the focus.
+    unfocused: HashSet<PaneId>,
     /// Panes of tabs not shown whose terminal starts soon, one at a time
     /// between other work: the window shows without waiting for them.
     unstarted: VecDeque<PaneId>,
@@ -678,7 +681,11 @@ impl Engine {
             Command::Device(request) => return self.device_request(request),
             Command::Visit(request) => return self.visit_request(request),
             Command::Update(request) => return self.update_request(request),
-            Command::WindowUse { change } => self.presence.note(client, change, Instant::now()),
+            Command::WindowUse { change } => {
+                if self.presence.note(client, change, Instant::now()) {
+                    self.focus_terminals();
+                }
+            }
             command if command.is_sharing() => return self.share_command(client, command),
             command => return self.change_model(client, command),
         }
@@ -977,6 +984,25 @@ impl Engine {
                 } else {
                     self.hidden.remove(&pane);
                 }
+            }
+        }
+        self.focus_terminals();
+    }
+
+    /// Tells the terminals whether they have the focus: the one in the tab
+    /// that shows in a window which has it. New ones start with it.
+    fn focus_terminals(&mut self) {
+        let windows = self.clients.iter().filter(|(client, _)| self.presence.has_focus(*client));
+        let focused: HashSet<PaneId> =
+            windows.filter_map(|(_, viewer)| viewer.view.focused_pane(&self.workspace)).collect();
+        let handles = self.terminals.handles();
+        self.unfocused.retain(|pane| handles.iter().any(|(id, _)| id == pane));
+        for (pane, terminal) in handles {
+            let has = focused.contains(&pane);
+            let changed =
+                if has { self.unfocused.remove(&pane) } else { self.unfocused.insert(pane) };
+            if changed && let Err(err) = terminal.set_focused(has) {
+                tracing::debug!(%pane, %err, "terminal gone");
             }
         }
     }

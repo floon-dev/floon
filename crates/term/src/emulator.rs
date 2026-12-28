@@ -26,6 +26,9 @@ pub trait Emulator {
     /// Encodes pasted text for the program (bracketed if requested), appending to `out`.
     fn encode_paste(&mut self, text: &str, out: &mut Vec<u8>) -> Result<()>;
 
+    /// Encodes that the program got or lost the focus, if it asked to be told.
+    fn encode_focus(&mut self, focused: bool, out: &mut Vec<u8>) -> Result<()>;
+
     /// Scrolls the viewport through the history.
     fn scroll(&mut self, scroll: Scroll);
 

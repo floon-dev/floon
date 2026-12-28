@@ -34,14 +34,22 @@ impl Presence {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(crate) fn note(&self, client: ClientId, change: WindowUse, now: Instant) {
+    /// Notes `change`; returns whether [`Self::has_focus`] changed.
+    pub(crate) fn note(&self, client: ClientId, change: WindowUse, now: Instant) -> bool {
         let mut windows = self.windows();
+        let had_focus = windows.get(&client).is_some_and(|window| !window.unfocused);
         let window = windows.entry(client).or_default();
         match change {
             WindowUse::Used => window.used = Some(now),
             WindowUse::Focused => window.unfocused = false,
             WindowUse::Left => window.unfocused = true,
         }
+        had_focus == window.unfocused
+    }
+
+    /// Whether `client` has a window, and that the focus.
+    pub(crate) fn has_focus(&self, client: ClientId) -> bool {
+        self.windows().get(&client).is_some_and(|window| !window.unfocused)
     }
 
     pub(crate) fn forget(&self, client: ClientId) {
@@ -78,6 +86,25 @@ mod tests {
         assert!(presence.at_the_computer(now));
         // Gone for a while, though the window kept the focus.
         assert!(!presence.at_the_computer(now + AT_THE_COMPUTER_FOR));
+    }
+
+    #[test]
+    fn a_window_has_the_focus_from_its_first_word_until_it_is_left() {
+        let (presence, now) = (Presence::default(), Instant::now());
+        assert!(!presence.has_focus(TERMINAL));
+        let steps = [
+            (WindowUse::Used, true, true),
+            (WindowUse::Focused, false, true),
+            (WindowUse::Left, true, false),
+            (WindowUse::Left, false, false),
+            (WindowUse::Focused, true, true),
+        ];
+        for (change, changes, focused) in steps {
+            assert_eq!(presence.note(TERMINAL, change, now), changes, "{change:?}");
+            assert_eq!(presence.has_focus(TERMINAL), focused, "{change:?}");
+        }
+        presence.forget(TERMINAL);
+        assert!(!presence.has_focus(TERMINAL));
     }
 
     #[test]

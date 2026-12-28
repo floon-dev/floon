@@ -142,6 +142,8 @@ pub async fn run(floon: Interface, mut options: Options) -> Result<Ended> {
     let mut guard = ScreenGuard::enter()?;
     let notice = options.notice.take();
     let mut app = App::new(connection, (screens, visited), options, (&theme, picker));
+    // Whoever starts it looks at it: terminals tell only of changes.
+    app.engine.tell(Command::WindowUse { change: WindowUse::Focused });
     if floon_stays {
         app.on_quit = OnQuit::LeaveFloon;
     }

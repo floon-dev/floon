@@ -382,7 +382,9 @@ For something blocks cannot show, run a terminal program in a tab:
 as full access. One that needs the room, such as a game, asks for it with
 `wide: true`: the sidebars are folded while its tab shows, and are as before
 beside any other tab and once it ends. Start it with `exec`, so that its
-terminal closes with it.
+terminal closes with it. As in other terminals, a program that sends
+`CSI ? 1004 h` is told when the user leaves it for another terminal, tab or
+window (`CSI O`) and when they are back (`CSI I`): a game can pause then.
 
 ### Marks
 

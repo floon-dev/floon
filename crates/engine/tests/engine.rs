@@ -1043,6 +1043,54 @@ async fn interfaces_manage_the_devices_that_another_part_serves_and_phones_do_no
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_program_that_asks_is_told_when_it_is_left_and_come_back_to() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut started = engine::start(Saved::default(), None, dir.path());
+    let (mut workspace, mut view) = first_model(&mut started.client.events).await;
+    let (project, asks) = (workspace.projects[0].id, view.focused_pane(&workspace).unwrap());
+    let (connection, events) = (&started.client.connection, &mut started.client.events);
+    let screens = &started.screens;
+    // The terminal writes what comes as input, visibly.
+    let shows = async |count: usize, told: &str| {
+        let text = || {
+            let screen = screens.screen(asks)?;
+            let rows = (0..screen.size().rows).filter_map(|y| screen.row(y));
+            Some(rows.flatten().map(|cell| cell.symbol.as_str()).collect::<String>())
+        };
+        timeout(Duration::from_secs(10), async {
+            while text().is_none_or(|text| text.matches(told).count() != count) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("{count} times {told}: {:?}", text()));
+    };
+    let window = |change| connection.send(Command::WindowUse { change });
+    window(WindowUse::Focused);
+    type_line(connection, asks, r"clear; printf '\033[?1004hre''ady'; exec cat");
+    shows(1, "ready").await;
+    // Another tab, and back.
+    connection.send(Command::CreateTab { project, launch: None, cwd: None });
+    wait_for(events, &mut workspace, &mut view, |w, v| v.focused_pane(w) != Some(asks)).await;
+    shows(1, "^[[O").await;
+    connection.send(ViewCommand::RevealPane { pane: asks }.into());
+    shows(1, "^[[I").await;
+    // Another window, and back; that they use it says nothing new.
+    window(WindowUse::Left);
+    shows(2, "^[[O").await;
+    window(WindowUse::Focused);
+    window(WindowUse::Used);
+    shows(2, "^[[I").await;
+    // Whoever only asks something has no window, and changes nothing.
+    let other = started.handle.connect(device(Grant::Owner));
+    drop(other);
+    // The window closes, and floon goes on.
+    drop(started.client);
+    shows(3, "^[[O").await;
+    shows(2, "^[[I").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn sessions_joined_reach_interfaces_and_not_phones() {
     let dir = tempfile::tempdir().unwrap();
     let mut started = engine::start(Saved::default(), None, dir.path());

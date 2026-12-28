@@ -97,6 +97,18 @@ fn brackets_paste_when_the_program_asks_for_it() {
 }
 
 #[test]
+fn tells_of_the_focus_only_a_program_that_asks() {
+    let mut emulator = GhosttyEmulator::new(GridSize::new(20, 4)).unwrap();
+    let mut out = Vec::new();
+    emulator.encode_focus(false, &mut out).unwrap();
+    assert_eq!(out, b"");
+    emulator.feed(b"\x1b[?1004h", &mut Vec::new());
+    emulator.encode_focus(false, &mut out).unwrap();
+    emulator.encode_focus(true, &mut out).unwrap();
+    assert_eq!(out, b"\x1b[O\x1b[I");
+}
+
+#[test]
 fn session_runs_a_program_and_reports_its_exit() {
     let (tx, rx) = mpsc::channel();
     let spec = SpawnSpec {

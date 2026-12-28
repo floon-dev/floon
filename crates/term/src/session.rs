@@ -72,6 +72,7 @@ enum Message {
     Resize(GridSize),
     Scroll(Scroll),
     Shown(bool),
+    Focused(bool),
     Kill,
 }
 
@@ -140,6 +141,12 @@ impl TerminalHandle {
     /// second; shown again, it takes one at once.
     pub fn set_shown(&self, shown: bool) -> Result<()> {
         self.send(Message::Shown(shown))
+    }
+
+    /// Tells whether the keys go to the program, which a new session takes
+    /// for granted; the program hears of it if it asked to.
+    pub fn set_focused(&self, focused: bool) -> Result<()> {
+        self.send(Message::Focused(focused))
     }
 
     /// Terminates the child process; an [`TerminalEvent::Exited`] follows.
@@ -426,6 +433,9 @@ impl Actor {
                 if shown && self.stale_since.is_some() {
                     outcome.screen_changed = true;
                 }
+            }
+            Message::Focused(focused) => {
+                log_error("encode focus", self.emulator.encode_focus(focused, to_child));
             }
             Message::Kill => {
                 log_error("kill child", self.pty.kill());

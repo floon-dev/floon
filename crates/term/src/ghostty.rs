@@ -4,7 +4,7 @@ use std::{cell::RefCell, rc::Rc, sync::LazyLock};
 
 use compact_str::CompactString;
 use libghostty_vt::{
-    RenderState, Terminal, TerminalOptions,
+    RenderState, Terminal, TerminalOptions, focus,
     key::{self, Key, Mods},
     mouse, paste,
     render::{CellIteration, CellIterator, CursorVisualStyle, Dirty, RowIterator},
@@ -259,6 +259,16 @@ impl Emulator for GhosttyEmulator {
                 Err(err) => return Err(err.into()),
             }
         }
+    }
+
+    fn encode_focus(&mut self, focused: bool, out: &mut Vec<u8>) -> Result<()> {
+        if self.terminal.mode(Mode::FOCUS_EVENT)? {
+            let event = if focused { focus::Event::Gained } else { focus::Event::Lost };
+            let mut buf = [0; 8];
+            let len = event.encode(&mut buf)?;
+            out.extend_from_slice(&buf[..len]);
+        }
+        Ok(())
     }
 
     fn scroll(&mut self, scroll: Scroll) {
