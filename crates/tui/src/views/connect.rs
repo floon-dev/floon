@@ -18,7 +18,8 @@ use ratatui::{
 };
 
 use super::{
-    ViewContext, ago, centered, dialog_buttons, fill_rounded, floating_card, lift_text,
+    ViewContext, ago, buttons_ending, centered, dialog_buttons, fill_rounded, floating_card,
+    lift_text,
     linked::{LinkedRow, host, minutes, relay_status, render_row, render_time_left},
     put,
     qr::{code, code_size, draw_code},
@@ -55,6 +56,8 @@ pub struct ConnectDialog {
     pub link: TextInput,
     /// What is wrong with the link pasted.
     pub error: Option<String>,
+    /// Whether the link shown was copied.
+    pub copied: bool,
 }
 
 /// The kind of device being added.
@@ -208,9 +211,13 @@ pub fn render(
     let buttons = match shown {
         Stage::Asking(asking) => render_asking(asking, inner, buf, ctx),
         Stage::Phone(invite, code) => {
-            render_phone(invite, code.as_ref(), screen, devices.relay, relay, inner, buf, ctx)
+            let view = (dialog.copied, devices.relay, relay);
+            render_phone(invite, code.as_ref(), screen, view, inner, buf, ctx, hits)
         }
-        Stage::Computer(invite) => render_computer(invite, devices.relay, relay, inner, buf, ctx),
+        Stage::Computer(invite) => {
+            let view = (dialog.copied, devices.relay, relay);
+            render_computer(invite, view, inner, buf, ctx, hits)
+        }
         Stage::Start => {
             let (buttons, at) = render_start(dialog, devices, inner, buf, ctx, hits);
             cursor = at;
@@ -276,11 +283,11 @@ fn render_phone(
     invite: Option<&PairingInvite>,
     code: Option<&QrCode>,
     screen: Rect,
-    state: RelayState,
-    relay: &str,
+    (copied, state, relay): (bool, RelayState, &str),
     inner: Rect,
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
 ) -> Vec<DialogButton> {
     let mut buttons = vec![(ConnectHit::StopPairing, "Cancel", false)];
     let right = inner.right();
@@ -289,7 +296,6 @@ fn render_phone(
         put(buf, inner.x, inner.y, &connecting, ctx.theme.muted, right);
         return buttons;
     };
-    buttons.insert(0, (ConnectHit::CopyLink, "Copy link", false));
     let (code_width, code_height) = code_size(code);
     let side = beside(code, screen);
     let rows = if side { code_height } else { code_height + STEPS_ROWS + 1 };
@@ -301,10 +307,11 @@ fn render_phone(
             put(buf, inner.x, y, line, Style::new(), right);
             y += 1;
         }
-        let link = truncate(&invite.link, usize::from(inner.width));
-        put(buf, inner.x, y + 1, &link, ctx.theme.muted, right);
+        let row = Rect { y: y + 1, height: 1, ..inner };
+        render_link(&invite.link, copied, row, buf, ctx, hits);
         return buttons;
     }
+    buttons.insert(0, (ConnectHit::CopyLink, "Copy link", false));
     let left = time_left(invite, ctx);
     let steps = if side {
         draw_code(buf, code, inner.x, inner.y);
@@ -384,14 +391,35 @@ fn render_expiry(
 /// computer's link, and how long it holds.
 const COMPUTER_ROWS: u16 = 7;
 
+/// A link and, right behind it, the button that copies it, as a click on
+/// the link does. The button says once it was.
+fn render_link(
+    link: &str,
+    copied: bool,
+    row: Rect,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
+    let hit = Hit::Connect(ConnectHit::CopyLink);
+    let label = if copied { "✓ Copied" } else { "Copy link" };
+    // As wide either way, so that the link stays as it is.
+    let end = row.right().saturating_sub(text_width(" Copy link ") + 1);
+    let link = truncate(link, usize::from(end.saturating_sub(row.x)));
+    let link = put(buf, row.x, row.y, &link, ctx.theme.muted, end);
+    hits.add(link, hit);
+    let start = (row.right(), row.y);
+    buttons_ending(&[(hit, label, !copied)], start, 0, buf, ctx, hits);
+}
+
 /// This computer's link, to paste on the other one.
 fn render_computer(
     invite: Option<&PairingInvite>,
-    state: RelayState,
-    relay: &str,
+    (copied, state, relay): (bool, RelayState, &str),
     inner: Rect,
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
 ) -> Vec<DialogButton> {
     let (x, y, right) = (inner.x, inner.y, inner.right());
     let bold = Style::new().add_modifier(Modifier::BOLD);
@@ -403,11 +431,10 @@ fn render_computer(
     };
     let there = "On the other computer, open Connect and paste this link:";
     put(buf, x, y + 2, there, Style::new(), right);
-    let link = truncate(&invite.link, usize::from(inner.width));
-    put(buf, x, y + 3, &link, ctx.theme.muted, right);
+    render_link(&invite.link, copied, Rect { y: y + 3, height: 1, ..inner }, buf, ctx, hits);
     let left = time_left(invite, ctx);
     render_expiry(x, y + 5, inner.width, left, state, relay, buf, ctx);
-    vec![cancel, (ConnectHit::CopyLink, "Copy link", true)]
+    vec![cancel]
 }
 
 /// Rows of the start but for the devices, and the blank one after them:

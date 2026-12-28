@@ -481,8 +481,9 @@ def devices():
         home.see("GOT A LINK?")
         home.click("Add a computer")
         home.see("open Connect and paste this link", "Copy link", timeout=15)
-        home.key("c")
+        home.click("Copy link")
         home.until(lambda: "://" in home.copied(), "the link copied")
+        home.see("✓ Copied")
         # Pasted while one is added here: it is the other's link.
         away.key("M-p")
         away.key("Down", "Enter")

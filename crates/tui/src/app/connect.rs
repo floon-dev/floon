@@ -176,6 +176,7 @@ impl App {
                     let kind =
                         if hit == ConnectHit::AddPhone { Adding::Phone } else { Adding::Computer };
                     connect.adding = Some(kind);
+                    connect.copied = false;
                     connect.error = None;
                 }
                 self.ask_devices(DeviceRequest::Pair);
@@ -194,6 +195,9 @@ impl App {
                     == Some(Adding::Computer);
                 match self.clipboard.copy(&link) {
                     Ok(()) => {
+                        if let Some(connect) = &mut self.connect {
+                            connect.copied = true;
+                        }
                         let text = if computer {
                             "Link copied: paste it on your other computer"
                         } else {
