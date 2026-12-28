@@ -22,6 +22,10 @@ const MOST_ROWS: usize = 8;
 /// Width for names and places.
 pub const WIDTH: u16 = 60;
 
+/// Where names start in a row: after the sign, which is wider than its cell
+/// in some fonts, and a gap that still shows then.
+const NAME: u16 = 3;
+
 /// What ends the programs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ending {
@@ -149,7 +153,7 @@ impl Running {
     /// Draws it in `area`, which has fewer rows on a short screen.
     pub fn render(&self, area: Rect, buf: &mut Buffer, ctx: &ViewContext<'_>, hits: &mut HitMap) {
         let says = still_running(self.panes.len());
-        let mut heading = Row::new(area, area.x, area.right().saturating_sub(1));
+        let mut heading = Row::new(area, area.x, area.right());
         if !self.panes.is_empty() {
             heading = heading.min_label(text_width(&says));
             let how = if self.lit.is_some() { "Enter to open" } else { "Click to open" };
@@ -168,7 +172,7 @@ impl Running {
             y += 1;
         }
         if below > 0 && y < area.bottom() {
-            put(buf, area.x + 3, y, &format!("{below} more"), ctx.theme.muted, area.right());
+            put(buf, area.x + NAME, y, &format!("{below} more"), ctx.theme.muted, area.right());
         }
     }
 
@@ -182,23 +186,29 @@ impl Running {
         hits: &mut HitMap,
     ) {
         let (hit, lit) = (Hit::Running(pane), self.lit == Some(pane));
+        // What is marked reaches a column further than the text, which
+        // stays in line with the rest of the dialog.
+        let band = Rect { x: row.x.saturating_sub(1), width: row.width + 2, ..row };
         if lit {
-            fill_rounded(buf, row, ctx.theme.highlight, ctx.theme.surface_color());
+            fill_rounded(buf, band, ctx.theme.highlight, ctx.theme.surface_color());
         } else if ctx.hovered(hit) {
-            fill_rounded(buf, row, ctx.theme.hover, ctx.theme.surface_color());
+            fill_rounded(buf, band, ctx.theme.hover, ctx.theme.surface_color());
         }
-        hits.add(row, hit);
+        hits.add(band, hit);
         let (symbol, style) = ctx.status_symbol(ctx.state.pane_status(pane));
-        put(buf, row.x + 1, row.y, symbol, style, row.right());
-        let mut text = Row::new(row, row.x + 3, row.right().saturating_sub(1));
-        for (width, (detail, style)) in columns.into_iter().zip(Self::details(pane, ctx)).rev() {
+        put(buf, row.x, row.y, symbol, style, row.right());
+        let mut text = Row::new(row, row.x + NAME, row.right());
+        let [does, place] = Self::details(pane, ctx);
+        // Places end in line, and so do the numbers of their tabs.
+        let details = [(place, Align::Right), (does, Align::Left)];
+        for (width, ((detail, style), align)) in columns.into_iter().rev().zip(details) {
             if width > 0 {
-                text.column(buf, width, &detail, style, Align::Left);
+                text.column(buf, width, &detail, style, align);
             }
         }
         text.label(buf, &Self::label(pane, &ctx.state), Style::new().add_modifier(Modifier::BOLD));
         if lit {
-            lift_text(buf, row, ctx.theme.highlight);
+            lift_text(buf, band, ctx.theme.highlight);
         }
     }
 }
