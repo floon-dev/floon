@@ -108,6 +108,10 @@ impl App {
     /// tabs on the title bar, the projects, or a terminal. Under other
     /// overlays nothing scrolls.
     fn on_wheel(&mut self, delta: isize, hit: Option<Hit>, mouse: MouseEvent) {
+        if let Some(running) = self.dialog.as_mut().and_then(|dialog| dialog.running.as_mut()) {
+            running.scroll(delta);
+            return;
+        }
         if self.dialog.is_none() && self.connection_dialog.is_none() {
             if let Some(viewer) = &mut self.diff {
                 viewer.wheel(mouse.column, delta * 3);
@@ -224,6 +228,10 @@ impl App {
                 Some(Hit::DialogButton(DialogButton::Confirm)) => self.confirm_dialog(),
                 Some(Hit::DialogButton(_)) => {
                     self.dialog = None;
+                    false
+                }
+                Some(Hit::Running(pane)) => {
+                    self.open_running(pane);
                     false
                 }
                 Some(hit @ (Hit::SettingsField(_) | Hit::SettingsColor(_))) => {
@@ -567,6 +575,7 @@ impl App {
             | Hit::Overlay
             | Hit::MoveHandle(_)
             | Hit::DialogButton(_)
+            | Hit::Running(_)
             | Hit::SettingsField(_)
             | Hit::SettingsColor(_)
             | Hit::CommitsRow(_)

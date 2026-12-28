@@ -397,6 +397,17 @@ impl App {
     }
 
     pub(super) fn on_dialog_key(&mut self, key: KeyEvent) -> bool {
+        if let Some(running) = self.dialog.as_mut().and_then(|dialog| dialog.running.as_mut()) {
+            match (key.code, running.lit) {
+                (KeyCode::Down | KeyCode::Tab, _) => running.step(true),
+                (KeyCode::Up | KeyCode::BackTab, _) => running.step(false),
+                (KeyCode::Enter, Some(pane)) => self.open_running(pane),
+                (KeyCode::Enter, None) => return self.confirm_dialog(),
+                (KeyCode::Esc, _) => self.dialog = None,
+                _ => {}
+            }
+            return false;
+        }
         match key.code {
             KeyCode::Esc => self.dialog = None,
             KeyCode::Enter => return self.confirm_dialog(),

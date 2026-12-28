@@ -41,6 +41,7 @@ pub mod plugins_dialog;
 pub mod project_settings;
 pub mod qr;
 pub mod question_dialog;
+pub mod running;
 pub mod screenshots;
 pub mod share;
 pub mod sheet;

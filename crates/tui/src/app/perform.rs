@@ -19,6 +19,7 @@ use crate::{
         files::{self, Outcome},
         menu::Menu,
         picker::Picker,
+        running::{Ending, Running},
         toast::{Toast, ToastKind},
         wording,
     },
@@ -129,14 +130,16 @@ impl App {
                 self.send_unless_busy(Command::ClosePane { pane }, "Close terminal?", busy);
             }
             Action::CloseTab(tab) => {
-                let state = self.snapshot();
-                let busy = self.workspace.find_tab(tab).map_or(0, |(_, tab)| {
-                    tab.panes().iter().filter(|pane| state.pane_busy(pane.id)).count()
-                });
-                let busy = (busy > 0).then(|| format!("{} in this tab.", still_running(busy)));
+                let close = Command::CloseTab { tab };
+                if let Some(running) = Running::find(Ending::Tab(tab), &self.snapshot()) {
+                    let action = Action::Command(close);
+                    let dialog = Dialog::confirm("Close tab?", Vec::new(), "Close", action);
+                    self.dialog = Some(dialog.ending(Some(running)));
+                    return false;
+                }
                 // A tab of a table or a console has no terminals.
-                let busy = busy.or_else(|| self.sheets.get(tab)?.view.unsaved());
-                self.send_unless_busy(Command::CloseTab { tab }, "Close tab?", busy);
+                let unsaved = self.sheets.get(tab).and_then(|sheet| sheet.view.unsaved());
+                self.send_unless_busy(close, "Close tab?", unsaved);
             }
             Action::RemoveProject(project) => self.ask_to_remove(project),
             Action::RequestQuit => return self.request_quit(),
@@ -181,20 +184,17 @@ impl App {
         if self.on_quit == super::OnQuit::LeaveFloon {
             return true;
         }
-        let state = self.snapshot();
-        let busy =
-            self.workspace.panes().filter(|pane| state.pane_interrupted_by_quit(pane.id)).count();
+        let running = Running::find(Ending::All, &self.snapshot());
         let mut lines = Vec::new();
-        if busy > 0 {
-            lines.push(format!("{}.", still_running(busy)));
-            lines.push("Programs are stopped; agents' sessions continue next time.".into());
+        if running.is_some() {
+            lines.push("Programs stop; agents' sessions are restored next time.".into());
         }
         lines.extend(self.sheets.unsaved());
         if lines.is_empty() {
             return true;
         }
         let title = format!("Quit {}?", meta::APP_DISPLAY_NAME);
-        self.dialog = Some(Dialog::confirm(&title, lines, "Quit", Action::Quit));
+        self.dialog = Some(Dialog::confirm(&title, lines, "Quit", Action::Quit).ending(running));
         false
     }
 
@@ -202,7 +202,8 @@ impl App {
     fn ask_to_remove(&mut self, project: ProjectId) {
         let Some(found) = self.workspace.project(project) else { return };
         let terminals = found.tabs.iter().map(|tab| tab.panes().len()).sum();
-        self.dialog = Some(Dialog::confirm(
+        let running = Running::find(Ending::Project(project), &self.snapshot());
+        let dialog = Dialog::confirm(
             "Remove project?",
             vec![
                 format!("Removes \"{}\" from {}.", found.name, meta::APP_DISPLAY_NAME),
@@ -220,7 +221,23 @@ impl App {
             .collect(),
             "Remove",
             Action::Command(Command::RemoveProject { project }),
-        ));
+        );
+        self.dialog = Some(dialog.ending(running));
+    }
+
+    /// Leaves the dialog for one of the programs it lists.
+    pub(super) fn open_running(&mut self, pane: PaneId) {
+        self.dialog = None;
+        self.perform(Action::Command(ViewCommand::RevealPane { pane }.into()));
+    }
+
+    /// Keeps the programs a dialog lists to what runs.
+    pub(super) fn refresh_running(&mut self) {
+        let Some(mut dialog) = self.dialog.take() else { return };
+        if let Some(running) = &mut dialog.running {
+            running.refresh(&self.snapshot());
+        }
+        self.dialog = Some(dialog);
     }
 
     /// Asks whether to move `path` to the trash.
@@ -531,11 +548,122 @@ impl App {
     }
 }
 
-/// "1 program is still running", "3 programs are …".
-fn still_running(count: usize) -> String {
-    if count == 1 {
-        "1 program is still running".into()
-    } else {
-        format!("{count} programs are still running")
+#[cfg(test)]
+mod tests {
+    use std::{collections::HashMap, sync::Arc};
+
+    use crossterm::event::KeyCode;
+    use protocol::{Activity, AgentActivity, AgentKind, AgentState, Event, PaneActivity};
+
+    use super::*;
+    use crate::{app::testing::TestApp, hit::DialogButton};
+
+    /// What runs, by terminal: an agent's state, or else a program.
+    fn runs(test: &mut TestApp, programs: &[(PaneId, Option<AgentState>)]) {
+        let panes: HashMap<PaneId, PaneActivity> = programs
+            .iter()
+            .map(|&(pane, state)| {
+                let agent = state.map(|state| AgentActivity {
+                    kind: AgentKind::ClaudeCode,
+                    state,
+                    session: None,
+                    question: None,
+                });
+                let program = "sleep".to_owned();
+                (pane, PaneActivity { program, busy: true, agent, branch: None })
+            })
+            .collect();
+        let activity = Arc::new(Activity { panes, ..Activity::default() });
+        test.app.on_engine_event(Event::Activity { activity });
+        test.settle();
+    }
+
+    fn lit(test: &TestApp) -> Option<PaneId> {
+        test.app.dialog.as_ref()?.running.as_ref()?.lit
+    }
+
+    fn lists(test: &TestApp, pane: PaneId) -> bool {
+        test.app.hits.area_of(Hit::Running(pane)).is_some()
+    }
+
+    #[test]
+    fn quitting_lists_what_it_would_stop_and_leads_there() {
+        let mut test = TestApp::new((100, 40), &[]);
+        assert!(test.app.perform(Action::RequestQuit), "nothing runs");
+        let panes: Vec<PaneId> = test.app.workspace.panes().map(|pane| pane.id).collect();
+        runs(&mut test, &[(panes[0], None), (panes[1], Some(AgentState::Idle))]);
+        assert!(!test.app.perform(Action::RequestQuit));
+        test.settle();
+        // An agent that waits goes on next time.
+        assert!(lists(&test, panes[0]) && !lists(&test, panes[1]));
+        // It works again: the list follows.
+        runs(&mut test, &[(panes[0], None), (panes[1], Some(AgentState::Working))]);
+        assert!(lists(&test, panes[1]));
+
+        // The keys go down the list, and up from it back to the button.
+        test.key(KeyCode::Down);
+        test.key(KeyCode::Down);
+        test.key(KeyCode::Down);
+        assert_eq!(lit(&test), Some(panes[1]));
+        // Its program ends: they go to the one left.
+        runs(&mut test, &[(panes[0], None)]);
+        assert_eq!(lit(&test), Some(panes[0]));
+        test.key(KeyCode::Up);
+        assert_eq!(lit(&test), None);
+        test.click(Hit::Running(panes[0]));
+        assert!(test.app.dialog.is_none());
+        assert_eq!(test.done.last(), Some(&ViewCommand::RevealPane { pane: panes[0] }));
+    }
+
+    #[test]
+    fn a_program_is_listed_by_the_name_of_its_tab() {
+        let mut test = TestApp::new((100, 40), &[]);
+        let mut workspace = (*test.app.workspace).clone();
+        let tab = workspace.projects[0].tabs[0].id;
+        let pane = workspace.projects[0].tabs[0].first_pane().unwrap();
+        workspace.rename(Target::Tab(tab), "tests").unwrap();
+        let view = Arc::clone(&test.app.view);
+        test.app.on_engine_event(Event::Model { workspace: Arc::new(workspace), view });
+        runs(&mut test, &[(pane, None)]);
+        test.app.perform(Action::RequestQuit);
+        test.settle();
+        let row = test.text_of(Hit::Running(pane));
+        assert!(row.contains("tests") && row.contains("sleep"), "{row}");
+    }
+
+    #[test]
+    fn closing_and_removing_list_only_their_own() {
+        let mut test = TestApp::new((100, 40), &[]);
+        let panes: Vec<PaneId> = test.app.workspace.panes().map(|pane| pane.id).collect();
+        runs(&mut test, &[(panes[0], None), (panes[1], Some(AgentState::Idle))]);
+        let project = test.app.workspace.projects[1].id;
+        let tab = test.app.workspace.projects[1].tabs[0].id;
+        for action in [Action::CloseTab(tab), Action::RemoveProject(project)] {
+            test.app.perform(action);
+            test.settle();
+            assert!(lists(&test, panes[1]) && !lists(&test, panes[0]));
+            test.key(KeyCode::Esc);
+        }
+    }
+
+    #[test]
+    fn many_programs_scroll_and_leave_room_for_the_buttons() {
+        let mut test = TestApp::new((60, 12), &[]);
+        let project = test.app.workspace.projects[0].id;
+        let mut workspace = (*test.app.workspace).clone();
+        for _ in 0..20 {
+            workspace.add_tab(project, None).unwrap();
+        }
+        let panes: Vec<PaneId> = workspace.panes().map(|pane| pane.id).collect();
+        let view = Arc::clone(&test.app.view);
+        test.app.on_engine_event(Event::Model { workspace: Arc::new(workspace), view });
+        runs(&mut test, &panes.iter().map(|pane| (*pane, None)).collect::<Vec<_>>());
+        test.app.perform(Action::RequestQuit);
+        for pane in &panes {
+            test.key(KeyCode::Down);
+            assert_eq!(lit(&test), Some(*pane));
+            assert!(lists(&test, *pane));
+            test.place_of(Hit::DialogButton(DialogButton::Confirm));
+        }
     }
 }

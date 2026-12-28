@@ -55,6 +55,8 @@ pub(super) struct TestApp {
     pub sent: Vec<Command>,
     asked: Asked,
     screen: Rect,
+    /// The last frame.
+    drawn: Buffer,
 }
 
 impl TestApp {
@@ -73,7 +75,7 @@ impl TestApp {
         );
         let screen = Rect::new(0, 0, width, height);
         let (done, disk, sent) = (Vec::new(), Vec::new(), Vec::new());
-        let mut test = Self { app, done, disk, sent, asked, screen };
+        let mut test = Self { app, done, disk, sent, asked, screen, drawn: Buffer::empty(screen) };
         let mut workspace = Workspace::default();
         workspace.add_project(None, "/one".into());
         workspace.add_project(None, "/two".into());
@@ -136,6 +138,9 @@ impl TestApp {
             ViewCommand::SelectProject { project } => {
                 view.select_project(&self.app.workspace, project).unwrap();
             }
+            ViewCommand::RevealPane { pane } => {
+                view.reveal_pane(&self.app.workspace, pane).unwrap();
+            }
             command => view.change_sidebars(&self.app.workspace, |view| match command {
                 ViewCommand::ShowPanelTab { tab } => view.show_tab(tab),
                 ViewCommand::HidePanelTab { tab } => view.hide_tab(&tab),
@@ -169,12 +174,16 @@ impl TestApp {
         if let Some(picker) = &app.picker {
             views::picker::render(picker, self.screen, &mut buf, &ctx, &mut hits);
         }
+        if let Some(dialog) = &app.dialog {
+            views::dialog::render(dialog, self.screen, &mut buf, &ctx, &mut hits);
+        }
         if let Some(dialog) = &app.connect {
             views::connect::render(dialog, &app.devices, self.screen, &mut buf, &ctx, &mut hits);
         }
         (app.tools, app.project_list) = (tools, projects);
         (app.layout, app.hits, app.screen) = (layout, hits, self.screen);
         app.refresh_hover();
+        self.drawn = buf;
     }
 
     pub fn press(&mut self, key: KeyCode, modifiers: KeyModifiers) {
@@ -194,6 +203,11 @@ impl TestApp {
 
     pub fn place_of(&self, hit: Hit) -> Rect {
         self.app.hits.area_of(hit).unwrap_or_else(|| panic!("{hit:?} does not show"))
+    }
+
+    /// What is drawn where `hit` is.
+    pub fn text_of(&self, hit: Hit) -> String {
+        self.place_of(hit).positions().map(|at| self.drawn[at].symbol()).collect()
     }
 
     pub fn click(&mut self, hit: Hit) {

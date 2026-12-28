@@ -162,6 +162,8 @@ pub enum Hit {
     /// Inside a menu or dialog, but not on an element.
     Overlay,
     DialogButton(DialogButton),
+    /// A program a dialog would end, by its terminal.
+    Running(PaneId),
     /// An element of the Connect dialog.
     Connect(ConnectHit),
     /// An element of the Share dialog.
@@ -798,6 +800,7 @@ impl Hit {
             // Its caption says what a click does.
             | Self::Screenshot(_)
             | Self::DialogButton(_)
+            | Self::Running(_)
             | Self::Connect(_)
             | Self::Share(_)
             | Self::Visit(_)

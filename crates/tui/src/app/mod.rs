@@ -761,6 +761,7 @@ impl App {
             }
             Event::Activity { activity } => {
                 self.activity = activity;
+                self.refresh_running();
                 self.update_title();
             }
             Event::Sessions { sessions } => {
@@ -901,6 +902,7 @@ impl App {
         if self.dialog.as_ref().is_some_and(|dialog| !dialog.is_valid(&workspace)) {
             self.dialog = None;
         }
+        self.refresh_running();
         if let Some(project) = self.picker.as_ref().and_then(Picker::project)
             && workspace.project(project).is_none()
         {

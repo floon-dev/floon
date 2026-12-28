@@ -24,7 +24,10 @@ use crate::{
     widgets::TextInput,
 };
 
-use super::project_settings::{self, ProjectSettings};
+use super::{
+    project_settings::{self, ProjectSettings},
+    running::{self, Running},
+};
 
 /// Columns and rows between the dialog's frame and its content: a frame
 /// line runs through the middle of its cell, and a row is about as tall as
@@ -83,6 +86,8 @@ pub struct Dialog {
     pub offset: Offset,
     /// The lines that are SQL, by their index: the words of each to colour.
     pub sql: Vec<(usize, SqlWords)>,
+    /// What would be ended, listed above the lines.
+    pub running: Option<Running>,
 }
 
 impl Dialog {
@@ -98,6 +103,7 @@ impl Dialog {
             danger: false,
             offset: Offset::default(),
             sql: Vec::new(),
+            running: None,
             on_confirm: OnConfirm::Rename(target),
         }
     }
@@ -116,6 +122,7 @@ impl Dialog {
             danger: false,
             offset: Offset::default(),
             sql: Vec::new(),
+            running: None,
             on_confirm: OnConfirm::ProjectSettings(project.id),
         }
     }
@@ -132,8 +139,15 @@ impl Dialog {
             danger: true,
             offset: Offset::default(),
             sql: Vec::new(),
+            running: None,
             on_confirm: OnConfirm::Perform(action),
         }
+    }
+
+    /// The same dialog with the programs it would end.
+    #[must_use]
+    pub fn ending(self, running: Option<Running>) -> Self {
+        Self { running, ..self }
     }
 
     /// Asks whether to do something that is safe, e.g. merge.
@@ -207,6 +221,7 @@ impl Dialog {
             danger: false,
             offset: Offset::default(),
             sql: Vec::new(),
+            running: None,
             on_confirm: OnConfirm::JoinAs(link.to_owned()),
         }
     }
@@ -224,6 +239,7 @@ impl Dialog {
             danger: false,
             offset: Offset::default(),
             sql: Vec::new(),
+            running: None,
             on_confirm: OnConfirm::Close,
         }
     }
@@ -253,6 +269,7 @@ impl Dialog {
             danger: false,
             offset: Offset::default(),
             sql: Vec::new(),
+            running: None,
             on_confirm: OnConfirm::NewEntry { folder: folder.to_owned(), kind },
         }
     }
@@ -277,6 +294,7 @@ impl Dialog {
             danger: false,
             offset: Offset::default(),
             sql: Vec::new(),
+            running: None,
             on_confirm: OnConfirm::RenameEntry(path.to_owned()),
         }
     }
@@ -302,6 +320,7 @@ impl Dialog {
             danger: false,
             offset: Offset::default(),
             sql: Vec::new(),
+            running: None,
             on_confirm: OnConfirm::NewBranch {
                 repository: repository.to_owned(),
                 branches: Box::new(branches),
@@ -343,6 +362,13 @@ impl Dialog {
             0
         };
         fields + u16::from(self.error_row())
+    }
+
+    /// Rows above the lines for the programs, and a blank one if lines
+    /// follow.
+    fn running_rows(&self) -> u16 {
+        let blank = u16::from(self.lines.is_empty());
+        self.running.as_ref().map_or(0, |running| running.rows() - blank)
     }
 
     /// The folder typed for a project, where the dialog asks for one.
@@ -393,6 +419,7 @@ impl Dialog {
         let content = match self.on_confirm {
             OnConfirm::NewBranch { .. } => content.max(NAME_ERROR_WIDTH),
             OnConfirm::ProjectSettings(_) => content.max(project_settings::WIDTH),
+            _ if self.running.is_some() => content.max(running::WIDTH),
             _ => content,
         };
         let width = content.saturating_add(2 * PAD.0);
@@ -401,7 +428,7 @@ impl Dialog {
         // buttons.
         let input_rows = self.input_rows();
         let lines = u16::try_from(self.lines.len()).unwrap_or(0);
-        let height = lines + input_rows + 2 + 2 * PAD.1;
+        let height = self.running_rows() + lines + input_rows + 2 + 2 * PAD.1;
         centered(screen, width, height.min(screen.height))
     }
 }
@@ -435,9 +462,18 @@ pub fn render(
     // On a short screen the lines give way to the input and the buttons;
     // an ellipsis says there was more.
     let input_rows = dialog.input_rows();
-    let room = usize::from(inner.height.saturating_sub(input_rows + 2));
-    let cut = dialog.lines.len() > room;
+    let mut room = inner.height.saturating_sub(input_rows + 2);
     let mut y = inner.y;
+    if let Some(running) = &dialog.running {
+        // They scroll, so on a short screen they give way first.
+        let lines = u16::try_from(dialog.lines.len()).unwrap_or(0);
+        let rows = running.rows().min(room.saturating_sub(lines).max(3));
+        running.render(Rect { height: rows, ..inner }, buf, ctx, hits);
+        y += rows;
+        room = room.saturating_sub(rows);
+    }
+    let room = usize::from(room);
+    let cut = dialog.lines.len() > room;
     let column = key_column(&dialog.lines);
     for (at, line) in dialog.lines.iter().take(room).enumerate() {
         let line = if cut && at + 1 == room { "…" } else { line.as_str() };
@@ -497,12 +533,15 @@ pub fn render(
     if dialog.on_confirm == OnConfirm::Close {
         buttons.remove(0);
     }
+    // Enter opens the program the keys are on, not the button.
+    let elsewhere = dialog.running.as_ref().is_some_and(|running| running.lit.is_some());
     for (button, x, label) in buttons {
         let hit = Hit::DialogButton(button);
         let color = if dialog.danger { ctx.theme.danger } else { ctx.theme.accent };
         // The confirm button fills with its color while hovered.
         let style = match (button, ctx.hovered(hit)) {
             (DialogButton::Confirm, true) => ctx.theme.filled_hover(color),
+            (DialogButton::Confirm, false) if elsewhere => ctx.theme.button,
             (DialogButton::Confirm, false) if dialog.danger => ctx.theme.tint(color),
             (DialogButton::Confirm, false) => ctx.theme.selected,
             (DialogButton::Cancel, true) => ctx.theme.hover,
