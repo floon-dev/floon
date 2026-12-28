@@ -155,6 +155,11 @@ pub struct View {
     collapsed: BTreeSet<ProjectId>,
     #[serde(default = "default_panels")]
     panels: Vec<Panel>,
+    /// The sidebars the user opened beside a tab that wants all the room,
+    /// see [`Pane::wide`](crate::Pane::wide): all others are folded there,
+    /// and `panels` stays as it is beside any other tab.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    beside_wide: Vec<PanelKind>,
     /// The tool shown last. This and the plugin's panel are for older
     /// interfaces, which show one at a time: [`Self::sidebars`] says it all.
     #[serde(default)]
@@ -189,6 +194,7 @@ impl Default for View {
             recent_panes: BTreeMap::new(),
             collapsed: BTreeSet::new(),
             panels: default_panels(),
+            beside_wide: Vec::new(),
             tool: Tool::default(),
             plugin_panel: None,
             sidebars: Sidebars::default(),
@@ -339,9 +345,31 @@ impl View {
         !self.collapsed.contains(&project)
     }
 
+    /// The sidebars as they are beside most tabs; [`Self::panels_now`] has
+    /// them as they are beside the one that shows.
     #[must_use]
     pub fn panels(&self) -> &[Panel] {
         &self.panels
+    }
+
+    /// The sidebars as they are beside the tab that shows.
+    pub fn panels_now(&self, workspace: &Workspace) -> impl Iterator<Item = Panel> {
+        let wide = self.shows_wide(workspace);
+        self.panels.iter().map(move |panel| {
+            let beside = wide.then(|| self.beside_wide.contains(&panel.kind));
+            Panel { visible: beside.unwrap_or(panel.visible), ..*panel }
+        })
+    }
+
+    /// Whether a sidebar is open beside the tab that shows.
+    #[must_use]
+    pub fn is_open(&self, workspace: &Workspace, kind: PanelKind) -> bool {
+        self.panels_now(workspace).any(|panel| panel.kind == kind && panel.visible)
+    }
+
+    /// Whether the tab that shows wants all the room there is.
+    fn shows_wide(&self, workspace: &Workspace) -> bool {
+        self.active_tab(workspace).is_some_and(Tab::is_wide)
     }
 
     #[must_use]
@@ -594,6 +622,25 @@ impl View {
         }
     }
 
+    /// Makes a change to the sidebars as they are beside the tab that shows.
+    /// Beside one that wants all the room, what opens or folds does so only
+    /// there: beside the others they stay as the user left them.
+    pub fn change_sidebars(&mut self, workspace: &Workspace, change: impl FnOnce(&mut Self)) {
+        if !self.shows_wide(workspace) {
+            return change(self);
+        }
+        let elsewhere = self.panels.clone();
+        self.panels = self.panels_now(workspace).collect();
+        change(self);
+        let open = self.panels.iter().filter(|panel| panel.visible);
+        self.beside_wide = open.map(|panel| panel.kind).collect();
+        for (panel, elsewhere) in self.panels.iter_mut().zip(elsewhere) {
+            // One that lost its last tab folds everywhere.
+            let has_tabs = !self.sidebars.tabs_in(panel.kind).is_empty();
+            panel.visible = elsewhere.visible && has_tabs;
+        }
+    }
+
     /// Shows, hides or resizes a panel.
     pub fn update_panel(&mut self, kind: PanelKind, visible: Option<bool>, size: Option<u16>) {
         if let Some(panel) = self.panels.iter_mut().find(|panel| panel.kind == kind) {
@@ -677,6 +724,9 @@ impl View {
             !panes.is_empty()
         });
         self.collapsed.retain(|project| workspace.project(*project).is_some());
+        if !workspace.panes().any(|pane| pane.wide) {
+            self.beside_wide.clear();
+        }
         // Folders are remembered while a project or a terminal is in them.
         let places: Vec<&Path> = workspace
             .projects

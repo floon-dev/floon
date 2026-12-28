@@ -129,7 +129,7 @@ pub struct ScreenLayout {
 impl ScreenLayout {
     #[must_use]
     pub fn compute(area: Rect, workspace: &Workspace, view: &View) -> Self {
-        let mut layout = Self::shell(area, view);
+        let mut layout = Self::shell(area, view.panels_now(workspace));
         if let Some(tab) = view.active_tab(workspace)
             && let Some(tab_layout) = tab.layout()
         {
@@ -144,7 +144,7 @@ impl ScreenLayout {
 
     /// The bars, the sidebars and the card, without what is in it.
     #[must_use]
-    pub fn shell(area: Rect, view: &View) -> Self {
+    pub fn shell(area: Rect, panels: impl IntoIterator<Item = Panel>) -> Self {
         let mut layout = Self::default();
         let (top_bar, rest) = split_top(area, 1);
         layout.top_bar = top_bar;
@@ -153,13 +153,13 @@ impl ScreenLayout {
 
         let mut middle =
             Rect { x: rest.x + MARGIN, width: rest.width.saturating_sub(2 * MARGIN), ..rest };
-        for panel in view.panels() {
+        for panel in panels {
             if panel.visible {
-                if let Some((panel_area, remaining)) = dock(middle, *panel) {
+                if let Some((panel_area, remaining)) = dock(middle, panel) {
                     layout.panels.push(panel_area);
                     middle = remaining;
                 }
-            } else if let Some((rail, remaining)) = rail(middle, *panel) {
+            } else if let Some((rail, remaining)) = rail(middle, panel) {
                 layout.rails.push(rail);
                 middle = remaining;
             }

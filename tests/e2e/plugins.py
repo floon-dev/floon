@@ -1178,10 +1178,13 @@ def page():
         f.click("Write notes")
         f.gone("DOING (2)")
         f.see("notes-3", "Notes 2")
+        # It has all the room, until it is left.
+        assert "FILES" not in f.screen()
         f.run("to the shop")
         f.until(lambda: (f.project / "notes-2.md").exists() and "shop" in (f.project / "notes-2.md").read_text(), "noted")
         f.key("C-c")
         f.gone("Notes 2")
+        f.see("FILES")
         f.click("Tasks", within=(40, 200))
         f.see("DOING (2)")
         # It is there after a restart, with its tasks.

@@ -3206,6 +3206,12 @@ export type Launch = {
   /** What the pane is called; without it, by what runs. */
   name?: string | null;
   type: "run";
+  /**
+   * Gives it all the room there is, e.g. for a game: the sidebars
+   * are folded while its tab shows, and as before beside any other
+   * and once the pane closes. The user can open them all the same.
+   */
+  wide?: boolean;
 };
 
 /** A layout tree: either a single pane or a split into two sub-layouts. */
@@ -3393,6 +3399,11 @@ export type Pane = {
   session?: SessionRef | null;
   /** Who else works in it, if anyone. */
   share?: Share | null;
+  /**
+   * Whether what runs in it wants all the room there is: the sidebars
+   * are folded while its tab shows, unless the user opens them there.
+   */
+  wide?: boolean;
 };
 
 /** What the program in a pane is doing. */
@@ -5030,6 +5041,12 @@ export type View = {
   active_project?: ProjectId | null;
   /** The tab shown of each project. */
   active_tabs?: Record<string, TabId>;
+  /**
+   * The sidebars the user opened beside a tab that wants all the room,
+   * see `Pane.wide`: all others are folded there,
+   * and `panels` stays as it is beside any other tab.
+   */
+  beside_wide?: Array<PanelKind>;
   /** Whether the git panel lists changed files in their folders. */
   changes_by_folder?: boolean;
   /** Projects whose tabs are folded in the list of projects. */

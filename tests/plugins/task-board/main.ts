@@ -63,7 +63,8 @@ async function hand(project: ProjectId, task: Task): Promise<Outcome> {
 /** A terminal program in a tab of its own. */
 async function notes(project: ProjectId, { id }: Task): Promise<Outcome> {
   const command = `echo notes-$((${id} + 1)); exec cat >> notes-${id}.md`;
-  const { tab } = await floon.call("tab.create", { project, launch: { type: "run", command, name: `Notes ${id}` } });
+  const launch = { type: "run", command, name: `Notes ${id}`, wide: true } as const;
+  const { tab } = await floon.call("tab.create", { project, launch });
   return { show: { tab: tab! } };
 }
 

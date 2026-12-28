@@ -116,19 +116,21 @@ impl TestApp {
         let mut view = (*self.app.view).clone();
         self.done.push(command.clone());
         match command {
-            ViewCommand::ShowPanelTab { tab } => view.show_tab(tab),
-            ViewCommand::HidePanelTab { tab } => view.hide_tab(&tab),
-            ViewCommand::MovePanelTab { tab, panel, before } => {
-                view.move_tab(&tab, panel, before.as_ref());
-            }
-            ViewCommand::UpdatePanel { kind, visible, size } => {
-                view.update_panel(kind, visible, size);
-            }
             ViewCommand::UsePlugin { used } => view.use_plugin(used),
             ViewCommand::SelectProject { project } => {
                 view.select_project(&self.app.workspace, project).unwrap();
             }
-            other => panic!("{other:?} is not of the sidebars"),
+            command => view.change_sidebars(&self.app.workspace, |view| match command {
+                ViewCommand::ShowPanelTab { tab } => view.show_tab(tab),
+                ViewCommand::HidePanelTab { tab } => view.hide_tab(&tab),
+                ViewCommand::MovePanelTab { tab, panel, before } => {
+                    view.move_tab(&tab, panel, before.as_ref());
+                }
+                ViewCommand::UpdatePanel { kind, visible, size } => {
+                    view.update_panel(kind, visible, size);
+                }
+                other => panic!("{other:?} is not of the sidebars"),
+            }),
         }
         if view != *self.app.view {
             let workspace = Arc::clone(&self.app.workspace);

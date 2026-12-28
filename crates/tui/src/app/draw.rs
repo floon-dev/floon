@@ -137,7 +137,7 @@ impl App {
                 }
                 Hit::Shell(ShellButton::TogglePanel(kind)) => {
                     let panel = self.view.panel(kind);
-                    let visible = panel.is_some_and(|panel| panel.visible);
+                    let visible = self.view.is_open(&self.workspace, kind);
                     let text = match (kind, visible) {
                         (model::PanelKind::Left, true) => "Hide the left sidebar",
                         (model::PanelKind::Left, false) => "Show the left sidebar",

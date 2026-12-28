@@ -279,3 +279,26 @@ fn any_place_and_any_window_size_can_be_dragged_over() {
         }
     }
 }
+
+#[test]
+fn beside_a_tab_with_all_the_room_the_sidebars_are_strips_that_open() {
+    let mut test = TestApp::new(WIDE, &[]);
+    test.click(Hit::PanelTab(Right, 1));
+    assert!(test.app.tools.changes.focused);
+    let pane = test.app.view.focused_pane(&test.app.workspace).unwrap();
+    std::sync::Arc::make_mut(&mut test.app.workspace).widen_pane(pane).unwrap();
+    test.settle();
+    // What it had the keys of is not there.
+    assert!(!test.app.tools.focused());
+    assert_eq!((test.app.visible_tab(Left), test.app.visible_tab(Right)), (None, None));
+    // A strip and the keys open them, and fold them again.
+    test.click(Hit::Shell(ShellButton::TogglePanel(Left)));
+    assert_eq!((test.app.visible_tab(Left), test.app.visible_tab(Right)), (Some(Projects), None));
+    test.press(KeyCode::Up, KeyModifiers::CONTROL | KeyModifiers::SHIFT);
+    test.settle();
+    assert_eq!((test.app.visible_tab(Left), test.app.visible_tab(Right)), (None, None));
+    // What is opened from elsewhere shows.
+    open(&mut test, Files);
+    assert_eq!(test.app.visible_tab(Right), Some(Files));
+    assert!(test.app.view.panels().iter().all(|panel| panel.visible), "as they were elsewhere");
+}

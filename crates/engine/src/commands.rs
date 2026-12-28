@@ -139,28 +139,13 @@ fn apply_view(
             view.set_all_expanded(workspace, expanded);
             Ok(())
         }
-        ViewCommand::UpdatePanel { kind, visible, size } => {
-            view.update_panel(kind, visible, size);
-            Ok(())
-        }
-        ViewCommand::SelectTool { tool } => {
-            view.select_tool(tool);
-            Ok(())
-        }
-        ViewCommand::SelectPluginPanel { panel } => {
-            view.select_plugin_panel(panel);
-            Ok(())
-        }
-        ViewCommand::ShowPanelTab { tab } => {
-            view.show_tab(tab);
-            Ok(())
-        }
-        ViewCommand::HidePanelTab { tab } => {
-            view.hide_tab(&tab);
-            Ok(())
-        }
-        ViewCommand::MovePanelTab { tab, panel, before } => {
-            view.move_tab(&tab, panel, before.as_ref());
+        ViewCommand::UpdatePanel { .. }
+        | ViewCommand::SelectTool { .. }
+        | ViewCommand::SelectPluginPanel { .. }
+        | ViewCommand::ShowPanelTab { .. }
+        | ViewCommand::HidePanelTab { .. }
+        | ViewCommand::MovePanelTab { .. } => {
+            view.change_sidebars(workspace, |view| change_sidebars(view, command));
             Ok(())
         }
         ViewCommand::UsePlugin { used } => {
@@ -183,6 +168,21 @@ fn apply_view(
             view.set_changes_by_folder(by_folder);
             Ok(())
         }
+    }
+}
+
+/// The part of [`apply_view`] about the sidebars.
+fn change_sidebars(view: &mut View, command: ViewCommand) {
+    match command {
+        ViewCommand::UpdatePanel { kind, visible, size } => view.update_panel(kind, visible, size),
+        ViewCommand::SelectTool { tool } => view.select_tool(tool),
+        ViewCommand::SelectPluginPanel { panel } => view.select_plugin_panel(panel),
+        ViewCommand::ShowPanelTab { tab } => view.show_tab(tab),
+        ViewCommand::HidePanelTab { tab } => view.hide_tab(&tab),
+        ViewCommand::MovePanelTab { tab, panel, before } => {
+            view.move_tab(&tab, panel, before.as_ref());
+        }
+        _ => {}
     }
 }
 

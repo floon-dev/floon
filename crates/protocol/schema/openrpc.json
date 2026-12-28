@@ -6324,6 +6324,10 @@
               "type": {
                 "const": "run",
                 "type": "string"
+              },
+              "wide": {
+                "description": "Gives it all the room there is, e.g. for a game: the sidebars\nare folded while its tab shows, and as before beside any other\nand once the pane closes. The user can open them all the same.",
+                "type": "boolean"
               }
             },
             "required": [
@@ -6975,6 +6979,10 @@
               }
             ],
             "description": "Who else works in it, if anyone."
+          },
+          "wide": {
+            "description": "Whether what runs in it wants all the room there is: the sidebars\nare folded while its tab shows, unless the user opens them there.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -12484,6 +12492,13 @@
             "default": {},
             "description": "The tab shown of each project.",
             "type": "object"
+          },
+          "beside_wide": {
+            "description": "The sidebars the user opened beside a tab that wants all the room,\nsee `Pane.wide`: all others are folded there,\nand `panels` stays as it is beside any other tab.",
+            "items": {
+              "$ref": "#/components/schemas/PanelKind"
+            },
+            "type": "array"
           },
           "changes_by_folder": {
             "description": "Whether the git panel lists changed files in their folders.",

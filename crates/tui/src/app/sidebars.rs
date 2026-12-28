@@ -24,8 +24,7 @@ impl App {
 
     /// Whether a sidebar shows something: it has tabs and is not hidden.
     pub(super) fn shows_panel(&self, panel: PanelKind) -> bool {
-        self.view.panel(panel).is_some_and(|panel| panel.visible)
-            && self.view.sidebars().shown_in(panel).is_some()
+        self.view.is_open(&self.workspace, panel) && self.view.sidebars().shown_in(panel).is_some()
     }
 
     /// The tab that shows in a sidebar, unless that is hidden.

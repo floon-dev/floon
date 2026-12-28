@@ -148,6 +148,10 @@ pub struct Pane {
     /// Who else works in it, if anyone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub share: Option<Share>,
+    /// Whether what runs in it wants all the room there is: the sidebars
+    /// are folded while its tab shows, unless the user opens them there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wide: bool,
 }
 
 /// A database's table, or its console, shown in a tab in place of
@@ -210,7 +214,8 @@ pub struct Tab {
 
 impl Tab {
     fn new(cwd: PathBuf) -> Self {
-        let pane = Pane { id: PaneId::new(), name: None, cwd, session: None, share: None };
+        let pane =
+            Pane { id: PaneId::new(), name: None, cwd, session: None, share: None, wide: false };
         let body = Body::Terminals { layout: Layout::Pane(pane.id), panes: vec![pane] };
         Self { id: TabId::new(), name: None, body }
     }
@@ -269,6 +274,12 @@ impl Tab {
     #[must_use]
     pub fn first_pane(&self) -> Option<PaneId> {
         self.layout().map(Layout::first_pane)
+    }
+
+    /// Whether something in it wants all the room there is.
+    #[must_use]
+    pub fn is_wide(&self) -> bool {
+        self.panes().iter().any(|pane| pane.wide)
     }
 
     fn pane_mut(&mut self, id: PaneId) -> Option<&mut Pane> {
@@ -556,7 +567,8 @@ impl Workspace {
     pub fn split_pane(&mut self, id: PaneId, axis: Axis) -> Result<PaneId> {
         let tab = self.tab_of_pane_mut(id)?;
         let cwd = tab.pane(id).map(|pane| pane.cwd.clone()).ok_or(Error::PaneNotFound(id))?;
-        let new = Pane { id: PaneId::new(), name: None, cwd, session: None, share: None };
+        let new =
+            Pane { id: PaneId::new(), name: None, cwd, session: None, share: None, wide: false };
         let new_id = new.id;
         if let Body::Terminals { layout, panes } = &mut tab.body {
             layout.split(id, axis, new.id);
@@ -585,6 +597,24 @@ impl Workspace {
     #[must_use]
     pub fn is_last_pane(&self, pane: PaneId) -> bool {
         self.find_pane(pane).is_some_and(|(_, tab, _)| tab.panes().len() == 1)
+    }
+
+    /// Gives what runs in a pane all the room there is.
+    pub fn widen_pane(&mut self, id: PaneId) -> Result<()> {
+        self.tab_of_pane_mut(id)?.pane_mut(id).ok_or(Error::PaneNotFound(id))?.wide = true;
+        Ok(())
+    }
+
+    /// Gives no pane more room than others, as floon starts: what wanted it
+    /// does not run any more.
+    pub fn narrow_panes(&mut self) {
+        for tab in self.projects.iter_mut().flat_map(|project| &mut project.tabs) {
+            if let Body::Terminals { panes, .. } = &mut tab.body {
+                for pane in panes {
+                    pane.wide = false;
+                }
+            }
+        }
     }
 
     /// Updates the directory a pane is in; returns whether it changed.
@@ -758,6 +788,7 @@ mod tests {
             cwd: "/x".into(),
             session: None,
             share: None,
+            wide: false,
         });
         panes.push(first_pane);
         panes.retain(|p| p.id != other);

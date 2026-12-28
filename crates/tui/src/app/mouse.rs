@@ -686,7 +686,7 @@ impl App {
     fn on_shell_button(&mut self, button: ShellButton) -> bool {
         let action = match button {
             ShellButton::TogglePanel(kind) => {
-                let visible = self.view.panel(kind).is_some_and(|p| p.visible);
+                let visible = self.view.is_open(&self.workspace, kind);
                 let toggle = ViewCommand::UpdatePanel { kind, visible: Some(!visible), size: None };
                 Action::Command(toggle.into())
             }

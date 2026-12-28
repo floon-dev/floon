@@ -136,8 +136,7 @@ pub(super) fn row(row: Rect, entry: &Entry<'_>, buf: &mut Buffer, ctx: &ViewCont
         put(buf, row.x + 2, row.y, icon_of(&tab, ctx.theme.icons), style, row.right());
     }
     let shows = sidebar.is_some_and(|panel| {
-        view.panel(panel).is_some_and(|panel| panel.visible)
-            && seen.shown(panel).as_ref() == Some(&tab)
+        view.is_open(ctx.state.workspace, panel) && seen.shown(panel).as_ref() == Some(&tab)
     });
     let style = match (sidebar, shows) {
         (None, _) => ctx.theme.secondary,

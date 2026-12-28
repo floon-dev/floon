@@ -326,6 +326,11 @@ Installing one adds nothing to a menu, a bar or the tabs.
 - **A sidebar never goes away.** Without tabs it folds to its narrow strip, as
   a hidden one does: a tab is let go there, and a click or its key opens it,
   empty, with a button to open a tab. The next time floon starts it is folded.
+- **A program can have all the room.** Beside a tab started with `wide` both
+  sidebars are folded to their strips. Nothing is put back afterwards, as
+  nothing changed: how the sidebars are beside such tabs is kept apart, also
+  when the user opens one there, so a program that crashes leaves no trace. The
+  bars stay: they take two rows, and have the tabs and the agents that wait.
 - **A tab has one name,** the same in every place and at every width, and
   the user cannot change it: docs, texts and people talk about the same thing.
 - **The bottom bar has one message of plugins,** the most important. The list

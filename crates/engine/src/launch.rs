@@ -115,6 +115,9 @@ impl Engine {
         if let Some(name) = pane_name(launch) {
             let _ = workspace.rename(Target::Pane(pane), &name);
         }
+        if let Launch::Run { wide: true, .. } = launch {
+            let _ = workspace.widen_pane(pane);
+        }
         // Before the terminal starts: one that cannot start forgets it.
         self.launches.insert(pane, command);
         self.replace(client, workspace, view);

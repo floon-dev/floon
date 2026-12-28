@@ -1,7 +1,7 @@
 //! What happens to the tabs of the sidebars, and what older interfaces and
 //! files make of them.
 
-use crate::{PanelKind, PanelTab, PluginId, PluginUse, PluginView, Tool, View};
+use crate::{PanelKind, PanelTab, PluginId, PluginUse, PluginView, TabId, Tool, View, Workspace};
 
 use PanelKind::{Left, Right};
 use PanelTab::{Database, Files, Git, Projects};
@@ -221,4 +221,67 @@ fn no_order_of_changes_breaks_the_tabs() {
         }
         assert_eq!(read_again(&view), view);
     }
+}
+
+/// A project with a shell and a tab that wants all the room, which shows.
+fn beside_wide() -> (Workspace, View, [TabId; 2]) {
+    let (mut workspace, mut view) = (Workspace::default(), View::default());
+    let project = workspace.add_project(None, "/p".into());
+    let wide = workspace.add_tab(project, None).unwrap();
+    let pane = workspace.find_tab(wide).unwrap().1.first_pane().unwrap();
+    workspace.widen_pane(pane).unwrap();
+    view.select_tab(&workspace, wide).unwrap();
+    let shell = workspace.project(project).unwrap().tabs[0].id;
+    (workspace, view, [shell, wide])
+}
+
+fn open_now(view: &View, workspace: &Workspace) -> Vec<PanelKind> {
+    PanelKind::ALL.into_iter().filter(|panel| view.is_open(workspace, *panel)).collect()
+}
+
+#[test]
+fn sidebars_are_folded_beside_a_tab_that_wants_all_the_room() {
+    let (mut workspace, mut view, [shell, wide]) = beside_wide();
+    view.update_panel(Right, Some(false), None);
+    assert_eq!(open_now(&view, &workspace), []);
+    // Any other tab has them as before.
+    view.select_tab(&workspace, shell).unwrap();
+    assert_eq!(open_now(&view, &workspace), [Left]);
+    view.select_tab(&workspace, wide).unwrap();
+    assert_eq!(open_now(&view, &workspace), []);
+    // So has what comes after it.
+    let before = workspace.clone();
+    workspace.remove_tab(wide).unwrap();
+    view.follow(&before, &workspace);
+    assert_eq!(open_now(&view, &workspace), [Left]);
+}
+
+#[test]
+fn what_opens_beside_a_wide_tab_opens_only_there() {
+    let (mut workspace, mut view, [shell, wide]) = beside_wide();
+    view.update_panel(Left, Some(false), None);
+    view.change_sidebars(&workspace, |view| view.update_panel(Left, Some(true), Some(40)));
+    assert_eq!(open_now(&view, &workspace), [Left]);
+    assert_eq!(open_now(&read_again(&view), &workspace), [Left], "interfaces are told");
+    view.change_sidebars(&workspace, |view| view.show_tab(Git));
+    assert_eq!(open_now(&view, &workspace), [Left, Right]);
+    view.select_tab(&workspace, shell).unwrap();
+    assert_eq!(open_now(&view, &workspace), [Right]);
+    assert_eq!(view.panel(Left).unwrap().size, 40, "it is as wide everywhere");
+    // It is still open there, until nothing wants the room.
+    view.select_tab(&workspace, wide).unwrap();
+    assert_eq!(open_now(&view, &workspace), [Left, Right]);
+    workspace.narrow_panes();
+    view.prune(&workspace);
+    assert_eq!(open_now(&view, &workspace), [Right]);
+    assert!(!serde_json::to_string(&view).unwrap().contains("beside_wide"));
+}
+
+#[test]
+fn a_sidebar_that_loses_its_last_tab_beside_a_wide_one_folds_everywhere() {
+    let (workspace, mut view, [shell, _]) = beside_wide();
+    view.change_sidebars(&workspace, |view| view.move_tab(&Projects, Right, None));
+    assert_eq!(open_now(&view, &workspace), [Right]);
+    view.select_tab(&workspace, shell).unwrap();
+    assert_eq!(open_now(&view, &workspace), [Right]);
 }

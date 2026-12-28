@@ -83,7 +83,7 @@ impl<'a> SeenTabs<'a> {
     pub fn has_room(self, tab: &PanelTab, panel: PanelKind, screen: Rect) -> bool {
         let mut moved = self.view.clone();
         moved.move_tab(tab, panel, None);
-        ScreenLayout::shell(screen, &moved).panel(panel).is_some()
+        ScreenLayout::shell(screen, moved.panels().iter().copied()).panel(panel).is_some()
     }
 }
 

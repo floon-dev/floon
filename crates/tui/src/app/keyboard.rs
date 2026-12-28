@@ -242,10 +242,8 @@ impl App {
     fn toggle_sides(&mut self, sides: &[model::Side]) -> bool {
         let mut panels: Vec<_> = self
             .view
-            .panels()
-            .iter()
+            .panels_now(&self.workspace)
             .filter(|panel| sides.contains(&panel.side))
-            .copied()
             .collect();
         let visible = !panels.iter().any(|panel| panel.visible);
         let has_tabs = |panel: &model::Panel| !self.view.sidebars().tabs_in(panel.kind).is_empty();

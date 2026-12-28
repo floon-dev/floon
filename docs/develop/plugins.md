@@ -379,7 +379,10 @@ button for more: nobody reads 2000 rows, and each time all are sent.
 
 For something blocks cannot show, run a terminal program in a tab:
 `tab.create` with `launch`. That needs the right `workspace`, which counts
-as full access.
+as full access. One that needs the room, such as a game, asks for it with
+`wide: true`: the sidebars are folded while its tab shows, and are as before
+beside any other tab and once it ends. Start it with `exec`, so that its
+terminal closes with it.
 
 ### Marks
 

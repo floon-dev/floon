@@ -29,6 +29,11 @@ pub enum Launch {
         /// What the pane is called; without it, by what runs.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
+        /// Gives it all the room there is, e.g. for a game: the sidebars
+        /// are folded while its tab shows, and as before beside any other
+        /// and once the pane closes. The user can open them all the same.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        wide: bool,
     },
 }
 

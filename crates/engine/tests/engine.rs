@@ -504,6 +504,42 @@ async fn a_session_a_pane_continues_is_shown_there_not_started_again() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_program_with_all_the_room_leaves_the_sidebars_as_they_were() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut started = engine::start(Saved::default(), None, dir.path());
+    let (mut workspace, mut view) = first_model(&mut started.client.events).await;
+    let open = |w: &Workspace, v: &View| v.panels_now(w).filter(|panel| panel.visible).count();
+    let shows = |w: &Workspace, v: &View| v.active_tab(w).is_some_and(model::Tab::is_wide);
+    let before = (*view).clone();
+    assert_eq!(open(&workspace, &view), 2);
+
+    let command = "exec cat".to_owned();
+    let launch = protocol::Launch::Run { command, name: None, wide: true };
+    let project = workspace.projects[0].id;
+    let (connection, events) = (&started.client.connection, &mut started.client.events);
+    connection.send(Command::CreateTab { project, launch: Some(launch), cwd: None });
+    wait_for(events, &mut workspace, &mut view, shows).await;
+    assert_eq!(open(&workspace, &view), 0);
+    let running = (*workspace).clone();
+    // One is opened beside it.
+    let kind = model::PanelKind::Left;
+    let update = ViewCommand::UpdatePanel { kind, visible: Some(true), size: None };
+    connection.send(update.into());
+    wait_for(events, &mut workspace, &mut view, |w, v| open(w, v) == 1).await;
+    let pane = view.focused_pane(&workspace).unwrap();
+    connection.send(Command::ClosePane { pane });
+    wait_for(events, &mut workspace, &mut view, |w, v| !shows(w, v)).await;
+    assert_eq!(view.panels(), before.panels());
+    assert_eq!(open(&workspace, &view), 2);
+
+    // floon starts again: only a shell is left where it ran.
+    let saved = Saved { workspace: running, view: View::default() };
+    let mut started = engine::start(saved, None, dir.path());
+    let (workspace, _) = first_model(&mut started.client.events).await;
+    assert!(workspace.panes().all(|pane| !pane.wide));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_guest_joins_one_session_sees_only_it_and_writes_when_let() {
     let dir = tempfile::tempdir().unwrap();
     let mut started = engine::start(Saved::default(), None, dir.path());
