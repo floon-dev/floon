@@ -1184,6 +1184,21 @@ export interface Methods {
     folder: string;
   }; result: CheckedFolder };
   /**
+   * Makes `folder`, as typed, and those it is in, unless it is there: `~` is the home folder.
+   * Needs the right `disk`.
+   * Fails with `cannot_change_file`.
+   */
+  "disk.create_folder": { params: {
+    folder: string;
+  }; result: CheckedFolder };
+  /**
+   * Folders `typed` may mean, for a project to be in: a part of a name, or a path, whose folders are told as it is typed. For nothing typed, those worked in lately that are no projects yet.
+   * Needs the right `disk`.
+   */
+  "disk.find_folders": { params: {
+    typed: string;
+  }; result: FoundFolders };
+  /**
    * Whether the file at `path` is text.
    * Needs the right `disk`.
    */
@@ -2713,6 +2728,16 @@ export type DiskRequest = {
     folder: string;
   };
 } | {
+  method: "disk.find_folders";
+  params: {
+    typed: string;
+  };
+} | {
+  method: "disk.create_folder";
+  params: {
+    folder: string;
+  };
+} | {
   method: "disk.inspect_file";
   params: {
     path: string;
@@ -2929,6 +2954,33 @@ export type Found = {
   total: number;
   /** Some folder holds too much to be searched completely. */
   truncated?: boolean;
+};
+
+/** A folder a project may be in. */
+export type FoundFolder = {
+  /**
+   * When something was last done in it, in seconds since 1970; 0 where
+   * that cannot be told.
+   */
+  changed: number;
+  path: string;
+  /** Which chars of `shown` matched what was typed. */
+  positions: Array<number>;
+  /** Whether it is a git repository. */
+  repository: boolean;
+  /** Its path to show, with `~` for the home folder. */
+  shown: string;
+};
+
+/** Folders found. */
+export type FoundFolders = {
+  /**
+   * The one typed, where there is none yet and it could be made:
+   * its path, with `~` for the home folder.
+   */
+  create?: string | null;
+  /** Best first. */
+  folders: Array<FoundFolder>;
 };
 
 /** What a request changes, for showing that it runs and what failed. */

@@ -13,7 +13,7 @@ use crate::{
         DatabaseEdits, DatabaseRan, DatabaseRows, DatabaseSaved, DatabaseSettings, DatabaseTables,
         DatabaseTested, DatabaseTransaction, DatabaseValue,
     },
-    disk::{CheckedFolder, InspectedFile, Picture},
+    disk::{CheckedFolder, FoundFolders, InspectedFile, Picture},
     results::{CommitFiles, DeleteCheck, Done, GitDone, PushCheck, SwitchCheck, UpdateCheck},
 };
 
@@ -200,6 +200,9 @@ methods! {
 
     CheckedFolder => of_disk;
     "disk.check_folder" [NotAFolder],
+    "disk.create_folder" [CannotChangeFile],
+    FoundFolders => of_disk;
+    "disk.find_folders",
     InspectedFile => of_disk;
     "disk.inspect_file",
     Picture => of_disk;

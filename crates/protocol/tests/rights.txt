@@ -133,6 +133,8 @@ window.use                               -              | -     -     -
 floon.stop                               -              | -     -     -
 account.fetch                            -              | -     -     -
 disk.check_folder                        -              | -     -     -
+disk.create_folder                       -              | -     -     -
+disk.find_folders                        -              | -     -     -
 disk.inspect_file                        -              | -     -     -
 disk.read_screenshot                     -              | -     -     -
 git.check_update                         yes            | -     -     -

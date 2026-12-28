@@ -4370,6 +4370,56 @@
             "type": "object"
           },
           {
+            "description": "Folders `typed` may mean, for a project to be in: a part of a name,\nor a path, whose folders are told as it is typed. For nothing typed,\nthose worked in lately that are no projects yet.",
+            "properties": {
+              "method": {
+                "const": "disk.find_folders",
+                "type": "string"
+              },
+              "params": {
+                "properties": {
+                  "typed": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "typed"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "method",
+              "params"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Makes `folder`, as typed, and those it is in, unless it is there:\n`~` is the home folder.",
+            "properties": {
+              "method": {
+                "const": "disk.create_folder",
+                "type": "string"
+              },
+              "params": {
+                "properties": {
+                  "folder": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "folder"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "method",
+              "params"
+            ],
+            "type": "object"
+          },
+          {
             "description": "Whether the file at `path` is text.",
             "properties": {
               "method": {
@@ -5272,6 +5322,68 @@
         "required": [
           "matches",
           "total"
+        ],
+        "type": "object"
+      },
+      "FoundFolder": {
+        "description": "A folder a project may be in.",
+        "properties": {
+          "changed": {
+            "description": "When something was last done in it, in seconds since 1970; 0 where\nthat cannot be told.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "path": {
+            "type": "string"
+          },
+          "positions": {
+            "description": "Which chars of `shown` matched what was typed.",
+            "items": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "repository": {
+            "description": "Whether it is a git repository.",
+            "type": "boolean"
+          },
+          "shown": {
+            "description": "Its path to show, with `~` for the home folder.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "shown",
+          "positions",
+          "repository",
+          "changed"
+        ],
+        "type": "object"
+      },
+      "FoundFolders": {
+        "description": "Folders found.",
+        "properties": {
+          "create": {
+            "description": "The one typed, where there is none yet and it could be made:\nits path, with `~` for the home folder.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "folders": {
+            "description": "Best first.",
+            "items": {
+              "$ref": "#/components/schemas/FoundFolder"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "folders"
         ],
         "type": "object"
       },
@@ -17992,6 +18104,55 @@
         }
       },
       "summary": "Whether `folder`, as typed, can be a project's: `~` is the home folder.",
+      "x-right": "disk"
+    },
+    {
+      "errors": [
+        {
+          "$ref": "#/components/errors/cannot_change_file"
+        }
+      ],
+      "name": "disk.create_folder",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "folder",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/CheckedFolder"
+        }
+      },
+      "summary": "Makes `folder`, as typed, and those it is in, unless it is there: `~` is the home folder.",
+      "x-right": "disk"
+    },
+    {
+      "description": "Folders `typed` may mean, for a project to be in: a part of a name, or a path, whose folders are told as it is typed. For nothing typed, those worked in lately that are no projects yet.",
+      "errors": [],
+      "name": "disk.find_folders",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "typed",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/FoundFolders"
+        }
+      },
+      "summary": "Folders `typed` may mean, for a project to be in: a part of a name, or a path, whose folders are told as it is typed.",
       "x-right": "disk"
     },
     {

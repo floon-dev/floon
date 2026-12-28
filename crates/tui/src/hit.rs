@@ -209,6 +209,8 @@ pub enum Hit {
     BranchHistory(usize),
     /// Deletes the branch at an index of the branch picker.
     BranchDelete(usize),
+    /// Lists what is in the folder at an index of the folder picker.
+    LookInside(usize),
     /// Index into the rows of the commits dialog.
     CommitsRow(usize),
     /// Index into the files of the commits dialog's selected commit.
@@ -749,6 +751,7 @@ impl Hit {
             Self::FetchBranches => "Fetch, for the remotes' latest branches",
             Self::BranchHistory(_) => "Commit history · Ctrl+L",
             Self::BranchDelete(_) => "Delete branch · Del",
+            Self::LookInside(_) => "Look inside · Tab",
             Self::ResetFolders => "Collapse all folders",
             Self::Shell(ShellButton::TabsBack | ShellButton::TabsForward) => "Scroll tabs",
             Self::Shell(ShellButton::TabList) => "All tabs",

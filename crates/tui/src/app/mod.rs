@@ -4,6 +4,8 @@
 mod database;
 mod disk;
 mod draw;
+#[cfg(test)]
+mod folders_tests;
 mod git;
 mod guest;
 mod keyboard;
@@ -62,7 +64,7 @@ use crate::{
         diff_view::DiffViewer,
         menu::Menu,
         phone::PhoneDialog,
-        picker::{Choice, Picker},
+        picker::Picker,
         placement::Offset,
         plugins_dialog::PluginsDialog,
         question_dialog::QuestionDialog,
@@ -899,8 +901,8 @@ impl App {
         if self.dialog.as_ref().is_some_and(|dialog| !dialog.is_valid(&workspace)) {
             self.dialog = None;
         }
-        if let Some(Choice::NewTab(project)) = self.picker.as_ref().map(|p| &p.of)
-            && workspace.project(*project).is_none()
+        if let Some(project) = self.picker.as_ref().and_then(Picker::project)
+            && workspace.project(project).is_none()
         {
             self.picker = None;
         }
@@ -1097,6 +1099,7 @@ impl App {
             picker.query.insert(&text);
             picker.reset();
             self.settle_picker(true);
+            self.find_folders();
         } else if self.tools.changes.focused && self.tools.changes.part == Part::Message {
             self.tools.changes.message.insert(&text);
             self.tools.changes.error = None;

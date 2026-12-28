@@ -4,14 +4,21 @@
 
 use std::path::{Path, PathBuf};
 
-use model::Axis;
-use protocol::{Command, DiskReply, DiskRequest, EntryKind, Launch, RequestId};
+use model::{Axis, ProjectId};
+use protocol::{
+    Command, DiskReply, DiskRequest, EntryKind, FoundFolders, Launch, RequestId, ViewCommand,
+};
 use ratatui::layout::Position;
 
 use super::App;
 use crate::{
     actions::{self, Action},
-    views::{dialog::OnConfirm, menu::Menu, toast::ToastKind},
+    views::{
+        menu::Menu,
+        picker::{Entry, Picker},
+        toast::ToastKind,
+    },
+    widgets::TextInput,
 };
 
 /// What waits for an answer about the disk.
@@ -23,6 +30,10 @@ pub(super) enum DiskAsk {
     Menu(FileMenu),
     /// The dialog that names `folder` for a project is confirmed.
     Folder(String),
+    /// The folder picker lists what is found for what was typed.
+    Folders(String),
+    /// A project gets the folder made: the one named, or else a new one.
+    NewFolder(Option<ProjectId>),
     /// The picture of a screenshot shows.
     Picture(PathBuf),
 }
@@ -61,6 +72,15 @@ impl App {
             (DiskAsk::Folder(typed), Err(why)) => {
                 self.confirm_folder(&typed, Err(why));
             }
+            (DiskAsk::Folders(typed), Ok(DiskReply::Folders { folders, create })) => {
+                self.list_folders(typed, FoundFolders { folders, create });
+            }
+            (DiskAsk::NewFolder(project), Ok(DiskReply::Folder { root })) => {
+                if self.picker.as_mut().is_some_and(|picker| picker.folder_choice().is_some()) {
+                    self.picker = None;
+                }
+                self.use_folder(project, root);
+            }
             (DiskAsk::Picture(path), Ok(DiskReply::Picture { data, .. })) => {
                 self.shelf.thumbnails.make(path, data);
                 return false;
@@ -68,7 +88,13 @@ impl App {
             (DiskAsk::Picture(path), Err(_)) => {
                 return self.shelf.thumbnails.failed(&path) && self.shelf.shown();
             }
-            (DiskAsk::Open { .. } | DiskAsk::Menu(_), Err(why)) => {
+            (
+                DiskAsk::Open { .. }
+                | DiskAsk::Menu(_)
+                | DiskAsk::Folders(_)
+                | DiskAsk::NewFolder(_),
+                Err(why),
+            ) => {
                 self.toast(why, ToastKind::Error);
             }
             (ask, Ok(reply)) => {
@@ -164,22 +190,98 @@ impl App {
         let Some(dialog) = self.dialog.take_if(|dialog| dialog.folder() == Some(typed)) else {
             return;
         };
-        let done = checked.and_then(|root| {
-            match (&dialog.on_confirm, &dialog.settings) {
-                (OnConfirm::CreateProject, _) => {
-                    self.engine.send(Command::CreateProject { name: None, root });
-                }
-                (OnConfirm::ChangeFolder(project), _) => {
-                    self.engine.send(Command::SetProjectRoot { project: *project, root });
-                }
-                (_, Some(settings)) => self.save_project_settings(settings, Some(root))?,
-                _ => {}
-            }
-            Ok(())
+        let done = checked.and_then(|root| match &dialog.settings {
+            Some(settings) => self.save_project_settings(settings, Some(root)),
+            None => Ok(()),
         });
         if let Err(error) = done {
             self.dialog = Some(crate::views::dialog::Dialog { error: Some(error), ..dialog });
         }
+    }
+
+    /// Lists folders for a new project, or for `project` to move to.
+    pub(super) fn open_folders(&mut self, project: Option<ProjectId>) {
+        self.picker = Some(Picker::folders(project));
+        self.find_folders();
+    }
+
+    /// Finds the folders for what is typed in the folder picker, if that is
+    /// open. Until then it lists those found before.
+    pub(super) fn find_folders(&mut self) {
+        let Some(picker) = &mut self.picker else { return };
+        let typed = picker.query.value().trim().to_owned();
+        let Some(choice) = picker.folder_choice() else { return };
+        choice.enter = false;
+        self.ask_disk(DiskRequest::FindFolders { typed: typed.clone() }, DiskAsk::Folders(typed));
+    }
+
+    /// Lists what was found for `typed`, if that is still what is typed.
+    fn list_folders(&mut self, typed: String, found: FoundFolders) {
+        let Some(picker) = &mut self.picker else { return };
+        if picker.query.value().trim() != typed {
+            return;
+        }
+        let Some(choice) = picker.folder_choice() else { return };
+        // Enter came first: it meant the best one. Making a folder waits
+        // for the user to see that this is what it does.
+        let enter = std::mem::take(&mut choice.enter) && !found.folders.is_empty();
+        choice.answer(typed, found);
+        picker.reset();
+        self.keys_lead = true;
+        if enter {
+            self.choose_in_picker(0);
+        }
+    }
+
+    /// Lists what is in the folder at `index` of the folder picker.
+    pub(super) fn look_inside(&mut self, index: usize) {
+        let ctx = self.view_context();
+        let path = self.picker.as_ref().and_then(|picker| picker.path_inside(index, &ctx));
+        let (total, rows) = self.picker_size();
+        let (Some(path), Some(picker)) = (path, &mut self.picker) else { return };
+        if picker.query.value() == path {
+            // Inside of it already: on to the first folder there.
+            picker.move_selection(1, total, rows);
+            return;
+        }
+        picker.query = TextInput::new(&path);
+        self.find_folders();
+    }
+
+    /// Takes the folder at `index` of the folder picker for the project;
+    /// returns whether one is there.
+    pub(super) fn choose_folder(&mut self, index: usize) -> bool {
+        let ctx = self.view_context();
+        let Some(picker) = &self.picker else { return false };
+        let project = picker.project();
+        match picker.entries(&ctx).get(index) {
+            Some(Entry::Folder(folder, of)) => {
+                let (root, of) = (folder.path.clone(), *of);
+                self.picker = None;
+                match (of, project) {
+                    (None, _) => self.use_folder(project, root),
+                    // A project has it already: the user goes there.
+                    (Some(project), None) => {
+                        self.engine.send(ViewCommand::SelectProject { project }.into());
+                    }
+                    (Some(_), Some(_)) => {}
+                }
+            }
+            Some(Entry::NewFolder(shown)) => {
+                let folder = PathBuf::from(shown);
+                self.ask_disk(DiskRequest::CreateFolder { folder }, DiskAsk::NewFolder(project));
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Moves `project` to the folder `root`, or else makes a project of it.
+    fn use_folder(&mut self, project: Option<ProjectId>, root: PathBuf) {
+        self.engine.send(match project {
+            Some(project) => Command::SetProjectRoot { project, root },
+            None => Command::CreateProject { name: None, root },
+        });
     }
 
     /// Asks for the pictures of the screenshots at `paths`.

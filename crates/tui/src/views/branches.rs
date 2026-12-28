@@ -6,7 +6,7 @@ use protocol::{Branch, BranchPlace};
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
-    style::{Modifier, Style},
+    style::{Color, Modifier, Style},
 };
 
 use super::{Align, Row, ViewContext, ago, picker::BranchChoice, put, text_width};
@@ -71,11 +71,25 @@ pub fn row_buttons(
         buttons.push((Hit::BranchDelete(index), icons.close, ctx.theme.danger));
     }
     // In place of the time, which the history shows anyway.
+    end_buttons(row, &buttons, buf, ctx, hits);
+}
+
+/// `buttons` in place of the time at the end of a row: what each does, its
+/// icon and its color under the pointer.
+pub fn end_buttons(
+    row: Rect,
+    buttons: &[(Hit, &str, Color)],
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
     let right = row.right().saturating_sub(2);
     let start = right.saturating_sub(WHEN_WIDTH);
-    put(buf, start, row.y, &" ".repeat(usize::from(WHEN_WIDTH)), Style::new(), right);
+    // Not dim, as the time is.
+    let plain = Style::new().remove_modifier(Modifier::DIM);
+    put(buf, start, row.y, &" ".repeat(usize::from(WHEN_WIDTH)), plain, right);
     let mut x = right;
-    for (hit, icon, color) in buttons.into_iter().rev() {
+    for &(hit, icon, color) in buttons.iter().rev() {
         x = x.saturating_sub(BUTTON_WIDTH);
         let style = if ctx.hovered(hit) { ctx.theme.filled_hover(color) } else { Style::new() };
         let drawn = put(buf, x, row.y, &format!(" {icon} "), style, x + BUTTON_WIDTH);

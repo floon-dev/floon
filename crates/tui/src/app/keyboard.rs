@@ -455,7 +455,9 @@ impl App {
                 self.picker = None;
                 self.open_plugins();
             }
+            KeyCode::Tab if matches!(picker.of, Choice::Folder(_)) => self.look_inside(index),
             KeyCode::Esc => self.picker = None,
+            KeyCode::Enter if picker.keeps_enter() => {}
             KeyCode::Enter => self.choose_in_picker(index),
             KeyCode::Char('l') if branches && key.modifiers == KeyModifiers::CONTROL => {
                 self.branch_history(index);
@@ -481,6 +483,7 @@ impl App {
                     // was found is lit.
                     self.keys_lead = true;
                     self.settle_picker(true);
+                    self.find_folders();
                 }
             }
         }
@@ -560,7 +563,7 @@ impl App {
             self.open_continue(project, &version);
             return;
         }
-        if self.enter_plugin(index) {
+        if self.enter_plugin(index) || self.choose_folder(index) {
             return;
         }
         let Some(picker) = &self.picker else { return };

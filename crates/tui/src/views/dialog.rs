@@ -41,9 +41,6 @@ const NAME_ERROR_WIDTH: u16 = 56;
 #[derive(Debug, Clone, PartialEq)]
 pub enum OnConfirm {
     Rename(Target),
-    CreateProject,
-    /// Move the project to the folder typed.
-    ChangeFolder(ProjectId),
     /// Saves what changed in the project's settings.
     ProjectSettings(ProjectId),
     /// Create a file or folder in the folder, by the name typed.
@@ -107,22 +104,6 @@ impl Dialog {
         }
     }
 
-    #[must_use]
-    pub fn new_project(folder: &str) -> Self {
-        Self {
-            title: "New project".into(),
-            lines: vec!["Folder of the project:".into()],
-            input: Some(TextInput::new(folder)),
-            settings: None,
-            error: None,
-            confirm_label: "Create".into(),
-            danger: false,
-            offset: Offset::default(),
-            sql: Vec::new(),
-            on_confirm: OnConfirm::CreateProject,
-        }
-    }
-
     /// A project's settings: name, folder, color, and whether the
     /// shortcut that hides projects hides it.
     #[must_use]
@@ -138,21 +119,6 @@ impl Dialog {
             offset: Offset::default(),
             sql: Vec::new(),
             on_confirm: OnConfirm::ProjectSettings(project.id),
-        }
-    }
-
-    /// Asks for another folder of the project `name`, now `folder`.
-    #[must_use]
-    pub fn change_folder(project: ProjectId, name: &str, folder: &str) -> Self {
-        Self {
-            title: "Change folder".into(),
-            lines: vec![
-                format!("Folder of {name}:"),
-                "New terminals start there; open ones stay where they are.".into(),
-            ],
-            on_confirm: OnConfirm::ChangeFolder(project),
-            confirm_label: "Change".into(),
-            ..Self::new_project(folder)
         }
     }
 
@@ -397,12 +363,7 @@ impl Dialog {
     /// The folder typed for a project, where the dialog asks for one.
     #[must_use]
     pub fn folder(&self) -> Option<&str> {
-        let input = match &self.on_confirm {
-            OnConfirm::CreateProject | OnConfirm::ChangeFolder(_) => self.input.as_ref(),
-            OnConfirm::ProjectSettings(_) => self.settings.as_ref().map(|s| &s.folder),
-            _ => None,
-        };
-        input.map(|input| input.value().trim())
+        self.settings.as_ref().map(|settings| settings.folder.value().trim())
     }
 
     /// Whether what the dialog acts on still exists.
@@ -410,11 +371,8 @@ impl Dialog {
     pub fn is_valid(&self, workspace: &model::Workspace) -> bool {
         let target = match &self.on_confirm {
             OnConfirm::Rename(target) => Some(*target),
-            OnConfirm::ChangeFolder(project) | OnConfirm::ProjectSettings(project) => {
-                Some(Target::Project(*project))
-            }
-            OnConfirm::CreateProject
-            | OnConfirm::NewEntry { .. }
+            OnConfirm::ProjectSettings(project) => Some(Target::Project(*project)),
+            OnConfirm::NewEntry { .. }
             | OnConfirm::RenameEntry(_)
             | OnConfirm::NewBranch { .. }
             | OnConfirm::JoinLink

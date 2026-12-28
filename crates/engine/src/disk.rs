@@ -5,9 +5,9 @@ use std::{fs, io, path::Path};
 
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use image::{ImageFormat, ImageReader};
-use protocol::{Answer, DiskReply, DiskRequest, ErrorCode, Failure};
+use protocol::{Answer, DiskReply, DiskRequest, ErrorCode, Failure, FoundFolders};
 
-use crate::{Engine, due::Due, folders};
+use crate::{Engine, due::Due, folders, project_folders::Places};
 
 /// The most pixels a side of a picture is asked for with.
 const MOST_PIXELS: u32 = 4096;
@@ -20,17 +20,39 @@ impl Engine {
         {
             return due.fail(ErrorCode::CannotReadFile, "That screenshot is not listed");
         }
-        tokio::task::spawn_blocking(move || due.settle(answer(&request).map(Answer::Disk)));
+        let folders = self.project_folders.clone();
+        let places = Places {
+            projects: self.workspace.projects.iter().map(|project| project.root.clone()).collect(),
+            terminals: self.workspace.panes().map(|pane| pane.cwd.clone()).collect(),
+        };
+        tokio::task::spawn_blocking(move || {
+            let find = |typed: &str| folders.find(typed, &places);
+            due.settle(answer(&request, find).map(Answer::Disk));
+        });
     }
 }
 
-fn answer(request: &DiskRequest) -> Result<DiskReply, Failure> {
+fn answer(
+    request: &DiskRequest,
+    find_folders: impl Fn(&str) -> FoundFolders,
+) -> Result<DiskReply, Failure> {
     Ok(match request {
         DiskRequest::CheckFolder { folder } => {
             let root = folders::project_folder(folder)
                 .map_err(|why| Failure::new(ErrorCode::NotAFolder, why))?;
             DiskReply::Folder { root }
         }
+        DiskRequest::CreateFolder { folder } => {
+            let root = folders::expand_home(folder);
+            let refused = |why: String| Failure::new(ErrorCode::CannotChangeFile, why);
+            if !root.is_absolute() {
+                return Err(refused("Enter the whole path of the folder".to_owned()));
+            }
+            fs::create_dir_all(&root)
+                .map_err(|err| refused(format!("Cannot make {}: {err}", folder.display())))?;
+            DiskReply::Folder { root }
+        }
+        DiskRequest::FindFolders { typed } => find_folders(typed).into(),
         DiskRequest::InspectFile { path } => DiskReply::File { text: is_text(path) },
         DiskRequest::ReadScreenshot { path, width, height } => {
             match scaled(path, *width, *height) {
@@ -98,12 +120,31 @@ mod tests {
         assert!(scaled(&path, 200, 200).is_err());
     }
 
+    fn ask(request: &DiskRequest) -> Result<DiskReply, Failure> {
+        answer(request, |_| FoundFolders { folders: Vec::new(), create: None })
+    }
+
     #[test]
     fn folders_are_checked_with_the_home_folder_written_out() {
         let home = std::env::home_dir().unwrap();
-        let check = |folder: &str| answer(&DiskRequest::CheckFolder { folder: folder.into() });
+        let check = |folder: &str| ask(&DiskRequest::CheckFolder { folder: folder.into() });
         assert_eq!(check("~/"), Ok(DiskReply::Folder { root: home }));
         assert!(check("/no/such/folder").is_err());
         assert!(check("").is_err());
+    }
+
+    #[test]
+    fn a_folder_is_made_with_those_it_is_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let create = |folder: &Path| ask(&DiskRequest::CreateFolder { folder: folder.to_owned() });
+        let folder = dir.path().join("new/shop");
+        // Also where it is by now.
+        for _ in 0..2 {
+            assert_eq!(create(&folder), Ok(DiskReply::Folder { root: folder.clone() }));
+        }
+        assert!(folder.is_dir());
+        fs::write(dir.path().join("file"), "").unwrap();
+        assert!(create(&dir.path().join("file")).is_err());
+        assert!(create(Path::new("shop")).is_err());
     }
 }

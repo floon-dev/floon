@@ -11,8 +11,8 @@ use crossterm::event::{
 };
 use model::{PaneId, PanelKind, PanelTab, PluginView, View, Workspace};
 use protocol::{
-    Answer, Command, Event, Plugin, PluginAbout, PluginAccess, PluginId, PluginPlace, PluginSource,
-    PluginState, PluginViewInfo, Plugins, RequestId, ViewCommand,
+    Answer, Command, DiskRequest, Event, Plugin, PluginAbout, PluginAccess, PluginId, PluginPlace,
+    PluginSource, PluginState, PluginViewInfo, Plugins, RequestId, ViewCommand,
 };
 use ratatui::{buffer::Buffer, layout::Rect};
 
@@ -49,6 +49,10 @@ pub(super) struct TestApp {
     pub app: App,
     /// What was done to the view, in order.
     pub done: Vec<ViewCommand>,
+    /// What was asked about the disk, for the test to answer.
+    pub disk: Vec<(RequestId, DiskRequest)>,
+    /// The projects made and moved, in order.
+    pub sent: Vec<Command>,
     asked: Asked,
     screen: Rect,
 }
@@ -68,7 +72,8 @@ impl TestApp {
             (&Theme::default(), images),
         );
         let screen = Rect::new(0, 0, width, height);
-        let mut test = Self { app, done: Vec::new(), asked, screen };
+        let (done, disk, sent) = (Vec::new(), Vec::new(), Vec::new());
+        let mut test = Self { app, done, disk, sent, asked, screen };
         let mut workspace = Workspace::default();
         workspace.add_project(None, "/one".into());
         workspace.add_project(None, "/two".into());
@@ -100,9 +105,20 @@ impl TestApp {
                 break;
             }
             for (request, command) in asked {
-                if let Command::View(command) = command {
-                    self.change_view(command);
-                    self.draw();
+                match (command, request) {
+                    (Command::Disk(asked), Some(request)) => {
+                        self.disk.push((request, asked));
+                        continue;
+                    }
+                    (Command::View(command), _) => {
+                        self.change_view(command);
+                        self.draw();
+                    }
+                    (
+                        command @ (Command::CreateProject { .. } | Command::SetProjectRoot { .. }),
+                        _,
+                    ) => self.sent.push(command),
+                    _ => {}
                 }
                 if let Some(request) = request {
                     self.app.on_engine_event(Event::Answer { request, answer: Answer::Done });

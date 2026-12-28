@@ -19,6 +19,7 @@ pub mod empty;
 pub mod file_icons;
 pub mod file_search;
 pub mod files;
+mod folder_list;
 pub mod form;
 pub mod grid;
 pub mod join;

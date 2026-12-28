@@ -96,20 +96,8 @@ impl App {
                 let current = self.snapshot().custom_name(target).unwrap_or_default();
                 self.dialog = Some(Dialog::rename(target, &current));
             }
-            Action::NewProject => {
-                let folder = self
-                    .snapshot()
-                    .focused_pane()
-                    .and_then(|pane| self.workspace.find_pane(pane))
-                    .map_or_else(|| "~".to_owned(), |(_, _, pane)| views::display_path(&pane.cwd));
-                self.dialog = Some(Dialog::new_project(&folder));
-            }
-            Action::ChangeFolder(project) => {
-                if let Some(project) = self.workspace.project(project) {
-                    let folder = views::display_path(&project.root);
-                    self.dialog = Some(Dialog::change_folder(project.id, &project.name, &folder));
-                }
-            }
+            Action::NewProject => self.open_folders(None),
+            Action::ChangeFolder(project) => self.open_folders(Some(project)),
             Action::ProjectSettings(project) => self.open_project_settings(project),
             Action::OpenSessions(project) => self.open_sessions(project),
             Action::Pair(link) => self.start_pairing(link),
@@ -309,8 +297,7 @@ impl App {
                 self.join_as(link, &value);
                 None
             }
-            // Folders are done with once checked.
-            OnConfirm::CreateProject | OnConfirm::ChangeFolder(_) | OnConfirm::Close => None,
+            OnConfirm::Close => None,
         };
         // What cannot be done is said in the dialog, which stays open.
         if let Some(error) = error {

@@ -166,7 +166,8 @@ Phones and guests have no right to these (`Rights::DEVICE`,
   how they are. New versions are looked for on start and every hour
 - **The service's settings:** its part of `config.toml` (the screenshots
   folder, the relay, updates), followed as the file changes
-- **The disk** as the service sees it: whether a folder is there, whether
-  a file is text, a screenshot's picture
+- **The disk** as the service sees it: the folder of a project, found by a
+  part of its name or by its path, or made; whether a file is text; a
+  screenshot's picture
 - **Whether the user is at the computer:** each interface says how its
   window is used; phones are not notified meanwhile

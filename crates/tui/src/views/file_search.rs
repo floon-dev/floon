@@ -370,7 +370,7 @@ fn draw_match(found: &FileMatch, line: Rect, buf: &mut Buffer, ctx: &ViewContext
 /// with the chars at `positions` in the second style; returns where it
 /// ends.
 #[allow(clippy::too_many_arguments)]
-fn put_lit(
+pub(super) fn put_lit(
     buf: &mut Buffer,
     x: u16,
     y: u16,

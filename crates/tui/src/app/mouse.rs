@@ -319,6 +319,7 @@ impl App {
                 Some(Hit::FetchBranches) => self.fetch_branches(),
                 Some(Hit::BranchHistory(index)) => self.branch_history(index),
                 Some(Hit::BranchDelete(index)) => self.delete_branch(index),
+                Some(Hit::LookInside(index)) => self.look_inside(index),
                 Some(Hit::PickerScrollbar) => {
                     let (total, _) = self.picker_size();
                     let screen = self.screen;
@@ -559,6 +560,7 @@ impl App {
             | Hit::FetchBranches
             | Hit::BranchHistory(_)
             | Hit::BranchDelete(_)
+            | Hit::LookInside(_)
             | Hit::SwitcherRow(_)
             | Hit::Backdrop
             | Hit::Overlay

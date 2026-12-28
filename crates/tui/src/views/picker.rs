@@ -1,15 +1,15 @@
 //! A picker over the terminals: for a new tab of a project, a terminal, a
 //! coding agent or one of its saved sessions to continue; or a branch of a
 //! repository to switch to, look through or delete, or a new one to make;
-//! something a plugin does; or a tab of the sidebars.
+//! something a plugin does; a tab of the sidebars; or the folder of a project.
 //! A search narrows long lists; the wheel scrolls.
 
 use std::{iter, path::PathBuf};
 
 use model::{PanelKind, PanelTab, ProjectId};
 use protocol::{
-    AgentSession, Branch, BranchPlace, Branches, Command, GitRequest, Plugin, PluginPlace,
-    PluginTarget, PluginViewInfo, SyncedVersion,
+    AgentSession, Branch, BranchPlace, Branches, Command, FoundFolder, GitRequest, Plugin,
+    PluginPlace, PluginTarget, PluginViewInfo, SyncedVersion,
 };
 use ratatui::{
     buffer::Buffer,
@@ -21,7 +21,9 @@ use screen::ScrollPosition;
 use super::{
     Align, Row, ViewContext, ago, branches, centered,
     dialog::Dialog,
-    file_size, fill_rounded, fill_row, floating_card, lift_text,
+    file_size, fill_rounded, fill_row, floating_card,
+    folder_list::FolderChoice,
+    lift_text,
     new_tab::NewTab,
     panel_list::{self, PanelChoice},
     placement::Offset,
@@ -45,6 +47,9 @@ const PLUGINS_WIDTH: u16 = 84;
 const MIN_ROWS: u16 = 8;
 /// Columns of the list of tabs.
 const PANELS_WIDTH: u16 = 46;
+/// Columns and rows of the list of folders, which stays as large while
+/// other folders are found.
+const FOLDERS_SIZE: (u16, u16) = (84, 12);
 /// Up to so many rows of panels are seen at a glance: without the search
 /// field, until something is typed.
 const GLANCE: u16 = 12;
@@ -66,6 +71,8 @@ pub enum Choice {
     Plugins(PluginChoice),
     /// What the sidebars can show, and where.
     Panels(PanelChoice),
+    /// The folder of a project.
+    Folder(FolderChoice),
 }
 
 /// The branches a picker offers, as the engine listed them.
@@ -101,6 +108,10 @@ pub enum Entry<'a> {
     /// One of floon's own panels.
     Panel(&'static PanelTab),
     PluginPanel(&'a Plugin, &'a PluginViewInfo),
+    /// A folder, and the project that has it.
+    Folder(&'a FoundFolder, Option<ProjectId>),
+    /// Makes the folder that was typed.
+    NewFolder(&'a str),
     /// Over the rows that follow.
     Heading(&'static str),
 }
@@ -121,6 +132,8 @@ impl Entry<'_> {
             | Self::AllPlugins
             | Self::Panel(_)
             | Self::PluginPanel(..)
+            | Self::Folder(..)
+            | Self::NewFolder(_)
             | Self::Heading(_) => None,
             Self::Synced(_) => Some("Continue it here"),
             Self::Branch(_, branch) if branch.remote.is_some() => {
@@ -200,6 +213,13 @@ impl Picker {
     #[must_use]
     pub fn panels(at: Position, panel: PanelKind, ctx: &ViewContext<'_>) -> Self {
         Self::sized(Choice::Panels(PanelChoice { at, panel }), PANELS_WIDTH, 1, ctx)
+    }
+
+    /// The folders for a new project, or for `project` to move to.
+    #[must_use]
+    pub fn folders(project: Option<ProjectId>) -> Self {
+        let of = Choice::Folder(FolderChoice::new(project));
+        Self { size: FOLDERS_SIZE, ..Self::new(of) }
     }
 
     fn sized(of: Choice, width: u16, least: u16, ctx: &ViewContext<'_>) -> Self {
@@ -282,7 +302,44 @@ impl Picker {
     pub fn branch_choice(&mut self) -> Option<&mut BranchChoice> {
         match &mut self.of {
             Choice::Branch(choice) => Some(choice),
-            Choice::NewTab(_) | Choice::Plugins(_) | Choice::Panels(_) => None,
+            _ => None,
+        }
+    }
+
+    /// The folders it offers, if it offers folders.
+    #[must_use]
+    pub fn folder_choice(&mut self) -> Option<&mut FolderChoice> {
+        match &mut self.of {
+            Choice::Folder(choice) => Some(choice),
+            _ => None,
+        }
+    }
+
+    /// Whether Enter waits for what is typed to be answered: folders are
+    /// listed for something typed before.
+    pub fn keeps_enter(&mut self) -> bool {
+        let Choice::Folder(choice) = &mut self.of else { return false };
+        choice.enter = !choice.is_for(self.query.value().trim());
+        choice.enter
+    }
+
+    /// The project it is about, if it is about one.
+    #[must_use]
+    pub fn project(&self) -> Option<ProjectId> {
+        match &self.of {
+            Choice::NewTab(project) => Some(*project),
+            Choice::Folder(choice) => choice.project,
+            Choice::Branch(_) | Choice::Plugins(_) | Choice::Panels(_) => None,
+        }
+    }
+
+    /// The path of the folder at `index`, as the user would type it to look
+    /// inside.
+    #[must_use]
+    pub fn path_inside(&self, index: usize, ctx: &ViewContext<'_>) -> Option<String> {
+        match self.entries(ctx).get(index)? {
+            Entry::Folder(folder, _) => Some(format!("{}/", folder.shown.trim_end_matches('/'))),
+            _ => None,
         }
     }
 
@@ -314,6 +371,7 @@ impl Picker {
             }
             Choice::Plugins(choice) => choice.entries(query, ctx),
             Choice::Panels(_) => panel_list::entries(query, ctx),
+            Choice::Folder(choice) => choice.entries(ctx),
         }
     }
 
@@ -358,7 +416,7 @@ impl Picker {
                 }
                 _ => None,
             },
-            Choice::Branch(_) => None,
+            Choice::Branch(_) | Choice::Folder(_) => None,
         }
     }
 
@@ -472,7 +530,8 @@ impl Picker {
                 Hit::PickerRow(index)
                 | Hit::PanelRowHide(index)
                 | Hit::BranchHistory(index)
-                | Hit::BranchDelete(index),
+                | Hit::BranchDelete(index)
+                | Hit::LookInside(index),
             ) => index,
             _ => self.selected,
         }
@@ -626,6 +685,12 @@ fn entry_row(
             start_row(row, icon, &label, buf, ctx);
         }
         Entry::Branch(place, branch) => branches::row(row, *place, branch, buf, ctx),
+        Entry::Folder(folder, of) => {
+            if let Choice::Folder(choice) = &picker.of {
+                choice.row(row, folder, *of, buf, ctx);
+            }
+        }
+        Entry::NewFolder(shown) => FolderChoice::new_row(row, shown, buf, ctx),
         Entry::PluginStart(PluginStart::View(_, info))
             if matches!(picker.of, Choice::NewTab(_)) =>
         {
@@ -672,6 +737,7 @@ fn lit_buttons(
         Entry::Panel(_) | Entry::PluginPanel(..) => {
             panel_list::lit_sign(row, (index, entry), buf, ctx, hits);
         }
+        Entry::Folder(..) => FolderChoice::row_button(row, index, buf, ctx, hits),
         _ => {}
     }
 }
@@ -685,6 +751,7 @@ fn title(picker: &Picker, ctx: &ViewContext<'_>) -> String {
         Choice::Branch(choice) => branches::title(choice),
         Choice::Plugins(choice) => choice.title(ctx),
         Choice::Panels(_) => "Tabs".to_owned(),
+        Choice::Folder(choice) => choice.title(ctx),
     }
 }
 
@@ -698,6 +765,7 @@ fn nothing(picker: &Picker) -> &'static str {
         Choice::Plugins(_) if picker.query.value().is_empty() => "None of your plugins is on",
         Choice::Plugins(_) => "Nothing found in your plugins",
         Choice::Panels(_) => "No tabs match the search",
+        Choice::Folder(choice) => choice.nothing(picker.query.value()),
     }
 }
 
@@ -800,6 +868,9 @@ fn footer(picker: &Picker, entries: &[Entry<'_>], rows: usize, ctx: &ViewContext
         }
         Choice::Plugins(choice) => return choice.footer(picker.query.value(), entries),
         Choice::Panels(choice) => return choice.footer(ctx).to_owned(),
+        Choice::Folder(choice) => {
+            return choice.footer(entries.get(picker.lit(ctx.hover))).to_owned();
+        }
     };
     let counted = format!("{counted} {}", if counted == 1 { one } else { many });
     match &picker.of {
@@ -826,6 +897,7 @@ fn search_field(picker: &Picker, row: Rect, buf: &mut Buffer, ctx: &ViewContext<
             Choice::Plugins(choice) if choice.inside.is_some() => "Search this plugin",
             Choice::Plugins(_) => "Search plugins and what they do",
             Choice::Panels(_) => "Search tabs",
+            Choice::Folder(_) => "Name or path of a folder",
         };
         put(buf, text.x, text.y, hint, ctx.theme.muted, text.right());
         Position::new(text.x, text.y)

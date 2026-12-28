@@ -71,7 +71,7 @@ pub use devices::{
     DeviceId, DeviceRequest, Devices, PairedDevice, PairingAsk, PairingInvite, RelayState,
     WindowUse,
 };
-pub use disk::{DiskReply, DiskRequest};
+pub use disk::{DiskReply, DiskRequest, FoundFolder, FoundFolders};
 pub use event::{Attention, Event};
 pub use file_op::{FileOp, NameError, entry_path};
 pub use files::{

@@ -41,6 +41,7 @@ mod parts;
 mod plugin_views;
 mod presence;
 mod processes;
+mod project_folders;
 mod screenshots;
 mod search;
 mod sharing;
@@ -85,6 +86,7 @@ use crate::{
     plugin_views::PluginViews,
     presence::Presence,
     processes::Processes,
+    project_folders::ProjectFolders,
     screenshots::Screenshots,
     search::Search,
     sharing::Sharing,
@@ -206,6 +208,7 @@ pub fn start_with(
         writer,
         folders,
         search,
+        project_folders: ProjectFolders::new(),
         git_work,
         screenshots,
         conversations,
@@ -302,6 +305,8 @@ struct Engine {
     folders: Folders,
     /// Finds files in them by name.
     search: Search,
+    /// Finds folders for projects to be in.
+    project_folders: ProjectFolders,
     /// Git operations running, and fetches.
     git_work: GitWork,
     /// Screenshots taken lately, once told where to watch for them.

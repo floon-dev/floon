@@ -139,6 +139,8 @@ The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrp
 | [`floon.stop`](#floonstop) | Save the workspace and stop all terminals. |
 | [`account.fetch`](#accountfetch) | Makes a request to one of the hosts the plugin's manifest names under `accounts`, or to its `api.`, signed in as git is there. |
 | [`disk.check_folder`](#diskcheck_folder) | Whether `folder`, as typed, can be a project's: `~` is the home folder. |
+| [`disk.create_folder`](#diskcreate_folder) | Makes `folder`, as typed, and those it is in, unless it is there: `~` is the home folder. |
+| [`disk.find_folders`](#diskfind_folders) | Folders `typed` may mean, for a project to be in: a part of a name, or a path, whose folders are told as it is typed. |
 | [`disk.inspect_file`](#diskinspect_file) | Whether the file at `path` is text. |
 | [`disk.read_screenshot`](#diskread_screenshot) | The screenshot at `path`, one of those listed, scaled to fit in `width` × `height` pixels. |
 | [`git.check_update`](#gitcheck_update) | Fetches, then checks whether and how the branch can be updated with what came in. |
@@ -1633,6 +1635,26 @@ Whether `folder`, as typed, can be a project's: `~` is the home folder.
 | `folder` | string | |
 
 Result: CheckedFolder · Right: `disk` · Errors: `not_a_folder`
+
+### `disk.create_folder`
+
+Makes `folder`, as typed, and those it is in, unless it is there: `~` is the home folder.
+
+| Parameter | Type | |
+|---|---|---|
+| `folder` | string | |
+
+Result: CheckedFolder · Right: `disk` · Errors: `cannot_change_file`
+
+### `disk.find_folders`
+
+Folders `typed` may mean, for a project to be in: a part of a name, or a path, whose folders are told as it is typed. For nothing typed, those worked in lately that are no projects yet.
+
+| Parameter | Type | |
+|---|---|---|
+| `typed` | string | |
+
+Result: FoundFolders · Right: `disk`
 
 ### `disk.inspect_file`
 
