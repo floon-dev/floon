@@ -520,7 +520,7 @@ async fn a_program_with_all_the_room_leaves_the_sidebars_as_they_were() {
     connection.send(Command::CreateTab { project, launch: Some(launch), cwd: None });
     wait_for(events, &mut workspace, &mut view, shows).await;
     assert_eq!(open(&workspace, &view), 0);
-    let running = (*workspace).clone();
+    let (running, beside_it) = ((*workspace).clone(), (*view).clone());
     // One is opened beside it.
     let kind = model::PanelKind::Left;
     let update = ViewCommand::UpdatePanel { kind, visible: Some(true), size: None };
@@ -532,11 +532,15 @@ async fn a_program_with_all_the_room_leaves_the_sidebars_as_they_were() {
     assert_eq!(view.panels(), before.panels());
     assert_eq!(open(&workspace, &view), 2);
 
-    // floon starts again: only a shell is left where it ran.
-    let saved = Saved { workspace: running, view: View::default() };
+    // floon starts again: its tab is gone, and the one before it shows.
+    let saved = Saved { workspace: running, view: beside_it };
     let mut started = engine::start(saved, None, dir.path());
-    let (workspace, _) = first_model(&mut started.client.events).await;
-    assert!(workspace.panes().all(|pane| !pane.wide));
+    let (workspace, view) = first_model(&mut started.client.events).await;
+    assert_eq!(workspace.projects[0].tabs.len(), 1);
+    assert_eq!(
+        view.active_tab(&workspace).map(|tab| tab.id),
+        before.active_tab(&workspace).map(|tab| tab.id)
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

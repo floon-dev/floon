@@ -7105,6 +7105,10 @@
             "description": "Working directory to start in (kept up to date while running).",
             "type": "string"
           },
+          "fleeting": {
+            "description": "Whether it is there for one program alone, which took the place of\nits shell: it closes with the program, and is gone when floon starts\nagain.",
+            "type": "boolean"
+          },
           "id": {
             "$ref": "#/components/schemas/PaneId"
           },

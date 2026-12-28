@@ -171,6 +171,9 @@ pub fn start_with(
 ) -> Started {
     let Saved { mut workspace, mut view } = saved;
     view.fold_empty_sidebars();
+    let before = workspace.clone();
+    workspace.remove_fleeting();
+    view.follow(&before, &workspace);
     workspace.narrow_panes();
     if workspace.projects.is_empty() {
         let project = workspace.add_project(None, cwd.to_owned());

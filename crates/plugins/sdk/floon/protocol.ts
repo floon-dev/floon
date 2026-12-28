@@ -3463,6 +3463,12 @@ export type PairingInvite = {
 export type Pane = {
   /** Working directory to start in (kept up to date while running). */
   cwd: string;
+  /**
+   * Whether it is there for one program alone, which took the place of
+   * its shell: it closes with the program, and is gone when floon starts
+   * again.
+   */
+  fleeting?: boolean;
   id: PaneId;
   /** Name given by the user; otherwise the UI shows the running program. */
   name?: string | null;

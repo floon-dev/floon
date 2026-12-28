@@ -381,8 +381,9 @@ For something blocks cannot show, run a terminal program in a tab:
 `tab.create` with `launch`. That needs the right `workspace`, which counts
 as full access. One that needs the room, such as a game, asks for it with
 `wide: true`: the sidebars are folded while its tab shows, and are as before
-beside any other tab and once it ends. Start it with `exec`, so that its
-terminal closes with it. As in other terminals, a program that sends
+beside any other tab and once it ends. Start it with `exec`: its tab then
+closes with it, and is gone after a restart of floon, where only an empty
+shell would be left of it. As in other terminals, a program that sends
 `CSI ? 1004 h` is told when the user leaves it for another terminal, tab or
 window (`CSI O`) and when they are back (`CSI I`): a game can pause then.
 

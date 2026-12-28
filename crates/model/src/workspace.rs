@@ -152,6 +152,11 @@ pub struct Pane {
     /// are folded while its tab shows, unless the user opens them there.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wide: bool,
+    /// Whether it is there for one program alone, which took the place of
+    /// its shell: it closes with the program, and is gone when floon starts
+    /// again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fleeting: bool,
 }
 
 /// A database's table, or its console, shown in a tab in place of
@@ -214,8 +219,15 @@ pub struct Tab {
 
 impl Tab {
     fn new(cwd: PathBuf) -> Self {
-        let pane =
-            Pane { id: PaneId::new(), name: None, cwd, session: None, share: None, wide: false };
+        let pane = Pane {
+            id: PaneId::new(),
+            name: None,
+            cwd,
+            session: None,
+            share: None,
+            wide: false,
+            fleeting: false,
+        };
         let body = Body::Terminals { layout: Layout::Pane(pane.id), panes: vec![pane] };
         Self { id: TabId::new(), name: None, body }
     }
@@ -567,8 +579,15 @@ impl Workspace {
     pub fn split_pane(&mut self, id: PaneId, axis: Axis) -> Result<PaneId> {
         let tab = self.tab_of_pane_mut(id)?;
         let cwd = tab.pane(id).map(|pane| pane.cwd.clone()).ok_or(Error::PaneNotFound(id))?;
-        let new =
-            Pane { id: PaneId::new(), name: None, cwd, session: None, share: None, wide: false };
+        let new = Pane {
+            id: PaneId::new(),
+            name: None,
+            cwd,
+            session: None,
+            share: None,
+            wide: false,
+            fleeting: false,
+        };
         let new_id = new.id;
         if let Body::Terminals { layout, panes } = &mut tab.body {
             layout.split(id, axis, new.id);
@@ -603,6 +622,22 @@ impl Workspace {
     pub fn widen_pane(&mut self, id: PaneId) -> Result<()> {
         self.tab_of_pane_mut(id)?.pane_mut(id).ok_or(Error::PaneNotFound(id))?.wide = true;
         Ok(())
+    }
+
+    /// Notes that a pane is there for one program alone.
+    pub fn make_fleeting(&mut self, id: PaneId) -> Result<()> {
+        self.tab_of_pane_mut(id)?.pane_mut(id).ok_or(Error::PaneNotFound(id))?.fleeting = true;
+        Ok(())
+    }
+
+    /// Removes the panes that were there for one program alone, as floon
+    /// starts: it does not run any more, and only an empty shell with its
+    /// name would be left.
+    pub fn remove_fleeting(&mut self) {
+        let gone: Vec<_> = self.panes().filter(|pane| pane.fleeting).map(|pane| pane.id).collect();
+        for pane in gone {
+            let _ = self.remove_pane(pane);
+        }
     }
 
     /// Gives no pane more room than others, as floon starts: what wanted it
@@ -789,6 +824,7 @@ mod tests {
             session: None,
             share: None,
             wide: false,
+            fleeting: false,
         });
         panes.push(first_pane);
         panes.retain(|p| p.id != other);

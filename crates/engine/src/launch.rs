@@ -38,6 +38,12 @@ fn pane_name(launch: &Launch) -> Option<String> {
     }
 }
 
+/// Whether the program takes the place of the shell, so that nothing is
+/// left in its pane without it.
+fn replaces_shell(command: &str) -> bool {
+    command.trim_start().starts_with("exec ")
+}
+
 impl Engine {
     /// Opens a tab that runs `launch`; a session open in a pane already is
     /// focused there instead.
@@ -118,6 +124,9 @@ impl Engine {
         if let Launch::Run { wide: true, .. } = launch {
             let _ = workspace.widen_pane(pane);
         }
+        if replaces_shell(&command) {
+            let _ = workspace.make_fleeting(pane);
+        }
         // Before the terminal starts: one that cannot start forgets it.
         self.launches.insert(pane, command);
         self.replace(client, workspace, view);
@@ -151,5 +160,7 @@ mod tests {
         let agent = Launch::Agent { agent: AgentKind::ClaudeCode, prompt: None };
         assert_eq!(command(&agent).as_deref(), Some("claude"));
         assert_eq!(pane_name(&agent), None);
+        assert!(replaces_shell(&command(&edit).unwrap()));
+        assert!(!replaces_shell(&command(&agent).unwrap()));
     }
 }
