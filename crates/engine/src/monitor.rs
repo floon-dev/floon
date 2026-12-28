@@ -124,7 +124,7 @@ pub(crate) fn observe(processes: &mut Processes, targets: &Targets) -> Observati
 const RELEASED: u64 = 30;
 
 /// Now, in seconds since the Unix epoch.
-fn unix_now() -> u64 {
+pub(crate) fn unix_now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs())
@@ -287,13 +287,15 @@ impl Monitor {
         }
     }
 
-    /// The session each agent works on. It starts with the one its command
+    /// The session each agent works on: the one it says itself, once that is
+    /// saved. For agents that don't say, it starts with the one the command
     /// line names, else the latest in its folder that changed since it
     /// started and that no other agent works on. It moves on when a newer
-    /// session nobody works on shows up in its folder: agents start one
-    /// when the user clears or switches the conversation. When several
-    /// agents could take it, the one whose session went quiet longest does.
-    /// `now` is in seconds since the Unix epoch.
+    /// session nobody works on shows up in its folder, and the user typed
+    /// into it since its own was last written to: agents start one when the
+    /// user clears or switches the conversation. When several agents could
+    /// take it, the one whose session went quiet longest does. `now` is in
+    /// seconds since the Unix epoch.
     fn session_ids(
         &mut self,
         workspace: &Workspace,
@@ -318,6 +320,22 @@ impl Monitor {
                 self.assigned.insert(*pane, Assigned { started: program.started, id: id.clone() });
             }
         }
+        for (pane, program) in programs {
+            let Some((agent, id)) = program.agent.zip(program.running.as_ref()) else { continue };
+            let Some((project, _, _)) = workspace.find_pane(*pane) else { continue };
+            // A new one is saved with its first prompt; until then there is
+            // nothing to continue.
+            if saved.find(project.id, agent, id).is_none() {
+                continue;
+            }
+            released.remove(id);
+            let assigned = Assigned { started: program.started, id: id.clone() };
+            if let Some(before) = self.assigned.insert(*pane, assigned)
+                && before.id != *id
+            {
+                released.insert(before.id, now);
+            }
+        }
         let mut claimed: HashSet<String> =
             self.assigned.values().map(|assigned| assigned.id.clone()).collect();
 
@@ -325,14 +343,17 @@ impl Monitor {
         // with one, the quietest first. The same order every time.
         let mut agents: Vec<(PaneId, &Program, Option<u64>)> = programs
             .iter()
-            .filter(|(_, program)| program.agent.is_some())
+            .filter(|(_, program)| program.agent.is_some() && program.running.is_none())
             .filter_map(|(pane, program)| {
                 let (project, _, _) = workspace.find_pane(*pane)?;
                 let agent = program.agent?;
                 let updated = self.assigned.get(pane).map(|assigned| {
                     saved.find(project.id, agent, &assigned.id).map_or(0, |s| s.updated)
                 });
-                Some((*pane, program, updated))
+                // What it was not asked for is another's: of an agent outside
+                // of floon, or in the background.
+                let asked = updated.is_none_or(|at| self.turns.typed_since(*pane, at));
+                asked.then_some((*pane, program, updated))
             })
             .collect();
         agents.sort_by_key(|(pane, program, updated)| {
@@ -402,8 +423,54 @@ mod tests {
             busy: true,
             agent: Some(AgentKind::ClaudeCode),
             session: None,
+            running: None,
             started,
         }
+    }
+
+    #[test]
+    fn agents_that_tell_their_session_are_not_given_another() {
+        let mut workspace = Workspace::default();
+        let project = workspace.add_project(None, "/src".into());
+        let first = workspace.panes().next().unwrap().id;
+        let tab = workspace.add_tab(project, None).unwrap();
+        let second = workspace.find_tab(tab).unwrap().1.first_pane().unwrap();
+        let tells = |id: &str| Program { running: Some(id.into()), ..claude(100) };
+        let mut saved = AgentSessions::default();
+        saved.projects.insert(project, vec![session("a", "/src", 200), session("b", "/src", 110)]);
+        let mut monitor = Monitor::default();
+        monitor.observation.programs = HashMap::from([(first, tells("a")), (second, tells("b"))]);
+        let ids = monitor.session_ids(&workspace, &saved, 1000);
+        assert_eq!((ids[&first].as_str(), ids[&second].as_str()), ("a", "b"));
+
+        // The first goes on in the background as "c": the second, quiet for
+        // longer, keeps its own, also before the first tells of it.
+        saved.projects.get_mut(&project).unwrap().insert(0, session("c", "/src", 300));
+        monitor.turns.typed(second, 290);
+        let ids = monitor.session_ids(&workspace, &saved, 1000);
+        assert_eq!((ids[&first].as_str(), ids[&second].as_str()), ("a", "b"));
+        monitor.observation.programs.insert(first, tells("c"));
+        let ids = monitor.session_ids(&workspace, &saved, 1000);
+        assert_eq!((ids[&first].as_str(), ids[&second].as_str()), ("c", "b"));
+
+        // Cleared, it has nothing saved to continue yet.
+        monitor.observation.programs.insert(second, tells("d"));
+        assert_eq!(monitor.session_ids(&workspace, &saved, 1000)[&second], "b");
+    }
+
+    #[test]
+    fn a_session_from_elsewhere_is_not_taken_by_an_agent_left_alone() {
+        let mut workspace = Workspace::default();
+        let project = workspace.add_project(None, "/src".into());
+        let pane = workspace.panes().next().unwrap().id;
+        let mut saved = AgentSessions::default();
+        saved.projects.insert(project, vec![session("a", "/src", 200)]);
+        let mut monitor = Monitor::default();
+        monitor.observation.programs = HashMap::from([(pane, claude(100))]);
+        monitor.turns.typed(pane, 190);
+        assert_eq!(monitor.session_ids(&workspace, &saved, 1000)[&pane], "a");
+        saved.projects.get_mut(&project).unwrap().insert(0, session("x", "/src", 300));
+        assert_eq!(monitor.session_ids(&workspace, &saved, 1000)[&pane], "a");
     }
 
     #[test]
@@ -431,6 +498,7 @@ mod tests {
 
         // The first agent's conversation is cleared: it starts session
         // "c", which only it takes, though the second is busier.
+        monitor.turns.typed(first, 310);
         saved.projects.insert(
             project,
             vec![session("a", "/src", 330), session("c", "/src", 320), session("b", "/src", 250)],
@@ -485,6 +553,7 @@ mod tests {
         assert_eq!((ids[&first].as_str(), ids[&second].as_str()), ("b", "a"));
 
         // Continued in the second agent, written to well after: it is its.
+        monitor.turns.typed(second, now + 90);
         saved.projects.insert(project, sessions(Some(now + 100)));
         let ids = monitor.session_ids(&workspace, &saved, now + 100);
         assert_eq!((ids[&first].as_str(), ids[&second].as_str()), ("b", "c"));
@@ -503,6 +572,7 @@ mod tests {
         assert_eq!(monitor.session_ids(&workspace, &saved, 1000)[&pane], "old");
 
         // Resumed, then switched to another conversation.
+        monitor.turns.typed(pane, 180);
         saved
             .projects
             .insert(project, vec![session("new", "/src", 200), session("old", "/src", 150)]);

@@ -61,6 +61,10 @@ impl Agent for Claude {
         option_value(command, &["--resume", "-r", "--session-id"])
     }
 
+    fn running(&self, pid: u32, started: u64) -> Option<String> {
+        running_in(&config_dir()?, pid, started)
+    }
+
     fn sessions(&self, folders: &[PathBuf], files: &mut SessionFiles) -> Vec<AgentSession> {
         config_dir().map_or_else(Vec::new, |config| sessions_in(&config, folders, files))
     }
@@ -128,6 +132,26 @@ fn config_dir() -> Option<PathBuf> {
     std::env::var_os("CLAUDE_CONFIG_DIR")
         .map(PathBuf::from)
         .or_else(|| std::env::home_dir().map(|home| home.join(".claude")))
+}
+
+/// The session the process `pid` works on, of the record Claude Code keeps
+/// of each that runs. One that moved its conversation to the background
+/// shows it from there, under an id of its own.
+fn running_in(config: &Path, pid: u32, started: u64) -> Option<String> {
+    let read = |path: PathBuf| -> Option<Value> {
+        serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+    };
+    let record = read(config.join(format!("sessions/{pid}.json")))?;
+    // One from before is of another process that had the same id.
+    if record["startedAt"].as_u64()? / 1000 + 2 < started {
+        return None;
+    }
+    let moved = record["parkedJobId"]
+        .as_str()
+        .filter(|job| super::is_plain(job))
+        .and_then(|job| read(config.join(format!("jobs/{job}/state.json"))))
+        .and_then(|job| Some(job["sessionId"].as_str()?.to_owned()));
+    moved.or_else(|| Some(record["sessionId"].as_str()?.to_owned()))
 }
 
 /// The sessions of `folders` in the configuration folder `config`. A
@@ -316,6 +340,28 @@ mod tests {
         assert_eq!(typed_prompt(&line).as_deref(), Some("Fix the bug"));
         let half = "<pasted_content id=\"1\">\nno end";
         assert_eq!(unpasted(half), half);
+    }
+
+    #[test]
+    fn a_process_is_known_by_its_record() {
+        let config = tempfile::tempdir().unwrap();
+        let write = |name: &str, text: &str| {
+            let path = config.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        let running = |started| running_in(config.path(), 7, started);
+        assert_eq!(running(100), None);
+        write("sessions/7.json", r#"{"sessionId":"a","startedAt":101500}"#);
+        assert_eq!(running(100).as_deref(), Some("a"));
+        assert_eq!(running(500), None, "of a process before");
+
+        // Moved to the background.
+        let parked = r#"{"sessionId":"a","startedAt":101500,"parkedJobId":"j1"}"#;
+        write("sessions/7.json", parked);
+        assert_eq!(running(100).as_deref(), Some("a"), "the job is not there yet");
+        write("jobs/j1/state.json", r#"{"sessionId":"b"}"#);
+        assert_eq!(running(100).as_deref(), Some("b"));
     }
 
     #[test]

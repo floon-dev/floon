@@ -79,6 +79,14 @@ pub(crate) trait Agent: Sync {
         None
     }
 
+    /// The session its process `pid`, started at `started`, works on now,
+    /// where the agent keeps a record of that; `started` is in seconds since
+    /// the Unix epoch. Reads the file system: called from a background
+    /// worker.
+    fn running(&self, _pid: u32, _started: u64) -> Option<String> {
+        None
+    }
+
     /// Its state, as far as the agent tells it; `None` where it tells
     /// nothing, and its screen has to be read. Agents that report their
     /// state (OSC 7501) need nothing else.
@@ -289,6 +297,12 @@ pub(crate) fn session_argument(agent: AgentKind, command: &[String]) -> Option<S
     of(agent).session_argument(command)
 }
 
+/// The session the process `pid` of `agent`, started at `started`, works on
+/// now, as the agent itself records it.
+pub(crate) fn running(agent: AgentKind, pid: u32, started: u64) -> Option<String> {
+    of(agent).running(pid, started).filter(|id| is_plain(id))
+}
+
 /// The value of the first of `options` in `command`: `--option value` or
 /// `--option=value`.
 fn option_value(command: &[String], options: &[&str]) -> Option<String> {
@@ -376,6 +390,9 @@ pub(crate) struct Turns {
 struct Times {
     output: Option<Instant>,
     input: Option<Instant>,
+    /// When the user last typed or pasted, in seconds since the Unix epoch,
+    /// as sessions are dated.
+    typed: Option<u64>,
     /// The state the agent reported last (OSC 7501).
     reported: Option<ProgramStatus>,
 }
@@ -406,6 +423,15 @@ impl Turns {
 
     pub(crate) fn input(&mut self, pane: PaneId, at: Instant) {
         self.panes.entry(pane).or_default().input = Some(at);
+    }
+
+    pub(crate) fn typed(&mut self, pane: PaneId, at: u64) {
+        self.panes.entry(pane).or_default().typed = Some(at);
+    }
+
+    /// Whether the user typed into `pane` at `since` or later.
+    pub(crate) fn typed_since(&self, pane: PaneId, since: u64) -> bool {
+        self.panes.get(&pane).and_then(|times| times.typed).is_some_and(|typed| typed >= since)
     }
 
     pub(crate) fn forget(&mut self, pane: PaneId) {

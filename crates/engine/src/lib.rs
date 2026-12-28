@@ -768,6 +768,9 @@ impl Engine {
         // Whatever the user does makes the program react: echo typing,
         // redraw after a resize or a click. That is not the agent working.
         self.monitor.turns.input(pane, Instant::now());
+        if matches!(input, PaneInput::Key(_) | PaneInput::Paste(_)) {
+            self.monitor.turns.typed(pane, monitor::unix_now());
+        }
         let result = match input {
             PaneInput::Key(key) => terminal.send_key(key),
             PaneInput::Mouse(mouse) => terminal.send_mouse(mouse),

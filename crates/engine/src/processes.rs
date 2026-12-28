@@ -19,6 +19,8 @@ pub(crate) struct Program {
     pub agent: Option<AgentKind>,
     /// The session the agent's command line names, if any.
     pub session: Option<String>,
+    /// The session the agent itself says it works on now, if it does.
+    pub running: Option<String>,
     /// When the program started, in seconds since the Unix epoch.
     pub started: u64,
 }
@@ -97,7 +99,11 @@ impl Processes {
             let agent = crate::agents::detect(&name, &command).filter(|_| busy);
             let session = agent.and_then(|agent| crate::agents::session_argument(agent, &command));
             let started = process.map_or(0, sysinfo::Process::start_time);
-            sample.programs.insert(*pane, Program { name, busy, agent, session, started });
+            let running = agent
+                .zip(foreground)
+                .and_then(|(agent, pid)| crate::agents::running(agent, pid, started));
+            let program = Program { name, busy, agent, session, running, started };
+            sample.programs.insert(*pane, program);
 
             if let Some(cwd) = shell
                 .and_then(|pid| system.process(Pid::from_u32(pid)))
