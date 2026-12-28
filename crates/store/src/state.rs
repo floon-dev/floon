@@ -122,7 +122,9 @@ impl StateStore {
             }
             VERSION => {
                 let envelope: EnvelopeV2 = serde_json::from_slice(&text).map_err(format)?;
-                let view = View::deserialize(envelope.view).unwrap_or_else(|err| {
+                // By the trait's name: `View::deserialize` is what serde made of
+                // its fields alone, which puts nothing right.
+                let view = <View as Deserialize>::deserialize(envelope.view).unwrap_or_else(|err| {
                     tracing::warn!(%err, "saved view not understood; starting with a fresh one");
                     View::default()
                 });
@@ -235,7 +237,7 @@ mod v1 {
 
 #[cfg(test)]
 mod tests {
-    use model::PanelKind;
+    use model::{PanelKind, PanelTab};
 
     use super::*;
 
@@ -251,6 +253,24 @@ mod tests {
         view.set_expanded(&workspace, project, false).unwrap();
         store.save(&workspace, &view).unwrap();
         assert_eq!(store.load().unwrap(), Some(Saved { workspace, view }));
+    }
+
+    #[test]
+    fn a_view_saved_before_sidebars_had_tabs_gets_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = StateStore::new(dir.path().join("state.json"));
+        let text = r#"{"version": 2, "workspace": {"projects": []}, "view": {
+            "panels": [{"kind": "projects", "side": "left", "size": 28, "visible": true},
+                       {"kind": "tools", "side": "right", "size": 32, "visible": true}],
+            "tool": "git"}}"#;
+        std::fs::write(store.path(), text).unwrap();
+        let mut view = store.load().unwrap().unwrap().view;
+        view.fold_empty_sidebars();
+        for panel in PanelKind::ALL {
+            assert!(!view.sidebars().tabs_in(panel).is_empty(), "{panel:?} has tabs");
+            assert!(view.panel(panel).unwrap().visible, "{panel:?} stays open");
+        }
+        assert_eq!(view.sidebars().shown_in(PanelKind::Right), Some(&PanelTab::Git));
     }
 
     #[test]
