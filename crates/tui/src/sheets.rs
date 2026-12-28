@@ -36,6 +36,9 @@ pub enum SheetDrag {
     Scrollbar(u16),
     /// The sideways scrollbar's thumb, held so far into it.
     Sideways(u16),
+    /// The thumb of the scrollbar of what ran in a console, held so far
+    /// into it.
+    Output(u16),
     /// Selecting a console's text.
     Text,
     /// The line between a console's text and its results.
@@ -154,6 +157,10 @@ impl SheetView {
             SheetHit::Sideways => {
                 self.grid_mut().and_then(|grid| grid.grab_sideways(at.x)).map(SheetDrag::Sideways)
             }
+            SheetHit::OutputScrollbar => match self {
+                Self::Console(console) => console.output_mut().grab(at.y).map(SheetDrag::Output),
+                Self::Table(_) => None,
+            },
             SheetHit::Split if matches!(self, Self::Console(_)) => Some(SheetDrag::Split),
             _ => None,
         };
@@ -188,19 +195,27 @@ impl SheetView {
                     grid.drag_sideways(at.x, grab);
                 }
             }
+            (SheetDrag::Output(grab), Self::Console(console)) => {
+                console.output_mut().drag(at.y, grab);
+            }
             (SheetDrag::Text, Self::Console(console)) => console.drag_text(at),
             (SheetDrag::Split, Self::Console(console)) => console.resize(at.y),
-            (SheetDrag::Text | SheetDrag::Split, Self::Table(_)) => {}
+            (SheetDrag::Output(_) | SheetDrag::Text | SheetDrag::Split, Self::Table(_)) => {}
         }
     }
 
-    /// The wheel turned by `delta` over `hit`: the console's text, the
-    /// columns over the sideways scrollbar, else the rows or the value
+    /// The wheel turned by `delta` over `hit`: the console's text, what ran
+    /// in it, the columns over the sideways scrollbar, else the rows or the value
     /// shown whole.
     pub fn wheel(&mut self, hit: SheetHit, delta: isize) {
-        if let (SheetHit::Editor, Self::Console(console)) = (hit, &mut *self) {
-            console.scroll_text(delta * 3);
-            return;
+        if let Self::Console(console) = &mut *self {
+            match hit {
+                SheetHit::Editor => return console.scroll_text(delta * 3),
+                SheetHit::OutputText | SheetHit::OutputScrollbar | SheetHit::Confirm => {
+                    return console.output_mut().scroll(delta * 3);
+                }
+                _ => {}
+            }
         }
         let Some(grid) = self.grid_mut() else { return };
         match hit {

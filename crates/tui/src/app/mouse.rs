@@ -1089,7 +1089,9 @@ impl App {
                     | Drag::PluginScrollbar { .. }
                     | Drag::PluginsScrollbar { .. }
                     | Drag::DiffScrollbar { .. }
-                    | Drag::Sheet(SheetDrag::Scrollbar(_) | SheetDrag::Sideways(_))
+                    | Drag::Sheet(
+                        SheetDrag::Scrollbar(_) | SheetDrag::Sideways(_) | SheetDrag::Output(_),
+                    )
                     | Drag::CommitsScrollbar { .. }
                     | Drag::PickerScrollbar { .. },
                 ),

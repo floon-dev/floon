@@ -71,26 +71,36 @@ impl From<GridOutcome> for SheetOutcome {
 }
 
 /// Whether `database` may be changed, at `(x, y)`: a button that toggles
-/// it. Returns where it is.
+/// it, `short` by its icon alone. Returns where it is.
 pub fn access(
     database: &DatabaseConnection,
     (x, y): (u16, u16),
     end: u16,
+    short: bool,
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
 ) -> Rect {
-    let icons = ctx.theme.icons;
     let hit = Hit::Sheet(SheetHit::Access);
-    let (label, style) = if database.writable {
-        (format!(" {} Changes allowed ", icons.edit), Style::new().fg(ctx.theme.attention))
-    } else {
-        (format!(" {} Read only ", icons.lock), ctx.theme.muted)
-    };
+    let label = access_label(database, short, ctx);
+    let style =
+        if database.writable { Style::new().fg(ctx.theme.attention) } else { ctx.theme.muted };
     let style = if ctx.hovered(hit) { ctx.theme.hover } else { style };
     let area = put(buf, x, y, &label, style, end);
     hits.add(area, hit);
     area
+}
+
+/// What [`access`] says; `short`, by its icon alone.
+#[must_use]
+pub fn access_label(database: &DatabaseConnection, short: bool, ctx: &ViewContext<'_>) -> String {
+    let icons = ctx.theme.icons;
+    match (database.writable, short) {
+        (true, false) => format!(" {} Changes allowed ", icons.edit),
+        (true, true) => format!(" {} ", icons.edit),
+        (false, false) => format!(" {} Read only ", icons.lock),
+        (false, true) => format!(" {} ", icons.lock),
+    }
 }
 
 /// The parts of a sheet's frame.

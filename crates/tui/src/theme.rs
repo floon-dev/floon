@@ -308,6 +308,13 @@ impl Theme {
             .unwrap_or_else(|| Style::new().fg(color).add_modifier(Modifier::REVERSED))
     }
 
+    /// A button filled with `color`, as the selected entry is with the
+    /// accent.
+    #[must_use]
+    pub fn filled(self, color: Color) -> Style {
+        self.selected.bg(color)
+    }
+
     /// A button filled with `color` while hovered: the fill a step towards
     /// the text colour, the label dark and bold like the button at rest,
     /// so it reads as lit rather than greyed.

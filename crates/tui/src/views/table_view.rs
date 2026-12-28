@@ -683,7 +683,7 @@ fn render_toolbar(
     // Whether the rows may be changed, and where they can be, the
     // buttons that add a row and delete one.
     let access =
-        sheet::access(&viewer.database, (reload.right() + 2, area.y), right, buf, ctx, hits);
+        sheet::access(&viewer.database, (reload.right() + 2, area.y), right, false, buf, ctx, hits);
     let mut end = access.right();
     if viewer.editable() {
         for (label, hit) in [(icons.add, SheetHit::AddRow), ("−", SheetHit::DeleteRow)] {

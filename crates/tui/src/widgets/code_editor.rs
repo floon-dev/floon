@@ -298,17 +298,6 @@ impl CodeEditor {
         true
     }
 
-    /// Empties the text; undo brings it back.
-    pub fn clear(&mut self) {
-        if self.lines.len() == 1 && self.lines[0].is_empty() {
-            return;
-        }
-        self.remember(Edit::Other);
-        self.lines = vec![String::new()];
-        self.cursor = Point { line: 0, column: 0 };
-        self.anchor = None;
-    }
-
     /// Inserts text at the cursor, in place of the selection: typed or
     /// pasted. Tabs become spaces, other control characters go, unless
     /// the text is kept exact.

@@ -266,6 +266,31 @@ def database():
         f.type("select upper(email) as shouted from users")
         f.key("M-Enter")
         f.see("ANA@EXAMPLE.COM")
+        # All at once, in one transaction, until one fails; shown as written.
+        f.key("C-a", "BSpace")
+        f.paste("update users\n  set name = 'One'\nwhere id = 1;\nupdate users set name = 'Two' where id = 2;\nselec;\nselect 4")
+        f.click("Run all 4")
+        f.see("Stopped: 2 of 4 ran, 1 failed, 1 not run", "2 rows not committed")
+        f.key("Escape", "Home")
+        f.see("BEGIN", "    set name = 'One'")
+        f.click("Run all 4")
+        f.see("Stopped: 2 of 4 ran, 1 failed, 1 not run", "4 rows not committed")
+        f.gone("BEGIN")
+        x, y = f.wait_at("Stopped:")
+        for _ in range(12):
+            f.mouse(64, x, y)
+        f.see("BEGIN")
+        assert f.shell(value) == "Anna\n", "not committed"
+        f.click("Commit")
+        f.until(lambda: f.shell(value) == "One\n", "committed")
+        f.key("Escape")
+        f.see("Alt+Enter run")
+        f.key("C-a")
+        f.see("Run 4 selected")
+        # What ran goes, the text stays.
+        f.click("Clear")
+        f.gone("COMMIT")
+        f.see("set name = 'One'")
 
 
 def edits():

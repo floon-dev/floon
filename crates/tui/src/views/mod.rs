@@ -8,6 +8,7 @@ pub mod commit_box;
 pub mod commits_dialog;
 pub mod connect;
 pub mod connection_dialog;
+pub mod console_output;
 pub mod console_view;
 mod context;
 pub mod database;

@@ -414,10 +414,10 @@ pub enum SheetHit {
     ValueClose,
     /// Runs the statement at the cursor of the console.
     Run,
-    /// Empties the console's text and its results.
+    /// Runs all statements of the console, one after the other.
+    RunAll,
+    /// Empties the console's results: what ran, and its rows.
     Clear,
-    /// Empties the list of what ran.
-    ClearOutput,
     /// The console's text.
     Editor,
     /// The line between the console's text and its results.
@@ -455,6 +455,9 @@ pub enum SheetHit {
     /// The console's results: what ran, or the rows of the last.
     Output,
     Result,
+    /// What ran, and its scrollbar.
+    OutputText,
+    OutputScrollbar,
 }
 
 impl SheetHit {
@@ -693,7 +696,12 @@ impl Hit {
             | Self::PickerScrollbar
             | Self::Plugin(_, PluginHit::Scrollbar)
             | Self::PluginsDialog(PluginsHit::Scrollbar | PluginsHit::ListScrollbar)
-            | Self::Sheet(SheetHit::Scrollbar | SheetHit::ValueScrollbar | SheetHit::Sideways) => "Drag to scroll",
+            | Self::Sheet(
+                SheetHit::Scrollbar
+                | SheetHit::ValueScrollbar
+                | SheetHit::OutputScrollbar
+                | SheetHit::Sideways,
+            ) => "Drag to scroll",
             Self::PanelTab(..) => "Drag to move it, also to the other sidebar",
             Self::CloseTab(_) => "Close tab",
             Self::NewTab => "New tab",
@@ -709,11 +717,15 @@ impl Hit {
             Self::Database(DatabaseHit::Refresh) | Self::Sheet(SheetHit::Reload) => "Read again",
             Self::Sheet(SheetHit::Count) => "Count exactly",
             Self::Sheet(SheetHit::Header(_)) => "Sort by this column",
-            Self::Sheet(SheetHit::Run) => "Run the statement at the cursor (Alt+Enter)",
+            Self::Sheet(SheetHit::Run) => {
+                "Run the statement at the cursor, or those selected · Alt+Enter"
+            }
+            Self::Sheet(SheetHit::RunAll) => {
+                "Run all, one after the other, until one fails · Ctrl+A, then Alt+Enter"
+            }
             Self::Sheet(SheetHit::ValueCopy) => "Copy what is shown (C)",
             Self::Sheet(SheetHit::ValueClose) => "Close (Esc)",
-            Self::Sheet(SheetHit::Clear) => "Clear the text and the results (undo with Ctrl+Z)",
-            Self::Sheet(SheetHit::ClearOutput) => "Clear the list of what ran",
+            Self::Sheet(SheetHit::Clear) => "Clear what ran and its rows",
             Self::Sheet(SheetHit::Access) => "Allow changes to this database, or only reading",
             Self::Sheet(SheetHit::EditorFull) => "Edit in a larger editor · Shift+F2",
             Self::Sheet(SheetHit::Submit) => "Make the changes · Alt+Enter",
@@ -831,6 +843,7 @@ impl Hit {
                 | SheetHit::DismissFailed
                 | SheetHit::Confirm
                 | SheetHit::Output
+                | SheetHit::OutputText
                 | SheetHit::Result,
             )
             // Labelled where they are.
