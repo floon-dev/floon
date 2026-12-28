@@ -22,6 +22,7 @@ use crate::{
         SheetHit, ShellButton,
     },
     input::{modifiers, mouse_button},
+    keys::label,
     pointer::Pointer,
     selection::Selection,
     sheets::SheetDrag,
@@ -1152,7 +1153,10 @@ impl App {
     pub(super) fn open_context_menu(&mut self, hit: Hit, at: Position) {
         let hit = self.row_of_mark(hit);
         let entries = match hit {
-            Hit::Project(project) => self.project_menu(project),
+            Hit::Project(project) => match self.project_menu(project) {
+                Some(entries) => entries,
+                None => return,
+            },
             Hit::Tab(tab) | Hit::SidebarTab(tab) | Hit::CloseTab(tab) => {
                 self.tab_menu(tab, self.only_pane(tab))
             }
@@ -1214,10 +1218,8 @@ impl App {
                 let Some(row) = self.tools.changes.list.rows.get(index) else { return };
                 let ChangeRowKind::File { path, status, .. } = &row.kind else { return };
                 let cwd = self.tools.files.root_containing(path).or(Some(&row.repository));
-                let of_plugins = self.file_plugin_entry(path);
-                let mut entries = actions::change_menu(path, *status == FileStatus::Deleted, cwd);
-                entries.extend(of_plugins);
-                entries
+                let entries = actions::change_menu(path, *status == FileStatus::Deleted, cwd);
+                actions::with_plugins(entries, self.file_plugin_entry(path))
             }
             Hit::Sheet(crate::hit::SheetHit::Cell(row, column)) => {
                 let Some(shown) = self.shown_sheet() else { return };
@@ -1253,24 +1255,26 @@ impl App {
         self.menu = Some(Menu::new(at, entries));
     }
 
-    fn project_menu(&self, project: ProjectId) -> Vec<MenuEntry> {
-        let mut entries = actions::project_menu(project);
-        entries.extend(self.project_plugin_entry(project));
-        entries
+    fn project_menu(&self, project: ProjectId) -> Option<Vec<MenuEntry>> {
+        let root = &self.workspace.project(project)?.root;
+        // The shortcut is for the project shown.
+        let shown = self.snapshot().active_project().is_some_and(|shown| shown.id == project);
+        let key = Some(self.options.config.keys.new_tab.trim());
+        let key = key.filter(|key| shown && !key.is_empty()).map(label);
+        let entries = actions::project_menu(project, root, key);
+        Some(actions::with_plugins(entries, self.project_plugin_entry(project)))
     }
 
     /// `only` is the terminal of a tab with one.
     fn tab_menu(&self, tab: TabId, only: Option<PaneId>) -> Vec<MenuEntry> {
-        let mut entries = actions::tab_menu(tab, only.map(|pane| (pane, self.offers(pane))));
-        entries.extend(only.and_then(|pane| self.pane_plugin_entry(pane)));
-        entries
+        let entries = actions::tab_menu(tab, only.map(|pane| (pane, self.offers(pane))));
+        actions::with_plugins(entries, only.and_then(|pane| self.pane_plugin_entry(pane)))
     }
 
     fn pane_menu(&self, pane: PaneId) -> Vec<MenuEntry> {
         let selected = self.selection.is_some_and(|s| s.pane == pane && !s.is_empty());
-        let mut entries = actions::pane_menu(pane, selected, self.alone(pane), self.offers(pane));
-        entries.extend(self.pane_plugin_entry(pane));
-        entries
+        let entries = actions::pane_menu(pane, selected, self.alone(pane), self.offers(pane));
+        actions::with_plugins(entries, self.pane_plugin_entry(pane))
     }
 }
 

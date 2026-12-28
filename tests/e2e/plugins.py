@@ -304,6 +304,7 @@ def installs():
         f.plugin("remove", "ci-status")
         f.until(lambda: not copy.exists(), "the copy is gone")
         assert (there / "main.ts").exists()
+        f.until(lambda: f.listed("ci-status") is None, "it is off the list")
         # An older version, added in the window, stays that.
         f.click("Plugins")
         f.click("Add one", dx=2)

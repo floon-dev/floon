@@ -17,8 +17,7 @@ pub enum Action {
     Rename(Target),
     /// Open the dialog for a new project.
     NewProject,
-    /// Open the color menu of a project.
-    /// Opens a project's settings.
+    /// Open a project's settings.
     ProjectSettings(ProjectId),
     /// Ask for another folder of a project, e.g. after it was renamed.
     ChangeFolder(ProjectId),
@@ -351,17 +350,46 @@ impl MenuEntry {
     }
 }
 
+/// A project's menu, in groups: working in it, using its folder `root`, and
+/// the project itself. `new_tab` is the shortcut that opens a terminal, where
+/// it does in this project.
 #[must_use]
-pub fn project_menu(project: ProjectId) -> Vec<MenuEntry> {
-    vec![
-        MenuEntry::new(
-            "New terminal",
-            Action::Command(Command::CreateTab { project, launch: None, cwd: None }),
-        ),
-        MenuEntry::new("Agent sessions…", Action::OpenSessions(project)),
-        MenuEntry::new("Settings…", Action::ProjectSettings(project)),
-        MenuEntry::danger("Remove project", Action::RemoveProject(project)),
-    ]
+pub fn project_menu(project: ProjectId, root: &Path, new_tab: Option<String>) -> Vec<MenuEntry> {
+    let terminal = Action::Command(Command::CreateTab { project, launch: None, cwd: None });
+    let copy = Action::CopyText(root.to_string_lossy().into_owned());
+    grouped([
+        vec![
+            MenuEntry {
+                shortcut: new_tab.map(Cow::Owned),
+                ..MenuEntry::new("New terminal", terminal)
+            },
+            MenuEntry::new("Agent sessions…", Action::OpenSessions(project)),
+        ],
+        vec![
+            MenuEntry::new("Open in file manager", Action::OpenWithSystem(root.to_owned())),
+            MenuEntry::new("Copy path", copy),
+        ],
+        vec![
+            MenuEntry::new("Settings…", Action::ProjectSettings(project)),
+            MenuEntry::danger("Remove project…", Action::RemoveProject(project)),
+        ],
+    ])
+}
+
+/// A menu with the entry of the plugins, if they have one: the last of what
+/// is done with the thing. A group that ends with closing or removing it
+/// stays below.
+#[must_use]
+pub fn with_plugins(mut entries: Vec<MenuEntry>, plugins: Option<MenuEntry>) -> Vec<MenuEntry> {
+    let Some(plugins) = plugins else { return entries };
+    let last = entries.iter().rposition(|entry| entry.divided).unwrap_or(0);
+    if entries[last..].iter().any(|entry| entry.danger) {
+        entries[last].divided = true;
+        entries.insert(last, plugins);
+    } else {
+        entries.push(plugins);
+    }
+    entries
 }
 
 /// Every tab of a project, to reach tabs that do not fit the tab strip.
@@ -644,6 +672,40 @@ mod tests {
         let in_terminal = pane_menu(pane, true, Some(tab), agent);
         assert_eq!(shown(&in_terminal)[..4], ["Copy", "Paste", "|", "Split right"]);
         assert_eq!(shown(&in_terminal)[3..], shown(&tab_menu)[..]);
+    }
+
+    #[test]
+    fn what_ends_something_is_last() {
+        let plugins = || Some(MenuEntry::new("Plugins…", Action::ManagePlugins));
+        let project = project_menu(ProjectId::new(), Path::new("/p"), Some("Alt+N".into()));
+        assert_eq!(project[0].shortcut.as_deref(), Some("Alt+N"));
+        assert_eq!(
+            shown(&with_plugins(project, plugins())),
+            [
+                "New terminal",
+                "Agent sessions…",
+                "|",
+                "Open in file manager",
+                "Copy path",
+                "Plugins…",
+                "|",
+                "Settings…",
+                "Remove project…"
+            ]
+        );
+        let shell = Offers { share: false, sync: PaneSync::Unavailable };
+        let tab = tab_menu(TabId::new(), Some((PaneId::new(), shell)));
+        assert_eq!(
+            shown(&with_plugins(tab, plugins())),
+            ["Split right", "Split down", "Plugins…", "|", "Rename tab…", "Close tab"]
+        );
+        // Nothing ends a changed file from its menu.
+        let change = change_menu(Path::new("/p/a"), true, None);
+        assert_eq!(
+            shown(&with_plugins(change, plugins())),
+            ["Show diff", "|", "Insert path", "Copy path", "Plugins…"]
+        );
+        assert_eq!(shown(&with_plugins(tab_menu(TabId::new(), None), None)).len(), 2);
     }
 
     #[test]

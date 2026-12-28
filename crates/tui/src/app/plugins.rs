@@ -43,14 +43,14 @@ impl App {
         known.map_or_else(|| plugin.to_string(), |known| known.about.name.clone())
     }
 
-    /// The plugins' entry of a menu, to put below floon's own: one, however
-    /// many there are and whatever they do. None where nothing goes with
+    /// The plugins' entry of a menu, for [`actions::with_plugins`]: one,
+    /// however many there are and whatever they do. None where nothing goes with
     /// `at`.
     fn plugin_entry(&self, at: PluginTarget) -> Option<MenuEntry> {
         if !plugin_list::has_some(&self.plugins, &at) {
             return None;
         }
-        Some(MenuEntry::new(plugin_list::NAME, Action::ListPlugins(at)).divided())
+        Some(MenuEntry::new(plugin_list::NAME, Action::ListPlugins(at)))
     }
 
     pub(super) fn project_plugin_entry(&self, project: ProjectId) -> Option<MenuEntry> {
