@@ -278,7 +278,7 @@ and `false` or `undefined` is left out, for `failed && "…"`:
 | `heading` | What follows | `text`, `detail`; `icon` for [the first line](#the-first-line); `expanded` and `action` for one that [opens and closes](#a-long-list); `status` for a dot after it; `level: 1` for one within another |
 | `text` | A paragraph | `text`, `tone` |
 | `list` | Rows to go through, also as a [tree](#a-tree) | `rows` of `title`, `tone`, `detail`, `detail_tone`, `amount`, `status`, `action`, `actions`, `level`, `expanded`, `fold`, `card`, `text`, `output`; `empty`, said without rows; `follow`, [as in a chat](#a-long-list) |
-| `table` | Rows in columns | `columns`, each a title or `{ title, number: true }`; `rows` of `cells`, `action`, `actions` |
+| `table` | Rows in columns. Where it is narrow, texts are cut, numbers never, and the last columns are left out | `columns`, each a title or `{ title, number: true }`; `rows` of `cells`, `action`, `actions` |
 | `filters` | A field to search in, and choices | [see below](#search-and-filters) |
 | `figures` | A few numbers that matter most, beside each other | `figures` of `title`, `value`, `detail` |
 | `chart` | Amounts to compare | [see below](#a-chart) |
@@ -314,7 +314,7 @@ Keep each row to one line and let few things stand out:
 
 - `tone: "quiet"` for a title that matters less than the others.
 - `detail_tone` where a detail says how the row stands, such as `"busy"` for
-  `working · 2 min`: floon colours it, and lets the row breathe, with a light
+  `working · 2m`: floon colours it, and lets the row breathe, with a light
   background that comes and goes. It is less loud than a `status`, whose sign
   for `busy` spins.
 - **Parts that open and close:** a `heading` with `expanded` and an `action`
@@ -406,14 +406,14 @@ own by its place, so give the same ones in the same order everywhere.
 import { floon } from "floon";
 
 floon.view("hours", () => [
-  { type: "figures", figures: [{ title: "Agents", value: "5 h 10", detail: "2 days" }] },
+  { type: "figures", figures: [{ title: "Agents", value: "5h 10m", detail: "2 days" }] },
   {
     type: "chart",
     over_time: true,
     series: ["Agents", "You"],
     points: [
-      { title: "Mon", values: [2, 0.5], detail: "2 h 30", hint: "Agents 2 h, you 30 min" },
-      { title: "Tue", values: [2.3, 0.4], detail: "2 h 40" },
+      { title: "Mon", values: [2, 0.5], detail: "2h 30m", hint: "Agents 2h, you 30m" },
+      { title: "Tue", values: [2.3, 0.4], detail: "2h 40m" },
     ],
   },
 ]);

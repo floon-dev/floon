@@ -2,9 +2,9 @@
 //!
 //! ```text
 //! ■ Agents  ■ You
-//!         3 h 10
-//!   ▂▂▂    ▆▆▆            Claude   ━━━━━━━━━━━━━━━  5 h 10
-//!   ███    ███    ▃▃▃     Codex    ━━━━╸            1 h 30
+//!         3h 10m
+//!   ▂▂▂    ▆▆▆            Claude   ━━━━━━━━━━━━━━━  5h 10m
+//!   ███    ███    ▃▃▃     Codex    ━━━━╸            1h 30m
 //!   ███    ███    ███
 //!  Mon 14 Tue 15 Wed 16
 //! ```
@@ -37,9 +37,8 @@ const TILE: Range<u16> = 14..28;
 /// The fewest columns a bar is drawn in.
 const MIN_BAR: u16 = 4;
 
-/// Lays figures out in `width`: how many stand beside each other, and how
-/// wide each is.
-pub(super) fn tiles(figures: &[PluginFigure], width: u16) -> (usize, u16) {
+/// How many figures stand beside each other in `width`.
+pub(super) fn tiles(figures: &[PluginFigure], width: u16) -> u16 {
     let widest = |figure: &PluginFigure| {
         let detail = figure.detail.as_deref().map_or(0, text_width);
         text_width(&figure.title).max(text_width(&figure.value)).max(detail)
@@ -49,23 +48,31 @@ pub(super) fn tiles(figures: &[PluginFigure], width: u16) -> (usize, u16) {
     let beside = ((width + GAP) / (needs + GAP)).max(1);
     let count = u16::try_from(figures.len()).unwrap_or(u16::MAX).max(1);
     // As many in each line: none stands alone in the last.
-    let beside = count.div_ceil(count.div_ceil(beside));
-    let each = (width + GAP) / beside - GAP;
-    (beside.into(), each.min(TILE.end))
+    count.div_ceil(count.div_ceil(beside))
 }
 
-/// Draws line `line` of figures beside each other, each `width` wide: what
-/// they are, how much and more about it.
+/// The columns of tile `at` of `beside` in `width`. Together they fill it,
+/// unless each is as wide as one gets.
+fn tile(at: u16, beside: u16, width: u16) -> Range<u16> {
+    let all = (width + GAP).min(beside * (TILE.end + GAP));
+    let start = |at: u16| all * at / beside;
+    start(at)..start(at + 1).saturating_sub(GAP)
+}
+
+/// Draws line `line` of figures, with room for `beside` next to each other:
+/// what they are, how much and more about it.
 pub(super) fn figures(
     figures: &[PluginFigure],
     line: u8,
-    width: u16,
+    beside: u16,
     row: Rect,
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
 ) {
-    for (figure, x) in figures.iter().zip((row.x..row.right()).step_by((width + GAP).into())) {
-        figure_line(figure, line, Rect { x, width, ..row }, buf, ctx);
+    for (figure, at) in figures.iter().zip(0..) {
+        let columns = tile(at, beside, row.width);
+        let width = columns.end - columns.start;
+        figure_line(figure, line, Rect { x: row.x + columns.start, width, ..row }, buf, ctx);
     }
 }
 
@@ -358,12 +365,19 @@ mod tests {
 
     #[test]
     fn figures_break_where_they_have_no_room() {
-        let four = vec![figure("6 h 40"); 4];
-        assert_eq!(tiles(&four, 118), (4, 28));
-        assert_eq!(tiles(&four, 62), (4, 14));
-        assert_eq!(tiles(&four, 48), (2, 23));
-        assert_eq!(tiles(&four, 32), (2, 15));
-        assert_eq!(tiles(&four, 10), (1, 10));
+        let four = vec![figure("6h 40m"); 4];
+        assert_eq!([118, 62, 48, 32, 10].map(|width| tiles(&four, width)), [4, 4, 2, 2, 1]);
+    }
+
+    #[test]
+    fn figures_end_where_the_width_does() {
+        let all = |beside, width| (0..beside).map(|at| tile(at, beside, width)).collect::<Vec<_>>();
+        assert_eq!(all(4, 62), [0..14, 16..30, 32..46, 48..62]);
+        assert_eq!(all(4, 112), [0..26, 28..55, 57..83, 85..112]);
+        assert_eq!(all(2, 49), [0..23, 25..49]);
+        assert_eq!(all(1, 10), std::slice::from_ref(&(0..10)));
+        // No wider than one gets.
+        assert_eq!(all(2, 200), [0..28, 30..58]);
     }
 
     #[test]

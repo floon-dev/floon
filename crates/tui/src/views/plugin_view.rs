@@ -85,7 +85,7 @@ const SHORT_DETAIL: u16 = 8;
 const GAP: u16 = 2;
 const MIN_COLUMN: u16 = 6;
 /// The same of a table's first column.
-const MIN_FIRST_COLUMN: u16 = 16;
+const MIN_FIRST_COLUMN: u16 = 24;
 /// Columns the bar of something under way gets at least beside its title.
 const MIN_BAR: u16 = 12;
 /// Widest a tab's content gets: further apart, a row's ends no longer read
@@ -685,6 +685,7 @@ impl PluginViewer {
         if typing && self.field.is_some() {
             self.selected = self.field;
         } else {
+            let mut gone = false;
             self.selected = before.and_then(|(title, at, start, seen)| {
                 // The one of that name nearest to where it was.
                 let same = self.stops.iter().enumerate().filter(|(_, stop)| stop.title == title);
@@ -692,10 +693,12 @@ impl PluginViewer {
                 if let Some(same) = same.filter(|_| seen) {
                     self.stay_at(start, self.stops[same].lines.start);
                 }
+                gone = same.is_none();
                 same.or(self.stops.len().checked_sub(1).map(|last| at.min(last)))
             });
             let closed = self.selected.is_some_and(|at| self.stops[at].expanded == Some(false));
-            if self.chosen_by == ChosenBy::Mouse && was_open && closed {
+            // The keys go on from what stands there now, but nobody clicked it.
+            if self.chosen_by == ChosenBy::Mouse && (gone || was_open && closed) {
                 self.chosen_by = ChosenBy::MouseDone;
             }
             // What opened is what is chosen, whatever opened it.
@@ -1001,7 +1004,7 @@ impl<'a> Layout<'a> {
                         *width = text_width(cell).max(*width);
                     }
                 }
-                self.columns[index] = shrunk(widths, room);
+                self.columns[index] = shrunk(widths, columns, room);
                 if columns.last().is_some_and(|column| column.number) {
                     align_right(&mut self.columns[index], columns, room);
                 }
@@ -1039,7 +1042,8 @@ impl<'a> Layout<'a> {
                 }
             }
             PluginBlock::Figures { figures } => {
-                let (beside, _) = plugin_chart::tiles(figures, self.width.saturating_sub(2 * SIGN));
+                let beside = plugin_chart::tiles(figures, self.width.saturating_sub(2 * SIGN));
+                let beside = usize::from(beside);
                 let lines =
                     if figures.iter().any(|figure| figure.detail.is_some()) { 3 } else { 2 };
                 for start in (0..figures.len()).step_by(beside) {
@@ -1369,30 +1373,38 @@ fn title_start(x: u16, row: &PluginRow) -> u16 {
     if row.status.is_some() { x + TEXT - SIGN } else { x }
 }
 
-/// `widths` of columns made to fit `room` with the gaps between them: the
-/// widest give way first, but the first, which says what a line is, stays
-/// readable. Those without room at the end are left out.
-fn shrunk(mut widths: Vec<u16>, room: u16) -> Vec<u16> {
+/// `widths` of a table's `columns` made to fit `room` with the gaps between
+/// them: the widest give way first, but the first, which says what a line
+/// is, stays readable, and a number is never cut. Those without room at the
+/// end are left out.
+fn shrunk(mut widths: Vec<u16>, columns: &[PluginColumn], room: u16) -> Vec<u16> {
     let gaps = |count: usize| GAP * u16::try_from(count.saturating_sub(1)).unwrap_or(u16::MAX);
+    let stays = |at: usize| at > 0 && columns.get(at).is_some_and(|column| column.number);
     let least = |widths: &[u16]| {
         let least = widths.iter().enumerate().map(|(at, width)| {
-            u32::from(*width.min(if at == 0 { &MIN_FIRST_COLUMN } else { &MIN_COLUMN }))
+            u32::from(match at {
+                0 => *width.min(&MIN_FIRST_COLUMN),
+                _ if stays(at) => *width,
+                _ => *width.min(&MIN_COLUMN),
+            })
         });
         least.sum::<u32>() + u32::from(gaps(widths.len()))
     };
     while widths.len() > 1 && least(&widths) > u32::from(room) {
         widths.pop();
     }
-    let room = room.saturating_sub(gaps(widths.len()));
-    let fits = widest_that_fits(&widths, room);
-    match widths.split_first() {
-        Some((first, rest)) if !rest.is_empty() && fits < MIN_FIRST_COLUMN.min(*first) => {
-            let first = MIN_FIRST_COLUMN.min(*first);
-            let fits = widest_that_fits(rest, room.saturating_sub(first));
-            std::iter::once(first).chain(rest.iter().map(|width| *width.min(&fits))).collect()
-        }
-        _ => widths.iter().map(|width| *width.min(&fits)).collect(),
+    let numbers = widths.iter().enumerate().filter(|(at, _)| stays(*at)).map(|(_, width)| width);
+    let room = room.saturating_sub(gaps(widths.len()) + numbers.sum::<u16>());
+    let texts = widths.iter().enumerate().filter(|(at, _)| !stays(*at)).map(|(_, width)| *width);
+    let texts: Vec<u16> = texts.collect();
+    let Some((first, rest)) = texts.split_first() else { return widths };
+    let fits = widest_that_fits(&texts, room);
+    let first = (*first).min(fits.max(MIN_FIRST_COLUMN)).min(room);
+    let fits = widest_that_fits(rest, room - first);
+    for (at, width) in widths.iter_mut().enumerate().filter(|(at, _)| !stays(*at)) {
+        *width = if at == 0 { first } else { (*width).min(fits) };
     }
+    widths
 }
 
 /// The width that cutting the wider of `widths` to makes all fit `room`.
@@ -1675,8 +1687,8 @@ fn draw_line(
             if let Some(PluginBlock::Figures { figures: all }) = viewer.block(*block) {
                 let inner =
                     Rect { x: row.x + SIGN, width: row.width.saturating_sub(2 * SIGN), ..row };
-                let (_, width) = plugin_chart::tiles(all, inner.width);
-                plugin_chart::figures(&all[figures.clone()], *line, width, inner, buf, ctx);
+                let beside = plugin_chart::tiles(all, inner.width);
+                plugin_chart::figures(&all[figures.clone()], *line, beside, inner, buf, ctx);
             }
         }
         Line::Chart { block, part } => chart(viewer, (*block, part), row, at, buf, ctx, hits),
@@ -2439,6 +2451,18 @@ mod tests {
     }
 
     #[test]
+    fn a_click_that_leads_to_another_page_leaves_nothing_chosen_there() {
+        let page = |names: [&str; 3]| vec![list(names.map(|name| row(name, None)).into())];
+        let mut viewer = viewer(page(["A task", "Another", "The last"]), 40);
+        viewer.click(1, false);
+        show(&mut viewer, page(["A commit", "Another one", "The first"]));
+        assert!((0..3).all(|stop| !viewer.is_chosen(stop)));
+        // Keys go on from there.
+        viewer.key(key(KeyCode::Down));
+        assert!(viewer.is_chosen(2));
+    }
+
+    #[test]
     fn a_card_that_opens_by_itself_is_chosen_and_comes_into_view() {
         let rows = |open: Option<usize>| {
             let row = |n| PluginRow { expanded: Some(open == Some(n)), ..card(&n.to_string(), "") };
@@ -2787,12 +2811,24 @@ mod tests {
 
     #[test]
     fn wide_columns_give_way_first_and_the_last_are_left_out() {
-        assert_eq!(shrunk(vec![5, 10], 40), [5, 10]);
-        assert_eq!(shrunk(vec![5, 40, 30], 45), [5, 18, 18]);
-        assert_eq!(shrunk(vec![20, 20, 20], 25), [16, 7]);
-        assert_eq!(shrunk(vec![20, 20, 20], 15), [15]);
-        assert_eq!(shrunk(vec![40, 7, 7, 5], 34), [16, 7, 7]);
-        assert_eq!(shrunk(vec![50], 10), [10]);
-        assert_eq!(shrunk(Vec::new(), 10), Vec::<u16>::new());
+        let texts = |widths: &[u16], room| shrunk(widths.to_vec(), &[], room);
+        assert_eq!(texts(&[5, 10], 40), [5, 10]);
+        assert_eq!(texts(&[5, 40, 30], 45), [5, 18, 18]);
+        assert_eq!(texts(&[30, 20, 20], 33), [24, 7]);
+        assert_eq!(texts(&[20, 20, 20], 15), [15]);
+        assert_eq!(texts(&[40, 7, 7, 5], 42), [24, 7, 7]);
+        assert_eq!(texts(&[50], 10), [10]);
+        assert_eq!(texts(&[], 10), Vec::<u16>::new());
+    }
+
+    #[test]
+    fn a_number_is_whole_or_left_out() {
+        let numbers = |number: bool| PluginColumn { title: String::new(), number };
+        let columns = [false, false, true, true].map(numbers);
+        let fit = |room| shrunk(vec![40, 20, 7, 9], &columns, room);
+        assert_eq!(fit(90), [40, 20, 7, 9]);
+        assert_eq!(fit(60), [24, 14, 7, 9]);
+        assert_eq!(fit(52), [24, 6, 7, 9]);
+        assert_eq!(fit(51), [24, 16, 7]);
     }
 }
