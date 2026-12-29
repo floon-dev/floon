@@ -40,6 +40,65 @@ document.addEventListener('pointerover', (event) => { if (event.target.closest?.
 part('close').addEventListener('click', () => sheet.close());
 sheet.addEventListener('click', (event) => { if (event.target === sheet) sheet.close(); });
 
+// A plugin's pictures can be pulled along with the mouse, as a finger does
+// it. Let go, they glide on and come to rest at a picture.
+const slides = document.querySelector('[data-slides]');
+if (slides) {
+  const furthest = () => slides.scrollWidth - slides.clientWidth;
+  new ResizeObserver(() => slides.toggleAttribute('data-wide', furthest() > 1)).observe(slides);
+  let held, frame;
+  const halt = () => { cancelAnimationFrame(frame); slides.removeAttribute('data-gliding'); };
+  const glide = (speed) => {
+    const from = slides.scrollLeft;
+    const time = 180;
+    const edge = parseFloat(getComputedStyle(slides).scrollPaddingLeft) || 0;
+    const left = slides.getBoundingClientRect().left + edge;
+    const rests = [...slides.children].map((one) => Math.min(Math.max(from + one.getBoundingClientRect().left - left, 0), furthest()));
+    const nearest = (to, among) => among.reduce((best, one) => (Math.abs(one - to) < Math.abs(best - to) ? one : best));
+    // A flick goes one on at least, however short it was.
+    const ahead = Math.abs(speed) > 0.3 ? rests.filter((one) => (one - from) * speed > 0) : [];
+    const to = nearest(from + speed * time, ahead.length ? ahead : rests);
+    slides.setAttribute('data-gliding', '');
+    const began = performance.now();
+    const step = (now) => {
+      const rest = (to - from) * Math.exp(-Math.max(now - began, 0) / time);
+      if (Math.abs(rest) < 0.5 || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        slides.scrollLeft = to;
+        halt();
+        return;
+      }
+      slides.scrollLeft = to - rest;
+      frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+  };
+  slides.addEventListener('pointerdown', (event) => {
+    if (event.pointerType !== 'mouse' || event.button !== 0 || !slides.hasAttribute('data-wide')) return;
+    // Held before it is halted: the pictures would jump to rest in between.
+    slides.setAttribute('data-held', '');
+    halt();
+    held = { x: event.clientX, from: slides.scrollLeft, trail: [[event.timeStamp, event.clientX]] };
+    slides.setPointerCapture(event.pointerId);
+  });
+  slides.addEventListener('pointermove', (event) => {
+    if (!held) return;
+    slides.scrollLeft = held.from + held.x - event.clientX;
+    held.trail = [...held.trail.filter(([at]) => event.timeStamp - at < 100), [event.timeStamp, event.clientX]];
+  });
+  slides.addEventListener('lostpointercapture', (event) => {
+    if (!held) return;
+    // How fast it went in the last moment, in pixels a millisecond.
+    const [at, x] = held.trail.find(([then]) => event.timeStamp - then < 100) ?? [event.timeStamp, event.clientX];
+    const speed = event.timeStamp - at > 8 ? (x - held.trail.at(-1)[1]) / (event.timeStamp - at) : 0;
+    held = undefined;
+    glide(speed);
+    slides.removeAttribute('data-held');
+  });
+  // The browser would carry the picture itself away.
+  slides.addEventListener('dragstart', (event) => event.preventDefault());
+  for (const other of ['wheel', 'touchstart', 'keydown']) slides.addEventListener(other, halt, { passive: true });
+}
+
 // The search. It finds what floon's own does: every word, anywhere, and
 // first where the name starts so.
 const form = document.querySelector('[data-search]');

@@ -251,6 +251,11 @@
     content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
     box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16), inset 0 0 0 1px rgb(255 255 255 / 0.07);
   }
+  /* A row of pictures the mouse can pull along (plugins/script.html). */
+  .slides { scroll-snap-type: x mandatory; }
+  .slides[data-wide] { cursor: grab; user-select: none; }
+  .slides[data-held] { cursor: grabbing; }
+  .slides[data-held], .slides[data-gliding] { scroll-snap-type: none; }
   /* The phone: a metal band around black glass. */
   .phone {
     position: relative;
