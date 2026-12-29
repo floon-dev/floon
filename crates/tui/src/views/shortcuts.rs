@@ -29,6 +29,8 @@ pub fn lines(keys: &KeyConfig, plugins: &Plugins) -> Vec<String> {
         apart(&keys.focus_up, "Move to the split terminal above"),
         apart(&keys.focus_down, "Move to the split terminal below"),
         configured(&keys.switch_tab, "Switch to the previous tab"),
+        configured(&keys.previous_prompt, "Scroll to your last prompt, then to earlier ones"),
+        configured(&keys.next_prompt, "Scroll to the next prompt, then to the end"),
     ];
     let window = [
         configured(&keys.toggle_left, "Show or hide the left sidebar"),

@@ -132,6 +132,9 @@ impl GhosttyEmulator {
                 offset: scrollbar.offset,
                 visible: scrollbar.len,
             },
+            prompts: Vec::new(),
+            taken_to: None,
+            seeking: false,
         })
     }
 

@@ -32,6 +32,10 @@ floon plugin show ci-status checks  # prints what a panel or page shows
 goes unnoticed, as nothing checks types when the plugin starts. The others
 show whether it does what it should.
 
+`bun test` in the plugin's folder runs tests of your own. There, floon does not
+answer: test what your code makes of what it is given, such as the rows of a
+view.
+
 ## The program
 
 ```ts
@@ -50,7 +54,7 @@ floon.on("agent.attention", async ({ pane, attention }) => {
 | | |
 |---|---|
 | `floon.on(event, handler)` | Calls `handler` from now on. For events that say how things are, such as `workspace.changed`, at once with how they are now |
-| `await floon.now(event)` | How things are right now, for `workspace.changed`, `workspace.overview`, `workspace.activity`, `agent.sessions` and the other events ending in `.changed` |
+| `await floon.now(event)` | How things are right now, for `workspace.changed`, `workspace.overview`, `workspace.activity`, `workspace.focus`, `agent.sessions` and the other events ending in `.changed` |
 | `floon.call(method, params)` | Has floon do something, or asks it. Gives the result, or throws a `FloonError` |
 | `floon.command(id, handler)` | What a [command](#commands) does |
 | `await floon.settings()` | What the user [set](#settings-and-secrets) |
@@ -89,7 +93,8 @@ Good to start from:
 | An agent waits for the user, or finished a turn of 10 seconds or more | event `agent.attention` | `agents.read` |
 | Which agents work or wait, right now | event `workspace.overview` | `workspace.read` |
 | What an agent asks | event `workspace.activity` | `workspace.read` |
-| When an agent worked in a session, with which tokens, and what was committed | `agent.read_work` for one of event `agent.sessions` | `agents.read`; `git.read` for commits |
+| Which terminal the user looks at, in each project | event `workspace.focus` | `workspace.read` |
+| When an agent worked in a session, with which tokens, which files it changed and what was committed | `agent.read_work` for one of event `agent.sessions` | `agents.read`; `git.read` for commits |
 | What was said | `agent.watch`, then event `agent.conversation` | `agents.read` |
 | Projects, tabs and panes | event `workspace.changed` | `workspace.read` |
 | What git says about a folder | `files.watch`, then event `git.status` | `files.read`, `git.read` |
@@ -97,6 +102,7 @@ Good to start from:
 | To do | Use | Right |
 |---|---|---|
 | Prompt an agent | `agent.prompt` | `agents` |
+| Scroll the terminal to a prompt, or to a heading in the answer to it | `agent.show_prompt` | `agents.read` |
 | Start an agent with something to do | `tab.create` with `launch: { type: "agent", agent: "codex", prompt }`; which are installed says `agent.sessions` | `workspace` |
 | Open a tab or project | `tab.create`, `project.create` | `workspace` |
 | Run a terminal program in a tab | `tab.create` with `launch: { type: "run", command: "exec lazygit" }` | `workspace` |
@@ -269,9 +275,9 @@ and `false` or `undefined` is left out, for `failed && "…"`:
 
 | `type` | Shows | |
 |---|---|---|
-| `heading` | What follows | `text` |
+| `heading` | What follows | `text`, `detail`; `expanded` and `action` for one that [opens and closes](#a-long-list); `status` for a dot after it; `level: 1` for one within another |
 | `text` | A paragraph | `text`, `tone` |
-| `list` | Rows to go through, also as a [tree](#a-tree) | `rows` of `title`, `detail`, `status`, `action`, `actions`, `level`, `expanded`, `output`; `empty`, said without rows |
+| `list` | Rows to go through, also as a [tree](#a-tree) | `rows` of `title`, `tone`, `detail`, `detail_tone`, `amount`, `status`, `action`, `actions`, `level`, `expanded`, `fold`, `card`, `text`, `output`; `empty`, said without rows; `follow`, [as in a chat](#a-long-list) |
 | `table` | Rows in columns | `columns`, each a title or `{ title, number: true }`; `rows` of `cells`, `action`, `actions` |
 | `filters` | A field to search in, and choices | [see below](#search-and-filters) |
 | `figures` | A few numbers that matter most, beside each other | `figures` of `title`, `value`, `detail` |
@@ -282,15 +288,49 @@ and `false` or `undefined` is left out, for `failed && "…"`:
 A row's `action` is what Enter or a click does, `actions` its menu, by
 title. `status` and `tone` say what is meant, never a colour: `plain`,
 `quiet`, `good`, `warning`, `bad` or `busy`. As a `status`, `plain` is for what
-has not begun, `quiet` for what was left out or stopped.
+has not begun, `quiet` for what was left out or stopped. Put ` · ` between
+the parts of a `detail`, what matters most first: where there is no room for
+all, the last ones go.
+
+`amount` says how much a row is, at its end, where those of a list line up:
+`"$1.80"`, or `{ text: "$1.80", tone: "quiet" }`. With the usual ones quiet,
+those that matter stand out.
+
+#### A long list
+
+Keep each row to one line and let few things stand out:
+
+- `tone: "quiet"` for a title that matters less than the others.
+- `detail_tone` where a detail says how the row stands, such as `"busy"` for
+  `working · 2 min`: floon colours it, and lets the row breathe, with a light
+  background that comes and goes. It is less loud than a `status`, whose sign
+  for `busy` spins.
+- **Parts that open and close:** a `heading` with `expanded` and an `action`
+  that changes it is a line with an arrow. While it is open, that line is the
+  top of a frame around what it names, up to the next heading, and has no arrow:
+  a click on it closes it. Say in its
+  `detail` how much there is, and leave the list below it out while it is
+  closed. If something in it is under way then, say so with the `status`
+  `"busy"`: a dot that breathes stands after its name. In a view with a field to search in, it stays below that while what
+  it names scrolls by. Without an `action` it cannot be closed, such as in what
+  was searched for. Headings of `level: 1` are thinner lines that part what is
+  in it.
+- **More on one of them:** let rows open as a [card](#a-card), one at a time.
+- **The newest at the end:** with `follow`, the view begins at the end of the
+  list and stays there while rows come, until the user scrolls away. Give it
+  what the rows are of, such as the id of a session: with another one, the view
+  begins at the end again.
+- **A field to search in stays in view,** with all that stands above it.
 
 #### A tree
 
 A row with `level: 1` stands below the row of level 0 before it, and so on.
 The one above says with `expanded` whether they show, and its action changes
-that; the arrow keys do it too. `output` is what was printed, such as the end
-of a log, in lines below the row. Its first line stands out: begin with what
-went wrong, and leave out what does not help.
+that; the arrow keys do it too. A row that is to do something else when chosen
+opens and closes with `fold`: by its arrow, which shows while the row is
+pointed at, chosen or open, and the arrow keys. `output` is
+what was printed, such as the end of a log, in lines below the row. Its first
+line stands out: begin with what went wrong, and leave out what does not help.
 
 ```ts
 import { floon, type Row } from "floon";
@@ -301,6 +341,44 @@ floon.view("checks", () => {
   const run: Row = { title: "Tests", status: "bad", expanded, action: () => void (expanded = !expanded) };
   const step: Row = { title: "cargo test", level: 1, status: "bad", output: "assertion failed\n  left: 1" };
   return { type: "list", rows: expanded ? [run, step] : [run] };
+});
+```
+
+#### A card
+
+A row with `card: true` opens as a card: while it is `expanded`, it has a light
+background and a bar beside it, with the rows of a deeper level that follow it.
+Give it as `text` all of what its title is short for, such as a message: the
+card shows that in place of the title, the first lines of a long one with
+**Show all**. Rows with a `status` and those without stand apart, and the card
+ends with its own `detail` and `amount`. A row that is only a `title` shows all of
+it, on more lines where it needs them, broken at a ` · ` if there is one.
+
+Let its `action` open it and close the one before, so that the row chosen is
+always the open one. Its `fold` closes it again: floon asks for that when the
+user clicks the open card, or goes on with the arrow keys. A card has no arrow
+and no **…**: its `actions` open with a right click or Space.
+
+```ts
+import { floon, type Row } from "floon";
+
+let open: string | undefined;
+
+floon.view("notes", () => {
+  const notes = ["Umlauts break in the export. Try it with an order for Jörg.", "Ask for the new logo"];
+  const rowOf = (note: string): Row => {
+    const expanded = open === note;
+    return {
+      title: note,
+      detail: "10:20",
+      text: note,
+      card: true,
+      expanded,
+      action: () => void (open = note),
+      fold: () => void (open = expanded ? undefined : note),
+    };
+  };
+  return { type: "list", rows: notes.map(rowOf) };
 });
 ```
 

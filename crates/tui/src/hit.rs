@@ -117,6 +117,8 @@ pub enum Hit {
     PaneButton(PaneId, PaneButton),
     /// Says the pane's session went on on another computer.
     PaneNewer(PaneId),
+    /// Stops the way to a prompt that takes long.
+    StopSeeking(PaneId),
     Scrollbar(PaneId),
     /// Index into the frame's dividers.
     Divider(usize),
@@ -286,6 +288,8 @@ pub enum PluginHit {
     Stop(usize),
     /// The button of a row's menu.
     More(usize),
+    /// The arrow of a row that does something else when chosen.
+    Fold(usize),
     /// A point of a chart: the block it is in, and its place there.
     Point(usize, usize),
     /// Its scrollbar.
@@ -684,6 +688,7 @@ impl Hit {
             Self::PaneButton(_, PaneButton::Split) => "Split terminal",
             Self::PaneButton(_, PaneButton::Close) => "Close terminal",
             Self::PaneHeader(_) => "Double-click to rename",
+            Self::StopSeeking(_) => "Stop, and go to the end",
             Self::PaneNewer(_) => "Close this terminal, then continue the newer one from the project's sessions",
             Self::Divider(_)
             | Self::PanelEdge(_)
@@ -714,6 +719,7 @@ impl Hit {
             Self::PanelRowHide(_) => "Hide this tab · Del",
             Self::ManagePlugins => "Settings, updates, and new plugins",
             Self::Plugin(_, PluginHit::More(_)) => "More · Space",
+            Self::Plugin(_, PluginHit::Fold(_)) => "Details · →",
             Self::Database(DatabaseHit::Refresh) | Self::Sheet(SheetHit::Reload) => "Read again",
             Self::Sheet(SheetHit::Count) => "Count exactly",
             Self::Sheet(SheetHit::Header(_)) => "Sort by this column",

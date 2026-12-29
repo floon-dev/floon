@@ -33,7 +33,7 @@ pub const PROTOCOL_VERSION: u32 = 3;
 /// Raised with every addition to the protocol that keeps its version: a
 /// method, an event, an optional field, a value of an enum. Reset to 0
 /// when the version is raised. A client learns it from [`Initialized`].
-pub const PROTOCOL_REVISION: u32 = 6;
+pub const PROTOCOL_REVISION: u32 = 7;
 
 /// The method a client calls first.
 pub const INITIALIZE: &str = "initialize";

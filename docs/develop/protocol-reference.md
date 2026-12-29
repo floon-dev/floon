@@ -1,6 +1,6 @@
 # Protocol reference
 
-Every method and event of version 3, revision 6. [protocol.md](protocol.md) says how they are used. Generated from the code: do not edit.
+Every method and event of version 3, revision 7. [protocol.md](protocol.md) says how they are used. Generated from the code: do not edit.
 
 The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrpc.json), which also describes all of this for programs ([OpenRPC](https://open-rpc.org)).
 
@@ -94,6 +94,8 @@ The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrp
 | [`agent.prompt`](#agentprompt) | Writes a prompt to the agent in a pane and sends it off, as that agent takes one. |
 | [`agent.answer`](#agentanswer) | Answers the question the agent in a pane asks. |
 | [`agent.interrupt`](#agentinterrupt) | Stops the turn of the agent in a pane, as the user would. |
+| [`agent.show_prompt`](#agentshow_prompt) | Scrolls the terminal of the agent in a pane so that one of the user's prompts is at its top, or as far up as it goes, and answers once it shows. |
+| [`agent.stop_seeking`](#agentstop_seeking) | Ends what `agent.show_prompt` began in a pane while it takes long, as `seeking` on its screen says: the terminal goes to its end. |
 | [`agent.watch`](#agentwatch) | The panes whose agents' conversations the sender shows: the engine sends each now and whenever it goes on, in `agent.conversation`, and stops for those not named any more. |
 | [`agent.read_earlier`](#agentread_earlier) | Reads the entries of the conversation in `pane` that came before the entry `before`, as many as floon sends at once. |
 | [`agent.read_image`](#agentread_image) | Reads image `index` of what the tool call `tool` returned, as the agent saw it (a screenshot it took, a picture it opened). |
@@ -174,6 +176,7 @@ The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrp
 | [`workspace.changed`](#workspacechanged) | The workspace or the receiver's view of it changed; carries both, complete, so that they never disagree. |
 | [`workspace.activity`](#workspaceactivity) | Programs in panes started or stopped. |
 | [`workspace.overview`](#workspaceoverview) | What the receiver shows, worked out: each pane's and tab's status and label, the agents waiting, the projects shown. |
+| [`workspace.focus`](#workspacefocus) | The terminal the user looks at in each project, in floon's own interface: the one with the focus in the tab shown, or the last one that was, while that tab has none. |
 | [`agent.attention`](#agentattention) | An agent in a project the receiver shows started to wait for the user, or finished a long turn: worth a notification. |
 | [`files.folder`](#filesfolder) | What a watched folder contains, first and after every change. |
 | [`git.status`](#gitstatus) | What git says about the repository with the work tree `path`, one that watched folders are in; first and after every change. |
@@ -1189,6 +1192,27 @@ Stops the turn of the agent in a pane, as the user would.
 
 Result: `{}` · Right: `agents` · Errors: `no_agent`
 
+### `agent.show_prompt`
+
+Scrolls the terminal of the agent in a pane so that one of the user's prompts is at its top, or as far up as it goes, and answers once it shows. Not found when the terminal has no such prompt (any more).
+
+| Parameter | Type | |
+|---|---|---|
+| `pane` | PaneId | |
+| `prompt` | PromptSought | |
+
+Result: `{}` · Right: `agents.read` · Errors: `not_found`, `no_agent`
+
+### `agent.stop_seeking`
+
+Ends what `agent.show_prompt` began in a pane while it takes long, as `seeking` on its screen says: the terminal goes to its end. Does nothing once the prompt shows.
+
+| Parameter | Type | |
+|---|---|---|
+| `pane` | PaneId | |
+
+Result: `{}` · Right: `agents.read` · Errors: `no_agent`
+
 ### `agent.watch`
 
 The panes whose agents' conversations the sender shows: the engine sends each now and whenever it goes on, in `agent.conversation`, and stops for those not named any more.
@@ -1945,6 +1969,16 @@ What the receiver shows, worked out: each pane's and tab's status and label, the
 | Parameter | Type | |
 |---|---|---|
 | `overview` | Overview | |
+
+Subscribed to with `events.subscribe` · Right: `workspace.read`
+
+### `workspace.focus`
+
+The terminal the user looks at in each project, in floon's own interface: the one with the focus in the tab shown, or the last one that was, while that tab has none. None for a project without terminals. For what goes with a terminal, such as a plugin's panel.
+
+| Parameter | Type | |
+|---|---|---|
+| `panes` | object | |
 
 Subscribed to with `events.subscribe` · Right: `workspace.read`
 

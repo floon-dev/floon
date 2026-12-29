@@ -1,5 +1,7 @@
 //! A terminal session as an actor on its own thread.
 
+mod seeking;
+
 use std::{
     io::{Read, Write},
     sync::{
@@ -13,9 +15,10 @@ use std::{
 use arc_swap::ArcSwap;
 
 use crate::{
-    Emulator, EmulatorFactory, Error, GridSize, KeyInput, MouseInput, Result, Screen, Scroll,
-    SpawnSpec, TerminalColors,
+    Emulator, EmulatorFactory, Error, Goal, GridSize, KeyCode, KeyInput, MouseAction, MouseInput,
+    Prompts, Result, Screen, Scroll, SpawnSpec, TerminalColors,
     pty::{self, Pty, SharedMaster},
+    session::seeking::Seeking,
     status::{ProgramStatus, QUERY_REPLY, StatusMessage, StatusScanner},
 };
 
@@ -59,6 +62,10 @@ pub enum TerminalEvent {
     Exited { code: u32 },
 }
 
+/// Told once a prompt sought shows, or `false` when there is no such prompt;
+/// called from the session thread.
+pub type Sought = Box<dyn FnOnce(bool) + Send>;
+
 /// Receives the events of one session; called from the session thread.
 pub type EventSink = Box<dyn Fn(TerminalEvent) + Send>;
 
@@ -73,7 +80,22 @@ enum Message {
     Scroll(Scroll),
     Shown(bool),
     Focused(bool),
+    Program(Option<&'static dyn Prompts>),
+    Seek(Goal, Sought),
+    StopSeeking,
     Kill,
+}
+
+impl Message {
+    /// Whether the user does something in the terminal: more than moving
+    /// the mouse across it.
+    fn is_by_the_user(&self) -> bool {
+        match self {
+            Self::Mouse(mouse) => mouse.action != MouseAction::Move,
+            Self::Key(_) | Self::Paste(_) | Self::Scroll(_) => true,
+            _ => false,
+        }
+    }
 }
 
 /// Cloneable, thread-safe access to a running session.
@@ -149,6 +171,25 @@ impl TerminalHandle {
         self.send(Message::Focused(focused))
     }
 
+    /// Tells what the program shows its prompts by, when it is one that
+    /// takes some: its screens then say where they are
+    /// ([`ScreenInfo::prompts`](crate::ScreenInfo)).
+    pub fn set_program(&self, program: Option<&'static dyn Prompts>) -> Result<()> {
+        self.send(Message::Program(program))
+    }
+
+    /// Scrolls to a prompt, and then tells `done`. What the user does
+    /// meanwhile ends it. One asked for meanwhile comes after it, or in its
+    /// place if it does not depend on where that leads.
+    pub fn seek(&self, goal: Goal, done: Sought) -> Result<()> {
+        self.send(Message::Seek(goal, done))
+    }
+
+    /// Seeks no more, and goes to the end.
+    pub fn stop_seeking(&self) -> Result<()> {
+        self.send(Message::StopSeeking)
+    }
+
     /// Terminates the child process; an [`TerminalEvent::Exited`] follows.
     pub fn kill(&self) -> Result<()> {
         self.send(Message::Kill)
@@ -207,6 +248,8 @@ impl TerminalSession {
                 exited: false,
                 shown: true,
                 stale_since: None,
+                latest: Arc::new(Screen::blank(size)),
+                prompts: Seeking::default(),
             }
             .run(&rx);
         })?;
@@ -307,6 +350,9 @@ struct Actor {
     shown: bool,
     /// Since when the snapshot of a hidden session lags behind.
     stale_since: Option<Instant>,
+    /// The screen as taken last; published, but on the way to a prompt.
+    latest: Arc<Screen>,
+    prompts: Seeking,
 }
 
 /// What a batch of messages requires afterwards.
@@ -327,8 +373,14 @@ impl Actor {
         let mut to_child = Vec::new();
         loop {
             let wait = if self.stale_since.is_some() { HIDDEN_QUIET } else { EXIT_CHECK };
+            let wait = self.prompts.wait().map_or(wait, |seeking| seeking.min(wait));
             let first = match rx.recv_timeout(wait) {
                 Ok(first) => first,
+                Err(RecvTimeoutError::Timeout) if self.prompts.wait().is_some() => {
+                    self.seek_on(&mut to_child);
+                    self.pass_on(&mut to_child);
+                    continue;
+                }
                 Err(RecvTimeoutError::Timeout) => {
                     // The output paused: the hidden screen catches up.
                     if self.stale_since.is_some() {
@@ -353,10 +405,13 @@ impl Actor {
                 self.handle(message, &mut to_child, &mut outcome);
             }
 
-            if !to_child.is_empty() && self.input.send(std::mem::take(&mut to_child)).is_err() {
-                tracing::debug!("input dropped: the program's input is closed");
+            if outcome.output {
+                self.prompts.drew();
             }
-            if outcome.screen_changed {
+            self.seek_on(&mut to_child);
+            self.pass_on(&mut to_child);
+            // On the way to a prompt, the seek says what shows.
+            if outcome.screen_changed && self.prompts.wait().is_none() {
                 let lagging = self.stale_since.is_some_and(|since| since.elapsed() >= HIDDEN_LAG);
                 if self.shown || lagging {
                     self.publish_screen(outcome.output);
@@ -376,12 +431,33 @@ impl Actor {
         }
     }
 
+    /// Hands the program its input.
+    fn pass_on(&self, to_child: &mut Vec<u8>) {
+        if !to_child.is_empty() && self.input.send(std::mem::take(to_child)).is_err() {
+            tracing::debug!("input dropped: the program's input is closed");
+        }
+    }
+
     fn exit(&mut self, code: u32) {
         self.exited = true;
         (self.events)(TerminalEvent::Exited { code });
     }
 
     fn handle(&mut self, message: Message, to_child: &mut Vec<u8>, outcome: &mut Outcome) {
+        // Not one for the program: an agent would stop its work.
+        if let Message::Key(key) = &message
+            && key.code == KeyCode::Escape
+            && self.stop_seeking()
+        {
+            return;
+        }
+        if message.is_by_the_user() {
+            outcome.screen_changed |= self.prompts.leave();
+            if self.latest.info().taken_to.is_some() {
+                self.mark_again();
+                outcome.screen_changed = true;
+            }
+        }
         match message {
             Message::Output(bytes) => {
                 self.unfed.fed(bytes.len());
@@ -437,6 +513,15 @@ impl Actor {
             Message::Focused(focused) => {
                 log_error("encode focus", self.emulator.encode_focus(focused, to_child));
             }
+            Message::Program(program) => {
+                self.prompts.set_program(program);
+                self.mark_again();
+                self.publish(false);
+            }
+            Message::Seek(goal, done) => self.prompts.ask(goal, done),
+            Message::StopSeeking => {
+                self.stop_seeking();
+            }
             Message::Kill => {
                 log_error("kill child", self.pty.kill());
                 // Done without waiting for the output to close: a job the
@@ -454,7 +539,6 @@ impl Actor {
         to_child: &mut Vec<u8>,
         outcome: &mut Outcome,
     ) {
-        use crate::{KeyCode, MouseAction};
         const LINES_PER_NOTCH: isize = 3;
         let (lines, key) = match mouse.action {
             MouseAction::ScrollUp => (-LINES_PER_NOTCH, KeyCode::Up),
@@ -476,14 +560,30 @@ impl Actor {
 
     fn publish_screen(&mut self, output: bool) {
         self.stale_since = None;
+        // One taken on the way to a prompt may not have been published.
+        if self.take_screen() || !Arc::ptr_eq(&self.latest, &self.screen.load()) {
+            self.publish(output);
+        }
+    }
+
+    /// Takes the screen as it is now; returns whether it changed.
+    fn take_screen(&mut self) -> bool {
         match self.emulator.snapshot() {
             Ok(Some(screen)) => {
-                self.screen.store(Arc::new(screen));
-                (self.events)(TerminalEvent::ScreenChanged { output });
+                self.latest = Arc::new(self.prompts.mark(screen));
+                true
             }
-            Ok(None) => {}
-            Err(err) => tracing::error!(%err, "failed to snapshot terminal screen"),
+            Ok(None) => false,
+            Err(err) => {
+                tracing::error!(%err, "failed to snapshot terminal screen");
+                false
+            }
         }
+    }
+
+    fn publish(&self, output: bool) {
+        self.screen.store(Arc::clone(&self.latest));
+        (self.events)(TerminalEvent::ScreenChanged { output });
     }
 }
 

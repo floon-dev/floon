@@ -6,13 +6,19 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use config::KeyConfig;
 use model::{Axis, PaneId, PanelKind, PanelTab, PluginView, ProjectId, TabId, Target};
-use protocol::{Command, EntryKind, PluginId, PluginTarget, PluginViewIn, SyncMode, ViewCommand};
+use protocol::{
+    Command, EntryKind, PluginId, PluginTarget, PluginViewIn, PromptSought, SyncMode, ViewCommand,
+};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     /// Send a command to the engine.
     Command(Command),
+    /// Go to one of the user's prompts in an agent's terminal.
+    ShowPrompt(PaneId, PromptSought),
+    StopSeeking(PaneId),
     /// Open the rename dialog.
     Rename(Target),
     /// Open the dialog for a new project.
@@ -122,6 +128,8 @@ impl Action {
             | Self::RemoveProject(project)
             | Self::Database { project, .. } => Some(Target::Project(*project)),
             Self::Paste(pane)
+            | Self::ShowPrompt(pane, _)
+            | Self::StopSeeking(pane)
             | Self::Share(pane)
             | Self::AskToSync(pane)
             | Self::ClosePane(pane)
@@ -448,12 +456,27 @@ pub enum PaneSync {
     On,
 }
 
-/// What a terminal's agent session offers: sharing and sync. A plain
-/// shell offers neither.
+/// What a terminal's agent session offers: going to the user's prompts,
+/// sharing and sync. A plain shell offers none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Offers {
+pub struct Offers<'a> {
     pub share: bool,
     pub sync: PaneSync,
+    /// The shortcuts, those for the prompts among them, where an agent runs.
+    pub prompts: Option<&'a KeyConfig>,
+}
+
+/// Going to the prompts of the agent in `pane`.
+fn prompt_menu(pane: PaneId, offers: Offers<'_>) -> Vec<MenuEntry> {
+    let Some(keys) = offers.prompts else { return Vec::new() };
+    let entry = |label: &str, prompt, key: &str| MenuEntry {
+        shortcut: (!key.trim().is_empty()).then(|| crate::keys::label(key).into()),
+        ..MenuEntry::new(label, Action::ShowPrompt(pane, prompt))
+    };
+    vec![
+        entry("Previous prompt", PromptSought::Previous, &keys.previous_prompt),
+        entry("Next prompt", PromptSought::Next, &keys.next_prompt),
+    ]
 }
 
 /// What can be done about a pane's sync.
@@ -471,7 +494,7 @@ pub fn sync_menu(pane: PaneId, sync: PaneSync) -> Vec<MenuEntry> {
 }
 
 /// Sharing and sync of the agent session in `pane`.
-fn session_menu(pane: PaneId, offers: Offers) -> Vec<MenuEntry> {
+fn session_menu(pane: PaneId, offers: Offers<'_>) -> Vec<MenuEntry> {
     let share = offers.share.then(|| MenuEntry::new("Share…", Action::Share(pane)));
     share.into_iter().chain(sync_menu(pane, offers.sync)).collect()
 }
@@ -492,13 +515,15 @@ fn grouped(groups: impl IntoIterator<Item = Vec<MenuEntry>>) -> Vec<MenuEntry> {
 /// A tab's menu, the same on the tab, its buttons and in the sidebar.
 /// A tab with one terminal is that terminal: its entries come first.
 #[must_use]
-pub fn tab_menu(tab: TabId, only: Option<(PaneId, Offers)>) -> Vec<MenuEntry> {
+pub fn tab_menu(tab: TabId, only: Option<(PaneId, Offers<'_>)>) -> Vec<MenuEntry> {
     let own = vec![
         MenuEntry::new("Rename tab…", Action::Rename(Target::Tab(tab))),
         MenuEntry::danger("Close tab", Action::CloseTab(tab)),
     ];
     match only {
-        Some((pane, offers)) => grouped([split_menu(pane), session_menu(pane, offers), own]),
+        Some((pane, offers)) => {
+            grouped([prompt_menu(pane, offers), split_menu(pane), session_menu(pane, offers), own])
+        }
         None => own,
     }
 }
@@ -510,7 +535,7 @@ pub fn pane_menu(
     pane: PaneId,
     has_selection: bool,
     alone: Option<TabId>,
-    offers: Offers,
+    offers: Offers<'_>,
 ) -> Vec<MenuEntry> {
     let copy = has_selection.then(|| MenuEntry::new("Copy", Action::CopySelection));
     let text = copy.into_iter().chain([MenuEntry::new("Paste", Action::Paste(pane))]).collect();
@@ -518,6 +543,7 @@ pub fn pane_menu(
         Some(tab) => grouped([text, tab_menu(tab, Some((pane, offers)))]),
         None => grouped([
             text,
+            prompt_menu(pane, offers),
             split_menu(pane),
             session_menu(pane, offers),
             vec![
@@ -669,7 +695,7 @@ mod tests {
     #[test]
     fn a_tab_of_one_terminal_has_one_menu_everywhere() {
         let (tab, pane) = (TabId::new(), PaneId::new());
-        let agent = Offers { share: true, sync: PaneSync::Off };
+        let agent = Offers { share: true, sync: PaneSync::Off, prompts: None };
         let tab_menu = tab_menu(tab, Some((pane, agent)));
         assert_eq!(
             shown(&tab_menu),
@@ -700,7 +726,7 @@ mod tests {
                 "Remove project…"
             ]
         );
-        let shell = Offers { share: false, sync: PaneSync::Unavailable };
+        let shell = Offers { share: false, sync: PaneSync::Unavailable, prompts: None };
         let tab = tab_menu(TabId::new(), Some((PaneId::new(), shell)));
         assert_eq!(
             shown(&with_plugins(tab, plugins())),
@@ -718,7 +744,7 @@ mod tests {
     #[test]
     fn a_plain_shell_offers_no_share_or_sync() {
         let (tab, pane) = (TabId::new(), PaneId::new());
-        let shell = Offers { share: false, sync: PaneSync::Unavailable };
+        let shell = Offers { share: false, sync: PaneSync::Unavailable, prompts: None };
         assert_eq!(
             shown(&tab_menu(tab, Some((pane, shell)))),
             ["Split right", "Split down", "|", "Rename tab…", "Close tab"]

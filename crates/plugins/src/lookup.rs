@@ -188,7 +188,7 @@ mod tests {
             assert!(workspace.contains(part), "{workspace}");
         }
         assert_eq!(lookup("nothing"), None);
-        assert_eq!(similar("agents.prompts"), ["agent.prompt"]);
+        assert!(similar("agents.prompts").contains(&"agent.prompt".to_owned()));
     }
 
     #[test]

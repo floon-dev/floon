@@ -35,6 +35,13 @@ impl App {
         if self.dialog.is_some() {
             return self.on_dialog_key(key);
         }
+        // Wherever the keys go: a plugin's panel has them after a click there.
+        if key.code == KeyCode::Esc
+            && let Some(pane) = self.seeking_pane()
+        {
+            self.stop_seeking(pane);
+            return false;
+        }
         if self.question.is_some() {
             self.on_question_key(key);
             return false;
@@ -199,6 +206,9 @@ impl App {
             && let Some(pane) = crate::geometry::neighbor(&self.layout.panes, from, side)
         {
             return Some(self.perform(Action::Command(ViewCommand::FocusPane { pane }.into())));
+        }
+        if self.on_prompt_key(&key) {
+            return Some(false);
         }
         if self.screenshots_key.is_some_and(|binding| binding.matches(&key)) {
             self.shelf.toggle();

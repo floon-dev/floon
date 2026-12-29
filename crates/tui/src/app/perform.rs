@@ -91,6 +91,8 @@ impl App {
             Action::Command(command) => {
                 self.engine.send(command);
             }
+            Action::ShowPrompt(pane, prompt) => self.show_prompt(pane, prompt),
+            Action::StopSeeking(pane) => self.stop_seeking(pane),
             Action::Rename(target) => {
                 // Only a name the user gave is edited; an empty field goes
                 // back to the default, which follows what runs.

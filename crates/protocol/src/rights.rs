@@ -369,6 +369,8 @@ impl Command {
             | Self::ReadEarlier { .. }
             | Self::ReadImage { .. }
             | Self::ReadWork { .. }
+            | Self::ShowPrompt { .. }
+            | Self::StopSeeking { .. }
             | Self::ReadAttachment { .. } => Right::AgentsRead,
             Self::SetNotifications { .. }
             | Self::Prompt { .. }

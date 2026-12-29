@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
-use model::{PaneId, PersonId, TabId, View, Workspace};
+use model::{PaneId, PersonId, ProjectId, TabId, View, Workspace};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -39,6 +39,12 @@ pub enum Event {
     /// itself; floon's own interface asks a [`Snapshot`](crate::Snapshot).
     #[serde(rename = "workspace.overview")]
     Overview { overview: Arc<Overview> },
+    /// The terminal the user looks at in each project, in floon's own
+    /// interface: the one with the focus in the tab shown, or the last one
+    /// that was, while that tab has none. None for a project without
+    /// terminals. For what goes with a terminal, such as a plugin's panel.
+    #[serde(rename = "workspace.focus")]
+    Focus { panes: Arc<BTreeMap<ProjectId, PaneId>> },
     /// An agent in a project the receiver shows started to wait for the
     /// user, or finished a long turn: worth a notification.
     #[serde(rename = "agent.attention")]

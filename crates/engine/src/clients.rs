@@ -13,7 +13,7 @@ use std::{
 };
 
 use client::{Client, Connection, Screens, Transport};
-use model::{PaneId, PersonId, PluginId, TabKind, View, Workspace};
+use model::{PaneId, PersonId, PluginId, Project, TabKind, View, Workspace};
 use protocol::{
     Answer, Attention, Command, DeviceRequest, Devices, Event, Failure, Folder, GitStatus, Grant,
     Overview, Permit, PluginContent, PluginTone, PluginViewIn, Plugins, RequestId, Right,
@@ -582,6 +582,7 @@ impl Engine {
                     tell(Seen::new(&self.workspace).model(viewer.permit(), &viewer.view));
                 }
                 Topic::Activity => tell(Event::Activity { activity: Arc::clone(&self.activity) }),
+                Topic::Focus => tell(Event::Focus { panes: Arc::clone(&self.focus) }),
                 Topic::Sessions => {
                     tell(Event::Sessions { sessions: Arc::clone(&self.agent_sessions) });
                 }
@@ -640,6 +641,24 @@ impl Engine {
         let keeper = self.clients.iter().find(|(_, viewer)| viewer.options.keeps_view);
         if let Some((_, viewer)) = keeper {
             self.saved_view = Arc::clone(&viewer.view);
+        }
+    }
+
+    /// Tells which terminal the user looks at in each project, where that
+    /// changed. A tab without terminals leaves the one before.
+    pub(crate) fn publish_focus(&mut self) {
+        let of = |project: &Project| {
+            let tab = self.saved_view.active_tab_of(project)?;
+            let before = || {
+                let pane = self.focus.get(&project.id)?;
+                project.tabs.iter().any(|tab| tab.pane(*pane).is_some()).then_some(*pane)
+            };
+            Some((project.id, self.saved_view.focused_in(tab).or_else(before)?))
+        };
+        let panes: BTreeMap<_, _> = self.workspace.projects.iter().filter_map(of).collect();
+        if panes != *self.focus {
+            self.focus = Arc::new(panes);
+            self.clients.all(&Event::Focus { panes: Arc::clone(&self.focus) });
         }
     }
 

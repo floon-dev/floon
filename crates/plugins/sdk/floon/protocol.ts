@@ -813,6 +813,23 @@ export interface Methods {
     pane: PaneId;
   }; result: Done };
   /**
+   * Scrolls the terminal of the agent in a pane so that one of the user's prompts is at its top, or as far up as it goes, and answers once it shows. Not found when the terminal has no such prompt (any more).
+   * Needs the right `agents.read`.
+   * Fails with `not_found`, `no_agent`.
+   */
+  "agent.show_prompt": { params: {
+    pane: PaneId;
+    prompt: PromptSought;
+  }; result: Done };
+  /**
+   * Ends what `agent.show_prompt` began in a pane while it takes long, as `seeking` on its screen says: the terminal goes to its end. Does nothing once the prompt shows.
+   * Needs the right `agents.read`.
+   * Fails with `no_agent`.
+   */
+  "agent.stop_seeking": { params: {
+    pane: PaneId;
+  }; result: Done };
+  /**
    * The panes whose agents' conversations the sender shows: the engine sends each now and whenever it goes on, in `agent.conversation`, and stops for those not named any more.
    * Needs the right `agents.read`.
    */
@@ -1423,6 +1440,13 @@ export interface Events {
     overview: Overview;
   };
   /**
+   * The terminal the user looks at in each project, in floon's own interface: the one with the focus in the tab shown, or the last one that was, while that tab has none. None for a project without terminals. For what goes with a terminal, such as a plugin's panel.
+   * Needs the right `workspace.read`.
+   */
+  "workspace.focus": {
+    panes: Record<string, PaneId>;
+  };
+  /**
    * An agent in a project the receiver shows started to wait for the user, or finished a long turn: worth a notification.
    * Needs the right `agents.read`.
    */
@@ -1619,6 +1643,7 @@ export const TOPICS: readonly Topic[] = [
   "workspace.changed",
   "workspace.activity",
   "workspace.overview",
+  "workspace.focus",
   "agent.attention",
   "database.edits",
   "git.busy",
@@ -2134,6 +2159,17 @@ export type Command = {
   method: "agent.read_attachment";
   params: {
     file: string;
+  };
+} | {
+  method: "agent.show_prompt";
+  params: {
+    pane: PaneId;
+    prompt: PromptSought;
+  };
+} | {
+  method: "agent.stop_seeking";
+  params: {
+    pane: PaneId;
   };
 } | {
   method: "agent.interrupt";
@@ -3633,6 +3669,14 @@ export type PluginAdded = {
   plugin: PluginId;
 };
 
+/** How much something is, at the end of its row. */
+export type PluginAmount = {
+  /** As it reads, e.g. `$1.80`. */
+  text: string;
+  /** With the usual ones quiet, those that matter stand out. */
+  tone?: PluginTone;
+};
+
 /** What the user answered. */
 export type PluginAnswered = {
   /** Whether they said yes, and did not cancel. */
@@ -3659,6 +3703,28 @@ export type PluginAsks = {
 
 /** A part of what a view shows. */
 export type PluginBlock = {
+  /**
+   * What choosing it does, by the plugin's name for it: shows and
+   * hides what it names.
+   */
+  action?: string | null;
+  /** More about it, less visible, e.g. how much there is. */
+  detail?: string | null;
+  /**
+   * Whether what it names shows, in a frame while it does; none for
+   * one that only names it. Without an action it stays as it is.
+   */
+  expanded?: boolean | null;
+  /**
+   * How far below others it stands: 1 for one that names a part of
+   * what the heading at 0 before it names.
+   */
+  level?: number;
+  /**
+   * How what it names stands, as a dot after its text: for what is
+   * under way or needs the user while that does not show.
+   */
+  status?: PluginTone | null;
   text: string;
   type: "heading";
 } | {
@@ -3668,6 +3734,13 @@ export type PluginBlock = {
 } | {
   /** Said in place of rows where there are none. */
   empty?: string | null;
+  /**
+   * Its newest row is the last, as in a chat: the view begins at its
+   * end and stays there while rows come, until the user scrolls away.
+   * Names what the rows are of, such as a session: with another name,
+   * the view begins at its end again. Counts for the last list.
+   */
+  follow?: string | null;
   rows: Array<PluginRow>;
   type: "list";
 } | {
@@ -4031,13 +4104,33 @@ export type PluginRow = {
   action?: string | null;
   /** What else can be done with it: its menu. */
   actions?: Array<PluginAction>;
+  /** How much it is, to compare with the other rows. */
+  amount?: PluginAmount | null;
+  /**
+   * Opens as a card: while it is `expanded`, it stands on a ground of its
+   * own with the rows that belong to it. Rows with a `status` and those
+   * without stand apart in it, and its detail and amount are at the end.
+   * Choosing it again closes it, by its `fold`, and so does going on to
+   * another row with the keys.
+   */
+  card?: boolean;
   /** More about it, less visible. */
   detail?: string | null;
+  /**
+   * How the detail is meant, where it says how the row stands: `busy`
+   * for one that is under way. Less loud than a `status`.
+   */
+  detail_tone?: PluginTone;
   /**
    * Whether the rows that belong to it are there; none for one that has
    * none. Choosing it is to show or hide them.
    */
   expanded?: boolean | null;
+  /**
+   * What showing and hiding them does, by the plugin's name for it, for
+   * a row that does something else when chosen.
+   */
+  fold?: string | null;
   /**
    * How far below others it stands, for rows that make a tree: 1 for one
    * that belongs to the row at 0 before it.
@@ -4053,7 +4146,17 @@ export type PluginRow = {
    * without a state.
    */
   status?: PluginTone | null;
+  /**
+   * All of what its title is short for, such as a message: a card shows
+   * it in place of the title, the beginning of a long one at first.
+   */
+  text?: string | null;
   title: string;
+  /**
+   * How the title is meant: with those that matter less quiet, the others
+   * are found at a glance.
+   */
+  tone?: PluginTone;
 };
 
 /** A field the user types into, to find something. */
@@ -4266,6 +4369,30 @@ export type PromptFile = {
   id: string;
   /** Its name, as it came. */
   name: string;
+};
+
+/** The rows a prompt takes on the screen, as far as they show. */
+export type PromptRows = {
+  /** It begins above the screen: only the rest of it shows. */
+  cut?: boolean;
+  /** Its first one. */
+  row: number;
+  /** How many there are. */
+  rows: number;
+};
+
+/** One of the user's prompts in the terminal of an agent. */
+export type PromptSought = "previous" | "next" | {
+  said: {
+    /** A heading in the answer to it, to go on to that. */
+    heading?: string | null;
+    /**
+     * How many later prompts say the same: the last one is meant when
+     * it is 0.
+     */
+    later?: number;
+    text: string;
+  };
 };
 
 /** Where a device's push service reaches it. */
@@ -4512,8 +4639,23 @@ export type ScreenInfo = {
   alternate_screen: boolean;
   /** The program wants mouse events. */
   mouse_tracking: boolean;
+  /**
+   * Where the user's prompts show, from the top, while a coding agent
+   * runs in the terminal.
+   */
+  prompts?: Array<PromptRows>;
   /** Where the viewport is in the scrollback. */
   scroll: ScrollPosition;
+  /**
+   * The way to a prompt takes long: until it is there, the screen stays as
+   * it was, and `agent.stop_seeking` ends it.
+   */
+  seeking?: boolean;
+  /**
+   * The prompt, or the heading in an answer, that the user was taken to
+   * last, until they do something else there.
+   */
+  taken_to?: PromptRows | null;
   /** Window title set by the program (OSC 0/2); empty if none. */
   title: string;
 };
@@ -4585,11 +4727,24 @@ export type SessionSync = {
 /** The work in a session, from its first prompt on. */
 export type SessionWork = {
   /**
+   * The prompt sent last, while nothing came of it yet: the agent thinks
+   * about it, or it is a command of the agent's own program, such as
+   * `/model`.
+   */
+  begun?: WorkBegun | null;
+  /**
    * The user's commits in the session's repository from its start until
    * a day after its end, and those its agent made in others; in order.
    * Only for clients with the right `git.read`.
    */
   commits: Array<WorkCommit>;
+  /**
+   * Prompts sent before this time, in milliseconds since 1970, are no
+   * longer in the terminal of the agent that works on the session: it was
+   * started after the conversation was summarized, and shows only what
+   * came since. None where all of them may be there, or no agent runs.
+   */
+  shown_since?: number | null;
   /**
    * When the agent worked, in order. Between two of them it waited: for
    * a prompt, or for an answer. One ends with each commit, and the next
@@ -4957,7 +5112,7 @@ export type Tool = "files" | "git" | "database" | "plugin";
 export type ToolState = "done" | "failed" | "running" | "denied";
 
 /** An event a client subscribes to, by its method's name. */
-export type Topic = "workspace.changed" | "workspace.activity" | "workspace.overview" | "agent.attention" | "agent.sessions" | "git.busy" | "sharing.changed" | "sharing.joined" | "sharing.shared" | "sharing.unshared" | "sync.changed" | "device.changed" | "visit.changed" | "update.changed" | "plugin.changed" | "plugin.notice" | "database.edits" | "screenshot.changed" | "floon.failed" | "floon.problem";
+export type Topic = "workspace.changed" | "workspace.activity" | "workspace.overview" | "workspace.focus" | "agent.attention" | "agent.sessions" | "git.busy" | "sharing.changed" | "sharing.joined" | "sharing.shared" | "sharing.unshared" | "sync.changed" | "device.changed" | "visit.changed" | "update.changed" | "plugin.changed" | "plugin.notice" | "database.edits" | "screenshot.changed" | "floon.failed" | "floon.problem";
 
 /** What a plugin asks floon to show. Of plugins only. */
 export type UiRequest = {
@@ -5366,6 +5521,13 @@ export type WebAppHere = {
  */
 export type WindowUse = "used" | "focused" | "left";
 
+/** A prompt that nothing came of yet. */
+export type WorkBegun = {
+  /** When it was sent, in milliseconds since 1970. */
+  at: number;
+  prompt: string;
+};
+
 /** A commit made while a session went on. */
 export type WorkCommit = {
   /**
@@ -5394,6 +5556,17 @@ export type WorkStretch = {
   branch?: string | null;
   /** In milliseconds since 1970. */
   ended: number;
+  /**
+   * The files the agent and its helpers changed with their tools, each
+   * once, in the order they first did. What a command changed is not
+   * among them: agents do not record it.
+   */
+  files?: Array<string>;
+  /**
+   * The headings of what the agent answered, in order and without their
+   * markup: `agent.show_prompt` goes to them.
+   */
+  headings?: Array<string>;
   /**
    * The start of the prompt it began with; none where the agent went on
    * after an answer or a commit, or by itself.

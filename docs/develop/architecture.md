@@ -139,7 +139,7 @@ interface slow to read is sent the newest, not all.
   restored
 - **Terminals:** running them, input, screens, scrolling
 - **Agents:** detection, status, conversations, prompts, answers,
-  interrupting, saved sessions
+  interrupting, going to a prompt in the terminal, saved sessions
 - **Files:** the folder tree, search, create, rename, trash
 - **Git:** status, diff, commit, push, update, branches, history
 - **Sharing sessions:** invites, guests, who writes, web apps

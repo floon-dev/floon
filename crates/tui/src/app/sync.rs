@@ -40,10 +40,11 @@ impl App {
     }
 
     /// What the agent session in `pane` offers in its menus.
-    pub(super) fn offers(&self, pane: PaneId) -> actions::Offers {
+    pub(super) fn offers(&self, pane: PaneId) -> actions::Offers<'_> {
         actions::Offers {
             share: views::share::offered(&self.snapshot(), pane),
             sync: self.pane_sync(pane),
+            prompts: self.runs_agent(pane).then_some(&self.options.config.keys),
         }
     }
 

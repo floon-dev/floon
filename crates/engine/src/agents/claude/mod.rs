@@ -5,6 +5,7 @@
 //! git branch, the titles Claude gives the session and the prompts.
 
 mod conversation;
+mod prompts;
 mod saved;
 mod work;
 
@@ -47,6 +48,10 @@ impl Agent for Claude {
 
     fn program(&self) -> &'static str {
         "claude"
+    }
+
+    fn prompts(&self) -> &'static dyn term::Prompts {
+        &prompts::ClaudePrompts
     }
 
     fn start_with(&self, prompt: &str) -> String {

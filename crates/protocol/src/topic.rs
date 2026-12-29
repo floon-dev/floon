@@ -42,6 +42,8 @@ topics! {
     Activity = "workspace.activity": Some(Right::WorkspaceRead),
     /// Each pane's status and label, worked out.
     Overview = "workspace.overview": Some(Right::WorkspaceRead),
+    /// The terminals the user looks at.
+    Focus = "workspace.focus": Some(Right::WorkspaceRead),
     /// An agent asks for the user.
     Attention = "agent.attention": Some(Right::AgentsRead),
     /// The saved agent sessions: a long list, sent whenever an agent works.
@@ -87,9 +89,13 @@ pub struct Topics(u32);
 impl Topics {
     pub const NONE: Self = Self(0);
     pub const ALL: Self = Self::of(Topic::ALL);
-    /// What floon's own interface shows: it works out an overview itself.
-    pub const INTERFACE: Self =
-        Self::ALL.without(Topic::Overview).without(Topic::Shared).without(Topic::Unshared);
+    /// What floon's own interface shows: it works out an overview itself,
+    /// and where the focus is, it is the one to say.
+    pub const INTERFACE: Self = Self::ALL
+        .without(Topic::Overview)
+        .without(Topic::Focus)
+        .without(Topic::Shared)
+        .without(Topic::Unshared);
 
     /// What every guest is told, subscribed or not: what is shared with
     /// them, and that it no longer is, which may be so before they ask.
@@ -138,6 +144,7 @@ impl Event {
             Self::Model { .. } => Topic::Workspace,
             Self::Activity { .. } => Topic::Activity,
             Self::Overview { .. } => Topic::Overview,
+            Self::Focus { .. } => Topic::Focus,
             Self::Attention { .. } => Topic::Attention,
             Self::Sessions { .. } => Topic::Sessions,
             Self::GitBusy { .. } => Topic::GitBusy,

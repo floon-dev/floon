@@ -71,8 +71,29 @@ pub enum PluginContent {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case", tag = "type")]
 pub enum PluginBlock {
-    /// Names what follows.
-    Heading { text: String },
+    /// Names what follows, up to the next one.
+    Heading {
+        text: String,
+        /// More about it, less visible, e.g. how much there is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
+        /// Whether what it names shows, in a frame while it does; none for
+        /// one that only names it. Without an action it stays as it is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expanded: Option<bool>,
+        /// How what it names stands, as a dot after its text: for what is
+        /// under way or needs the user while that does not show.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        status: Option<PluginTone>,
+        /// How far below others it stands: 1 for one that names a part of
+        /// what the heading at 0 before it names.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        level: u8,
+        /// What choosing it does, by the plugin's name for it: shows and
+        /// hides what it names.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        action: Option<String>,
+    },
     /// A paragraph; a new line in it starts one.
     Text {
         text: String,
@@ -85,11 +106,18 @@ pub enum PluginBlock {
         /// Said in place of rows where there are none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         empty: Option<String>,
+        /// Its newest row is the last, as in a chat: the view begins at its
+        /// end and stays there while rows come, until the user scrolls away.
+        /// Names what the rows are of, such as a session: with another name,
+        /// the view begins at its end again. Counts for the last list.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        follow: Option<String>,
     },
     /// Rows of cells in columns.
     Table { columns: Vec<PluginColumn>, rows: Vec<PluginCells> },
     /// Narrows down what the view shows: a field to type into, and things
-    /// to choose between. One of a view may have a field.
+    /// to choose between. One of a view may have a field: that one stays in
+    /// view, with what stands above it, where there is room.
     Filters {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         search: Option<PluginSearch>,
@@ -207,9 +235,20 @@ pub enum PluginTone {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PluginRow {
     pub title: String,
+    /// How the title is meant: with those that matter less quiet, the others
+    /// are found at a glance.
+    #[serde(default, skip_serializing_if = "is_plain")]
+    pub tone: PluginTone,
     /// More about it, less visible.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// How the detail is meant, where it says how the row stands: `busy`
+    /// for one that is under way. Less loud than a `status`.
+    #[serde(default, skip_serializing_if = "is_plain")]
+    pub detail_tone: PluginTone,
+    /// How much it is, to compare with the other rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub amount: Option<PluginAmount>,
     /// How it stands, shown as a sign before its title; none for one
     /// without a state.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -222,6 +261,21 @@ pub struct PluginRow {
     /// none. Choosing it is to show or hide them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expanded: Option<bool>,
+    /// What showing and hiding them does, by the plugin's name for it, for
+    /// a row that does something else when chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fold: Option<String>,
+    /// Opens as a card: while it is `expanded`, it stands on a ground of its
+    /// own with the rows that belong to it. Rows with a `status` and those
+    /// without stand apart in it, and its detail and amount are at the end.
+    /// Choosing it again closes it, by its `fold`, and so does going on to
+    /// another row with the keys.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub card: bool,
+    /// All of what its title is short for, such as a message: a card shows
+    /// it in place of the title, the beginning of a long one at first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
     /// What stands below it as it was printed, such as an error. Its first
     /// line stands out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -234,9 +288,24 @@ pub struct PluginRow {
     pub actions: Vec<PluginAction>,
 }
 
+/// How much something is, at the end of its row.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PluginAmount {
+    /// As it reads, e.g. `$1.80`.
+    pub text: String,
+    /// With the usual ones quiet, those that matter stand out.
+    #[serde(default)]
+    pub tone: PluginTone,
+}
+
 #[expect(clippy::trivially_copy_pass_by_ref, reason = "as serde calls it")]
 fn is_zero(level: &u8) -> bool {
     *level == 0
+}
+
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "as serde calls it")]
+fn is_plain(tone: &PluginTone) -> bool {
+    *tone == PluginTone::Plain
 }
 
 /// A row of a table.

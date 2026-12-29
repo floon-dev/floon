@@ -119,6 +119,10 @@ pub struct Theme {
     pub hover: Style,
     /// A row that heads a group, e.g. a project above its tabs.
     pub group: Style,
+    /// The frame around a part of a list which is open.
+    pub section: Style,
+    /// The ground of a row which is open, with all there is to it.
+    pub open: Style,
     /// The window's frame: title bar and sidebars. The
     /// terminal card sits in it on the terminal's own background.
     pub bar: Style,
@@ -180,6 +184,8 @@ impl Theme {
             active: Style::new().fg(accent).add_modifier(Modifier::BOLD),
             hover: Style::new().fg(accent),
             group: Style::new(),
+            section: Style::new().fg(Color::Gray),
+            open: Style::new(),
             bar: Style::new(),
             heading: Style::new().add_modifier(Modifier::BOLD | Modifier::DIM),
             surface: Style::new(),
@@ -210,6 +216,8 @@ impl Theme {
             active: Style::new().bg(palette.neutral(0.19)),
             hover: Style::new().bg(palette.neutral(0.15)),
             group: Style::new().bg(palette.neutral(0.07)),
+            section: Style::new().fg(palette.neutral(0.34)),
+            open: Style::new().bg(palette.wash(accent_rgb, 0.1)),
             bar: Style::new().bg(palette.neutral(0.045)),
             heading: Style::new().fg(palette.neutral(0.62)).add_modifier(Modifier::BOLD),
             surface: Style::new().bg(palette.neutral(0.085)),
@@ -283,6 +291,34 @@ impl Theme {
         if let Color::Rgb(r, g, b) = cell.bg {
             cell.bg = palette.wash((r, g, b), KEEP);
         }
+    }
+
+    /// The accent of something that breathes, as bright as `amount` (0..=1):
+    /// it never goes out. Steady where the theme cannot mix it.
+    #[must_use]
+    pub fn glow(self, amount: f32) -> Style {
+        const LEAST: f32 = 0.3;
+        Style::new().fg(match (self.palette, self.accent) {
+            (Some(palette), Color::Rgb(r, g, b)) => {
+                palette.wash((r, g, b), LEAST + (1.0 - LEAST) * amount)
+            }
+            (_, accent) => accent,
+        })
+    }
+
+    /// The band behind something that breathes: a faint wash of the accent,
+    /// stronger where it is `chosen`. None where the theme cannot mix it.
+    #[must_use]
+    pub fn glow_band(self, amount: f32, chosen: bool) -> Option<Style> {
+        let (least, most) = if chosen { (0.13, 0.26) } else { (0.05, 0.17) };
+        self.washed(self.accent, least + (most - least) * amount)
+    }
+
+    /// The ground of what is open while it breathes: never fainter than one can
+    /// see. None where the theme cannot mix it.
+    #[must_use]
+    pub fn open_glow(self, amount: f32) -> Option<Style> {
+        self.washed(self.accent, 0.08 + 0.1 * amount)
     }
 
     /// The band of the active group, e.g. the active project: a faint wash

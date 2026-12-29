@@ -119,6 +119,30 @@ pub struct ScreenInfo {
     pub alternate_screen: bool,
     /// Where the viewport is in the scrollback.
     pub scroll: ScrollPosition,
+    /// Where the user's prompts show, from the top, while a coding agent
+    /// runs in the terminal.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prompts: Vec<PromptRows>,
+    /// The prompt, or the heading in an answer, that the user was taken to
+    /// last, until they do something else there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taken_to: Option<PromptRows>,
+    /// The way to a prompt takes long: until it is there, the screen stays as
+    /// it was, and `agent.stop_seeking` ends it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub seeking: bool,
+}
+
+/// The rows a prompt takes on the screen, as far as they show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PromptRows {
+    /// Its first one.
+    pub row: u16,
+    /// How many there are.
+    pub rows: u16,
+    /// It begins above the screen: only the rest of it shows.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
 }
 
 /// Position of the viewport within the scrollback, in rows.
@@ -216,6 +240,28 @@ impl Screen {
     #[must_use]
     pub fn info(&self) -> &ScreenInfo {
         &self.info
+    }
+
+    /// The same screen with the user's prompts in these rows.
+    #[must_use]
+    pub fn with_prompts(mut self, prompts: Vec<PromptRows>) -> Self {
+        self.info.prompts = prompts;
+        self
+    }
+
+    /// The same screen, where the user was taken to these rows.
+    #[must_use]
+    pub fn with_taken_to(mut self, rows: Option<PromptRows>) -> Self {
+        self.info.taken_to = rows;
+        self
+    }
+
+    /// The same screen, where a prompt is sought that takes long to get to,
+    /// or none is.
+    #[must_use]
+    pub fn with_seeking(mut self, seeking: bool) -> Self {
+        self.info.seeking = seeking;
+        self
     }
 
     /// Cells of one row, or `None` outside the grid.

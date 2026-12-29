@@ -423,6 +423,7 @@ impl App {
             Hit::PaneHeader(pane) | Hit::PaneNewer(pane) => {
                 Action::Command(ViewCommand::FocusPane { pane }.into())
             }
+            Hit::StopSeeking(pane) => Action::StopSeeking(pane),
             Hit::Inbox(pane) => Action::Command(ViewCommand::RevealPane { pane }.into()),
             Hit::PaneButton(pane, PaneButton::Split) => {
                 self.open_menu_below(hit, 0, actions::split_menu(pane));
@@ -1241,24 +1242,18 @@ impl App {
                 let Some(shown) = self.shown_sheet() else { return };
                 let tab = shown.id;
                 let Some(choices) = shown.view.cell_choices(row, column) else { return };
-                let entries =
-                    actions::cell_menu(tab, choices.follows.as_deref(), choices.edit, choices.null);
-                if entries.is_empty() {
-                    return;
-                }
-                entries
+                actions::cell_menu(tab, choices.follows.as_deref(), choices.edit, choices.null)
             }
             Hit::Database(crate::hit::DatabaseHit::Row(index)) => {
                 let Some(entries) = self.database_menu(index) else { return };
                 entries
             }
-            Hit::Plugin(spot, PluginHit::Stop(stop) | PluginHit::More(stop)) => {
+            Hit::Plugin(
+                spot,
+                PluginHit::Stop(stop) | PluginHit::More(stop) | PluginHit::Fold(stop),
+            ) => {
                 self.focus_plugin_at(spot);
-                let entries = self.plugin_row_menu(spot, stop);
-                if entries.is_empty() {
-                    return;
-                }
-                entries
+                self.plugin_row_menu(spot, stop)
             }
             // Below the entries: new ones go into the first folder.
             Hit::FileTree => {
@@ -1268,7 +1263,9 @@ impl App {
             }
             _ => return,
         };
-        self.menu = Some(Menu::new(at, entries));
+        if !entries.is_empty() {
+            self.menu = Some(Menu::new(at, entries));
+        }
     }
 
     fn project_menu(&self, project: ProjectId) -> Option<Vec<MenuEntry>> {

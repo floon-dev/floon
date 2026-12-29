@@ -64,10 +64,11 @@ impl Engine {
             .clients
             .get(due.client())
             .is_some_and(|client| client.permit().has(Right::GitRead));
+        let started = self.monitor.started(session).map(|seconds| seconds * 1000);
         let books = self.work_books.clone();
         tokio::task::spawn_blocking(move || {
             let mut open = books.0.lock().unwrap_or_else(PoisonError::into_inner);
-            let read = open.read(agent, &found.id, &found.cwd, reads_git);
+            let read = open.read(agent, &found.id, &found.cwd, reads_git, started);
             drop(open);
             due.settle(read.map(|work| Answer::Work(Arc::new(work))));
         });
@@ -81,6 +82,7 @@ impl Shelf {
         id: &str,
         folder: &Path,
         reads_git: bool,
+        started: Option<u64>,
     ) -> Result<SessionWork, Failure> {
         let gone = |why: &str| Failure::new(ErrorCode::NotFound, why);
         let key = (agent, id.to_owned());
@@ -101,7 +103,12 @@ impl Shelf {
             None => Vec::new(),
         };
         let cuts: Vec<u64> = commits.iter().map(|commit| commit.at).collect();
-        let work = SessionWork { stretches: stretches(&ledgers, &cuts), commits };
+        let work = SessionWork {
+            stretches: stretches(&ledgers, &cuts),
+            begun: ledgers.main.begun(),
+            shown_since: started.and_then(|started| ledgers.main.shown_since(started)),
+            commits,
+        };
         self.open.push((key, reader));
         if self.open.len() > OPEN {
             self.open.remove(0);

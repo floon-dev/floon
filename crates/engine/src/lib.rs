@@ -42,6 +42,7 @@ mod plugin_views;
 mod presence;
 mod processes;
 mod project_folders;
+mod prompts;
 mod screenshots;
 mod search;
 mod sharing;
@@ -55,7 +56,7 @@ mod wire;
 mod work;
 
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
@@ -199,6 +200,7 @@ pub fn start_with(
     let mut engine = Engine {
         workspace: Arc::new(workspace),
         saved_view: Arc::new(view),
+        focus: Arc::default(),
         clients: Clients::default(),
         attention: Tracker::default(),
         terminals: Arc::clone(&terminals),
@@ -225,6 +227,7 @@ pub fn start_with(
         agent_sessions: Arc::default(),
         launches,
         agents_seen: HashSet::new(),
+        guided: HashMap::new(),
         asked_for: HashSet::new(),
         failed: HashMap::new(),
         hidden: HashSet::new(),
@@ -248,6 +251,7 @@ pub fn start_with(
     // floon's own interface connects first, so that its view is the one
     // the terminals start for.
     let (client, connect) = handle.client(ClientOptions::INTERFACE);
+    engine.publish_focus();
     engine.connect(connect);
     engine.reconcile();
     engine.show_terminals();
@@ -291,6 +295,8 @@ struct Engine {
     workspace: Arc<Workspace>,
     /// The view saved: floon's own interface's, the last it had.
     saved_view: Arc<View>,
+    /// The terminal the user looks at in each project, as told.
+    focus: Arc<BTreeMap<ProjectId, PaneId>>,
     /// The connected interfaces, each with its own view.
     clients: Clients,
     /// Agents' turns, for telling when one finished.
@@ -345,6 +351,9 @@ struct Engine {
     /// Panes in which an agent's session was seen running since floon
     /// started: once it ends there, the pane forgets it.
     agents_seen: HashSet<PaneId>,
+    /// The agent each terminal was told that it runs, by whose prompts it
+    /// finds them.
+    guided: HashMap<PaneId, protocol::AgentKind>,
     /// The panes a client's request being done made: if a terminal of one
     /// cannot start, its answer says so.
     asked_for: HashSet<PaneId>,
@@ -627,6 +636,8 @@ impl Engine {
             Command::ReadWork { project, agent, session } => {
                 self.read_work(due, project, agent, &session);
             }
+            Command::ShowPrompt { pane, prompt } => self.show_prompt(due, pane, prompt),
+            Command::StopSeeking { pane } => self.stop_seeking(due, pane),
             Command::File(op) => file_ops::file_op(due, op),
             Command::FindFiles { roots, query } => {
                 self.search.find(due, roots, query, self.clients.outbox());
@@ -873,6 +884,7 @@ impl Engine {
             }
         }
         self.remember_view();
+        self.publish_focus();
         self.show_terminals();
         self.unsaved = true;
         let mut seen = clients::Seen::new(&self.workspace);
@@ -896,6 +908,7 @@ impl Engine {
         // A command waits only for a terminal that exists or will.
         self.launches.retain(|pane, _| wanted.iter().any(|(id, _)| id == pane));
         self.agents_seen.retain(|pane| wanted.iter().any(|(id, _)| id == pane));
+        self.guided.retain(|pane, _| wanted.iter().any(|(id, _)| id == pane));
         let workspace = &self.workspace;
         self.table_edits.retain(|tab| workspace.find_tab(tab).is_some());
         for pane in self.terminals.ids() {
@@ -1056,6 +1069,7 @@ impl Engine {
         if activity != *self.activity {
             self.remember_sessions(&activity);
             let before = std::mem::replace(&mut self.activity, Arc::new(activity));
+            self.guide_terminals();
             self.emit(&Event::Activity { activity: Arc::clone(&self.activity) });
             let told = self.attention.between(&before, &self.activity, Instant::now());
             self.tell_attention(&told);

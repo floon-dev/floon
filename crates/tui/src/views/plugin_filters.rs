@@ -171,7 +171,7 @@ impl Search {
         &self,
         search: &PluginSearch,
         stop: usize,
-        typing: bool,
+        (typing, inset): (bool, u16),
         row: Rect,
         at: PluginArea,
         buf: &mut Buffer,
@@ -179,10 +179,13 @@ impl Search {
         hits: &mut HitMap,
     ) -> Option<Position> {
         let row = Rect { width: row.width.min(MAX_FIELD), ..row };
+        // How many there are lines up with what stands so much further in.
+        let found = search.found.as_ref();
+        let found = found.map(|found| found.clone() + &" ".repeat(inset.into()));
         let field = SearchField {
             input: &self.input,
             hint: search.hint.as_deref().unwrap_or("Search"),
-            count: search.found.as_deref(),
+            count: found.as_deref(),
             typing,
             hit: Hit::Plugin(at.spot, PluginHit::Stop(stop)),
             idle: Some(ctx.theme.group),

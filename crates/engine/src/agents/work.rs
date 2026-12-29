@@ -12,14 +12,16 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use protocol::{WorkStretch, WorkTokens};
+use protocol::{WorkBegun, WorkStretch, WorkTokens};
+
+use super::headings::headings;
 
 /// How long an agent at work may write nothing, in milliseconds. After more
 /// it did not work: it waited for a permission, or the computer slept.
 const SILENCE: u64 = 15 * 60 * 1000;
 
-/// Characters kept of a prompt.
-const PROMPT: usize = 1000;
+/// Characters kept of a prompt: all of nearly every one.
+const PROMPT: usize = 10_000;
 
 /// Requests that sent as much are told together, by steps of so many tokens:
 /// some models cost more for long ones.
@@ -36,7 +38,7 @@ pub(crate) trait WorkReader: Send {
 pub(crate) struct Ledgers<'a> {
     pub(crate) main: &'a Ledger,
     /// Those of its helpers (subagents): they work while it does, or on
-    /// after it, and only their requests count.
+    /// after it, and only their requests and edits count.
     pub(crate) helpers: Vec<&'a Ledger>,
 }
 
@@ -79,7 +81,14 @@ pub(crate) struct Ledger {
     /// Whether the last of them may go on.
     works: bool,
     requests: Vec<Request>,
+    /// The files it changed, and when.
+    edits: Vec<(u64, PathBuf)>,
+    /// The headings of its answers, and when it wrote them.
+    headings: Vec<(u64, String)>,
     runs: Vec<CommitRun>,
+    /// When the conversation was summarized, and from when on it was kept
+    /// as it was.
+    summaries: Vec<(u64, u64)>,
     branch: Option<String>,
 }
 
@@ -146,12 +155,41 @@ impl Ledger {
         }
     }
 
+    /// It changed `file` with a tool of its own.
+    pub(crate) fn edited(&mut self, at: u64, file: PathBuf) {
+        self.edits.push((at, file));
+    }
+
+    /// It answered with `text`, or a part of it.
+    pub(crate) fn answered(&mut self, at: u64, text: &str) {
+        self.headings.extend(headings(text).map(|heading| (at, heading)));
+    }
+
     pub(crate) fn ran_commit(&mut self, run: CommitRun) {
         self.runs.push(run);
     }
 
     pub(crate) fn commit_runs(&self) -> &[CommitRun] {
         &self.runs
+    }
+
+    /// The conversation was summarized, but for what came from `kept` on.
+    pub(crate) fn summarized(&mut self, at: u64, kept: u64) {
+        self.summaries.push((at, kept));
+    }
+
+    /// From when on an agent started at `started` shows the conversation;
+    /// `None` for all of it.
+    pub(crate) fn shown_since(&self, started: u64) -> Option<u64> {
+        self.summaries.iter().rfind(|(at, _)| *at <= started).map(|(_, kept)| *kept)
+    }
+
+    /// The prompt nothing came of yet, if it ends with one.
+    pub(crate) fn begun(&self) -> Option<WorkBegun> {
+        let last = self.stretches.last().filter(|last| self.works && last.ended == last.began)?;
+        let answered = self.requests.last().is_some_and(|request| request.at >= last.began);
+        let prompt = last.prompt.clone().filter(|_| !answered)?;
+        Some(WorkBegun { at: last.began, prompt })
     }
 
     /// When the first stretch began, and the last ended.
@@ -172,17 +210,29 @@ pub(crate) fn stretches(ledgers: &Ledgers<'_>, cuts: &[u64]) -> Vec<WorkStretch>
             // Two commits at once end one stretch.
             if ended > began || (ended == stretch.ended && began == stretch.began) {
                 let (prompt, branch) = (prompt.take(), stretch.branch.clone());
-                found.push(WorkStretch { began, ended, prompt, branch, tokens: Vec::new() });
+                found.push(WorkStretch { began, ended, prompt, branch, ..WorkStretch::default() });
             }
             began = ended;
         }
     }
     // Records are not always in order.
     found.sort_by_key(|stretch| stretch.began);
+    let begins: Vec<u64> = found.iter().map(|stretch| stretch.began).collect();
+    let within = |at: u64| begins.partition_point(|began| *began <= at).saturating_sub(1);
+    for (at, file) in ledgers.all().flat_map(|ledger| &ledger.edits) {
+        let Some(stretch) = found.get_mut(within(*at)) else { continue };
+        if !stretch.files.contains(file) {
+            stretch.files.push(file.clone());
+        }
+    }
+    for (at, heading) in &ledgers.main.headings {
+        if let Some(stretch) = found.get_mut(within(*at)) {
+            stretch.headings.push(heading.clone());
+        }
+    }
     let mut took: Vec<BTreeMap<Kind<'_>, WorkTokens>> = vec![BTreeMap::new(); found.len()];
     for Request { at, tokens } in ledgers.all().flat_map(|ledger| &ledger.requests) {
-        let after = found.partition_point(|stretch| stretch.began <= *at);
-        let Some(took) = took.get_mut(after.saturating_sub(1)) else { continue };
+        let Some(took) = took.get_mut(within(*at)) else { continue };
         let sent = tokens.input + tokens.cache_read + tokens.cache_write;
         let kind = (tokens.model.as_str(), tokens.provider.as_deref(), sent / SENT);
         add(took.entry(kind).or_default(), tokens);
@@ -358,6 +408,9 @@ pub(crate) mod tests {
         // Nothing came of this one.
         ledger.prompt(800 * MINUTE, "/model");
         assert_eq!(alone(&ledger, &[]), [(0, 6), (66, 70), (700, 761)]);
+        assert_eq!(ledger.begun().unwrap().prompt, "/model");
+        ledger.works(801 * MINUTE);
+        assert_eq!(ledger.begun(), None);
     }
 
     #[test]
@@ -367,17 +420,23 @@ pub(crate) mod tests {
         ledger.request(11 * MINUTE, tokens("a", 1));
         ledger.request(21 * MINUTE, tokens("a", 2));
         ledger.request(22 * MINUTE, tokens("b", 4));
+        for (minute, file) in [(12, "a.rs"), (13, "b.rs"), (14, "a.rs"), (21, "a.rs")] {
+            ledger.edited(minute * MINUTE, file.into());
+        }
         ledger.works(24 * MINUTE);
         let cuts = [5, 10, 20, 20, 24, 30].map(|minute| minute * MINUTE);
         assert_eq!(alone(&ledger, &cuts), [(10, 20), (20, 24)]);
         let mut helper = Ledger::default();
         helper.request(23 * MINUTE, tokens("a", 60_000));
+        helper.edited(23 * MINUTE, "c.rs".into());
         // Long after the session's own work: it was started there.
         helper.request(90 * MINUTE, tokens("a", 8));
         let ledgers = Ledgers { main: &ledger, helpers: vec![&helper] };
         let found = stretches(&ledgers, &cuts);
         assert_eq!(found[0].prompt.as_deref(), Some("go"));
         assert_eq!(found[1].prompt, None);
+        assert_eq!(found[0].files, [PathBuf::from("a.rs"), "b.rs".into()]);
+        assert_eq!(found[1].files, [PathBuf::from("a.rs"), "c.rs".into()]);
         let input = |stretch: &WorkStretch| {
             stretch
                 .tokens

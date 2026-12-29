@@ -7,6 +7,7 @@
 //! `codex resume <id>` continues one.
 
 mod conversation;
+mod prompts;
 mod saved;
 mod work;
 
@@ -45,6 +46,10 @@ impl Agent for Codex {
 
     fn program(&self) -> &'static str {
         "codex"
+    }
+
+    fn prompts(&self) -> &'static dyn term::Prompts {
+        &prompts::CodexPrompts
     }
 
     fn start_with(&self, prompt: &str) -> String {

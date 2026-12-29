@@ -1,16 +1,17 @@
 # What agents did
 
 `agent.read_work` says of a saved session when its agent worked, what the
-models read and wrote, and which commits were made meanwhile. It is what
-time tracking, costs and statistics are made of, and it works for sessions
-from before floon knew of it too: all of it is in what the agents record.
+models read and wrote, which files it changed, which headings its answers
+have, and which commits were made meanwhile. It is what time tracking, costs
+and statistics are made of, and it works for sessions from before floon knew
+of it too: all of it is in what the agents record.
 
 ## Facts here, meaning in plugins
 
-The engine tells only what it can know: times, tokens, commits. What a task
-is, what a token costs, and how long the user themselves worked depends on
-how someone works, on prices that change and on taste: a plugin decides
-that, and another may decide it otherwise.
+The engine tells only what it can know: times, tokens, files, headings,
+commits. What a task is, what a token costs, and how long the user themselves
+worked depends on how someone works, on prices that change and on taste: a
+plugin decides that, and another may decide it otherwise.
 
 Phones and guests have no right to it. It is of the same right as sessions
 (`agents.read`); the commits in it also need `git.read`, and are left out
@@ -30,6 +31,12 @@ An agent's record is read in order into a `Ledger`
 - Tokens belong to the stretch in which they were asked for, those of
   subagents too. They are told by model and by how much was sent, in steps
   of 50,000, as long requests may cost more.
+- So do the files the agent and its subagents changed with their own tools.
+  What a command changed, such as `sed -i`, no agent records: it is missing.
+- And the headings of its answers, for [going to one](prompts.md).
+
+A prompt that nothing came of yet is told apart, as `begun`: the agent thinks
+about it, or it was a command of the agent's own program.
 
 How each agent records this differs, and is read in its own folder
 (`agents/<agent>/work.rs`):

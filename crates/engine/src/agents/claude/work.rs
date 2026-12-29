@@ -26,6 +26,11 @@ pub(super) struct Lines {
     /// The commands that may commit and still run: when each began, and the
     /// folders it may do it in.
     runs: HashMap<String, (u64, Vec<PathBuf>)>,
+    /// The edits not done yet, each with its file.
+    edits: HashMap<String, PathBuf>,
+    /// The entries since the last summary, and when each came: the next one
+    /// keeps the last of them as they are.
+    entries: HashMap<String, u64>,
 }
 
 #[derive(Deserialize)]
@@ -34,6 +39,9 @@ struct Line<'a> {
     kind: Cow<'a, str>,
     subtype: Option<String>,
     timestamp: Option<String>,
+    uuid: Option<String>,
+    #[serde(rename = "compactMetadata")]
+    summary: Option<Summary>,
     #[serde(rename = "gitBranch")]
     branch: Option<String>,
     cwd: Option<PathBuf>,
@@ -43,6 +51,19 @@ struct Line<'a> {
     attachment: Option<&'a RawValue>,
     #[serde(default, rename = "isSidechain")]
     of_a_helper: bool,
+}
+
+#[derive(Deserialize)]
+struct Summary {
+    #[serde(rename = "preservedSegment")]
+    kept: Option<Kept>,
+}
+
+/// The entries that stay as they are, by the first one.
+#[derive(Deserialize)]
+struct Kept {
+    #[serde(rename = "headUuid")]
+    from: String,
 }
 
 #[derive(Deserialize)]
@@ -61,12 +82,12 @@ struct Usage {
     output_tokens: Option<u64>,
     cache_read_input_tokens: Option<u64>,
     cache_creation_input_tokens: Option<u64>,
-    cache_creation: Option<Kept>,
+    cache_creation: Option<Cached>,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
-struct Kept {
+struct Cached {
     ephemeral_1h_input_tokens: Option<u64>,
 }
 
@@ -78,7 +99,16 @@ struct Part<'a> {
     name: Option<String>,
     #[serde(borrow)]
     input: Option<&'a RawValue>,
+    text: Option<String>,
     tool_use_id: Option<String>,
+    #[serde(default)]
+    is_error: bool,
+}
+
+#[derive(Deserialize)]
+struct Edit {
+    #[serde(alias = "notebook_path")]
+    file_path: PathBuf,
 }
 
 #[derive(Deserialize)]
@@ -93,6 +123,9 @@ impl LineFormat for Lines {
     fn line(&mut self, bytes: &[u8], ledger: &mut Ledger) {
         let Ok(line) = serde_json::from_slice::<Line<'_>>(bytes) else { return };
         let Some(at) = line.timestamp.as_deref().and_then(unix_millis) else { return };
+        if let Some(id) = &line.uuid {
+            self.entries.insert(id.clone(), at);
+        }
         match (&*line.kind, &line.message) {
             ("assistant", Some(message)) => {
                 ledger.on_branch(line.branch.as_deref());
@@ -100,21 +133,33 @@ impl LineFormat for Lines {
             }
             ("user", Some(message)) => {
                 ledger.on_branch(line.branch.as_deref());
-                let results: Vec<String> = parts(message.content)
+                let results: Vec<(String, bool)> = parts(message.content)
                     .into_iter()
                     .filter(|part| part.kind == "tool_result")
-                    .filter_map(|part| part.tool_use_id)
+                    .filter_map(|part| Some((part.tool_use_id?, part.is_error)))
                     .collect();
                 if !results.is_empty() {
                     ledger.works(at);
-                    for (from, folders) in results.iter().filter_map(|id| self.runs.remove(id)) {
-                        ledger.ran_commit(CommitRun { from, to: at, folders });
+                    for (id, failed) in &results {
+                        if let Some((from, folders)) = self.runs.remove(id) {
+                            ledger.ran_commit(CommitRun { from, to: at, folders });
+                        }
+                        if let Some(file) = self.edits.remove(id).filter(|_| !failed) {
+                            ledger.edited(at, file);
+                        }
                     }
                 } else if !line.of_a_helper {
                     said(at, bytes, conversation::user, ledger);
                 }
             }
             ("system", _) if line.subtype.as_deref() == Some("turn_duration") => ledger.rests(at),
+            ("system", _) if line.subtype.as_deref() == Some("compact_boundary") => {
+                let kept = line.summary.and_then(|summary| summary.kept);
+                let kept = kept.and_then(|kept| self.entries.get(&kept.from).copied());
+                let kept = kept.unwrap_or(at);
+                ledger.summarized(at, kept);
+                self.entries.retain(|_, came| *came >= kept);
+            }
             ("attachment", _) => {
                 let queued = |raw: &RawValue| raw.get().contains("\"queued_command\"");
                 if line.attachment.is_some_and(queued) {
@@ -142,9 +187,16 @@ impl Lines {
                 self.requests.extend(message.id.clone().map(|id| (id, place)));
             }
         }
-        for part in parts(message.content).into_iter().filter(|part| part.kind == "tool_use") {
-            match part.name.as_deref() {
+        for part in parts(message.content) {
+            if let Some(text) = part.text.as_deref().filter(|_| part.kind == "text") {
+                ledger.answered(at, text);
+            }
+            match part.name.as_deref().filter(|_| part.kind == "tool_use") {
                 Some("AskUserQuestion") => ledger.rests(at),
+                Some("Edit" | "MultiEdit" | "Write" | "NotebookEdit") => {
+                    let edit = part.input.and_then(|input| serde_json::from_str(input.get()).ok());
+                    self.edits.extend(part.id.zip(edit.map(|edit: Edit| edit.file_path)));
+                }
                 Some("Bash") => {
                     let command = part.input.and_then(|input| {
                         serde_json::from_str::<Shell>(input.get()).ok().map(|shell| shell.command)
@@ -230,6 +282,58 @@ mod tests {
             "assistant",
             &json!({"id": id, "model": "claude", "usage": usage, "content": [part]}),
         )
+    }
+
+    #[test]
+    fn headings_are_read_and_edits_once_they_are_done() {
+        let edit = |id: &str, name: &str, key: &str| json!({"type": "tool_use", "id": id, "name": name, "input": {key: format!("/src/{id}")}});
+        let result = |id: &str, failed: bool| {
+            let part = json!({"type": "tool_result", "tool_use_id": id, "is_error": failed});
+            json!({"content": [part]})
+        };
+        let (stretches, _) = told::<Lines>(&[
+            line(0, "user", &json!({"content": "Go"})),
+            answer(1, "m1", 3, &edit("a.rs", "Edit", "file_path")),
+            answer(1, "m2", 3, &edit("b.rs", "Write", "file_path")),
+            answer(1, "m3", 3, &edit("c.ipynb", "NotebookEdit", "notebook_path")),
+            answer(1, "m4", 3, &edit("d.rs", "Read", "file_path")),
+            answer(2, "m5", 3, &json!({"type": "text", "text": "Done.\n\n## What is new\nA lot"})),
+            line(2, "user", &result("a.rs", false)),
+            line(2, "user", &result("b.rs", true)),
+            line(2, "user", &result("c.ipynb", false)),
+            line(2, "user", &result("d.rs", false)),
+        ]);
+        assert_eq!(stretches[0].files, [PathBuf::from("/src/a.rs"), "/src/c.ipynb".into()]);
+        assert_eq!(stretches[0].headings, ["What is new"]);
+    }
+
+    #[test]
+    fn an_agent_started_after_a_summary_shows_what_came_since() {
+        let entry = |minute: u64, id: &str| {
+            let mut line = line(minute, "user", &json!({"content": "Go"}));
+            line["uuid"] = id.into();
+            line
+        };
+        let summary = |minute: u64, kept: Option<&str>| {
+            let mut line = entry(minute, "s");
+            line["type"] = "system".into();
+            line["subtype"] = "compact_boundary".into();
+            line["compactMetadata"] = json!({"trigger": "auto"});
+            if let Some(kept) = kept {
+                line["compactMetadata"]["preservedSegment"] = json!({"headUuid": kept});
+            }
+            line
+        };
+        let (_, ledger) = told::<Lines>(&[
+            entry(1, "a"),
+            summary(2, None),
+            entry(3, "b"),
+            entry(4, "c"),
+            summary(5, Some("c")),
+        ]);
+        let minute = 60_000;
+        let since = |started: u64| ledger.shown_since(started * minute).map(|at| at / minute);
+        assert_eq!([since(1), since(3), since(6)], [None, Some(2), Some(4)]);
     }
 
     #[test]

@@ -544,6 +544,25 @@ async fn a_program_with_all_the_room_leaves_the_sidebars_as_they_were() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn it_tells_which_terminal_the_user_looks_at() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut started = engine::start(Saved::default(), None, dir.path());
+    let (workspace, view) = first_model(&mut started.client.events).await;
+    let (project, pane) = (workspace.projects[0].id, view.focused_pane(&workspace).unwrap());
+    let topics = Topics::of(&[Topic::Focus]);
+    let mut plugin = started.handle.connect(ClientOptions::device(Grant::Owner, topics));
+    let looks_at = |event| match event {
+        Event::Focus { panes } => panes.get(&project).copied(),
+        _ => None,
+    };
+    assert_eq!(next(&mut plugin.events, looks_at).await, pane);
+    // Another tab, which shows once it is made.
+    started.client.connection.send(Command::CreateTab { project, launch: None, cwd: None });
+    let other = next(&mut plugin.events, looks_at).await;
+    assert_ne!(other, pane);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_guest_joins_one_session_sees_only_it_and_writes_when_let() {
     let dir = tempfile::tempdir().unwrap();
     let mut started = engine::start(Saved::default(), None, dir.path());

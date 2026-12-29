@@ -103,16 +103,24 @@ pub(crate) fn content(mut content: PluginContent) -> Result<PluginContent, Strin
     let mut fields = 0;
     for block in blocks {
         match block {
-            PluginBlock::Heading { text } => line(text, LINE),
+            PluginBlock::Heading { text, detail, level, .. } => {
+                *level = (*level).min(LEVELS);
+                line(text, LINE);
+                if let Some(detail) = detail {
+                    line(detail, LINE);
+                }
+            }
             PluginBlock::Text { text: said, .. } => text(said),
-            PluginBlock::List { rows, empty } => {
+            PluginBlock::List { rows, empty, .. } => {
                 all_rows += rows.len();
                 at_most("rows", all_rows, MOST_ROWS)?;
                 empty.iter_mut().for_each(text);
                 for row in rows {
                     line(&mut row.title, LINE);
                     row.detail.iter_mut().for_each(|detail| line(detail, LINE));
+                    row.amount.iter_mut().for_each(|amount| line(&mut amount.text, MARK));
                     row.level = row.level.min(LEVELS);
+                    row.text.iter_mut().for_each(text);
                     row.output.iter_mut().for_each(|output| lines(output, OUTPUT));
                     actions(&mut row.actions)?;
                 }
@@ -237,7 +245,7 @@ mod tests {
         let column = PluginColumn { title: "One".into(), number: false };
         let blocks = vec![
             PluginBlock::Text { text: "one\r\ntwo\x07".into(), tone: protocol::PluginTone::Plain },
-            PluginBlock::List { rows: vec![row, long], empty: None },
+            PluginBlock::List { rows: vec![row, long], empty: None, follow: None },
             PluginBlock::Table {
                 columns: vec![column.clone(), column],
                 rows: vec![PluginCells { cells: vec!["1".into()], ..PluginCells::default() }],
@@ -269,7 +277,7 @@ mod tests {
         assert_eq!(points[1].values, [0.0, 2.0]);
 
         let many = vec![PluginRow::default(); MOST_ROWS / 2 + 1];
-        let list = || PluginBlock::List { rows: many.clone(), empty: None };
+        let list = || PluginBlock::List { rows: many.clone(), empty: None, follow: None };
         assert!(content(PluginContent::Blocks(vec![list()])).is_ok());
         assert_eq!(
             content(PluginContent::Blocks(vec![list(), list()])),

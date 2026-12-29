@@ -9,6 +9,7 @@
 //! the steps of each in `brain/<id>/.system_generated/logs/transcript.jsonl`,
 //! a JSON Lines file. `agy --conversation <id>` continues one.
 
+mod prompts;
 mod saved;
 mod work;
 
@@ -46,6 +47,10 @@ impl Agent for Antigravity {
 
     fn program(&self) -> &'static str {
         "agy"
+    }
+
+    fn prompts(&self) -> &'static dyn term::Prompts {
+        &prompts::AntigravityPrompts
     }
 
     fn start_with(&self, prompt: &str) -> String {

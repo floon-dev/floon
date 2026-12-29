@@ -81,6 +81,8 @@ pub(crate) fn apply(
         | Command::ReadEarlier { .. }
         | Command::ReadImage { .. }
         | Command::ReadWork { .. }
+        | Command::ShowPrompt { .. }
+        | Command::StopSeeking { .. }
         | Command::File(_)
         | Command::FindFiles { .. }
         | Command::ReadAttachment { .. }

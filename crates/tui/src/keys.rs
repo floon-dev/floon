@@ -74,12 +74,14 @@ impl KeyBinding {
             KeyCode::Char(c) => KeyCode::Char(c.to_ascii_lowercase()),
             code => code,
         };
-        // Shift is implied by uppercase letters; compare it only if bound.
+        // A character can imply Shift: it counts only if bound. Arrows and
+        // the like tell it apart: Ctrl+Shift+Up is not Ctrl+Up.
+        let shift = match self.code {
+            KeyCode::Char(_) => self.modifiers & KeyModifiers::SHIFT,
+            _ => KeyModifiers::SHIFT,
+        };
         let relevant = event.modifiers
-            & (KeyModifiers::CONTROL
-                | KeyModifiers::ALT
-                | KeyModifiers::SUPER
-                | (self.modifiers & KeyModifiers::SHIFT));
+            & (KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER | shift);
         // Most terminals send Ctrl+Shift+T as Ctrl+T: they cannot tell
         // Shift with Ctrl and a letter. Such a binding takes both.
         let control_letter = matches!(self.code, KeyCode::Char(c) if c.is_ascii_alphabetic())
@@ -134,6 +136,29 @@ mod tests {
         let left = KeyBinding::parse("ctrl+shift+left").unwrap().unwrap();
         assert!(left.matches(&KeyEvent::new(KeyCode::Left, ctrl | KeyModifiers::SHIFT)));
         assert!(!left.matches(&KeyEvent::new(KeyCode::Left, ctrl)));
+        let up = KeyBinding::parse("ctrl+up").unwrap().unwrap();
+        assert!(up.matches(&KeyEvent::new(KeyCode::Up, ctrl)));
+        assert!(!up.matches(&KeyEvent::new(KeyCode::Up, ctrl | KeyModifiers::SHIFT)));
+    }
+
+    #[test]
+    fn no_two_shortcuts_take_the_same_key() {
+        let keys = serde_json::to_value(config::KeyConfig::default()).unwrap();
+        let bound: Vec<_> = keys
+            .as_object()
+            .unwrap()
+            .iter()
+            .filter_map(|(name, key)| Some((name, KeyBinding::parse(key.as_str()?).unwrap()?)))
+            .collect();
+        for (name, key) in &bound {
+            let pressed = KeyEvent::new(key.code, key.modifiers);
+            let taken: Vec<_> = bound
+                .iter()
+                .filter(|(_, key)| key.matches(&pressed))
+                .map(|(name, _)| name)
+                .collect();
+            assert_eq!(taken, [name]);
+        }
     }
 
     #[test]

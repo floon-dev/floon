@@ -109,6 +109,8 @@ methods! {
     "agent.prompt" [NoAgent, CannotChangeFile],
     "agent.answer" [NoAgent, QuestionGone, NotFound],
     "agent.interrupt" [NoAgent],
+    "agent.show_prompt" [NotFound, NoAgent],
+    "agent.stop_seeking" [NoAgent],
     "agent.watch",
     "notifications.set",
     "files.watch",

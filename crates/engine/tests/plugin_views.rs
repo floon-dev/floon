@@ -52,7 +52,14 @@ async fn shown(plugins: &mut PluginServer) -> BTreeSet<PluginViewIn> {
 }
 
 fn says(text: &str) -> PluginContent {
-    PluginContent::Blocks(vec![PluginBlock::Heading { text: text.into() }])
+    PluginContent::Blocks(vec![PluginBlock::Heading {
+        text: text.into(),
+        detail: None,
+        expanded: None,
+        status: None,
+        level: 0,
+        action: None,
+    }])
 }
 
 #[tokio::test(flavor = "multi_thread")]

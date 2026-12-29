@@ -54,18 +54,18 @@ fn helpers(connection: &Connection, id: &str) -> rusqlite::Result<Vec<String>> {
 
 fn ledger(connection: &Connection, session: &str) -> rusqlite::Result<Ledger> {
     let json = |data: String| serde_json::from_str::<Value>(&data).unwrap_or_default();
-    // The tools that matter: what they returned can be long.
+    // Its words, and the tools that matter: what they returned can be long.
     let mut statement = connection.prepare(
         "SELECT message_id, data FROM session_part
-         WHERE session_id = ?1 AND type = 'tool'
-           AND (json_extract(data, '$.name') = 'question'
-             OR json_extract(data, '$.state.input.command') LIKE '%commit%')
+         WHERE session_id = ?1 AND (type = 'text' OR type = 'tool'
+           AND (json_extract(data, '$.name') IN ('question', 'edit', 'write')
+             OR json_extract(data, '$.state.input.command') LIKE '%commit%'))
          ORDER BY message_id, ordinal",
     )?;
-    let mut tools: HashMap<String, Vec<Value>> = HashMap::new();
+    let mut parts: HashMap<String, Vec<Value>> = HashMap::new();
     for row in statement.query_map([session], |row| Ok((row.get(0)?, row.get(1)?)))? {
         let (message, data): (String, String) = row?;
-        tools.entry(message).or_default().push(json(data));
+        parts.entry(message).or_default().push(json(data));
     }
     let mut statement = connection.prepare(
         "SELECT id, type, time_created, data FROM session_message
@@ -80,8 +80,8 @@ fn ledger(connection: &Connection, session: &str) -> rusqlite::Result<Ledger> {
         match kind.as_str() {
             "user" => ledger.prompt(created, data["text"].as_str().unwrap_or_default()),
             "assistant" => {
-                let tools = tools.remove(&id).unwrap_or_default();
-                answer(created, &data, &tools, &mut ledger);
+                let parts = parts.remove(&id).unwrap_or_default();
+                answer(created, &data, &parts, &mut ledger);
             }
             "idle" => ledger.rests(created),
             _ => {}
@@ -90,8 +90,8 @@ fn ledger(connection: &Connection, session: &str) -> rusqlite::Result<Ledger> {
     Ok(ledger)
 }
 
-/// A step of the agent, with the tools that matter.
-fn answer(created: u64, data: &Value, tools: &[Value], ledger: &mut Ledger) {
+/// A step of the agent, with what matters of it.
+fn answer(created: u64, data: &Value, parts: &[Value], ledger: &mut Ledger) {
     ledger.works(created);
     let count = |value: &Value| value.as_u64().unwrap_or(0);
     let took = &data["tokens"];
@@ -113,7 +113,11 @@ fn answer(created: u64, data: &Value, tools: &[Value], ledger: &mut Ledger) {
             },
         );
     }
-    for tool in tools {
+    for tool in parts {
+        if let Some(text) = tool["text"].as_str() {
+            ledger.answered(created, text);
+            continue;
+        }
         let time = |key: &str| tool["time"][key].as_u64();
         let from = time("ran").or_else(|| time("created")).unwrap_or(created);
         let to = time("completed");
@@ -121,6 +125,12 @@ fn answer(created: u64, data: &Value, tools: &[Value], ledger: &mut Ledger) {
             ledger.rests(from);
         }
         let input = &tool["state"]["input"];
+        let edits = tool["name"] == "edit" || tool["name"] == "write";
+        if let Some(file) = input["path"].as_str().filter(|_| edits)
+            && tool["state"]["status"] == "completed"
+        {
+            ledger.edited(to.unwrap_or(from), file.into());
+        }
         let folder = input["workdir"].as_str().map(PathBuf::from);
         let command = input["command"].as_str();
         let folders = command.and_then(|command| commit_folders(command, folder.as_deref()));
@@ -165,7 +175,12 @@ mod tests {
                 ('2', 'a', 0, 'tool', '{"name":"bash","state":{"input":{"command":"git commit -m x"}},
                     "time":{"ran":4000,"completed":5000}}'),
                 ('2', 'a', 1, 'tool', '{"name":"question","state":{"input":{}},
-                    "time":{"ran":6000,"completed":8999000}}');"#,
+                    "time":{"ran":6000,"completed":8999000}}'),
+                ('2', 'a', 4, 'text', '{"text":"\n# New\nA lot"}'),
+                ('2', 'a', 2, 'tool', '{"name":"write","state":{"status":"completed",
+                    "input":{"path":"/src/a"}},"time":{"ran":3000,"completed":3500}}'),
+                ('2', 'a', 3, 'tool', '{"name":"edit","state":{"status":"error",
+                    "input":{"path":"/src/b"}},"time":{"ran":3600,"completed":3700}}');"#,
         )
         .unwrap();
         let mut reader = Reader::new(path, "a");
@@ -176,6 +191,8 @@ mod tests {
         // Not while its question waited.
         assert_eq!(times, [(1000, 6000), (8_999_000, 9_001_000)]);
         assert_eq!(found[0].prompt.as_deref(), Some("Go"));
+        assert_eq!(found[0].files, [PathBuf::from("/src/a")]);
+        assert_eq!(found[0].headings, ["New"]);
         let took = &found[0].tokens[0];
         assert_eq!((took.requests, took.input, took.output, took.cache_read), (2, 10, 7, 7));
         assert_eq!(took.provider.as_deref(), Some("opencode"));

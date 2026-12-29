@@ -39,6 +39,8 @@ pub struct ViewContext<'a> {
     pub modal: bool,
     /// Current frame of the spinner shown for working agents.
     pub spinner: &'static str,
+    /// How bright what breathes is now, from 0 to 1.
+    pub glow: f32,
     /// Seconds since the Unix epoch, for "5 min ago".
     pub now: u64,
     /// Who is in the shared sessions, and what they ask.

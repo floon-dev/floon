@@ -4,6 +4,7 @@
 
 use std::{
     borrow::Cow,
+    collections::BTreeMap,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -82,6 +83,19 @@ struct Item<'a> {
     /// An address, `file://…`.
     cwd: Option<String>,
     duration: Option<Duration>,
+    /// Of an edit: what it did to each file.
+    changes: Option<BTreeMap<PathBuf, Value>>,
+    #[serde(borrow, default)]
+    status: Cow<'a, str>,
+    /// Of an answer.
+    #[serde(default)]
+    content: Vec<Part>,
+}
+
+#[derive(Deserialize)]
+struct Part {
+    #[serde(default)]
+    text: String,
 }
 
 #[derive(Deserialize)]
@@ -142,6 +156,16 @@ fn item(from: u64, to: u64, raw: &str, ledger: &mut Ledger) {
     // It may have waited for a permission before.
     let took = item.duration.and_then(|took| u64::try_from(took.as_millis()).ok());
     ledger.runs(took.map_or(to, |took| to.saturating_sub(took).max(from)), to);
+    if item.kind == "AgentMessage" {
+        for part in item.content {
+            ledger.answered(to, &part.text);
+        }
+    }
+    if item.kind == "FileChange" && item.status == "completed" {
+        for file in item.changes.unwrap_or_default().into_keys() {
+            ledger.edited(to, file);
+        }
+    }
     let command = match item.command {
         Some(Command::Words(words)) => words.join(" "),
         Some(Command::Text(text)) => text,
@@ -212,6 +236,10 @@ mod tests {
             "cache_write_input_tokens": 10, "output_tokens": 5, "total_tokens": 105});
         let command = json!({"type": "CommandExecution", "cwd": "file:///src",
             "command": ["bash", "-lc", "git commit -m x"], "duration": {"secs": 2400, "nanos": 0}});
+        let says =
+            json!({"type": "AgentMessage", "content": [{"type": "Text", "text": "# New\nA lot"}]});
+        let edit = json!({"type": "FileChange", "status": "completed",
+            "changes": {"/src/b": {"type": "update"}, "/src/a": {"type": "add"}}});
         let prompt = json!({"type": "UserMessage", "content": [{"type": "text", "text": "Go"}]});
         let count = line(
             2,
@@ -225,8 +253,12 @@ mod tests {
             done(1, 1, &prompt),
         ];
         let record = line(2, "token_usage_record", &json!({"model": "gpt", "usage": usage}));
-        let rest =
-            [done(3, 43, &command), line(44, "event_msg", &json!({"type": "task_complete"}))];
+        let rest = [
+            done(2, 2, &edit),
+            done(2, 2, &says),
+            done(3, 43, &command),
+            line(44, "event_msg", &json!({"type": "task_complete"})),
+        ];
         for middle in [vec![record, count.clone()], vec![count.clone(), count]] {
             let (stretches, ledger) = told::<Lines>(&[&head[..], &middle, &rest].concat());
             let [stretch] = &stretches[..] else { panic!("{stretches:?}") };
@@ -237,6 +269,8 @@ mod tests {
             assert_eq!((took.model.as_str(), took.requests), ("gpt", 1));
             assert_eq!((took.input, took.cache_read, took.cache_write), (20, 70, 10));
             assert_eq!(ledger.commit_runs()[0].folders, [PathBuf::from("/src")]);
+            assert_eq!(stretch.headings, ["New"]);
+            assert_eq!(stretch.files, [PathBuf::from("/src/a"), "/src/b".into()]);
         }
     }
 

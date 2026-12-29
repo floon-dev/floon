@@ -312,6 +312,8 @@ fn env(manifest: &Manifest, data: &Path) -> Vec<(String, OsString)> {
         ("HOME".to_owned(), data.into()),
         ("LANG".to_owned(), "C.UTF-8".into()),
     ];
+    // Times are told as the user has them.
+    env.extend(std::env::var_os("TZ").map(|zone| ("TZ".to_owned(), zone)));
     let path = if cfg!(target_os = "macos") {
         "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
     } else {

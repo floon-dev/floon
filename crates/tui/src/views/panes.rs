@@ -7,13 +7,13 @@ use ratatui::{
     buffer::Buffer,
     layout::{Position, Rect},
     style::{Color, Modifier, Style},
-    widgets::Widget,
+    widgets::{Clear, Widget},
 };
 
 use super::{
     Button, ICON_BUTTON, NEEDS_YOU, ViewContext, card, display_path, fill_row,
     lines::{Arms, connect},
-    pill, pill_width, put, round_ends, truncate, widen,
+    pill, pill_width, put, round_ends, text_width, truncate, widen,
 };
 use crate::{
     geometry::{PaneArea, ScreenLayout},
@@ -43,13 +43,16 @@ pub fn render(
     for area in &layout.panes {
         let is_focused = focused == Some(area.pane);
         header(area, buf, ctx, hits, is_focused);
+        // Below what lies over it.
+        hits.add(area.body, Hit::PaneBody(area.pane));
         let body_cursor = body(area, buf, ctx, hits);
         if split && !is_focused {
-            for position in area.body.positions() {
+            // With the bars beside its prompts.
+            let bars = bars(area, ctx).into_iter().map(|(at, _)| at);
+            for position in area.body.positions().chain(bars) {
                 ctx.theme.fade(&mut buf[position]);
             }
         }
-        hits.add(area.body, Hit::PaneBody(area.pane));
         if is_focused && !ctx.modal {
             cursor = body_cursor;
         }
@@ -306,11 +309,49 @@ fn body(
     };
     let view = TerminalView::new(&screen);
     view.render(area.body, buf);
+    for (at, is_bright) in bars(area, ctx) {
+        let style = if is_bright { ctx.theme.border_active } else { ctx.theme.border };
+        buf[at].set_symbol("▐").set_style(style);
+    }
     scrollbar(area, &screen, buf, ctx, hits);
+    if screen.info().seeking {
+        seeking(area, buf, ctx, hits);
+        return None;
+    }
     if let Some(selection) = ctx.selection.filter(|s| s.pane == area.pane && !s.is_empty()) {
         highlight(area.body, buf, |x, y| selection.contains(x, y), ctx);
     }
     view.cursor_position(area.body)
+}
+
+/// Says over the first row that a prompt is being sought, with a button to
+/// stop.
+fn seeking(area: &PaneArea, buf: &mut Buffer, ctx: &ViewContext<'_>, hits: &mut HitMap) {
+    const STOP: &str = " Stop  Esc ";
+    let row = Rect { height: 1, ..area.body };
+    let ground = ctx.theme.active;
+    Clear.render(row, buf);
+    fill_row(buf, row, ground);
+    let from = row.right().saturating_sub(text_width(STOP) + 1).max(row.x);
+    let text = format!("{} Looking for your prompt…", ctx.spinner);
+    put(buf, row.x + 1, row.y, &text, ground, from);
+    Button::new(STOP, Hit::StopSeeking(area.pane), ctx).draw(buf, from, row.y, ctx, hits);
+}
+
+/// Where the bars on the left of the user's prompts are, to find these among
+/// the answers of an agent, and whether each is bright: while the user goes
+/// from prompt to prompt, only that of the one they are at is.
+fn bars(area: &PaneArea, ctx: &ViewContext<'_>) -> Vec<(Position, bool)> {
+    let screen = ctx.screens.screen(area.pane).filter(|_| area.body.x > area.area.x);
+    let Some(screen) = screen else { return Vec::new() };
+    let info = screen.info();
+    let bar = |rows: screen::PromptRows, is_bright| {
+        let rows = rows.row..rows.row.saturating_add(rows.rows).min(area.body.height);
+        rows.map(move |row| (Position::new(area.body.x - 1, area.body.y + row), is_bright))
+    };
+    let prompts = info.prompts.iter().flat_map(|rows| bar(*rows, info.taken_to.is_none()));
+    // Drawn last: it is one of them, or a heading in an answer.
+    prompts.chain(info.taken_to.into_iter().flat_map(|rows| bar(rows, true))).collect()
 }
 
 /// A thin thumb in the column right of the terminal, when there is

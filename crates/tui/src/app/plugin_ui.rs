@@ -206,7 +206,11 @@ impl App {
                 }
             }
             PluginHit::Stop(stop) => {
-                let outcome = viewer.choose(stop);
+                let outcome = viewer.click(stop, false);
+                self.on_plugin_outcome(spot, outcome, Some(at));
+            }
+            PluginHit::Fold(stop) => {
+                let outcome = viewer.click(stop, true);
                 self.on_plugin_outcome(spot, outcome, Some(at));
             }
             PluginHit::More(stop) => {
@@ -225,6 +229,7 @@ impl App {
         match outcome {
             PluginOutcome::None | PluginOutcome::Leave => {}
             PluginOutcome::Act(action) => self.act_in_plugin(view, action),
+            PluginOutcome::Close(action) => self.ask_plugin(view, action),
             PluginOutcome::Search => self.search_in_plugin(view),
             PluginOutcome::Menu(stop) => {
                 let entries = self.plugin_row_menu(spot, stop);
@@ -289,6 +294,10 @@ impl App {
     /// Has the plugin do what the user chose in one of its views.
     pub(super) fn act_in_plugin(&mut self, at: PluginViewIn, action: String) {
         self.tools.plugins.acts(&at);
+        self.ask_plugin(at, action);
+    }
+
+    fn ask_plugin(&mut self, at: PluginViewIn, action: String) {
         let name = self.plugin_name(&at.view.plugin);
         let act = PluginRequest::Act { at: at.clone(), action, text: None };
         let request = self.engine.send(Command::Plugin(act));

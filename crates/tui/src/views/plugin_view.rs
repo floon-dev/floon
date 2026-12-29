@@ -21,14 +21,22 @@
 //!   ▸ ✓ Lint
 //! ```
 //!
-//! What narrows it down is in [`plugin_filters`].
+//! How much a row is stands at its end:
+//!
+//! ```text
+//! ▸ Shorter checkout
+//!   4 min · 6 files          $0.60
+//! ```
+//!
+//! What narrows it down is in [`plugin_filters`], a part that opens and closes
+//! in [`plugin_section`], a row that does so as a card in [`plugin_card`].
 //!
 //! Rows and buttons are what the user can choose: with a click, or with the
 //! arrows and Enter; Right and Left open and close a row. What else a row can
 //! do is its menu: a right click, or Space. Where there is a field to search
 //! in, other keys type into it, and `/` goes there.
 
-use std::{ops::Range, sync::Arc};
+use std::{borrow::Cow, ops::Range, sync::Arc};
 
 use crossterm::event::{KeyCode, KeyEvent};
 use model::ProjectColor;
@@ -44,10 +52,13 @@ use ratatui::{
 use unicode_width::UnicodeWidthChar;
 
 use super::{
-    Align, Button, Row, ViewContext, fill_rounded, letter_tile, lift_text, list_scrollbar,
+    Align, Button, ICON_BUTTON, Row, ViewContext,
+    draw::fill_row,
+    fill_rounded, letter_tile, lift_text, list_scrollbar,
+    plugin_card::{self, Card},
     plugin_chart,
     plugin_filters::{self, Place, Search, Typed},
-    put,
+    plugin_section, put,
     sheet::tab_sheet,
     text_width, truncate, wrap,
 };
@@ -66,8 +77,8 @@ const LEVEL: u16 = 2;
 /// Where what was printed below a row starts, however deep the row stands:
 /// it needs the width.
 const OUTPUT: u16 = SIGN + LEVEL;
-/// The most lines one line of it takes.
-const MOST_BROKEN: usize = 5;
+/// The most lines one line of it takes: a long paragraph has room.
+const MOST_BROKEN: usize = 20;
 /// Widest a detail is that always stays beside its title, such as a time.
 const SHORT_DETAIL: u16 = 8;
 /// Columns between a table's columns, and the fewest one shrinks to.
@@ -94,8 +105,14 @@ struct Stop {
     /// How deep it stands in a tree, and whether what is in it shows.
     level: u8,
     expanded: Option<bool>,
+    /// What shows and hides it, where that is not its action.
+    fold: Option<String>,
     /// Its title has no room for all of it.
     cut: bool,
+    /// It is a card: that alone says that it is chosen.
+    card: bool,
+    /// It opens as a card.
+    opens: bool,
 }
 
 /// A line of the content, by what it shows. Blocks, rows and stops are by
@@ -103,9 +120,14 @@ struct Stop {
 #[derive(Debug, Clone, PartialEq)]
 enum Line {
     Blank,
+    /// A heading from the column `x` on, with its stop if it can be chosen.
     Heading {
         block: usize,
+        stop: Option<usize>,
+        x: u16,
     },
+    /// The end of what an open heading names.
+    End,
     Text {
         text: String,
         tone: PluginTone,
@@ -124,6 +146,21 @@ enum Line {
         row: usize,
         stop: usize,
         x: u16,
+    },
+    /// A line of the text of the card of `stop`, or of a row in it that only
+    /// tells something, from the column `x` on.
+    Said {
+        text: String,
+        tone: PluginTone,
+        stop: usize,
+        x: u16,
+        first: bool,
+    },
+    /// Shows all of a card's text, so many lines, or less of it again.
+    Whole {
+        stop: usize,
+        x: u16,
+        lines: Option<usize>,
     },
     /// A line of what was printed below a row.
     Output {
@@ -191,6 +228,8 @@ pub enum PluginOutcome {
     None,
     /// To do this, as the plugin named it.
     Act(String),
+    /// To do this as well, for the user went on: nothing they wait for.
+    Close(String),
     /// To open the menu of this stop.
     Menu(usize),
     /// To ask the plugin for what the field says now.
@@ -206,11 +245,21 @@ pub struct PluginViewer {
     content: Option<Arc<PluginContent>>,
     lines: Vec<Line>,
     stops: Vec<Stop>,
-    /// The widths of each table's columns, by its block.
+    cards: Vec<Card>,
+    /// What stands in a frame: the lines from its heading up to its end.
+    sections: Vec<Range<usize>>,
+    /// Whether some of it opens and closes: what stands at the right then
+    /// lines up with what is within the frames.
+    folds: bool,
+    /// The title of the card that shows all of its text.
+    whole: Option<String>,
+    /// The widths of each table's columns, by its block; of a list those of its
+    /// amounts, and of the room for one beside what has none.
     columns: Vec<Vec<u16>>,
     /// The width it is laid out for.
     width: Option<u16>,
     selected: Option<usize>,
+    chosen_by: ChosenBy,
     pub scroll: ListScroll,
     /// What was chosen and is not done yet, by its stop.
     acting: Option<usize>,
@@ -221,6 +270,40 @@ pub struct PluginViewer {
     field: Option<usize>,
     /// Where the field's cursor was drawn.
     pub cursor: Option<Position>,
+    follow: Follow,
+    /// The lines at the top that stay where they are, and how many of them
+    /// did in the last frame: a low view has no room for that.
+    head: usize,
+    pinned: usize,
+}
+
+/// What selected something, and so whether that shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum ChosenBy {
+    #[default]
+    Keys,
+    Mouse,
+    /// The mouse, which closed it again: the user is done with it. Keys go on
+    /// from there.
+    MouseDone,
+}
+
+/// So many lines below what shows, the user is still at the end, unless they
+/// scrolled there.
+const NEAR_END: usize = 3;
+
+/// Staying at the end of a list whose newest row is the last.
+#[derive(Debug, Default)]
+struct Follow {
+    /// What its rows are of, as the plugin names it.
+    of: Option<String>,
+    /// Whether the user is at the end, and did not scroll away.
+    on: bool,
+    /// How the list ended: the title of its last row, how many lines that
+    /// takes and how many rows there are.
+    end: (String, usize, usize),
+    /// How far it was scrolled in the last frame.
+    offset: usize,
 }
 
 impl PluginViewer {
@@ -242,9 +325,11 @@ impl PluginViewer {
         self.moves || self.acting.is_some()
     }
 
-    /// The list, for the wheel and its scrollbar, with how many lines it has.
+    /// The list, for the wheel and its scrollbar, with how many lines of it
+    /// scroll.
     pub fn list(&mut self) -> (&mut ListScroll, usize) {
-        (&mut self.scroll, self.lines.len())
+        let total = self.lines.len() - self.pinned.min(self.lines.len());
+        (&mut self.scroll, total)
     }
 
     /// What was chosen, the stop selected or from its menu, is on its way.
@@ -257,24 +342,65 @@ impl PluginViewer {
         self.acting = None;
     }
 
+    /// What a click on `stop` does, or on its arrow.
+    pub fn click(&mut self, stop: usize, arrow: bool) -> PluginOutcome {
+        self.chosen_by = ChosenBy::Mouse;
+        if arrow { self.fold(stop) } else { self.choose(stop) }
+    }
+
+    /// Whether `stop` shows as selected.
+    fn is_chosen(&self, stop: usize) -> bool {
+        self.selected == Some(stop) && self.chosen_by != ChosenBy::MouseDone
+    }
+
     /// Chooses `stop`; what it does, if it does something.
-    pub fn choose(&mut self, stop: usize) -> PluginOutcome {
+    fn choose(&mut self, stop: usize) -> PluginOutcome {
         let Some(chosen) = self.stops.get(stop) else { return PluginOutcome::None };
         self.selected = Some(stop);
+        // A heading that stayed in view while what it names scrolled.
+        if (self.pinned..self.pinned + self.scroll.offset).contains(&chosen.lines.start) {
+            self.scroll.reveal();
+        }
         if self.field == Some(stop) {
             return PluginOutcome::None;
         }
-        match &chosen.action {
+        if let Some(Line::Whole { lines, .. }) = self.lines.get(chosen.lines.start) {
+            let card = self.cards.iter().find(|card| card.lines.contains(&chosen.lines.start));
+            // Its beginning stays where it is.
+            self.selected = card.map(|card| card.stop);
+            let title = card.map(|card| self.stops[card.stop].title.clone());
+            self.whole = title.filter(|_| lines.is_some());
+            self.width = None;
+            return PluginOutcome::None;
+        }
+        // A card that is open closes again.
+        let does = chosen.fold.as_ref().filter(|_| chosen.card).or(chosen.action.as_ref());
+        match does {
             Some(action) => PluginOutcome::Act(action.clone()),
             None if chosen.more.is_empty() => PluginOutcome::None,
             None => PluginOutcome::Menu(stop),
         }
     }
 
+    /// Shows what is in the row of `stop`, or hides it.
+    fn fold(&mut self, stop: usize) -> PluginOutcome {
+        match self.stops.get(stop).and_then(|stop| stop.fold.clone()) {
+            Some(fold) => {
+                self.selected = Some(stop);
+                PluginOutcome::Act(fold)
+            }
+            None => self.choose(stop),
+        }
+    }
+
     /// The menu of `stop`, which is selected.
     pub fn menu(&mut self, stop: usize) -> &[PluginAction] {
         let Some(chosen) = self.stops.get(stop) else { return &[] };
-        self.selected = Some(stop);
+        // While another row is open, that one stays the one chosen.
+        if !chosen.opens || chosen.card || self.cards.is_empty() {
+            self.selected = Some(stop);
+            self.chosen_by = ChosenBy::Keys;
+        }
         &chosen.more
     }
 
@@ -339,9 +465,36 @@ impl PluginViewer {
     }
 
     pub fn key(&mut self, key: KeyEvent) -> PluginOutcome {
+        self.chosen_by = ChosenBy::Keys;
         if self.typing() {
             return self.type_key(key);
         }
+        let open = self.card_chosen();
+        let outcome = self.go(key);
+        // Only what is chosen is open.
+        if outcome == PluginOutcome::None
+            && !self.typing()
+            && let Some(card) = open
+            && self.card_chosen() != Some(card)
+            && let Some(close) = self.stops.get(card).and_then(|stop| stop.fold.clone())
+        {
+            return PluginOutcome::Close(close);
+        }
+        outcome
+    }
+
+    /// The card that is selected, or that what is selected is in, by its stop.
+    fn card_chosen(&self) -> Option<usize> {
+        self.card_with(self.selected?)
+    }
+
+    /// The card `stop` is or is in, by its stop.
+    fn card_with(&self, stop: usize) -> Option<usize> {
+        let at = self.stops.get(stop)?.lines.start;
+        self.cards.iter().find(|card| card.lines.contains(&at)).map(|card| card.stop)
+    }
+
+    fn go(&mut self, key: KeyEvent) -> PluginOutcome {
         let key = key.code;
         let page = self.scroll.page();
         match key {
@@ -382,21 +535,37 @@ impl PluginViewer {
     fn step(&mut self, by: isize) {
         let line = |stop: usize| self.stops.get(stop).map(|stop| stop.lines.start);
         let next = match self.selected {
+            None if by < 0 && self.follow.of.is_some() => self.stops.len().checked_sub(1),
             None => (!self.stops.is_empty()).then_some(0),
-            Some(at) if by > 0 => (at + 1..self.stops.len()).find(|stop| line(*stop) != line(at)),
+            Some(at) if by > 0 => (at + 1..self.stops.len())
+                .find(|stop| line(*stop) != line(at) && !self.only_tells(*stop)),
             // The first one of the line before.
-            Some(at) => (0..at).rev().find(|stop| line(*stop) != line(at)).map(|above| {
-                (0..above)
-                    .rev()
-                    .take_while(|stop| line(*stop) == line(above))
-                    .last()
-                    .unwrap_or(above)
-            }),
+            Some(at) => (0..at)
+                .rev()
+                .find(|stop| line(*stop) != line(at) && !self.only_tells(*stop))
+                .map(|above| {
+                    (0..above)
+                        .rev()
+                        .take_while(|stop| line(*stop) == line(above))
+                        .last()
+                        .unwrap_or(above)
+                }),
         };
         match next {
             Some(stop) => self.select(stop),
             None => self.scroll.by(by),
         }
+    }
+
+    /// Whether `stop` is a row in a card that does nothing: there is no reason
+    /// to go there.
+    fn only_tells(&self, stop: usize) -> bool {
+        let Some(row) = self.stops.get(stop).filter(|row| row.action.is_none()) else {
+            return false;
+        };
+        row.more.is_empty()
+            && matches!(self.lines.get(row.lines.start), Some(Line::Row { .. }))
+            && self.card_with(stop).is_some()
     }
 
     /// Selects the button before or after the one selected, also where that
@@ -426,7 +595,7 @@ impl PluginViewer {
             return PluginOutcome::None;
         };
         if self.stops[at].expanded == Some(!open) {
-            return self.choose(at);
+            return self.fold(at);
         }
         if !open {
             let level = self.stops[at].level;
@@ -462,7 +631,7 @@ impl PluginViewer {
     /// Selects the stop closest to the line `to` gives for the one selected.
     fn jump(&mut self, to: impl Fn(usize) -> usize) {
         let from = self.selected.and_then(|stop| self.stops.get(stop));
-        let line = to(from.map_or(self.scroll.offset, |stop| stop.lines.start));
+        let line = to(from.map_or(self.pinned + self.scroll.offset, |stop| stop.lines.start));
         let after = self.stops.iter().position(|stop| stop.lines.start >= line);
         match after.or(self.stops.len().checked_sub(1)) {
             Some(stop) => self.select(stop),
@@ -472,7 +641,8 @@ impl PluginViewer {
 
     fn select(&mut self, stop: usize) {
         self.selected = Some(stop);
-        if stop == 0 {
+        let scrolls = |stop: &Stop| stop.lines.start >= self.pinned;
+        if stop == 0 || self.stops.iter().position(scrolls) == Some(stop) {
             // With what stands above it, such as a heading.
             self.scroll.offset = 0;
         }
@@ -486,32 +656,153 @@ impl PluginViewer {
         }
         let before = self.selected.and_then(|stop| self.stops.get(stop));
         // What the user looks at stays in view, whatever comes above it.
-        let seen = self.scroll.offset..self.scroll.offset + self.scroll.page();
+        let first = self.pinned + self.scroll.offset;
+        let seen = first..first + self.scroll.page();
         if before.is_some_and(|stop| seen.contains(&stop.lines.start)) {
             self.scroll.reveal();
         }
-        let before = before.map(|stop| (stop.title.clone(), self.selected.unwrap_or(0)));
+        let was_open = before.is_some_and(|stop| stop.expanded == Some(true));
+        let before = before.map(|stop| {
+            let start = stop.lines.start;
+            (stop.title.clone(), self.selected.unwrap_or(0), start, seen.contains(&start))
+        });
         let typing = self.typing();
+        let were_open = self.open_titles();
         self.width = Some(width);
         self.acting = None;
-        (self.lines, self.stops, self.columns) = match self.content.as_deref() {
-            Some(PluginContent::Blocks(blocks)) => Layout::of(blocks, width).done(),
-            Some(PluginContent::Failed(_)) | None => Default::default(),
+        let layout = match self.content.as_deref() {
+            Some(PluginContent::Blocks(blocks)) => Layout::of(blocks, width, self.whole.as_deref()),
+            Some(PluginContent::Failed(_)) | None => Layout::default(),
         };
+        (self.lines, self.stops) = (layout.lines, layout.stops);
+        (self.cards, self.columns) = (layout.cards, layout.columns);
+        (self.sections, self.folds) = (layout.sections, layout.folds);
         self.field = self.lines.iter().find_map(|line| match line {
             Line::Search { stop, .. } => Some(*stop),
             _ => None,
         });
+        self.head = self.field.map_or(0, |_| self.head_lines());
         if typing && self.field.is_some() {
             self.selected = self.field;
+        } else {
+            self.selected = before.and_then(|(title, at, start, seen)| {
+                // The one of that name nearest to where it was.
+                let same = self.stops.iter().enumerate().filter(|(_, stop)| stop.title == title);
+                let same = same.min_by_key(|(index, _)| index.abs_diff(at)).map(|(index, _)| index);
+                if let Some(same) = same.filter(|_| seen) {
+                    self.stay_at(start, self.stops[same].lines.start);
+                }
+                same.or(self.stops.len().checked_sub(1).map(|last| at.min(last)))
+            });
+            let closed = self.selected.is_some_and(|at| self.stops[at].expanded == Some(false));
+            if self.chosen_by == ChosenBy::Mouse && was_open && closed {
+                self.chosen_by = ChosenBy::MouseDone;
+            }
+            // What opened is what is chosen, whatever opened it.
+            let opened = |card: &&Card| !were_open.contains(&self.stops[card.stop].title);
+            if let Some(stop) = self.cards.iter().find(opened).map(|card| card.stop)
+                && self.card_chosen() != Some(stop)
+            {
+                self.selected = Some(stop);
+                self.chosen_by = ChosenBy::Mouse;
+                self.scroll.reveal();
+            }
+        }
+        self.follow_on();
+    }
+
+    fn open_titles(&self) -> Vec<String> {
+        self.cards.iter().map(|card| self.stops[card.stop].title.clone()).collect()
+    }
+
+    /// Scrolls so that what was on the line `from` and now is on `to` stays
+    /// under the eyes of the user, such as where something above it closed. At
+    /// the top nothing goes out of view for that.
+    fn stay_at(&mut self, from: usize, to: usize) {
+        if self.scroll.offset == 0 {
             return;
         }
-        self.selected = before.and_then(|(title, at)| {
-            // The one of that name nearest to where it was.
-            let same = self.stops.iter().enumerate().filter(|(_, stop)| stop.title == title);
-            let same = same.min_by_key(|(index, _)| index.abs_diff(at)).map(|(index, _)| index);
-            same.or(self.stops.len().checked_sub(1).map(|last| at.min(last)))
+        let moved = |offset: usize| (offset + to).saturating_sub(from);
+        self.scroll.offset = moved(self.scroll.offset);
+        self.follow.offset = moved(self.follow.offset);
+    }
+
+    /// The lines up to the end of the block with the field, and the blank one
+    /// below it.
+    fn head_lines(&self) -> usize {
+        let of = |line: &Line| match line {
+            Line::Search { block, .. } | Line::Choices { block, .. } => Some(*block),
+            _ => None,
+        };
+        let field = self.lines.iter().find(|line| matches!(line, Line::Search { .. })).and_then(of);
+        self.lines
+            .iter()
+            .rposition(|line| of(line) == field && field.is_some())
+            .map_or(0, |at| at + 2)
+    }
+
+    /// Goes to the end of a list that goes on there, if the user was there.
+    fn follow_on(&mut self) {
+        let Some(PluginContent::Blocks(blocks)) = self.content.as_deref() else { return };
+        let list = blocks.iter().rev().find_map(|block| match block {
+            PluginBlock::List { rows, follow: Some(of), .. } => Some((rows, of)),
+            _ => None,
         });
+        // While it is closed, nothing changes.
+        let Some((rows, of)) = list else { return };
+        let newest = rows.iter().rposition(|row| row.level == 0);
+        let title = newest.map(|at| rows[at].title.clone()).unwrap_or_default();
+        // Of a card all of it: it grows while something is under way.
+        let ends = self.stops.len().checked_sub(1).map(|at| self.card_with(at).unwrap_or(at));
+        let lines = ends.map_or(0, |stop| self.stops[stop].lines.len());
+        let end = (title, lines, rows.iter().filter(|row| row.level == 0).count());
+        if self.follow.of.as_ref() != Some(of) {
+            self.follow = Follow { of: Some(of.clone()), on: true, ..Follow::default() };
+        }
+        if self.follow.on && self.follow.end != end {
+            self.scroll.offset = usize::MAX;
+            self.follow.offset = usize::MAX;
+        }
+        self.follow.end = end;
+    }
+
+    /// Lays out what scrolls, below what stays at the top, in `area`; returns
+    /// that part and the first line in it.
+    fn scroll_in(&mut self, area: Rect, track: Rect) -> (Rect, usize) {
+        // What stays leaves most of the room to the rest.
+        let stays = self.head < self.lines.len() && self.head * 3 <= usize::from(area.height);
+        self.pinned = if stays { self.head } else { 0 };
+        let pinned = u16::try_from(self.pinned).unwrap_or(0);
+        let below =
+            |of: Rect| Rect { y: of.y + pinned, height: of.height.saturating_sub(pinned), ..of };
+        let area = below(area);
+        let selected = self.selected.and_then(|stop| self.stops.get(stop));
+        let selected = selected.map(|stop| {
+            // The last one in a frame shows with the end of that.
+            let ends = matches!(self.lines.get(stop.lines.end), Some(Line::End));
+            stop.lines.start..stop.lines.end + usize::from(ends)
+        });
+        let selected = selected.filter(|lines| lines.start >= self.pinned);
+        let selected = selected.map(|lines| lines.start - self.pinned..lines.end - self.pinned);
+        let total = self.lines.len() - self.pinned;
+        let asked = self.scroll.offset;
+        let first = self.scroll.layout_lines(area.height, below(track), total, selected);
+        let below_it = total.saturating_sub(first + usize::from(area.height));
+        // A row that opened a line further up is no reason to stop.
+        let stayed = self.follow.on && asked == self.follow.offset && below_it <= NEAR_END;
+        self.follow.on = below_it == 0 || stayed;
+        self.follow.offset = first;
+        (area, self.pinned + first)
+    }
+
+    /// The heading of the frame that the line `first` is in, where that scrolled
+    /// away: it takes the blank line above.
+    fn named_by(&self, first: usize) -> Option<&Line> {
+        let within = |lines: &&Range<usize>| {
+            lines.start >= self.pinned && (lines.start + 1..lines.end).contains(&first)
+        };
+        let section = self.sections.iter().find(within).filter(|_| self.pinned > 0)?;
+        self.lines.get(section.start)
     }
 
     fn block(&self, index: usize) -> Option<&PluginBlock> {
@@ -519,6 +810,13 @@ impl PluginViewer {
             Some(PluginContent::Blocks(blocks)) => blocks.get(index),
             _ => None,
         }
+    }
+
+    /// The row whose detail stands on the line `at`, such as that of a card at
+    /// its end.
+    fn row_at(&self, at: usize) -> Option<&PluginRow> {
+        let Line::Detail { block, row, .. } = self.lines.get(at)? else { return None };
+        self.row(*block, *row)
     }
 
     fn row(&self, block: usize, row: usize) -> Option<&PluginRow> {
@@ -542,45 +840,153 @@ fn moves(content: &PluginContent) -> bool {
     let PluginContent::Blocks(blocks) = content else { return false };
     blocks.iter().any(|block| match block {
         PluginBlock::List { rows, .. } => {
-            rows.iter().any(|row| row.status == Some(PluginTone::Busy))
+            rows.iter().any(|row| row.status == Some(PluginTone::Busy) || is_busy(row))
         }
+        PluginBlock::Heading { status, .. } => *status == Some(PluginTone::Busy),
         PluginBlock::Progress { done, .. } => done.is_none(),
         _ => false,
     })
 }
 
+/// How the rows of a list share the width.
+#[derive(Clone, Copy)]
+struct Fit {
+    width: u16,
+    /// Where a row at the top level starts, before its arrow.
+    x: u16,
+    /// In a tree every row has room for an arrow, so that signs line up.
+    arrow: u16,
+    /// The widest amount, and the room kept for one beside a row without.
+    amounts: u16,
+    kept: u16,
+    /// Details line up: long ones below their titles as soon as one has no
+    /// room beside it. Short ones stay, and the title gives way.
+    stacked: bool,
+}
+
+impl Fit {
+    /// This one for `rows`, by whether their details go below their titles.
+    fn with(mut self, rows: &[&PluginRow]) -> Self {
+        let fit = &mut self;
+        fit.stacked = rows.iter().any(|row| is_long(row))
+            && rows.iter().any(|row| fit.needs(row, fit.beside(row)) > fit.width);
+        self
+    }
+
+    fn start(&self, row: &PluginRow) -> u16 {
+        self.x + LEVEL * u16::from(row.level) + self.arrow
+    }
+
+    /// What the detail and the amount of `row` take beside its title.
+    fn beside(&self, row: &PluginRow) -> u16 {
+        spaced(detail_width(row)) + self.for_amount(row)
+    }
+
+    fn for_amount(&self, row: &PluginRow) -> u16 {
+        spaced(if row.amount.is_some() { self.amounts } else { self.kept })
+    }
+
+    fn needs(&self, row: &PluginRow, beside: u16) -> u16 {
+        title_start(self.start(row), row) + text_width(&row.title) + beside + SIGN
+    }
+}
+
+/// What stands at the end of a line takes with the gap before it.
+fn spaced(width: u16) -> u16 {
+    if width > 0 { GAP + width } else { 0 }
+}
+
+/// The widest amount of `rows`.
+fn widest_amount(rows: &[PluginRow]) -> u16 {
+    let amounts = rows.iter().filter_map(|row| row.amount.as_ref());
+    amounts.map(|amount| text_width(&amount.text)).max().unwrap_or(0)
+}
+
+/// Whether the detail of `row` goes below its title where one has to.
+fn is_long(row: &PluginRow) -> bool {
+    detail_width(row) > if row.amount.is_some() { 0 } else { SHORT_DETAIL }
+}
+
+fn detail_width(row: &PluginRow) -> u16 {
+    detail_text(row).map_or(0, |text| text_width(&text))
+}
+
+/// Whether `block` is the top of a frame.
+fn opens(block: &PluginBlock) -> bool {
+    matches!(block, PluginBlock::Heading { level: 0, expanded: Some(true), .. })
+}
+
 /// Laying blocks out.
-struct Layout {
+#[derive(Default)]
+struct Layout<'a> {
     width: u16,
     lines: Vec<Line>,
     stops: Vec<Stop>,
+    cards: Vec<Card>,
     columns: Vec<Vec<u16>>,
+    sections: Vec<Range<usize>>,
+    /// Where the frame began that is not at its end yet.
+    section: Option<usize>,
+    folds: bool,
+    /// The widest amount of all lists: what stands before them ends in the same
+    /// column in each.
+    amounts: u16,
+    /// How much deeper rows stand, below a heading that opens and closes.
+    under: u8,
+    /// The title of the card that shows all of its text.
+    whole: Option<&'a str>,
 }
 
-impl Layout {
-    fn of(blocks: &[PluginBlock], width: u16) -> Self {
-        let mut layout = Self { width, lines: Vec::new(), stops: Vec::new(), columns: Vec::new() };
+impl<'a> Layout<'a> {
+    fn of(blocks: &[PluginBlock], width: u16, whole: Option<&'a str>) -> Self {
+        let amounts = blocks.iter().map(|block| match block {
+            PluginBlock::List { rows, .. } => widest_amount(rows),
+            _ => 0,
+        });
+        let amounts = amounts.max().unwrap_or(0);
+        let mut layout = Self { width, amounts, whole, ..Self::default() };
         for (index, block) in blocks.iter().enumerate() {
-            // Blocks stand apart, but for a heading and what it names.
-            let headed = index > 0 && matches!(blocks[index - 1], PluginBlock::Heading { .. });
-            if index > 0 && !headed {
+            let level = |block: &PluginBlock| match block {
+                PluginBlock::Heading { level, .. } => Some(*level),
+                _ => None,
+            };
+            let ended = level(block) == Some(0) && layout.end_section();
+            // Blocks stand apart, but for a heading and what it names. Its
+            // parts do, too, unless a frame holds them together; and so does
+            // a frame.
+            let headed = index > 0 && level(&blocks[index - 1]).is_some();
+            let is_part = level(block).is_some_and(|level| level > 0);
+            let apart = if layout.section.is_some() {
+                !headed && !is_part
+            } else {
+                !headed || is_part || ended || opens(block)
+            };
+            if index > 0 && apart {
                 layout.lines.push(Line::Blank);
             }
             layout.columns.push(Vec::new());
             layout.add(index, block);
         }
+        layout.end_section();
         layout
     }
 
-    fn done(self) -> (Vec<Line>, Vec<Stop>, Vec<Vec<u16>>) {
-        (self.lines, self.stops, self.columns)
+    /// Ends the frame, if there is one.
+    fn end_section(&mut self) -> bool {
+        let Some(from) = self.section.take() else { return false };
+        self.lines.push(Line::End);
+        self.sections.push(from..self.lines.len());
+        self.width += 2 * plugin_section::FRAME;
+        true
     }
 
     fn add(&mut self, index: usize, block: &PluginBlock) {
         match block {
-            PluginBlock::Heading { .. } => self.lines.push(Line::Heading { block: index }),
+            PluginBlock::Heading { text, expanded, level, action, .. } => {
+                self.heading(index, text, (*expanded, *level), action.as_ref());
+            }
             PluginBlock::Text { text, tone } => self.text(text, *tone),
-            PluginBlock::List { rows, empty } => {
+            PluginBlock::List { rows, empty, .. } => {
                 if rows.is_empty() {
                     self.text(empty.as_deref().unwrap_or("Nothing here"), PluginTone::Quiet);
                 }
@@ -661,43 +1067,143 @@ impl Layout {
         }
     }
 
-    fn rows(&mut self, block: usize, rows: &[PluginRow]) {
-        // In a tree every row has room for an arrow, so that signs line up.
-        let arrow = if rows.iter().any(|row| row.expanded.is_some()) { LEVEL } else { 0 };
-        let start = |row: &PluginRow| SIGN + LEVEL * u16::from(row.level) + arrow;
-        let detail = |row: &PluginRow| row.detail.as_deref().map_or(0, text_width);
-        let needs = |row: &PluginRow, detail: u16| {
-            let gap = if detail > 0 { GAP } else { 0 };
-            title_start(start(row), row) + text_width(&row.title) + gap + detail + SIGN
-        };
-        // Details line up: long ones below their titles as soon as one has no
-        // room beside it. Short ones stay, and the title gives way.
-        let widest = rows.iter().map(detail).max().unwrap_or(0);
-        let stacked =
-            widest > SHORT_DETAIL && rows.iter().any(|row| needs(row, detail(row)) > self.width);
-        for (at, row) in rows.iter().enumerate() {
-            let x = start(row);
-            let below = stacked && detail(row) > SHORT_DETAIL;
-            let beside = if below { 0 } else { detail(row) };
-            let stop = self.stop(&row.title, row.action.as_ref(), &row.actions, below);
-            self.lines.push(Line::Row { block, row: at, stop, x, stacked: below });
-            if below {
-                self.lines.push(Line::Detail { block, row: at, stop, x });
-            }
-            if let Some(output) = &row.output {
-                let tone = row.status.unwrap_or(PluginTone::Quiet);
-                let room = usize::from(self.width.saturating_sub(OUTPUT + LEVEL + SIGN));
-                let lines = output.lines().enumerate().flat_map(|(at, line)| {
-                    broken(line, room).into_iter().map(move |text| (at == 0, text))
-                });
-                self.lines.extend(lines.map(|(first, text)| Line::Output { text, tone, first }));
-            }
-            let end = self.lines.len();
-            let stop = &mut self.stops[stop];
-            (stop.level, stop.expanded) = (row.level, row.expanded);
-            stop.cut = needs(row, beside) > self.width;
-            stop.lines.end = end;
+    fn heading(
+        &mut self,
+        block: usize,
+        text: &str,
+        (expanded, level): (Option<bool>, u8),
+        action: Option<&String>,
+    ) {
+        self.under = level + u8::from(expanded.is_some());
+        let folds = expanded.is_some() && level == 0;
+        let stop = action.map(|action| self.stop(text, Some(action), &[], false));
+        if let Some(stop) = stop {
+            self.stops[stop].expanded = expanded;
         }
+        self.folds |= folds;
+        // The frame stands where there is a gap elsewhere.
+        let x = LEVEL * u16::from(level) + if self.section.is_some() { 0 } else { SIGN };
+        if folds && expanded == Some(true) {
+            self.section = Some(self.lines.len());
+            self.width = self.width.saturating_sub(2 * plugin_section::FRAME);
+        }
+        self.lines.push(Line::Heading { block, stop, x });
+    }
+
+    fn rows(&mut self, block: usize, rows: &[PluginRow]) {
+        // In a frame, titles start where its name does.
+        let framed = self.section.is_some();
+        let arrows = framed || rows.iter().any(|row| row.expanded.is_some());
+        let (x, arrow) = (if framed { 0 } else { SIGN }, if arrows { LEVEL } else { 0 });
+        let groups = plugin_card::groups(rows);
+        let single = groups.iter().filter(|group| !plugin_card::is_open(&rows[group.start]));
+        let single: Vec<_> = single.map(|group| &rows[group.start]).collect();
+        // Beside what is in a card there is room for them where all others have one.
+        let all_have = groups.iter().all(|group| rows[group.start].amount.is_some());
+        let (amounts, kept) = (self.amounts, if all_have { self.amounts } else { 0 });
+        let fit = Fit { width: self.width, x, arrow, amounts, kept, stacked: false }.with(&single);
+        self.columns[block] = vec![amounts, kept];
+        for group in groups {
+            if plugin_card::is_open(&rows[group.start]) {
+                self.card(block, rows, group, fit);
+            } else {
+                self.row(block, group.start, &rows[group.start], fit);
+            }
+        }
+    }
+
+    fn row(&mut self, block: usize, at: usize, row: &PluginRow, fit: Fit) {
+        let x = fit.start(row);
+        let below = fit.stacked && is_long(row);
+        let beside = if below { fit.for_amount(row) } else { fit.beside(row) };
+        let stop = self.stop(&row.title, row.action.as_ref(), &row.actions, below);
+        self.lines.push(Line::Row { block, row: at, stop, x, stacked: below });
+        if below {
+            self.lines.push(Line::Detail { block, row: at, stop, x });
+        }
+        if let Some(output) = &row.output {
+            let tone = row.status.unwrap_or(PluginTone::Quiet);
+            let room = usize::from(fit.width.saturating_sub(OUTPUT + LEVEL + SIGN));
+            let lines = output.lines().enumerate().flat_map(|(at, line)| {
+                broken(line, room).into_iter().map(move |text| (at == 0, text))
+            });
+            self.lines.extend(lines.map(|(first, text)| Line::Output { text, tone, first }));
+        }
+        self.finish_stop(stop, row);
+        self.stops[stop].cut = fit.needs(row, beside) > fit.width;
+    }
+
+    /// What is open, on a ground of its own: its text, the rows of `group` that
+    /// belong to it, and at the end how it stands and how much it is.
+    fn card(&mut self, block: usize, rows: &[PluginRow], group: Range<usize>, fit: Fit) {
+        let (at, row) = (group.start, &rows[group.start]);
+        let from = self.lines.len();
+        let stop = self.stop(&row.title, row.action.as_ref(), &row.actions, false);
+        let x = fit.start(row);
+        self.said(row, stop, x, fit.width.saturating_sub(spaced(fit.kept)));
+        // The rows in it start where its text does.
+        let parts = &rows[at + 1..group.end];
+        let fit = Fit { x: x.saturating_sub(LEVEL * u16::from(row.level + 1)), arrow: 0, ..fit }
+            .with(&parts.iter().collect::<Vec<_>>());
+        let ends = row.detail.is_some() || row.amount.is_some();
+        if ends || !parts.is_empty() {
+            self.lines.push(Line::Blank);
+        }
+        let mut signed = None;
+        for (part, index) in parts.iter().zip(at + 1..) {
+            let is_signed = part.status.is_some();
+            if signed.replace(is_signed).is_some_and(|before| before != is_signed) {
+                self.lines.push(Line::Blank);
+            }
+            if plugin_card::only_tells(part) {
+                let x = fit.start(part);
+                let room = fit.width.saturating_sub(x + SIGN + spaced(fit.kept));
+                let line = |text| Line::Said { text, tone: part.tone, stop, x, first: false };
+                self.lines.extend(plugin_card::told(&part.title, room).into_iter().map(line));
+            } else {
+                self.row(block, index, part, fit);
+            }
+        }
+        if ends {
+            if signed == Some(true) {
+                self.lines.push(Line::Blank);
+            }
+            self.lines.push(Line::Detail { block, row: at, stop, x });
+        }
+        self.finish_stop(stop, row);
+        self.stops[stop].card = true;
+        self.cards.push(Card { lines: from..self.lines.len(), stop });
+    }
+
+    /// The text of a card, the beginning of a long one unless the user wants
+    /// all of it.
+    fn said(&mut self, row: &PluginRow, stop: usize, x: u16, width: u16) {
+        let text = row.text.as_deref().unwrap_or(&row.title);
+        let mut lines = wrap(text, usize::from(width.saturating_sub(x + SIGN)));
+        let all = lines.len();
+        let is_long = all > plugin_card::MOST_LINES + plugin_card::SPARE;
+        let whole = self.whole == Some(row.title.as_str());
+        if is_long && !whole {
+            lines.truncate(plugin_card::MOST_LINES);
+        }
+        let line =
+            |(at, text)| Line::Said { text, tone: PluginTone::Plain, stop, x, first: at == 0 };
+        self.lines.extend(lines.into_iter().enumerate().map(line));
+        if is_long {
+            let more = self.stop("", None, &[], false);
+            self.stops[more].level = row.level + self.under + 1;
+            self.lines.push(Line::Whole { stop: more, x, lines: (!whole).then_some(all) });
+        }
+    }
+
+    /// What `stop` is of `row`, all of whose lines are there.
+    fn finish_stop(&mut self, stop: usize, row: &PluginRow) {
+        let end = self.lines.len();
+        let stop = &mut self.stops[stop];
+        (stop.level, stop.expanded) = (row.level + self.under, row.expanded);
+        stop.opens = row.card;
+        stop.fold.clone_from(&row.fold);
+        stop.lines.end = end;
     }
 
     fn text(&mut self, text: &str, tone: PluginTone) {
@@ -740,7 +1246,10 @@ impl Layout {
             more: more.to_vec(),
             level: 0,
             expanded: None,
+            fold: None,
             cut: false,
+            card: false,
+            opens: false,
         });
         self.stops.len() - 1
     }
@@ -767,11 +1276,92 @@ fn broken(line: &str, room: usize) -> Vec<String> {
             if symbol != ' ' && usize::from(text_width(&last[..word])) * 2 > room {
                 next = last.split_off(word);
             }
-            next.push(symbol);
+            // The space it breaks at would only indent the next.
+            next.extend(Some(symbol).filter(|symbol| *symbol != ' '));
             lines.push(next);
         }
     }
     lines
+}
+
+/// Before the detail of a row that is under way, and after a heading: a dot that breathes, as a
+/// spinner in the middle of a list would draw the eyes to it.
+const LIVE: &str = "• ";
+
+/// The detail of `row` as it is shown.
+fn detail_text(row: &PluginRow) -> Option<Cow<'_, str>> {
+    let detail = row.detail.as_deref()?;
+    Some(match row.detail_tone {
+        PluginTone::Busy => format!("{LIVE}{detail}").into(),
+        _ => detail.into(),
+    })
+}
+
+/// Whether what `row` is about is under way, so that it breathes.
+fn is_busy(row: &PluginRow) -> bool {
+    row.detail_tone == PluginTone::Busy
+}
+
+/// The style of a row's detail: one without a tone stays behind its title.
+fn detail_style(row: &PluginRow, ctx: &ViewContext<'_>) -> Style {
+    let tone = row.detail_tone;
+    tone_style(if tone == PluginTone::Plain { PluginTone::Quiet } else { tone }, ctx)
+}
+
+/// Lets the dot before the detail of `row`, drawn at `(x, y)`, breathe.
+fn breathe(row: &PluginRow, x: u16, y: u16, buf: &mut Buffer, ctx: &ViewContext<'_>) {
+    if is_busy(row)
+        && let Some(dot) = buf.cell_mut((x, y)).filter(|cell| LIVE.starts_with(cell.symbol()))
+    {
+        dot.set_style(ctx.theme.glow(ctx.glow));
+    }
+}
+
+/// Lets the whole of `line`, one of those of `row`, breathe while what it
+/// shows is under way; but not where the user points or chooses.
+fn breathing_band(
+    viewer: &PluginViewer,
+    row: &PluginRow,
+    stop: usize,
+    line: Rect,
+    at: PluginArea,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+) {
+    let chosen = viewer.is_chosen(stop);
+    let is_card = viewer.stops[stop].card;
+    let lit = is_card || (chosen && at.focused) || points_at(stop, at, ctx);
+    if !is_busy(row) || lit {
+        return;
+    }
+    if let Some(band) = ctx.theme.glow_band(ctx.glow, chosen) {
+        fill(viewer, stop, line, band, at, buf, ctx);
+    }
+}
+
+/// Fills the line of `stop`: up to its frame, or with rounded ends.
+fn fill(
+    viewer: &PluginViewer,
+    stop: usize,
+    row: Rect,
+    style: Style,
+    at: PluginArea,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+) {
+    let line = viewer.stops[stop].lines.start;
+    if viewer.sections.iter().any(|section| section.contains(&line)) {
+        fill_row(buf, row, style);
+    } else {
+        fill_rounded(buf, row, style, at.outside(ctx));
+    }
+}
+
+/// Whether the user points at `stop`, or at a part of it.
+fn points_at(stop: usize, at: PluginArea, ctx: &ViewContext<'_>) -> bool {
+    [PluginHit::Stop, PluginHit::More, PluginHit::Fold]
+        .into_iter()
+        .any(|part| ctx.hovered(Hit::Plugin(at.spot, part(stop))))
 }
 
 /// Where the title of a row starts that starts at `x`: after its sign.
@@ -946,17 +1536,45 @@ pub fn render(
         }
         return;
     }
-    let selected = viewer.selected.and_then(|stop| viewer.stops.get(stop));
-    let selected = selected.map(|stop| stop.lines.clone());
-    let first = viewer.scroll.layout_lines(area.height, track, viewer.lines.len(), selected);
-    let rows = (area.y..area.bottom()).map(|y| Rect::new(area.x, y, area.width, 1));
+    let (scrolls, first) = viewer.scroll_in(area, track);
+    let rows = |area: Rect| (area.y..area.bottom()).map(move |y| Rect { y, height: 1, ..area });
+    let named = viewer.named_by(first);
+    let stays = viewer.lines.iter().take(viewer.pinned - usize::from(named.is_some()));
     let mut cursor = None;
-    for (row, line) in rows.zip(viewer.lines.iter().skip(first)) {
+    for (row, line) in rows(area).zip(stays.chain(named)) {
         cursor = draw_line(viewer, line, row, at, buf, ctx, hits).or(cursor);
+    }
+    for (row, (index, line)) in rows(scrolls).zip(viewer.lines.iter().enumerate().skip(first)) {
+        let mut inner = row;
+        let framed = |lines: &Range<usize>| (lines.start + 1..lines.end).contains(&index);
+        if viewer.sections.iter().any(framed) {
+            inner = plugin_section::inside(row);
+            if *line == Line::End {
+                plugin_section::bottom(row, ctx.theme.section, buf);
+            } else {
+                plugin_section::sides(row, ctx.theme.section, buf);
+            }
+        }
+        // What was a line has moved one down as it became a frame: another
+        // click there closes it again.
+        if let (Line::Blank, Some(Line::Heading { stop: Some(stop), .. })) =
+            (line, viewer.lines.get(index + 1))
+            && viewer.sections.iter().any(|lines| lines.start == index + 1)
+        {
+            hits.add(row, Hit::Plugin(spot, PluginHit::Stop(*stop)));
+        }
+        if let Some(card) = viewer.cards.iter().find(|card| card.lines.contains(&index)) {
+            hits.add(inner, Hit::Plugin(spot, PluginHit::Stop(card.stop)));
+            let busy = viewer.row_at(card.lines.end - 1).is_some_and(is_busy);
+            let band = ctx.theme.open_glow(ctx.glow).filter(|_| busy);
+            plugin_card::ground(row.x, inner, band.unwrap_or(ctx.theme.open), buf, ctx);
+        }
+        cursor = draw_line(viewer, line, inner, at, buf, ctx, hits).or(cursor);
     }
     viewer.cursor = cursor;
     let scrollbar = Hit::Plugin(spot, PluginHit::Scrollbar);
-    list_scrollbar(&viewer.scroll, viewer.lines.len(), scrollbar, buf, ctx, hits);
+    let total = viewer.lines.len() - viewer.pinned;
+    list_scrollbar(&viewer.scroll, total, scrollbar, buf, ctx, hits);
 }
 
 /// Draws a line; returns where the cursor is, if the user types in it.
@@ -971,14 +1589,9 @@ fn draw_line(
 ) -> Option<Position> {
     let right = row.right().saturating_sub(SIGN);
     match line {
-        Line::Blank => {}
-        Line::Heading { block } => {
-            if let Some(PluginBlock::Heading { text }) = viewer.block(*block) {
-                let room = usize::from(row.width.saturating_sub(2 * SIGN));
-                let text = truncate(&text.to_uppercase(), room);
-                put(buf, row.x + SIGN, row.y, &text, ctx.theme.heading, right);
-            }
-        }
+        // An end is drawn with its frame.
+        Line::Blank | Line::End => {}
+        Line::Heading { .. } => heading_line(viewer, line, row, at, buf, ctx, hits),
         Line::Text { text, tone } => {
             put(buf, row.x + SIGN, row.y, text, tone_style(*tone, ctx), right);
         }
@@ -986,12 +1599,29 @@ fn draw_line(
         Line::Detail { block, row: index, stop, x } => {
             let shown = viewer.row(*block, *index)?;
             let lit = highlight(viewer, *stop, row, at, buf, ctx, hits);
+            breathing_band(viewer, shown, *stop, row, at, buf, ctx);
             let start = title_start(row.x + x, shown);
-            let detail = shown.detail.as_deref().unwrap_or_default();
-            Row::new(row, start, right).label(buf, detail, ctx.theme.muted);
+            let detail = detail_text(shown).unwrap_or_default();
+            let mut text = Row::new(row, start, right).min_label(0);
+            // Elsewhere it stands beside the title.
+            if viewer.stops[*stop].card {
+                amount(viewer, *block, shown, &mut text, buf, ctx);
+            }
+            let room = usize::from(text.label_end().saturating_sub(start));
+            text.label(buf, whole_parts(&detail, room), detail_style(shown, ctx));
             if let Some(style) = lit {
                 lift_text(buf, row, style);
             }
+            breathe(shown, start, row.y, buf, ctx);
+        }
+        Line::Said { text, tone, stop, x, first } => {
+            put(buf, row.x + x, row.y, text, tone_style(*tone, ctx), right);
+            if *first {
+                finish(viewer, *stop, row, None, buf, ctx);
+            }
+        }
+        Line::Whole { stop, x, lines } => {
+            whole_line(viewer, *stop, *lines, Rect { x: row.x + x, ..row }, at, buf, ctx, hits);
         }
         Line::Output { text, tone, first } => {
             // As in a terminal, set off by a bar that says how it went.
@@ -1015,7 +1645,8 @@ fn draw_line(
         Line::Search { block, stop } => {
             if let Some(PluginBlock::Filters { search: Some(search), .. }) = viewer.block(*block) {
                 let typing = at.focused && viewer.typing();
-                return viewer.search.draw(search, *stop, typing, row, at, buf, ctx, hits);
+                let inset = u16::from(viewer.folds);
+                return viewer.search.draw(search, *stop, (typing, inset), row, at, buf, ctx, hits);
             }
         }
         Line::Choices { block, places } => {
@@ -1053,6 +1684,139 @@ fn draw_line(
     None
 }
 
+/// A heading: its arrow, if it opens and closes, its text and detail. A line
+/// joins them where it opens and closes or parts what such a one names, and
+/// is the top of a frame while that is open.
+fn heading_line(
+    viewer: &PluginViewer,
+    line: &Line,
+    row: Rect,
+    at: PluginArea,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
+    let Line::Heading { block, stop, x } = line else { return };
+    let Some(shown) = viewer.block(*block) else { return };
+    let PluginBlock::Heading { text, detail, expanded, status, level, .. } = shown else { return };
+    let (is_top, folds) = (opens(shown), *level == 0 && expanded.is_some());
+    let mut x = row.x + x;
+    let row = if folds { plugin_section::inside(row) } else { row };
+    // A line has no ground to fill: its name tells that it is chosen.
+    let lit = match stop {
+        Some(stop) if folds => {
+            hits.add(row, Hit::Plugin(at.spot, PluginHit::Stop(*stop)));
+            None
+        }
+        _ => stop.and_then(|stop| highlight(viewer, stop, row, at, buf, ctx, hits)),
+    };
+    let chosen = at.focused && stop.is_some_and(|stop| viewer.is_chosen(stop));
+    let pointed = stop.is_some_and(|stop| points_at(stop, at, ctx));
+    let accent = Style::new().fg(ctx.theme.accent);
+    // One that names all lines up with those that name a part.
+    let names_all = viewer.folds && *level == 0 && !folds;
+    let right = row.right().saturating_sub(SIGN + u16::from(names_all));
+    if let Some(expanded) = expanded {
+        if is_top {
+            // The frame says that it is open: an arrow would touch its corner.
+            plugin_section::line(x, x + 1, row.y, ctx.theme.section, buf);
+        } else if stop.is_some() {
+            let icons = ctx.theme.icons;
+            let arrow = if *expanded { icons.expanded } else { icons.collapsed };
+            let style = if chosen || pointed { accent } else { ctx.theme.muted };
+            put(buf, x, row.y, arrow, style, right);
+        }
+        x += LEVEL;
+    }
+    let style = match level {
+        0 if folds && (chosen || (is_top && pointed)) => accent.add_modifier(Modifier::BOLD),
+        0 if is_top || (folds && pointed) => Style::new().add_modifier(Modifier::BOLD),
+        0 => ctx.theme.heading,
+        _ => ctx.theme.muted,
+    };
+    let text = if *level == 0 { text.to_uppercase().into() } else { Cow::from(text) };
+    let mut parts = Row::new(row, x, right);
+    let detail = detail.as_deref().and_then(|detail| {
+        // It gives way to the name.
+        let dot = if status.is_some() { text_width(LIVE) } else { 0 };
+        let room = right.saturating_sub(x + text_width(&text) + dot + GAP);
+        parts.detail(buf, whole_parts(detail, room.into()), ctx.theme.muted)
+    });
+    let mut name = parts.label(buf, &text, style);
+    if let Some(tone) = *status {
+        let glows = tone == PluginTone::Busy;
+        let style = if glows { ctx.theme.glow(ctx.glow) } else { tone_style(tone, ctx) };
+        name = put(buf, name.right() + 1, row.y, LIVE.trim_end(), style, parts.label_end());
+    }
+    if folds || *level > 0 {
+        let style = if is_top { ctx.theme.section } else { ctx.theme.border };
+        // Up to the corner where nothing stands before that.
+        let end = if is_top { row.right() } else { right };
+        let end = detail.map_or(end, |detail| detail.x.saturating_sub(1));
+        plugin_section::line(name.right() + 1, end, row.y, style, buf);
+    }
+    if let Some(stop) = stop {
+        finish(viewer, *stop, row, lit, buf, ctx);
+    }
+    if is_top {
+        let frame = Rect { x: row.x - plugin_section::FRAME, width: row.width + 2, ..row };
+        plugin_section::top(frame, ctx.theme.section, buf);
+    }
+}
+
+/// What shows all the `lines` of a card's text, or less of it again.
+#[expect(clippy::too_many_arguments, reason = "as all that draws a line")]
+fn whole_line(
+    viewer: &PluginViewer,
+    stop: usize,
+    lines: Option<usize>,
+    row: Rect,
+    at: PluginArea,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
+    let says = lines.map_or("Show less".into(), |lines| format!("Show all {lines} lines"));
+    let hit = Hit::Plugin(at.spot, PluginHit::Stop(stop));
+    let chosen = at.focused && viewer.selected == Some(stop);
+    let style = if chosen || ctx.hovered(hit) {
+        ctx.theme.secondary.add_modifier(Modifier::UNDERLINED)
+    } else {
+        ctx.theme.muted
+    };
+    hits.add(put(buf, row.x, row.y, &says, style, row.right()), hit);
+}
+
+/// The arrow of `stop`, before what starts where `row` does.
+#[expect(clippy::too_many_arguments, reason = "as all that draws a line")]
+fn fold_arrow(
+    viewer: &PluginViewer,
+    stop: usize,
+    expanded: bool,
+    row: Rect,
+    at: PluginArea,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+    hits: &mut HitMap,
+) {
+    let icons = ctx.theme.icons;
+    let arrow = if expanded { icons.expanded } else { icons.collapsed };
+    let from = row.x.saturating_sub(LEVEL);
+    // Only where it does something else than the row.
+    let folds = viewer.stops[stop].fold.is_some();
+    let hit = Hit::Plugin(at.spot, PluginHit::Fold(stop));
+    let chosen = viewer.is_chosen(stop) || points_at(stop, at, ctx);
+    // One on every row, for what is needed now and then, is in the way.
+    if !folds || expanded || chosen {
+        let over = folds && ctx.hovered(hit);
+        let style = if over { ctx.theme.secondary } else { ctx.theme.muted };
+        put(buf, from, row.y, arrow, style, from + LEVEL);
+    }
+    if folds {
+        hits.add(Rect { x: from.saturating_sub(SIGN), width: SIGN + LEVEL, ..row }, hit);
+    }
+}
+
 /// A row of a list: its arrow, sign, title and detail.
 fn row_line(
     viewer: &PluginViewer,
@@ -1067,11 +1831,11 @@ fn row_line(
     let right = row.right().saturating_sub(SIGN);
     let Some(shown) = viewer.row(*block, *index) else { return };
     let lit = highlight(viewer, *stop, row, at, buf, ctx, hits);
+    breathing_band(viewer, shown, *stop, row, at, buf, ctx);
     let x = row.x + x;
-    if let Some(expanded) = shown.expanded {
-        let icons = ctx.theme.icons;
-        let arrow = if expanded { icons.expanded } else { icons.collapsed };
-        put(buf, x.saturating_sub(LEVEL), row.y, arrow, ctx.theme.muted, right);
+    // A card opens and closes with a click on it.
+    if let Some(expanded) = shown.expanded.filter(|_| !shown.card) {
+        fold_arrow(viewer, *stop, expanded, Rect { x, ..row }, at, buf, ctx, hits);
     }
     if let Some(tone) = shown.status {
         put(buf, x, row.y, sign(tone, ctx), sign_style(tone, ctx), right);
@@ -1079,14 +1843,45 @@ fn row_line(
     let start = title_start(x, shown);
     let mut text = Row::new(row, start, right).min_label(0);
     more_button(viewer, *stop, &mut text, at, buf, ctx, hits);
-    if let Some(detail) = shown.detail.as_deref().filter(|_| !stacked) {
-        text.detail(buf, detail, ctx.theme.muted);
-    }
-    text.label(buf, &shown.title, Style::new());
+    amount(viewer, *block, shown, &mut text, buf, ctx);
+    let detail = detail_text(shown).filter(|_| !stacked);
+    let detail = detail.and_then(|detail| text.detail(buf, &detail, detail_style(shown, ctx)));
+    text.label(buf, &shown.title, tone_style(shown.tone, ctx));
     finish(viewer, *stop, row, lit, buf, ctx);
+    if let Some(detail) = detail {
+        breathe(shown, detail.x, row.y, buf, ctx);
+    }
     // Its sign keeps its color where the highlight lets it be read.
     if let Some(tone) = shown.status.filter(|_| lit.is_some() && ctx.theme.is_washed()) {
         put(buf, x, row.y, sign(tone, ctx), sign_style(tone, ctx), right);
+    }
+}
+
+/// `detail` without its last parts, between which there is a ` · `, where
+/// `room` is too short for all: rather one less than one cut in a word.
+fn whole_parts(detail: &str, room: usize) -> &str {
+    let ends = detail.rmatch_indices(" · ").map(|(at, _)| &detail[..at]);
+    std::iter::once(detail)
+        .chain(ends)
+        .find(|part| usize::from(text_width(part)) <= room)
+        .unwrap_or(detail)
+}
+
+/// How much `row` is, at the end of its line, or the room for that: what stands
+/// before it ends in the same column.
+fn amount(
+    viewer: &PluginViewer,
+    block: usize,
+    row: &PluginRow,
+    text: &mut Row,
+    buf: &mut Buffer,
+    ctx: &ViewContext<'_>,
+) {
+    let [width, kept] = viewer.columns[block][..] else { return };
+    if let Some(amount) = &row.amount {
+        text.column(buf, width, &amount.text, tone_style(amount.tone, ctx), Align::Right);
+    } else if kept > 0 {
+        text.reserve(kept);
     }
 }
 
@@ -1190,22 +1985,25 @@ fn highlight(
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
 ) -> Option<Style> {
+    // A card tells it by its ground.
+    if viewer.stops.get(stop).is_some_and(|stop| stop.card) {
+        return None;
+    }
     let hit = Hit::Plugin(at.spot, PluginHit::Stop(stop));
     let does = viewer.stops.get(stop).is_some_and(|s| s.action.is_some() || !s.more.is_empty());
-    let pointed = ctx.hovered(hit) || ctx.hovered(Hit::Plugin(at.spot, PluginHit::More(stop)));
-    let outside = at.outside(ctx);
+    let pointed = points_at(stop, at, ctx);
     if does {
         hits.add(row, hit);
     }
-    let style = if viewer.selected == Some(stop) {
+    let style = if viewer.is_chosen(stop) {
         if at.focused { ctx.theme.highlight } else { ctx.theme.highlight_dim }
     } else if pointed {
-        fill_rounded(buf, row, ctx.theme.hover, outside);
+        fill(viewer, stop, row, ctx.theme.hover, at, buf, ctx);
         return None;
     } else {
         return None;
     };
-    fill_rounded(buf, row, style, outside);
+    fill(viewer, stop, row, style, at, buf, ctx);
     Some(style)
 }
 
@@ -1219,13 +2017,17 @@ fn more_button(
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
 ) {
-    if viewer.stops.get(stop).is_none_or(|stop| stop.more.is_empty()) {
+    // In a card, and on what opens as one, a right click is enough: nothing moves
+    // where the user points.
+    if viewer.stops.get(stop).is_none_or(|stop| stop.more.is_empty() || stop.opens)
+        || viewer.card_with(stop).is_some()
+    {
         return;
     }
     let hit = Hit::Plugin(at.spot, PluginHit::More(stop));
     let pointed = ctx.hovered(hit) || ctx.hovered(Hit::Plugin(at.spot, PluginHit::Stop(stop)));
-    if (pointed || viewer.selected == Some(stop))
-        && let Some(x) = text.reserve(super::ICON_BUTTON)
+    if (pointed || viewer.is_chosen(stop))
+        && let Some(x) = text.reserve(ICON_BUTTON)
     {
         Button::new("…", hit, ctx).draw(buf, x, text.area.y, ctx, hits);
     }
@@ -1245,7 +2047,9 @@ fn finish(
         lift_text(buf, row, style);
     }
     if viewer.acting == Some(stop) {
-        let x = row.right().saturating_sub(2);
+        // What opens as a card has its amount at the end.
+        let opens = viewer.stops.get(stop).is_some_and(|stop| stop.opens);
+        let x = if opens { row.x } else { row.right().saturating_sub(2) };
         put(buf, x, row.y, ctx.spinner, tone_style(PluginTone::Busy, ctx), row.right());
     }
 }
@@ -1295,7 +2099,7 @@ fn bar(title: Option<&str>, done: Option<f32>, row: Rect, buf: &mut Buffer, ctx:
 #[cfg(test)]
 mod tests {
     use crossterm::event::KeyModifiers;
-    use protocol::PluginChoice;
+    use protocol::{PluginAmount, PluginChoice};
 
     use super::*;
 
@@ -1324,7 +2128,7 @@ mod tests {
     }
 
     fn list(rows: Vec<PluginRow>) -> PluginBlock {
-        PluginBlock::List { rows, empty: None }
+        PluginBlock::List { rows, empty: None, follow: None }
     }
 
     #[test]
@@ -1338,6 +2142,398 @@ mod tests {
         assert_eq!(narrow.stops[1].lines, 1..3);
     }
 
+    /// Draws `viewer` as far as it matters for where it is scrolled to; the
+    /// lines that stay, and the first and last of the others.
+    fn scrolled(viewer: &mut PluginViewer, height: u16) -> (usize, usize, usize) {
+        let area = Rect::new(0, 0, 40, height);
+        let (rest, first) = viewer.scroll_in(area, Rect::new(39, 0, 1, height));
+        let last = (first + usize::from(rest.height)).min(viewer.lines.len()) - 1;
+        (usize::from(rest.y), first, last)
+    }
+
+    fn chat(of: &str, rows: usize) -> Vec<PluginBlock> {
+        let rows = (0..rows).map(|n| row(&format!("Row {n}"), None)).collect();
+        let search = protocol::PluginSearch {
+            text: String::new(),
+            hint: None,
+            found: None,
+            action: "search".into(),
+        };
+        vec![
+            PluginBlock::Filters { search: Some(search), choices: Vec::new() },
+            PluginBlock::List { rows, empty: None, follow: Some(of.into()) },
+        ]
+    }
+
+    fn show(viewer: &mut PluginViewer, blocks: Vec<PluginBlock>) {
+        viewer.show(Arc::new(PluginContent::Blocks(blocks)));
+        viewer.lay_out(40);
+    }
+
+    #[test]
+    fn a_list_like_a_chat_stays_at_its_end_until_the_user_scrolls_away() {
+        let mut viewer = viewer(chat("a", 30), 40);
+        let end = |viewer: &PluginViewer| viewer.lines.len() - 1;
+        let at = scrolled(&mut viewer, 12).2;
+        assert_eq!(at, end(&viewer), "begins there");
+        show(&mut viewer, chat("a", 31));
+        let at = scrolled(&mut viewer, 12).2;
+        assert_eq!(at, end(&viewer), "stays there");
+
+        viewer.scroll.by(-5);
+        let (_, first, _) = scrolled(&mut viewer, 12);
+        show(&mut viewer, chat("a", 32));
+        assert_eq!(scrolled(&mut viewer, 12).1, first, "does not move below the user");
+
+        viewer.scroll.by(100);
+        scrolled(&mut viewer, 12);
+        show(&mut viewer, chat("a", 33));
+        let at = scrolled(&mut viewer, 12).2;
+        assert_eq!(at, end(&viewer), "follows again");
+
+        viewer.scroll.by(-20);
+        scrolled(&mut viewer, 12);
+        show(&mut viewer, chat("b", 40));
+        let at = scrolled(&mut viewer, 12).2;
+        assert_eq!(at, end(&viewer), "another begins at its end");
+    }
+
+    #[test]
+    fn the_field_to_search_stays_in_view_where_there_is_room() {
+        let mut viewer = viewer(chat("a", 30), 40);
+        let (pinned, first, _) = scrolled(&mut viewer, 12);
+        assert_eq!(pinned, viewer.head);
+        assert!(pinned > 0 && first > pinned);
+        assert_eq!(scrolled(&mut viewer, 4).0, 0, "not in a low view");
+    }
+
+    #[test]
+    fn a_heading_opens_and_closes_what_it_names() {
+        let heading = PluginBlock::Heading {
+            text: "Today".into(),
+            detail: Some("2 prompts".into()),
+            expanded: Some(true),
+            status: None,
+            level: 0,
+            action: Some("today".into()),
+        };
+        let viewer = viewer(vec![heading, list(vec![row("One", None)])], 40);
+        assert_eq!(viewer.stops[0].action.as_deref(), Some("today"));
+        assert_eq!((viewer.stops[0].level, viewer.stops[1].level), (0, 1));
+    }
+
+    #[test]
+    fn rows_below_a_heading_within_another_belong_to_that_one() {
+        let heading = |text: &str, expanded, level| PluginBlock::Heading {
+            text: text.into(),
+            detail: None,
+            expanded,
+            status: None,
+            level,
+            action: expanded.map(|_| text.into()),
+        };
+        let blocks = vec![
+            heading("Today", Some(true), 0),
+            heading("10:00", None, 1),
+            list(vec![row("One", None)]),
+        ];
+        assert_eq!(viewer(blocks, 40).stops[1].level, 1);
+    }
+
+    #[test]
+    fn the_day_stays_in_view_while_its_rows_scroll() {
+        let day = |text: &str| day(text, true);
+        let time = PluginBlock::Heading {
+            text: "10:00".into(),
+            detail: None,
+            expanded: None,
+            status: None,
+            level: 1,
+            action: None,
+        };
+        let rows = || list((0..9).map(|n| row(&format!("Row {n}"), None)).collect());
+        let field = chat("a", 0).remove(0);
+        let blocks = vec![field, day("Monday"), rows(), time, rows(), day("Tuesday"), rows()];
+        let mut viewer = viewer(blocks, 40);
+        // The field and a blank line; Monday, 19 lines, its end and a blank one.
+        let named = |viewer: &mut PluginViewer, offset: usize| {
+            viewer.scroll.offset = offset;
+            let (pinned, first, _) = scrolled(viewer, 8);
+            assert_eq!((pinned, first), (2, 2 + offset));
+            let Some(Line::Heading { stop: Some(stop), .. }) = viewer.named_by(first) else {
+                return None;
+            };
+            Some(viewer.stops[*stop].title.clone())
+        };
+        assert_eq!(named(&mut viewer, 0), None, "it is there itself");
+        assert_eq!(named(&mut viewer, 1).as_deref(), Some("Monday"));
+        assert_eq!(named(&mut viewer, 10).as_deref(), Some("Monday"), "a time is a part of it");
+        assert_eq!(named(&mut viewer, 22), None, "the next one takes its place");
+        assert_eq!(named(&mut viewer, 23).as_deref(), Some("Tuesday"));
+        assert_eq!(viewer.choose(1), PluginOutcome::Act("Monday".into()));
+        assert_eq!(scrolled(&mut viewer, 8).1, 2, "to close it, it is gone to");
+    }
+
+    fn card(title: &str, text: &str) -> PluginRow {
+        PluginRow {
+            card: true,
+            text: Some(text.into()),
+            expanded: Some(true),
+            action: Some(title.into()),
+            ..row(title, Some("2 min"))
+        }
+    }
+
+    fn day(text: &str, expanded: bool) -> PluginBlock {
+        PluginBlock::Heading {
+            text: text.into(),
+            detail: Some("2 prompts · $3".into()),
+            expanded: Some(expanded),
+            status: None,
+            level: 0,
+            action: Some(text.into()),
+        }
+    }
+
+    #[test]
+    fn what_is_open_stands_in_a_frame_and_apart_from_what_is_closed() {
+        let time = |text: &str| PluginBlock::Heading {
+            text: text.into(),
+            detail: None,
+            expanded: None,
+            status: None,
+            level: 1,
+            action: None,
+        };
+        let of = |title: &str| list(vec![row(title, None)]);
+        let blocks = vec![
+            day("1", false),
+            day("2", false),
+            day("3", true),
+            time("10:00"),
+            of("One"),
+            time("12:00"),
+            of("Two"),
+            day("4", true),
+            of("Three"),
+            day("5", false),
+        ];
+        let viewer = viewer(blocks, 40);
+        let shown = viewer.lines.iter().map(|line| match line {
+            // Titles in a frame stand where its name does, a frame further in.
+            Line::Heading { block, x, .. } => match viewer.block(*block) {
+                Some(PluginBlock::Heading { text, .. }) => format!("{text} {x}"),
+                other => panic!("{other:?}"),
+            },
+            Line::Row { x, .. } => format!("row {x}"),
+            Line::End => "end".into(),
+            Line::Blank => String::new(),
+            other => panic!("{other:?}"),
+        });
+        assert_eq!(
+            shown.collect::<Vec<_>>(),
+            [
+                "1 1", "2 1", "", "3 1", "10:00 2", "row 2", "12:00 2", "row 2", "end", "", "4 1",
+                "row 2", "end", "", "5 1"
+            ]
+        );
+        assert_eq!(viewer.sections, [3..9, 10..13]);
+    }
+
+    #[test]
+    fn only_the_row_that_is_chosen_is_open() {
+        let rows = |open: Option<usize>| vec![cards(open)];
+        let press = |viewer: &mut PluginViewer, code| viewer.key(key(code));
+        let mut viewer = viewer(rows(None), 40);
+        assert_eq!(viewer.choose(1), PluginOutcome::Act("Row 1".into()));
+        show(&mut viewer, rows(Some(1)));
+        assert_eq!(press(&mut viewer, KeyCode::Down), PluginOutcome::Close("fold 1".into()));
+        assert_eq!(press(&mut viewer, KeyCode::Down), PluginOutcome::None, "once");
+        show(&mut viewer, rows(None));
+        assert_eq!(viewer.selected, Some(3));
+        // What a card only tells is passed over.
+        let mut told = rows(Some(1));
+        if let PluginBlock::List { rows, .. } = &mut told[0] {
+            rows.insert(2, PluginRow { level: 1, action: None, ..row("Tokens", None) });
+        }
+        show(&mut viewer, told);
+        viewer.choose(1);
+        press(&mut viewer, KeyCode::Down);
+        assert_eq!(viewer.stops[viewer.selected.unwrap()].title, "Row 2");
+        show(&mut viewer, rows(None));
+        // The menu of another one leaves it open, and one that opens from
+        // there is chosen.
+        viewer.choose(1);
+        show(&mut viewer, rows(Some(1)));
+        viewer.menu(3);
+        assert_eq!(viewer.selected, Some(1));
+        show(&mut viewer, rows(Some(3)));
+        assert_eq!(viewer.selected, Some(3));
+    }
+
+    #[test]
+    fn a_card_holds_a_row_with_all_that_is_in_it() {
+        let part = |title: &str, status| PluginRow { level: 1, status, ..row(title, None) };
+        let rows = vec![
+            row("Before", None),
+            card("One", "One and more"),
+            part("Heading", Some(PluginTone::Quiet)),
+            part("Tokens", None),
+            row("After", None),
+        ];
+        let viewer = viewer(vec![list(rows)], 40);
+        let shown = viewer.lines.iter().map(|line| match line {
+            Line::Row { row, .. } => row.to_string(),
+            Line::Said { text, .. } => text.clone(),
+            Line::Detail { .. } => "detail".into(),
+            Line::Blank => String::new(),
+            other => panic!("{other:?}"),
+        });
+        assert_eq!(
+            shown.collect::<Vec<_>>(),
+            ["0", "One and more", "", "2", "", "3", "detail", "4"]
+        );
+        assert_eq!(viewer.cards, [Card { lines: 1..7, stop: 1 }]);
+        assert_eq!(viewer.stops[1].lines, 1..7);
+    }
+
+    /// Rows that open as cards, `open` one of them.
+    fn cards(open: Option<usize>) -> PluginBlock {
+        let row = |n: usize| PluginRow {
+            fold: Some(format!("fold {n}")),
+            expanded: Some(open == Some(n)),
+            ..card(&format!("Row {n}"), "One")
+        };
+        list((0..4).map(row).collect())
+    }
+
+    #[test]
+    fn a_click_opens_a_card_and_another_closes_it() {
+        let mut viewer = viewer(vec![cards(None)], 40);
+        let act = |action: &str| PluginOutcome::Act(action.into());
+        assert_eq!(viewer.click(1, false), act("Row 1"));
+        show(&mut viewer, vec![cards(Some(1))]);
+        assert_eq!(viewer.click(1, false), act("fold 1"));
+        assert!(viewer.is_chosen(1));
+        show(&mut viewer, vec![cards(None)]);
+        assert!(!viewer.is_chosen(1), "the user is done with it");
+        show(&mut viewer, vec![cards(None)]);
+        assert!(!viewer.is_chosen(1), "also once there is news");
+        // Keys go on from there, and need to show where they are.
+        viewer.key(key(KeyCode::Down));
+        assert!(viewer.is_chosen(2));
+        assert_eq!(viewer.key(key(KeyCode::Enter)), act("Row 2"));
+        show(&mut viewer, vec![cards(Some(2))]);
+        assert_eq!(viewer.key(key(KeyCode::Enter)), act("fold 2"));
+        show(&mut viewer, vec![cards(None)]);
+        assert!(viewer.is_chosen(2));
+    }
+
+    #[test]
+    fn a_card_that_opens_by_itself_is_chosen_and_comes_into_view() {
+        let rows = |open: Option<usize>| {
+            let row = |n| PluginRow { expanded: Some(open == Some(n)), ..card(&n.to_string(), "") };
+            vec![list((0..30).map(row).collect())]
+        };
+        let mut viewer = viewer(rows(None), 40);
+        scrolled(&mut viewer, 10);
+        show(&mut viewer, rows(Some(29)));
+        let (_, first, _) = scrolled(&mut viewer, 10);
+        assert_eq!(viewer.selected, Some(29));
+        assert!((first..first + 10).contains(&viewer.stops[29].lines.start));
+    }
+
+    #[test]
+    fn a_list_followed_stays_at_its_end_while_its_last_card_grows() {
+        let blocks = |parts: usize| {
+            let mut rows: Vec<_> = (0..20).map(|n| row(&format!("Row {n}"), None)).collect();
+            rows.push(card("Last", "Last"));
+            rows.extend((0..parts).map(|n| PluginRow { level: 1, ..row(&format!("{n}"), None) }));
+            let PluginBlock::List { empty, .. } = list(Vec::new()) else { unreachable!() };
+            vec![PluginBlock::List { rows, empty, follow: Some("a".into()) }]
+        };
+        let mut viewer = viewer(blocks(0), 40);
+        scrolled(&mut viewer, 20);
+        for parts in [0, 5, 12] {
+            show(&mut viewer, blocks(parts));
+            viewer.selected = None;
+            let (_, first, _) = scrolled(&mut viewer, 20);
+            assert_eq!(first + 20, viewer.lines.len(), "{parts}");
+        }
+    }
+
+    #[test]
+    fn what_stands_before_amounts_ends_in_one_column() {
+        let amount = |text: &str| Some(PluginAmount { text: text.into(), ..Default::default() });
+        let words = "word ".repeat(12);
+        let of = |open: bool, said: &str| PluginRow {
+            amount: amount(said),
+            expanded: Some(open),
+            ..card("One", &words)
+        };
+        let part = PluginRow { level: 1, ..row("Tokens", None) };
+        let lists = vec![
+            list(vec![of(false, "$2"), of(true, "$2"), part]),
+            list(vec![of(false, "$12.50")]),
+        ];
+        let viewer = viewer(lists, 40);
+        assert_eq!(viewer.columns, [[6, 6], [6, 6]], "as wide as the widest of all");
+        let widest = viewer.lines.iter().filter_map(|line| match line {
+            Line::Said { text, x, .. } => Some(x + text_width(text)),
+            _ => None,
+        });
+        assert!(widest.max().unwrap() <= 40 - SIGN - GAP - 6);
+    }
+
+    #[test]
+    fn a_list_at_its_top_stays_there_when_something_opens() {
+        let days = |open: bool| {
+            let rows = open.then(|| list((0..30).map(|n| row(&format!("{n}"), None)).collect()));
+            [day("Monday", false), day("Tuesday", open)].into_iter().chain(rows).collect()
+        };
+        let mut viewer = viewer(days(false), 40);
+        scrolled(&mut viewer, 10);
+        viewer.click(1, false);
+        show(&mut viewer, days(true));
+        assert_eq!(scrolled(&mut viewer, 10).1, 0, "Monday is still there");
+    }
+
+    #[test]
+    fn a_card_shows_the_beginning_of_a_long_text_and_all_of_it_when_asked() {
+        let text = (0..12).map(|n| format!("Line {n}")).collect::<Vec<_>>().join("\n");
+        let mut viewer = viewer(vec![list(vec![card("Line 0", &text)])], 40);
+        let said = |viewer: &PluginViewer| {
+            viewer.lines.iter().filter(|line| matches!(line, Line::Said { .. })).count()
+        };
+        assert_eq!(said(&viewer), plugin_card::MOST_LINES);
+        for lines in [12, plugin_card::MOST_LINES] {
+            assert_eq!(viewer.choose(1), PluginOutcome::None);
+            viewer.lay_out(40);
+            assert_eq!((said(&viewer), viewer.selected), (lines, Some(0)));
+        }
+    }
+
+    #[test]
+    fn a_row_stays_where_it_is_when_a_card_above_it_closes() {
+        let rows = |open: bool| {
+            let mut rows: Vec<_> = (0..20).map(|n| row(&format!("Row {n}"), None)).collect();
+            if open {
+                rows[2] = card("Row 2", "One\nTwo\nThree");
+            }
+            vec![list(rows)]
+        };
+        let mut viewer = viewer(rows(true), 40);
+        scrolled(&mut viewer, 10);
+        viewer.scroll.offset = 8;
+        scrolled(&mut viewer, 10);
+        viewer.selected = Some(8);
+        let at = |viewer: &PluginViewer| viewer.stops[8].lines.start - viewer.scroll.offset;
+        let before = at(&viewer);
+        show(&mut viewer, rows(false));
+        scrolled(&mut viewer, 10);
+        assert_eq!(at(&viewer), before);
+    }
+
     #[test]
     fn a_title_that_is_cut_is_told_whole() {
         let rows = vec![row("One", Some("2m")), row("A longer title", Some("12m"))];
@@ -1349,12 +2545,13 @@ mod tests {
     #[test]
     fn what_was_printed_is_broken_where_it_is_full() {
         assert_eq!(broken("one two", 5), ["one ", "two"]);
+        assert_eq!(broken("one two", 3), ["one", "two"]);
         assert_eq!(broken("a/very/long/path", 9), ["a/very/lo", "ng/path"]);
         assert_eq!(broken("a very_long_word", 9), ["a very_lo", "ng_word"]);
         assert_eq!(broken("", 5), [""]);
         assert_eq!(broken("日本語", 4), ["日本", "語"]);
         let long = broken(&"x".repeat(99), 4);
-        assert_eq!((long.len(), long.last().unwrap().as_str()), (5, "xxx…"));
+        assert_eq!((long.len(), long.last().unwrap().as_str()), (MOST_BROKEN, "xxx…"));
     }
 
     #[test]
@@ -1381,6 +2578,62 @@ mod tests {
         assert_eq!(viewer.key(key(KeyCode::Enter)), PluginOutcome::Act("step".into()));
         assert_eq!(viewer.key(key(KeyCode::Left)), PluginOutcome::None, "goes to its job");
         assert_eq!(viewer.key(key(KeyCode::Left)), PluginOutcome::Act("job".into()));
+    }
+
+    #[test]
+    fn a_row_may_open_without_being_chosen() {
+        let folds =
+            PluginRow { expanded: Some(false), fold: Some("open".into()), ..row("A", None) };
+        let mut viewer = viewer(vec![list(vec![folds])], 30);
+        let act = |action: &str| PluginOutcome::Act(action.into());
+        viewer.key(key(KeyCode::Down));
+        assert_eq!(viewer.key(key(KeyCode::Right)), act("open"));
+        assert_eq!(viewer.key(key(KeyCode::Enter)), act("a"));
+        assert_eq!(viewer.fold(0), act("open"));
+    }
+
+    #[test]
+    fn amounts_line_up_and_stay_beside_the_titles() {
+        let amount = |text: &str| Some(PluginAmount { text: text.into(), ..Default::default() });
+        let rows = vec![
+            PluginRow { amount: amount("$12.50"), ..row("Quite a long title", Some("1 min")) },
+            PluginRow { amount: amount("$2"), ..row("B", Some("1 min")) },
+            PluginRow { amount: amount("$2"), ..row("C", None) },
+        ];
+        let wide = viewer(vec![list(rows.clone())], 40);
+        assert_eq!((wide.lines.len(), &wide.columns), (3, &vec![vec![6, 6]]));
+        let narrow = viewer(vec![list(rows)], 26);
+        assert_eq!(narrow.lines.len(), 5, "without a detail there is nothing below");
+        assert!(narrow.stops[0].cut && !narrow.stops[1].cut, "it ends where the amounts begin");
+    }
+
+    #[test]
+    fn what_is_under_way_breathes_and_has_room_for_its_dot() {
+        let working =
+            |tone| PluginRow { detail_tone: tone, ..row("Shorter checkout", Some("working")) };
+        assert_eq!(detail_text(&working(PluginTone::Busy)).unwrap(), "• working");
+        assert_eq!(detail_text(&working(PluginTone::Warning)).unwrap(), "working");
+        let lines = |tone, width| viewer(vec![list(vec![working(tone)])], width).lines.len();
+        assert_eq!((lines(PluginTone::Plain, 27), lines(PluginTone::Busy, 29)), (1, 1));
+        assert_eq!(lines(PluginTone::Busy, 28), 2);
+        assert!(viewer(vec![list(vec![working(PluginTone::Busy)])], 40).is_busy());
+        assert!(!viewer(vec![list(vec![working(PluginTone::Warning)])], 40).is_busy());
+        // So does what is closed, for what is in it.
+        let mut closed = day("Today", false);
+        assert!(!viewer(vec![closed.clone()], 40).is_busy());
+        if let PluginBlock::Heading { status, .. } = &mut closed {
+            *status = Some(PluginTone::Busy);
+        }
+        assert!(viewer(vec![closed], 40).is_busy());
+    }
+
+    #[test]
+    fn a_detail_too_long_loses_whole_parts() {
+        let detail = "14:20 · 16 min · 6 files";
+        assert_eq!(whole_parts(detail, 24), detail);
+        assert_eq!(whole_parts(detail, 23), "14:20 · 16 min");
+        assert_eq!(whole_parts(detail, 5), "14:20");
+        assert_eq!(whole_parts(detail, 3), detail, "cut as any text");
     }
 
     #[test]

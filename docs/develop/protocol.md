@@ -102,6 +102,8 @@ subscription. Each call names all it watches from then on:
 - **`workspace.overview`** has what floon works out for every interface:
   each pane's and tab's status and label, which agents wait and work. Show
   it rather than working it out again.
+- **`workspace.focus`** has the terminal the user looks at in each project,
+  in floon's own window: for what goes with it, such as a plugin's panel.
 - **`workspace.activity`** has what runs in each pane, and what an agent
   asks: its `question`, answered with `agent.answer`.
 - **`agent.sessions`**, the saved sessions, is long and sent whenever an

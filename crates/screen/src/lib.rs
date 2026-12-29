@@ -9,8 +9,8 @@ mod screen;
 
 pub use input::{KeyCode, KeyInput, Modifiers, MouseAction, MouseButton, MouseInput};
 pub use screen::{
-    Attrs, Cell, CellWidth, Color, Cursor, CursorShape, GridSize, Rgb, Screen, ScreenInfo,
-    ScrollPosition, TerminalColors,
+    Attrs, Cell, CellWidth, Color, Cursor, CursorShape, GridSize, PromptRows, Rgb, Screen,
+    ScreenInfo, ScrollPosition, TerminalColors,
 };
 
 /// Viewport scrolling.

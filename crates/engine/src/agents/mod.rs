@@ -22,7 +22,9 @@ mod changes;
 mod claude;
 mod codex;
 mod form;
+mod headings;
 mod opencode;
+mod prompts;
 mod question;
 mod saved;
 mod search_path;
@@ -120,6 +122,9 @@ pub(crate) trait Agent: Sync {
     fn asks_while_working(&self) -> bool {
         false
     }
+
+    /// How its prompts show in a terminal, and how it goes to one.
+    fn prompts(&self) -> &'static dyn term::Prompts;
 
     /// The key that stops its turn.
     fn interrupt(&self) -> KeyInput {

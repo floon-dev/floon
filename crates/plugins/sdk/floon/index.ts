@@ -39,7 +39,7 @@ export type Outcome = string | { message?: string; show?: Target; open?: string;
 /** What a command does. */
 type CommandHandler = (at: CommandTarget) => Outcome | Promise<Outcome>;
 /** These, as those that end with `.changed`, tell how things are, not what happened. */
-const STATES = ["workspace.activity", "workspace.overview", "agent.sessions"] as const;
+const STATES = ["workspace.activity", "workspace.focus", "workspace.overview", "agent.sessions"] as const;
 type State = Extract<keyof Events, `${string}.changed`> | (typeof STATES)[number];
 type Settings = Record<string, PluginValue | undefined>;
 
@@ -78,20 +78,60 @@ export interface Choice {
 /** A row of a list. */
 export interface Row {
   title: string;
+  /** How its title is meant: `quiet` for one that matters less than the others. */
+  tone?: PluginTone;
   /** More about it, less visible. */
   detail?: string;
+  /** How its detail is meant, where that says how the row stands: `busy`, `warning`. */
+  detail_tone?: PluginTone;
+  /** How much it is, at its end: "$1.80". */
+  amount?: string | { text: string; tone?: PluginTone };
   /** How it stands, shown as a sign before its title. */
   status?: PluginTone;
   /** How deep it stands in a tree: 0 or left out at the top, 1 below a row of that. */
   level?: number;
-  /** Whether what is in it shows, for a row with rows below it: its action has to open and close it. */
+  /** Whether what is in it shows, for a row with rows below it: its action has to open and close it, or `fold`. */
   expanded?: boolean;
+  /** What a click on its arrow, Right and Left do, for a row that does something else when chosen: open and close it. */
+  fold?: Action;
+  /** Opens as a card: while it is `expanded`, it stands out with the rows below it that belong to it. Its detail and amount are at the end. Chosen again, it closes, by its `fold`. */
+  card?: boolean;
+  /** All of what its title is short for, such as a message: a card shows it in place of the title. */
+  text?: string;
   /** What was printed, such as the end of a log, in lines below the row. */
   output?: string;
   /** What choosing the row does. */
   action?: Action;
   /** What else can be done with it, by what it is called: its menu. */
   actions?: Record<string, Action>;
+}
+/** Names what follows, up to the next heading. */
+export interface Heading {
+  type: "heading";
+  text: string;
+  /** More about it, less visible, such as how much there is: "18 prompts". */
+  detail?: string;
+  /** Whether what it names shows, in a frame while it does: with an arrow, and `action` has to change it. Without one it stays as it is. */
+  expanded?: boolean;
+  /** How what it names stands, as a dot after its text: for what is under way or needs the user while that does not show. */
+  status?: PluginTone;
+  /** How deep it stands: 1 for one that names a part of what the heading before it names. */
+  level?: number;
+  /** What choosing it does. */
+  action?: Action;
+}
+export interface List {
+  type: "list";
+  rows: Row[];
+  /** What to say when there are no rows. */
+  empty?: string;
+  /**
+   * For a list whose newest row is the last, as in a chat: the view begins at
+   * its end and stays there while rows come, until the user scrolls away.
+   * Says what the rows are of, such as the id of a session: with another one,
+   * the view begins at its end again. Counts for a view's last list.
+   */
+  follow?: string;
 }
 /** A row of a table, with a cell for each column. */
 export interface Cells {
@@ -114,8 +154,9 @@ export interface Point {
 }
 /** A part of what a view shows. */
 export type Block =
-  | Exclude<PluginBlock, { type: "list" | "table" | "buttons" | "filters" | "chart" }>
-  | { type: "list"; rows: Row[]; empty?: string }
+  | Exclude<PluginBlock, { type: "heading" | "list" | "table" | "buttons" | "filters" | "chart" }>
+  | Heading
+  | List
   | { type: "table"; columns: (string | { title: string; number?: boolean })[]; rows: Cells[] }
   | { type: "buttons"; buttons: Record<string, Action> }
   | { type: "chart"; series: string[]; points: Point[]; over_time?: boolean }
@@ -171,7 +212,11 @@ let subscribing = false;
 /** Settled once floon told what was subscribed to last. */
 let subscribed: Promise<void> = Promise.resolve();
 
+/** Whether floon runs this. In the plugin's own tests, nobody is there to talk to. */
+const isRun = process.env.FLOON_PLUGIN !== undefined;
+
 function say(message: object): void {
+  if (!isRun) return;
   process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
 }
 
@@ -427,7 +472,7 @@ async function tell(at: Open, { content, actions }: { content: PluginContent; ac
   at.actions = named;
   if (same) return;
   at.told = told;
-  const prefixed = JSON.parse(told, (key, value) => (key === "action" ? nameIn(value) : value)) as PluginContent;
+  const prefixed = JSON.parse(told, (key, value) => (key === "action" || key === "fold" ? nameIn(value) : value)) as PluginContent;
   const { view, project, apart } = at;
   await floon.call("ui.show", { view, project, apart, content: prefixed });
 }
@@ -451,9 +496,19 @@ function plain(block: Block, actions: Named): PluginBlock {
     ...(of.actions && { actions: menu(of.actions) }),
   });
   switch (block.type) {
+    case "heading": {
+      const { action, ...rest } = block;
+      return { ...rest, ...does({ action }) };
+    }
     case "list": {
       const { rows, ...rest } = block;
-      return { ...rest, rows: rows.map((row) => ({ ...row, ...does(row) })) as never };
+      const plainly = ({ amount, fold, ...row }: Row) => ({
+        ...row,
+        ...does(row),
+        ...(amount && { amount: typeof amount === "string" ? { text: amount } : amount }),
+        ...(fold && { fold: name(fold) }),
+      });
+      return { ...rest, rows: rows.map(plainly) as never };
     }
     case "table": {
       const columns = block.columns.map((column) => (typeof column === "string" ? { title: column } : column));
@@ -597,4 +652,4 @@ async function listen(): Promise<never> {
   process.exit(0);
 }
 
-void listen();
+if (isRun) void listen();

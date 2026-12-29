@@ -105,6 +105,7 @@ impl App {
             selection: self.selection.as_ref(),
             modal: self.modal(),
             spinner: spinner_frame(self.started.elapsed()),
+            glow: glow(self.started.elapsed()),
             now: views::unix_now(),
             sharing: &self.sharing,
             guest: &self.guest.state,
@@ -544,6 +545,14 @@ fn spinner_frame(elapsed: Duration) -> &'static str {
     let frames = crate::theme::symbols::SPINNER;
     let index = elapsed.as_millis() / SPINNER_FRAME.as_millis();
     frames[usize::try_from(index % frames.len() as u128).unwrap_or(0)]
+}
+
+/// How bright what breathes is after `elapsed`, from 0 to 1.
+fn glow(elapsed: Duration) -> f32 {
+    /// From one breath to the next, in seconds.
+    const BREATH: f32 = 2.4;
+    let through = elapsed.as_secs_f32() % BREATH / BREATH;
+    (1.0 - (through * std::f32::consts::TAU).cos()) / 2.0
 }
 
 /// Pixel size of one cell, if the outer terminal reports it.

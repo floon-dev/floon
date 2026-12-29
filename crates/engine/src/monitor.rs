@@ -190,6 +190,12 @@ impl Monitor {
         })
     }
 
+    /// When the agent that works on `session` started, in seconds since the
+    /// Unix epoch.
+    pub(crate) fn started(&self, session: &str) -> Option<u64> {
+        self.assigned.values().find(|assigned| assigned.id == session).map(|at| at.started)
+    }
+
     /// Forgets a pane whose terminal ended.
     pub(crate) fn forget(&mut self, pane: PaneId) {
         self.turns.forget(pane);

@@ -227,6 +227,17 @@ pub enum Command {
     /// only while floon keeps it.
     #[serde(rename = "agent.read_attachment")]
     ReadAttachment { file: String },
+    /// Scrolls the terminal of the agent in a pane so that one of the
+    /// user's prompts is at its top, or as far up as it goes, and answers
+    /// once it shows. Not found when the terminal has no such prompt (any
+    /// more).
+    #[serde(rename = "agent.show_prompt")]
+    ShowPrompt { pane: PaneId, prompt: PromptSought },
+    /// Ends what `agent.show_prompt` began in a pane while it takes long, as
+    /// `seeking` on its screen says: the terminal goes to its end. Does
+    /// nothing once the prompt shows.
+    #[serde(rename = "agent.stop_seeking")]
+    StopSeeking { pane: PaneId },
     /// Stops the turn of the agent in a pane, as the user would.
     #[serde(rename = "agent.interrupt")]
     Interrupt { pane: PaneId },
@@ -575,6 +586,8 @@ impl Command {
             | Self::Prompt { pane, .. }
             | Self::Answer { pane, .. }
             | Self::Interrupt { pane }
+            | Self::ShowPrompt { pane, .. }
+            | Self::StopSeeking { pane }
             | Self::SetSync { pane, .. }
             | Self::SyncNow { pane }
             | Self::Share { pane }
@@ -676,6 +689,29 @@ pub enum PaneInput {
     Resize(GridSize),
     /// Moves the viewport through the history.
     Scroll(Scroll),
+}
+
+/// One of the user's prompts in the terminal of an agent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptSought {
+    /// The one before the prompt shown last; the last one there is, when
+    /// the user did something else in the terminal since.
+    Previous,
+    /// The one after it; after the last, the end of the terminal.
+    Next,
+    /// The one that says `text`. Only its first few lines are compared, by
+    /// their letters and digits: agents show long prompts cut.
+    Said {
+        text: String,
+        /// How many later prompts say the same: the last one is meant when
+        /// it is 0.
+        #[serde(default)]
+        later: u32,
+        /// A heading in the answer to it, to go on to that.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        heading: Option<String>,
+    },
 }
 
 #[cfg(test)]

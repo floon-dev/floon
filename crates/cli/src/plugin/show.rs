@@ -140,8 +140,10 @@ fn choices(content: &PluginContent) -> Vec<(String, &str)> {
                 all.extend(options.map(|one| (one.title.clone(), &*one.action)));
             }
             PluginBlock::List { rows, .. } => {
-                for PluginRow { title, action, actions, .. } in rows {
+                for PluginRow { title, action, actions, fold, expanded, .. } in rows {
                     of_row(&mut all, title, action.as_deref(), actions);
+                    let does = if *expanded == Some(true) { "Close" } else { "Open" };
+                    all.extend(fold.as_deref().map(|fold| (format!("{title}{OF}{does}"), fold)));
                 }
             }
             PluginBlock::Table { rows, .. } => {
@@ -150,8 +152,10 @@ fn choices(content: &PluginContent) -> Vec<(String, &str)> {
                     of_row(&mut all, title, action.as_deref(), actions);
                 }
             }
-            PluginBlock::Heading { .. }
-            | PluginBlock::Text { .. }
+            PluginBlock::Heading { text, action, .. } => {
+                all.extend(action.as_deref().map(|action| (text.clone(), action)));
+            }
+            PluginBlock::Text { .. }
             | PluginBlock::Figures { .. }
             | PluginBlock::Chart { .. }
             | PluginBlock::Progress { .. } => {}
@@ -205,9 +209,19 @@ fn text(blocks: &[PluginBlock]) -> String {
             lines.push(String::new());
         }
         match block {
-            PluginBlock::Heading { text } => lines.push(format!("## {text}")),
+            PluginBlock::Heading { text, detail, expanded, status, level, action } => {
+                let text = if action.is_some() { format!("[{text}]") } else { text.clone() };
+                let detail = detail.as_ref().map(|detail| format!("  {detail}"));
+                let marks = "#".repeat(2 + usize::from(*level));
+                lines.push(format!(
+                    "{marks} {}{}{text}{}",
+                    arrow(*expanded),
+                    status.map_or("", sign),
+                    detail.unwrap_or_default()
+                ));
+            }
             PluginBlock::Text { text, tone } => lines.push(format!("{}{text}", sign(*tone))),
-            PluginBlock::List { rows, empty } => {
+            PluginBlock::List { rows, empty, .. } => {
                 if rows.is_empty() {
                     lines.extend(empty.clone());
                 }
@@ -236,15 +250,27 @@ fn text(blocks: &[PluginBlock]) -> String {
     lines.join("\n")
 }
 
+/// Whether what belongs to something shows, before its name.
+fn arrow(expanded: Option<bool>) -> &'static str {
+    match expanded {
+        Some(true) => "▾ ",
+        Some(false) => "▸ ",
+        None => "",
+    }
+}
+
 /// A row, and what was printed below it.
 fn row(row: &PluginRow) -> Vec<String> {
     let indent = "  ".repeat(row.level.into());
-    let arrow = row.expanded.map_or("", |expanded| if expanded { "▾ " } else { "▸ " });
+    let arrow = arrow(row.expanded);
     let title = if row.action.is_some() { format!("[{}]", row.title) } else { row.title.clone() };
-    let detail = row.detail.as_ref().map(|detail| format!("  {detail}")).unwrap_or_default();
+    let amount = row.amount.as_ref().map(|amount| amount.text.as_str());
+    let beside: Vec<&str> = row.detail.as_deref().into_iter().chain(amount).collect();
+    let detail =
+        if beside.is_empty() { String::new() } else { format!("  {}", beside.join(" · ")) };
     let sign = row.status.map_or("", sign);
     let line = format!("{indent}- {arrow}{sign}{title}{detail}{}", menu(&row.actions));
-    let output = row.output.iter().flat_map(|output| output.lines());
+    let output = row.text.iter().chain(&row.output).flat_map(|output| output.lines());
     [line].into_iter().chain(output.map(|line| format!("{indent}  | {line}"))).collect()
 }
 
@@ -330,7 +356,14 @@ mod tests {
     #[test]
     fn a_view_reads_as_text_and_what_is_in_it_is_chosen_by_title() {
         let blocks = vec![
-            PluginBlock::Heading { text: "Checks".into() },
+            PluginBlock::Heading {
+                text: "Checks".into(),
+                detail: None,
+                expanded: None,
+                status: None,
+                level: 0,
+                action: None,
+            },
             PluginBlock::List {
                 rows: vec![
                     PluginRow {
@@ -350,6 +383,7 @@ mod tests {
                     },
                 ],
                 empty: None,
+                follow: None,
             },
             PluginBlock::Table {
                 columns: vec![

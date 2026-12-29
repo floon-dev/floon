@@ -102,6 +102,11 @@ def answered(floon, word):
     return re.search(rf"^[^\w]*{word}\.?[^\w]*$", main_area(floon), re.M | re.I)
 
 
+def marked(floon, text):
+    """Whether the prompt `text` shows with its bar."""
+    return re.search(rf"▐\W*{re.escape(text[:20])}", main_area(floon))
+
+
 def main_area(floon):
     return "\n".join(line[29:116] for line in floon.screen().split("\n")[2:])
 
@@ -143,6 +148,13 @@ def agent(name):
             if name == "opencode":
                 f.key("Escape")
             f.until(lambda: not working(f), "interrupted", 20)
+            last = ASK if taken_back(f, name) else COUNT
+            f.key("C-Up")
+            f.until(lambda: marked(f, last), "the last prompt", 20)
+            f.key("C-Up")
+            f.until(lambda: marked(f, PONG if last == ASK else ASK), "the one before", 20)
+            f.key("C-Down")
+            f.until(lambda: marked(f, last), "the last one again", 20)
             f.quit()
             made = list({*made, *sessions(f)})
             if background:
@@ -158,6 +170,15 @@ def agent(name):
             if background:
                 f.cli("service", "stop", "--force")
             delete(f, made)
+
+
+def taken_back(floon, name):
+    """Whether the prompt COUNT is none any more: OpenCode and Claude take one
+    back if its answer did not begin, Claude into its field."""
+    shown = main_area(floon)
+    if name == "opencode":
+        return not re.search(r"^\W*1\W*$", shown, re.M)
+    return name == "claude" and re.search(r"─{20,}\W*❯\W*" + re.escape(COUNT[:30]), shown)
 
 
 def working(floon):

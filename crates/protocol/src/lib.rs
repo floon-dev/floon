@@ -57,7 +57,9 @@ pub use changes::{
     ChangeGroup, ChangeList, ChangeRow, ChangeRowKind, Check, Folds, Inclusion, RowKey,
     change_place,
 };
-pub use command::{Attachment, Command, MOST_NAMED, PaneInput, RequestId, ViewCommand};
+pub use command::{
+    Attachment, Command, MOST_NAMED, PaneInput, PromptSought, RequestId, ViewCommand,
+};
 pub use conversation::{
     Content, Conversation, ConversationUpdate, Entry, FileChange, Note, PromptFile, ToolState,
 };
@@ -87,8 +89,8 @@ pub use methods::{Method, method};
 pub use model::{PluginId, PluginPage, PluginView, SyncMode};
 pub use overview::{Overview, Summary};
 pub use plugin_ui::{
-    PluginAction, PluginAnswered, PluginAsks, PluginBlock, PluginCells, PluginChoice, PluginColumn,
-    PluginContent, PluginField, PluginFigure, PluginMark, PluginMarkAt, PluginPoint,
+    PluginAction, PluginAmount, PluginAnswered, PluginAsks, PluginBlock, PluginCells, PluginChoice,
+    PluginColumn, PluginContent, PluginField, PluginFigure, PluginMark, PluginMarkAt, PluginPoint,
     PluginQuestion, PluginRow, PluginSearch, PluginTone, PluginViewIn, ShownView, UiRequest,
 };
 pub use plugins::{
@@ -113,4 +115,4 @@ pub use updates::{Managed, UpdateProgress, UpdateRequest, Updates};
 pub use visits::{
     FloonId, Joining, Notice, Pairing, VisitRequest, VisitedFloon, Visits, WebAppHere,
 };
-pub use work::{SessionWork, WorkCommit, WorkStretch, WorkTokens};
+pub use work::{SessionWork, WorkBegun, WorkCommit, WorkStretch, WorkTokens};

@@ -92,12 +92,12 @@ impl Engine {
     }
 
     /// The agent that runs in `pane`.
-    fn agent_in(&self, pane: PaneId) -> Result<AgentKind, Failure> {
+    pub(crate) fn agent_in(&self, pane: PaneId) -> Result<AgentKind, Failure> {
         let agent = self.activity.pane(pane).and_then(|activity| activity.agent.as_ref());
         agent.map(|agent| agent.kind).ok_or_else(no_agent)
     }
 }
 
-fn no_agent() -> Failure {
+pub(crate) fn no_agent() -> Failure {
     Failure::new(ErrorCode::NoAgent, "No agent runs there")
 }

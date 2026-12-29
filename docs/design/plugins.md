@@ -269,6 +269,35 @@ How blocks go to and fro:
   colours. Those follow the place of a series, so that one keeps its colour
   from chart to chart. Neighbours differ for the colour blind too, on dark
   and light backgrounds (`Theme::series`).
+- **A row says how much it is apart from its details** (`amount`), so amounts
+  line up and stay whole where a detail has no room.
+- **A title and a detail have a tone each** (`tone`, `detail_tone`), so a long
+  list can be read at a glance. What is under way in it breathes: a faint
+  background comes and goes (`Theme::glow_band`), where the theme cannot mix
+  one only a dot. A spinner would draw the eyes to it, and another place
+  already shows one for the same agent.
+- **Where a view is scrolled to is the interface's to know,** so following the
+  end of a list is too: the plugin only says that its newest row is the last
+  (`follow`). It ends when the user scrolls away, not when a row further up
+  opens a line.
+- **What narrows a view down stays at its top** while the rest scrolls, unless
+  that would leave it less than two thirds of the height.
+- **How strong a line is says how much it parts.** What is open stands in a
+  frame, with a blank line around it; what is closed is a line with its name;
+  within a frame, thinner lines part it. A blank line there would part more than
+  the frame does, so there is none.
+- **What is chosen is what is open.** A row that opens as a card has no second
+  mark for being chosen: the plugin opens it as it is chosen, and the interface
+  asks to close it once the user goes on, or clicks it again. So it needs no
+  arrow, and what was closed with the mouse is no longer marked: with the keys
+  it is, to show where they are.
+- **What stands before amounts ends in one column,** in all lists of a view and
+  in what is open. For that a card has no button for its menu, either: a right
+  click opens it.
+- **At its top a list stays there** when something opens. Further down, what the
+  user chose stays where it is instead, and what is above it moves.
+- **A panel can go with the terminal the user looks at** (`workspace.focus`).
+  It is the one of floon's own window: a phone looks at something else.
 - **What is typed shows at once,** drawn by the interface, which asks the plugin
   for one text at a time and then for the latest. So a slow plugin never
   holds up a key, and no texts queue up. What the plugin says the field

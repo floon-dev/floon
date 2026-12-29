@@ -11,6 +11,7 @@
 //! conversations are there too ([`conversation`]).
 
 mod conversation;
+mod prompts;
 mod saved;
 mod work;
 
@@ -47,6 +48,10 @@ impl Agent for OpenCode {
 
     fn program(&self) -> &'static str {
         "opencode"
+    }
+
+    fn prompts(&self) -> &'static dyn term::Prompts {
+        &prompts::OpenCodePrompts
     }
 
     fn start_with(&self, prompt: &str) -> String {

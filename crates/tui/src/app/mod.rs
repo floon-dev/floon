@@ -15,6 +15,7 @@ mod perform;
 mod plugin_ui;
 mod plugins;
 mod plugins_dialog;
+mod prompts;
 mod requests;
 mod share;
 mod sidebars;
@@ -296,6 +297,9 @@ struct App {
     tab_keys: TabKeys,
     /// Move between split terminals.
     focus_keys: FocusKeys,
+    prompt_keys: prompts::PromptKeys,
+    /// The request for a prompt made last.
+    prompt_asked: Option<RequestId>,
     /// Show or hide the left panel, the right one, both.
     panel_keys: PanelKeys,
     /// Shows or hides the screenshots.
@@ -430,6 +434,7 @@ impl App {
         let panel_keys = PanelKeys::of(&options.config.keys);
         let tab_keys = TabKeys::of(&options.config.keys);
         let focus_keys = FocusKeys::of(&options.config.keys);
+        let prompt_keys = prompts::PromptKeys::of(&options.config.keys);
         let screenshots_key = parse_binding(&options.config.keys.screenshots);
         let phone_key = parse_binding(&options.config.keys.phone);
         let commands_key = parse_binding(&options.config.keys.plugin_commands);
@@ -454,6 +459,8 @@ impl App {
             switch_key,
             tab_keys,
             focus_keys,
+            prompt_keys,
+            prompt_asked: None,
             panel_keys,
             screenshots_key,
             phone_key,
@@ -650,6 +657,7 @@ impl App {
             || self.connection_dialog.as_ref().is_some_and(ConnectionDialog::is_busy)
             || self.plugins_dialog.as_ref().is_some_and(PluginsDialog::is_busy)
             || self.updates.busy()
+            || self.seeking_pane().is_some()
             || self.mark_spins()
     }
 
@@ -803,6 +811,7 @@ impl App {
             // this interface has already; conversations are for apps that
             // show agents as a chat.
             Event::Overview { .. }
+            | Event::Focus { .. }
             | Event::Conversation { .. }
             // For guests' clients only.
             | Event::Shared { .. }
@@ -880,6 +889,9 @@ impl App {
             return true;
         }
         if self.on_plugins_failure(request, &failure) {
+            return true;
+        }
+        if self.on_no_prompt(request, &failure) {
             return true;
         }
         self.git_failed(request);
@@ -1008,6 +1020,7 @@ impl App {
                 self.panel_keys = PanelKeys::of(&config.keys);
                 self.tab_keys = TabKeys::of(&config.keys);
                 self.focus_keys = FocusKeys::of(&config.keys);
+                self.prompt_keys = prompts::PromptKeys::of(&config.keys);
                 self.screenshots_key = parse_binding(&config.keys.screenshots);
                 self.phone_key = parse_binding(&config.keys.phone);
                 self.commands_key = parse_binding(&config.keys.plugin_commands);

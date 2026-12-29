@@ -130,6 +130,14 @@ pub struct KeyConfig {
     pub focus_right: String,
     pub focus_up: String,
     pub focus_down: String,
+    /// Scrolls an agent's terminal to your last prompt, to read the answer
+    /// from its beginning, e.g. `"ctrl+up"`; pressed again, to the prompt
+    /// before. In other terminals the key goes to the program. Empty
+    /// disables the shortcut.
+    pub previous_prompt: String,
+    /// Scrolls on to the prompt after that, and after the last one to the
+    /// end, e.g. `"ctrl+down"`. Empty disables the shortcut.
+    pub next_prompt: String,
     /// Shows or hides the left sidebar, e.g. `"ctrl+shift+left"`. Empty disables
     /// the shortcut.
     pub toggle_left: String,
@@ -158,6 +166,8 @@ pub struct KeyConfig {
     pub plugins: BTreeMap<String, String>,
 }
 
+const MACOS: bool = cfg!(target_os = "macos");
+
 impl Default for KeyConfig {
     fn default() -> Self {
         Self {
@@ -171,6 +181,9 @@ impl Default for KeyConfig {
             focus_right: "alt+right".into(),
             focus_up: "alt+up".into(),
             focus_down: "alt+down".into(),
+            // macOS keeps Ctrl+arrows for itself.
+            previous_prompt: if MACOS { "alt+shift+up" } else { "ctrl+up" }.into(),
+            next_prompt: if MACOS { "alt+shift+down" } else { "ctrl+down" }.into(),
             toggle_left: "ctrl+shift+left".into(),
             toggle_right: "ctrl+shift+right".into(),
             toggle_sides: "ctrl+shift+up".into(),
