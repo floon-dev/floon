@@ -12,6 +12,7 @@ import {
   type Pane,
   type PluginBlock,
   type PluginContent,
+  type PluginIcon,
   type PluginMark,
   type PluginQuestion,
   type PluginTone,
@@ -61,7 +62,7 @@ export interface Search {
   text: string;
   /** What it is for, while empty: "Search tasks". */
   hint?: string;
-  /** How much was found: "12 of 75". */
+  /** How much was found: "12 of 75", or how much there is while nothing is looked for. */
   found?: string;
   /** Called with what the user typed, as they type. */
   action: (text: string) => Outcome | Promise<Outcome>;
@@ -109,6 +110,8 @@ export interface Row {
 export interface Heading {
   type: "heading";
   text: string;
+  /** Before the text, for what the view as a whole is about: the text then stands out, as in floon's own tabs. */
+  icon?: PluginIcon;
   /** More about it, less visible, such as how much there is: "18 prompts". */
   detail?: string;
   /** Whether what it names shows, in a frame while it does: with an arrow, and `action` has to change it. Without one it stays as it is. */

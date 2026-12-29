@@ -169,6 +169,10 @@ pub struct View {
     plugin_panel: Option<PluginView>,
     #[serde(flatten)]
     sidebars: Sidebars,
+    /// The tabs the sidebars showed when the user went from a project to
+    /// another: they show again once the user is back.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    left_open: BTreeMap<ProjectId, Vec<PanelTab>>,
     /// What the user used of plugins, the latest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     plugin_uses: Vec<PluginUse>,
@@ -198,6 +202,7 @@ impl Default for View {
             tool: Tool::default(),
             plugin_panel: None,
             sidebars: Sidebars::default(),
+            left_open: BTreeMap::new(),
             plugin_uses: Vec::new(),
             folders: BTreeMap::new(),
             hiding: false,
@@ -220,10 +225,15 @@ impl<'de> Deserialize<'de> for View {
     }
 }
 
+/// Room for the names of the tabs it has at first, with all their buttons.
+const RIGHT_SIZE: u16 = 38;
+/// What it was before one of the names got longer.
+const NARROWER_RIGHT_SIZE: u16 = 32;
+
 fn default_panels() -> Vec<Panel> {
     vec![
         Panel { kind: PanelKind::Left, side: Side::Left, size: 28, visible: true },
-        Panel { kind: PanelKind::Right, side: Side::Right, size: 32, visible: true },
+        Panel { kind: PanelKind::Right, side: Side::Right, size: RIGHT_SIZE, visible: true },
     ]
 }
 
@@ -532,8 +542,33 @@ impl View {
     pub fn select_project(&mut self, workspace: &Workspace, id: ProjectId) -> Result<()> {
         let project = workspace.project(id).ok_or(Error::ProjectNotFound(id))?;
         self.unhide(workspace, project);
-        self.active_project = Some(id);
+        self.go_to(workspace, id);
         Ok(())
+    }
+
+    /// Shows `project`, with the tabs in the sidebars it was left with; one
+    /// not seen before keeps those that show.
+    fn go_to(&mut self, workspace: &Workspace, project: ProjectId) {
+        let from = self.active_project(workspace).map(|project| project.id);
+        self.active_project = Some(project);
+        if from == Some(project) {
+            return;
+        }
+        if let Some(from) = from {
+            self.left_open.insert(from, self.sidebars.shown().cloned().collect());
+        }
+        self.show_left_open(project);
+    }
+
+    /// Shows the tabs `project` was left with, those that are still there.
+    /// The projects stay where they show: the user goes through them.
+    fn show_left_open(&mut self, project: ProjectId) {
+        for tab in self.left_open.get(&project).cloned().unwrap_or_default() {
+            let shown = self.sidebars.sidebar_of(&tab).map(|panel| self.sidebars.shown_in(panel));
+            if shown.is_some_and(|shown| shown != Some(&PanelTab::Projects)) {
+                self.show_within_sidebar(tab);
+            }
+        }
     }
 
     /// Shows the hidden projects if `project` is one: what is selected
@@ -548,7 +583,7 @@ impl View {
     pub fn select_tab(&mut self, workspace: &Workspace, id: TabId) -> Result<()> {
         let (project, _) = workspace.find_tab(id).ok_or(Error::TabNotFound(id))?;
         self.unhide(workspace, project);
-        self.active_project = Some(project.id);
+        self.go_to(workspace, project.id);
         self.active_tabs.insert(project.id, id);
         let recent = self.recent_tabs.entry(project.id).or_default();
         recent.retain(|tab| *tab != id);
@@ -561,7 +596,7 @@ impl View {
     pub fn preview_tab(&mut self, workspace: &Workspace, id: TabId) -> Result<()> {
         let (project, _) = workspace.find_tab(id).ok_or(Error::TabNotFound(id))?;
         self.unhide(workspace, project);
-        self.active_project = Some(project.id);
+        self.go_to(workspace, project.id);
         self.active_tabs.insert(project.id, id);
         Ok(())
     }
@@ -667,6 +702,9 @@ impl View {
             let old: Vec<_> = before.projects.iter().map(|project| project.id).collect();
             self.active_project =
                 neighbour(&old, shown, Prefer::Before, |id| after.project(id).is_some());
+            if let Some(project) = self.active_project {
+                self.show_left_open(project);
+            }
         }
         for project in &after.projects {
             let Some(shown) = self.active_tabs.get(&project.id).copied() else { continue };
@@ -724,6 +762,7 @@ impl View {
             !panes.is_empty()
         });
         self.collapsed.retain(|project| workspace.project(*project).is_some());
+        self.left_open.retain(|project, _| workspace.project(*project).is_some());
         if !workspace.panes().any(|pane| pane.wide) {
             self.beside_wide.clear();
         }
@@ -745,6 +784,11 @@ impl View {
         for panel in default_panels() {
             if self.panel(panel.kind).is_none() {
                 self.panels.push(panel);
+            }
+        }
+        for panel in &mut self.panels {
+            if panel.kind == PanelKind::Right && panel.size == NARROWER_RIGHT_SIZE {
+                panel.size = RIGHT_SIZE;
             }
         }
         if self.sidebars.are_unknown() {
@@ -965,6 +1009,17 @@ mod tests {
         )
         .unwrap();
         assert_eq!(old.kind, PanelKind::Right);
+    }
+
+    #[test]
+    fn a_right_sidebar_nobody_resized_has_room_for_its_tabs() {
+        let read = |size: u16| {
+            let mut view = View::default();
+            view.panels.iter_mut().find(|p| p.kind == PanelKind::Right).unwrap().size = size;
+            let view: View = serde_json::from_str(&serde_json::to_string(&view).unwrap()).unwrap();
+            view.panel(PanelKind::Right).unwrap().size
+        };
+        assert_eq!([NARROWER_RIGHT_SIZE, 30, 42].map(read), [RIGHT_SIZE, 30, 42]);
     }
 
     #[test]

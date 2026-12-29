@@ -199,7 +199,7 @@ def measure():
     for _ in range(8):
         begun = time.perf_counter()
         terminal = start()
-        terminal.see("PROJECTS")
+        terminal.see("Projects")
         starts.append((time.perf_counter() - begun) * 1000)
         terminal.see("project$")
         prompts.append((time.perf_counter() - begun) * 1000)
@@ -260,7 +260,7 @@ def measure():
             time.sleep(0.02)
     keep("tab switched, ms", switches)
 
-    terminal.click(terminal.find(" DB "))
+    terminal.click(terminal.find(" Database "))
     terminal.see("big ")
     terminal.settle(0.5)
     x, y = next((line.index("big"), y) for y, line in enumerate(terminal.lines()) if "▦ big" in line)

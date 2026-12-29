@@ -406,8 +406,8 @@ mod tests {
         assert_eq!(sidebar.card, Rect::new(1, 1, 28, 38));
         assert_eq!(sidebar.inner, Rect::new(2, 2, 26, 36));
         let tools = layout.panel(PanelKind::Right).unwrap();
-        assert_eq!(tools.card, Rect::new(87, 1, 32, 38));
-        assert_eq!(layout.tab_card, Rect::new(30, 1, 56, 38));
+        assert_eq!(tools.card, Rect::new(81, 1, 38, 38));
+        assert_eq!(layout.tab_card, Rect::new(30, 1, 50, 38));
         assert_eq!(layout.main, card_inner(layout.tab_card));
         let (a, b) = (layout.pane(first).unwrap(), layout.pane(second).unwrap());
         let divider = &layout.dividers[0];

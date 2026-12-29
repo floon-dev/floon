@@ -212,7 +212,6 @@ pub fn render_field(
         count: count.as_deref(),
         typing,
         hit: Hit::FileSearch,
-        idle: None,
         outside: ctx.theme.bar_color(),
     };
     search.cursor = field.render(row, buf, ctx, hits);
@@ -229,13 +228,14 @@ pub struct SearchField<'a> {
     /// Whether it has the keys.
     pub typing: bool,
     pub hit: Hit,
-    /// How it looks while empty; none for the ground it is on.
-    pub idle: Option<Style>,
     /// The color of the ground.
     pub outside: Color,
 }
 
 impl SearchField<'_> {
+    /// Columns of the icon and of the margins, which the text does not get.
+    pub const AROUND: u16 = 4;
+
     /// Draws it on `row`; returns where its cursor is while it has the
     /// keys.
     pub fn render(
@@ -249,13 +249,11 @@ impl SearchField<'_> {
             fill_rounded(buf, row, ctx.theme.active, self.outside);
         } else if ctx.hovered(self.hit) {
             fill_rounded(buf, row, ctx.theme.hover, self.outside);
-        } else if let Some(style) = self.idle {
-            fill_rounded(buf, row, style, self.outside);
         }
         hits.add(row, self.hit);
         let right = row.right().saturating_sub(1);
         put(buf, row.x + 1, row.y, ctx.theme.icons.search, ctx.theme.muted, right);
-        let text = Rect { x: row.x + 3, width: row.width.saturating_sub(4), ..row };
+        let text = Rect { x: row.x + 3, width: row.width.saturating_sub(Self::AROUND), ..row };
         let count_width = self.count.map_or(0, |count| text_width(count) + 1);
         if let Some(count) = self.count {
             let x = text.right().saturating_sub(text_width(count));

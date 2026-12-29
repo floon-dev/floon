@@ -54,6 +54,7 @@ async fn shown(plugins: &mut PluginServer) -> BTreeSet<PluginViewIn> {
 fn says(text: &str) -> PluginContent {
     PluginContent::Blocks(vec![PluginBlock::Heading {
         text: text.into(),
+        icon: None,
         detail: None,
         expanded: None,
         status: None,

@@ -639,7 +639,7 @@ def trouble():
         f.see("Row 0 of")
         f.click("project$")
         quick("show")
-        f.click("FILES")
+        f.click("Files")
         f.gone("Row 0 of")
         f.click("project$")
         goes("hang")
@@ -934,7 +934,7 @@ def panel():
         f.type("me/shop")
         time.sleep(0.6)
         f.key("Enter")
-        f.see("ME/SHOP", "✗ Fix the", "Start faster", "#50 ada")
+        f.see("me/shop", "✗ Fix the", "Start faster", "#50 ada")
         # On the project, and apart.
         f.see("1 failed", "20 pulls")
         # The same without a window, for those who make one.
@@ -944,7 +944,7 @@ def panel():
         f.plugin("show", "pull-requests", "list", "--choose", "Nothing", code=1)
         f.gone("Which repository?")
         # Only what shows is fetched, page by page.
-        f.click("ME/SHOP")
+        f.click("me/shop")
         f.key("End")
         f.see("Show more")
         f.key("Left", "Left", "Enter")
@@ -952,10 +952,10 @@ def panel():
         # The keys go through the rows, and Enter unfolds one.
         f.key("Home", "Enter")
         f.key("End")
-        f.see("CHECKS OF #50", "tests", "failure", "success")
+        f.see("Checks of #50", "tests", "failure", "success")
         f.key("Home", "Enter")
         f.key("End")
-        f.gone("CHECKS OF #50")
+        f.gone("Checks of #50")
         # A menu, and a question; what fails is said.
         f.key("Home", "Space")
         f.see("Merge…")
@@ -982,33 +982,33 @@ def panel():
         f.gone("Fix the")
         f.gone("1 failed")
         # Esc gives the keys back to the terminal.
-        f.click("ME/SHOP")
+        f.click("me/shop")
         f.key("Escape")
         f.run("echo typed-$((1+1))")
         f.see("typed-2")
         # It says what went wrong, and goes on once it can.
         github.limited = True
-        f.click("ME/SHOP")
+        f.click("me/shop")
         f.key("End")
         f.click("Refresh")
         f.see("limit is reached")
         # Hidden, it asks for nothing; another tool comes back at once.
-        f.click("FILES")
+        f.click("Files")
         f.gone("limit is reached")
         github.limited = False
         asked = len(github.asked)
-        f.click("PULLS", within=(115, 150))
+        f.click("Pulls", within=(112, 150))
         f.see("limit is reached")
         f.plugin("restart", "pull-requests")
-        f.see("ME/SHOP")
+        f.see("me/shop")
         assert len(github.asked) > asked
         # Turned off, its panel and marks are gone, and Files shows.
         f.plugin("disable", "pull-requests")
-        f.gone("PULLS")
+        f.gone("Pulls")
         f.see("Search files")
         f.gone("20 pulls")
         f.plugin("enable", "pull-requests")
-        f.see("PULLS", "ME/SHOP", "20 pulls")
+        f.see("Pulls", "me/shop", "20 pulls")
         # Once it stays off, that is said where it showed.
         (folder / "main.ts").write_text("import 'floon'; process.exit(3);")
         f.see("does not run", timeout=40)
@@ -1076,16 +1076,16 @@ def account():
         assert host.asked[-1] == ("GET", f"/checks/{head}", True)
         # The sign of the commit, in the git panel and the history, leads to
         # the plugin's panel.
-        f.click("GIT")
-        f.see("✗ 1 failed", "⑂ main")
+        f.click("Git")
+        f.see("⑂ main ↑2 ✗")
         f.click("↺")
         f.see(f"{head[:7]} ✗ Second")
         f.click("✗ Second")
-        f.gone("HISTORY")
+        f.gone("History")
         f.see("Signed in", "assertion failed", "✓ lint")
         # On the project there is the sign alone, which leads there too, and
         # says more when pointed at.
-        f.click("FILES")
+        f.click("Files")
         f.gone("Signed in")
         x, y = f.wait_at("✗", within=(0, 30))
         f.mouse(35, x, y)
@@ -1140,7 +1140,7 @@ def page():
         f.type("open tasks")
         f.see("Open Tasks")
         f.key("Enter")
-        f.see("TO DO (0)", "New task")
+        f.see("To do (0)", "New task")
         f.is_("task-board", "running")
         f.key("Down", "Enter")
         f.see("New task", "Lane", "Hours")
@@ -1153,7 +1153,7 @@ def page():
         f.key("BSpace")
         f.type("3")
         f.key("Tab", "Space", "Enter")
-        f.see("DOING (1)", "! Write the guide", "3 h")
+        f.see("Doing (1)", "! Write the guide", "3 h")
         # Its command, for the project of the terminal.
         f.click("1 tasks", within=(0, 40), button=2)
         f.click("Plugins…")
@@ -1163,11 +1163,11 @@ def page():
         time.sleep(0.6)
         f.type("Ship it")
         f.key("Enter")
-        f.see("TO DO (1)", "Ship it", "2 tasks")
+        f.see("To do (1)", "Ship it", "2 tasks")
         # A row's menu moves it.
         f.click("Ship it", button=2)
         f.click("Move to Doing")
-        f.see("DOING (2)", "TO DO (0)")
+        f.see("Doing (2)", "To do (0)")
         # Cancelled, nothing changes.
         f.click("Ship it")
         f.see("Change the task")
@@ -1177,24 +1177,24 @@ def page():
         # A terminal beside it, from its menu, and back.
         f.click("Ship it", button=2)
         f.click("Write notes")
-        f.gone("DOING (2)")
+        f.gone("Doing (2)")
         f.see("notes-3", "Notes 2")
         # It has all the room, until it is left.
-        assert "FILES" not in f.screen()
+        assert "Files" not in f.screen()
         f.run("to the shop")
         f.until(lambda: (f.project / "notes-2.md").exists() and "shop" in (f.project / "notes-2.md").read_text(), "noted")
         f.key("C-c")
         f.gone("Notes 2")
-        f.see("FILES")
+        f.see("Files")
         f.click("Tasks", within=(40, 200))
-        f.see("DOING (2)")
+        f.see("Doing (2)")
         # It is there after a restart, with its tasks.
         f.quit()
         f.start()
-        f.see("DOING (2)", "Ship it", timeout=20)
+        f.see("Doing (2)", "Ship it", timeout=20)
         # The tab closes as others do.
         f.key("M-w")
-        f.gone("DOING (2)")
+        f.gone("Doing (2)")
         f.quit()
 
 
@@ -1386,33 +1386,33 @@ def tabs():
                 f'await floon.marks([{{ text: "spoken {n}", tone: "{["good", "bad", "plain"][n]}" }}]);\n'
                 f'floon.view("list", async () => [{{ type: "text", text: "This is {n}" }}]);\n')
             f.plugin("add", folder, "--yes")
-        f.see("project$", "FILES", "GIT", "DB")
+        f.see("project$", "Files", "Git", "Database")
         bar = lambda: f.screen().rstrip("\n").split("\n")[-1]
         top = lambda: f.screen().split("\n")[1].split("╭")[-1]
         # Of three messages the one that matters, and no tab nobody asked for.
         f.see("spoken 1")
         assert "spoken 0" not in bar() and "spoken 2" not in bar(), bar()
-        assert "SAY" not in top(), top()
-        arrow = lambda: f.click("▾", within=(115, 150))
+        assert "Say" not in top(), top()
+        arrow = lambda: f.click("▾", within=(112, 150))
         row = lambda text: next(y for x, y in f.find(text) if y > 2)
         # Database goes, a plugin's comes.
         arrow()
         # Few enough to see at a glance: no search field yet.
         f.see("Hidden", "Say1  Says 1", "Drag tabs to arrange them")
         assert "Search tabs" not in f.screen(), f.screen()
-        f.until(lambda: row("Projects") < row("Files") < row("DB") < row("Hidden") < row("Say1"), "each in its place")
+        f.until(lambda: row("Projects") < row("Files") < row("Database") < row("Hidden") < row("Say1"), "each in its place")
         # The cross of a row hides its tab, and the list stays.
-        x, y = next(at for at in f.find("DB") if at[1] > 2)
+        x, y = next(at for at in f.find("Database") if at[1] > 2)
         f.mouse(35, x, y)
         time.sleep(0.2)
         cross = next(at for at in f.find("×") if at[1] == y)
         f.mouse(0, *cross)
         f.mouse(0, *cross, end="m")
-        f.until(lambda: row("Hidden") < row("DB"), "DB among the hidden ones")
+        f.until(lambda: row("Hidden") < row("Database"), "DB among the hidden ones")
         f.click("Say1  Says 1")
         f.see("This is 1")
         f.gone("Hidden")
-        assert "DB" not in top() and "SAY1" in top(), top()
+        assert "Database" not in top() and "Say1" in top(), top()
         # What is opened stays, whatever is opened after it.
         for n in (0, 2):
             f.key("M-x")
@@ -1421,7 +1421,7 @@ def tabs():
             f.see(f"This is {n}")
         arrow()
         f.see("Hidden")
-        assert max(row(f"Say{n}") for n in range(3)) < row("Hidden") < row("DB"), f.screen()
+        assert max(row(f"Say{n}") for n in range(3)) < row("Hidden") < row("Database"), f.screen()
         # What was found is lit, wherever the pointer rests; Del hides it.
         x, y = f.wait_at("Say1  Says 1")
         f.mouse(35, x, y)
@@ -1431,15 +1431,15 @@ def tabs():
         f.see("Hidden")
         f.key("Escape")
         f.gone("Hidden")
-        f.see("SAY2")
-        f.click("SAY2", button=2)
+        f.see("Say2")
+        f.click("Say2", button=2)
         f.see("Move to the left sidebar")
         f.click("Hide this tab")
-        f.gone("SAY2")
+        f.gone("Say2")
         f.quit()
         f.start()
-        f.see("project$", "SAY1")
-        assert "DB" not in top() and "FILES" in top(), top()
+        f.see("project$", "Say1")
+        assert "Database" not in top() and "Files" in top(), top()
         # What was opened last comes first in the list.
         f.key("M-x")
         f.see("Recent", "Open Say2")
@@ -1447,9 +1447,9 @@ def tabs():
         f.gone("Recent")
         # Devices and joining are one dialog.
         f.click("Connect")
-        f.see("YOUR DEVICES", "GOT A LINK?")
+        f.see("Your devices", "Got a link?")
         f.key("Escape")
-        f.gone("YOUR DEVICES")
+        f.gone("Your devices")
         f.quit()
 
 
@@ -1458,13 +1458,13 @@ def sidebars():
     menu; and stays there. A sidebar without tabs stays too, folded."""
     with Plugins("sidebar-tabs") as f:
         f.start()
-        f.see("project$", "PROJECTS", "FILES", "GIT", "DB")
+        f.see("project$", "Projects", "Files", "Git", "Database")
         top = lambda: f.screen().split("\n")[1]
-        left, right = (lambda: top()[:28]), (lambda: top()[112:])
+        left, right = (lambda: top()[:28]), (lambda: top()[111:])
         in_order = lambda text, *names: [text.find(n) for n in names] == sorted(text.find(n) for n in names) and all(n in text for n in names)
 
         def drag(text, to, drop=True):
-            x, y = next(at for at in f.find(text) if at[1] == f.find("PROJECTS")[0][1] or at[1] <= 2)
+            x, y = next(at for at in f.find(text) if at[1] == f.find("Projects")[0][1] or at[1] <= 2)
             f.mouse(0, x + 1, y)
             f.mouse(32, x + 5, y + 1)
             f.mouse(32, *to)
@@ -1472,26 +1472,26 @@ def sidebars():
                 f.mouse(0, *to, end="m")
 
         # In its sidebar: to the front.
-        x, y = f.find("FILES")[0]
-        drag("DB", (x, y))
-        f.until(lambda: in_order(right(), "DB", "FILES", "GIT"), "DB first")
+        x, y = f.find("Files")[0]
+        drag("Database", (x, y))
+        f.until(lambda: in_order(right(), "Database", "Files", "Git"), "DB first")
         # To the other one; both show something then.
-        drag("FILES", (20, 10))
-        f.until(lambda: in_order(left(), "PROJECTS", "FILES") and "FILES" not in right(), "Files on the left")
+        drag("Files", (20, 10))
+        f.until(lambda: in_order(left(), "Projects", "Files") and "Files" not in right(), "Files on the left")
         # Esc leaves it where it was.
-        drag("GIT", (20, 10), drop=False)
+        drag("Git", (20, 10), drop=False)
         f.key("Escape")
         f.mouse(0, 20, 10, end="m")
         time.sleep(0.4)
-        assert "GIT" in right() and "GIT" not in left(), top()
+        assert "Git" in right() and "Git" not in left(), top()
         # The last ones go too, and the sidebar folds.
-        for name in ("GIT", "DB"):
+        for name in ("Git", "Database"):
             f.click(name, button=2)
             f.click("Move to the left sidebar")
             f.gone("Move to the left sidebar")
         # It got as wide as its tabs need.
-        f.until(lambda: in_order(top()[:36], "PROJECTS", "FILES", "GIT", "DB"), "all four on the left")
-        f.until(lambda: "GIT" not in right() and "DB" not in right(), "nothing on the right")
+        f.until(lambda: in_order(top()[:50], "Projects", "Files", "Git", "Database"), "all four on the left")
+        f.until(lambda: "Git" not in right() and "Database" not in right(), "nothing on the right")
         strip = lambda: f.screen().split("\n")[1].rstrip()[-3:]
         f.until(lambda: strip() == "╭─╮", "its strip")
         # It opens all the same, and says how to fill it.
@@ -1504,32 +1504,32 @@ def sidebars():
         # Not after a restart; the strip is there.
         f.quit()
         f.start()
-        f.see("project$", "PROJECTS")
+        f.see("project$", "Projects")
         assert "No tabs here" not in f.screen() and strip() == "╭─╮", f.screen()
         # Both hidden, both have their strip, and the key brings back what
         # there is.
         f.key("C-S-Up")
-        f.gone("PROJECTS")
+        f.gone("Projects")
         assert strip() == "╭─╮" and f.screen().split("\n")[1].lstrip()[:3] == "╭─╮", f.screen()
         f.key("C-S-Up")
-        f.see("PROJECTS")
+        f.see("Projects")
         assert strip() == "╭─╮", f.screen()
         # A tab is let go at the strip, and nothing covers the terminal.
-        f.click("PROJECTS")
-        drag("PROJECTS", (140, 30), drop=False)
+        f.click("Projects")
+        drag("Projects", (140, 30), drop=False)
         f.see("right sidebar")
         f.mouse(0, 140, 30, end="m")
-        f.until(lambda: "PROJECTS" in right(), "the projects on the right")
+        f.until(lambda: "Projects" in right(), "the projects on the right")
         # And back to the front.
-        x, y = f.find("FILES")[0]
-        drag("PROJECTS", (x, y))
-        f.until(lambda: left().lstrip(" ╭").startswith("PROJECTS"), "the projects first")
+        x, y = f.find("Files")[0]
+        drag("Projects", (x, y))
+        f.until(lambda: left().lstrip(" ╭").startswith("Projects"), "the projects first")
         f.quit()
         f.start()
         f.see("project$")
-        f.until(lambda: left().lstrip(" ╭").startswith("PROJECTS"), "the same after a restart")
+        f.until(lambda: left().lstrip(" ╭").startswith("Projects"), "the same after a restart")
         # The projects can go as well, and every other: that stays too.
-        for name in ("PROJECTS", "FILES", "GIT", "DB"):
+        for name in ("Projects", "Files", "Git", "Database"):
             f.click(name, button=2)
             f.click("Hide this tab")
             f.gone("Hide this tab")
@@ -1542,7 +1542,7 @@ def sidebars():
         f.key("C-S-Left")
         f.click("Open a tab")
         f.click("Projects")
-        f.until(lambda: "PROJECTS" in left(), "the projects again")
+        f.until(lambda: "Projects" in left(), "the projects again")
         f.quit()
 
 
@@ -1662,7 +1662,7 @@ def service():
         time.sleep(0.6)
         f.type("Kept")
         f.key("Enter")
-        f.see("TO DO (1)", "Kept")
+        f.see("To do (1)", "Kept")
         # A question outlives the window it was asked in.
         f.click("New task")
         f.see("Hours")
@@ -1672,12 +1672,12 @@ def service():
         time.sleep(0.6)
         f.type("Asked before")
         f.key("Enter")
-        f.see("TO DO (2)", "Asked before")
+        f.see("To do (2)", "Asked before")
         f.quit()
         f.is_("task-board", "waiting", timeout=45)
         assert not ours(folder)
         open_window()
-        f.see("TO DO (2)", "Kept")
+        f.see("To do (2)", "Kept")
         f.quit()
 
 
@@ -1719,7 +1719,7 @@ def agent(name):
     ntfy = Ntfy()
     with Plugins(f"plugin-{name}", real_home=True) as f:
         f.start()
-        f.see("NEEDS YOU")
+        f.see("No agent needs you")
         notifiers(f, ntfy)
         try:
             start_agent(f, name)

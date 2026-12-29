@@ -90,8 +90,9 @@ pub use model::{PluginId, PluginPage, PluginView, SyncMode};
 pub use overview::{Overview, Summary};
 pub use plugin_ui::{
     PluginAction, PluginAmount, PluginAnswered, PluginAsks, PluginBlock, PluginCells, PluginChoice,
-    PluginColumn, PluginContent, PluginField, PluginFigure, PluginMark, PluginMarkAt, PluginPoint,
-    PluginQuestion, PluginRow, PluginSearch, PluginTone, PluginViewIn, ShownView, UiRequest,
+    PluginColumn, PluginContent, PluginField, PluginFigure, PluginIcon, PluginMark, PluginMarkAt,
+    PluginPoint, PluginQuestion, PluginRow, PluginSearch, PluginTone, PluginViewIn, ShownView,
+    UiRequest,
 };
 pub use plugins::{
     ListedPlugin, Plugin, PluginAbout, PluginAccess, PluginAdded, PluginCall, PluginCategory,

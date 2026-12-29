@@ -74,6 +74,11 @@ pub enum PluginBlock {
     /// Names what follows, up to the next one.
     Heading {
         text: String,
+        /// Before the text, for what a view as a whole is about: it then
+        /// stands out as in floon's own tabs, where they begin with the
+        /// branch.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        icon: Option<PluginIcon>,
         /// More about it, less visible, e.g. how much there is.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         detail: Option<String>,
@@ -160,7 +165,8 @@ pub struct PluginSearch {
     /// What it is for, while empty, e.g. `Search tasks`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
-    /// How much was found, e.g. `12 of 75`.
+    /// How much was found, e.g. `12 of 75`, or how much there is while
+    /// nothing is looked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub found: Option<String>,
     /// The plugin's name for what typing does, which it is told with the
@@ -209,6 +215,14 @@ pub struct PluginPoint {
     /// pointer: there has to be another way to the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action: Option<String>,
+}
+
+/// An icon of an interface's own, drawn as it draws it elsewhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginIcon {
+    /// Of a branch in git.
+    Branch,
 }
 
 /// How something is meant; each interface has its look for it.

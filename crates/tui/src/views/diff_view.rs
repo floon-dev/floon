@@ -408,7 +408,7 @@ impl DiffViewer {
 /// The frame, laid out like the main area's split panes:
 ///
 /// ```text
-/// ╭ CHANGES  repo ─────┬──────────────────────── × ╮
+/// ╭ Changes  repo ─────┬──────────────────────── × ╮
 /// │ Files           12 │ src/main.rs  +3 −1        │
 /// ├────────────────────┼───────────────────────────┤
 /// │ main.rs  src       ┃  1  1   fn main() {       ┃
@@ -431,7 +431,7 @@ pub fn render(
 
     // The title, like a sidebar's, and what is shown.
     let title_end = right.saturating_sub(5);
-    let drawn = put(buf, left + 2, top, " CHANGES ", panel_title(ctx), title_end);
+    let drawn = put(buf, left + 2, top, " Changes ", panel_title(ctx), title_end);
     put(buf, drawn.right(), top, &format!(" {} ", viewer.title), ctx.theme.secondary, title_end);
     let close = Rect::new(right.saturating_sub(4), top, 3, 1);
     // Its own colour: on the frame's line it would take the frame's grey.

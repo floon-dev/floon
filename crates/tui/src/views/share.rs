@@ -334,11 +334,11 @@ fn render_people(
     let right = area.right();
     let mut y = area.y;
     let heading = if guests.is_empty() {
-        "PEOPLE".to_owned()
+        "People".to_owned()
     } else {
-        format!("PEOPLE · {}", guests.len() + 1)
+        format!("People · {}", guests.len() + 1)
     };
-    put(buf, area.x, y, &heading, ctx.theme.muted.add_modifier(Modifier::BOLD), right);
+    put(buf, area.x, y, &heading, ctx.theme.heading, right);
     y += 1;
     let writing = Style::new().fg(ctx.theme.accent);
     // The owner always writes, whoever else does.

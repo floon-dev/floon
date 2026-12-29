@@ -7769,6 +7769,17 @@
                   "null"
                 ]
               },
+              "icon": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PluginIcon"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Before the text, for what a view as a whole is about: it then\nstands out as in floon's own tabs, where they begin with the\nbranch."
+              },
               "level": {
                 "description": "How far below others it stands: 1 for one that names a part of\nwhat the heading at 0 before it names.",
                 "format": "uint8",
@@ -8261,6 +8272,16 @@
           "full_access"
         ],
         "type": "object"
+      },
+      "PluginIcon": {
+        "description": "An icon of an interface's own, drawn as it draws it elsewhere.",
+        "oneOf": [
+          {
+            "const": "branch",
+            "description": "Of a branch in git.",
+            "type": "string"
+          }
+        ]
       },
       "PluginId": {
         "description": "Names a plugin, as its manifest does, e.g. `ci-status`.",
@@ -9127,7 +9148,7 @@
             "type": "string"
           },
           "found": {
-            "description": "How much was found, e.g. `12 of 75`.",
+            "description": "How much was found, e.g. `12 of 75`, or how much there is while\nnothing is looked for.",
             "type": [
               "string",
               "null"
@@ -13039,6 +13060,16 @@
             },
             "description": "The tabs of the left sidebar."
           },
+          "left_open": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/PanelTab"
+              },
+              "type": "array"
+            },
+            "description": "The tabs the sidebars showed when the user went from a project to\nanother: they show again once the user is back.",
+            "type": "object"
+          },
           "panels": {
             "default": [
               {
@@ -13050,7 +13081,7 @@
               {
                 "kind": "tools",
                 "side": "right",
-                "size": 32,
+                "size": 38,
                 "visible": true
               }
             ],

@@ -9,7 +9,7 @@ use ratatui::{
     style::{Modifier, Style},
 };
 
-use super::{ViewContext, fill_row, lines, panels::render_rail, put, text_width, tools::tab_name};
+use super::{ViewContext, fill_row, lines, panels::render_rail, put, text_width};
 use crate::{
     geometry::ScreenLayout,
     hit::{Hit, HitMap},
@@ -121,7 +121,7 @@ pub fn render(
         put(buf, mark.x, mark.y, "┃", style, mark.x + 1);
     }
     // Beside the pointer, which would hide it.
-    let name = tab_name(tab, ctx.seen_tabs());
+    let name = ctx.seen_tabs().title(tab);
     // A rail does not say what it is.
     let label = match goes_to.filter(|panel| layout.rail(*panel).is_some()) {
         Some(PanelKind::Left) => format!(" {name} › left sidebar "),

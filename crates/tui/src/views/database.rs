@@ -634,7 +634,6 @@ fn render_filter(
         count: count.as_deref(),
         typing,
         hit: Hit::Database(DatabaseHit::Filter),
-        idle: None,
         outside: ctx.theme.bar_color(),
     };
     view.cursor = field.render(row, buf, ctx, hits);

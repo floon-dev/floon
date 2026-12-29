@@ -117,7 +117,7 @@ def agent(name):
         made = []
         try:
             f.start()
-            f.see("NEEDS YOU")
+            f.see("No agent needs you")
             time.sleep(1)
             start_agent(f, name)
             prompt(f, PONG)
@@ -129,9 +129,9 @@ def agent(name):
             if name == "codex":
                 plan_mode(f)
             prompt(f, ASK)
-            f.until(lambda: "all caught up" not in f.screen() or answered(f, "noted")
+            f.until(lambda: "No agent needs you" not in f.screen() or answered(f, "noted")
                     or name != "codex" and re.search("tea or coffee", main_area(f).split("just: noted")[-1], re.I), "a question", 60)
-            if "all caught up" in f.screen():
+            if "No agent needs you" in f.screen():
                 asked = False  # It asked in words, without its tool.
             else:
                 if name == "codex":
@@ -139,7 +139,7 @@ def agent(name):
                     time.sleep(0.5)
                 f.key("Enter")
                 f.until(lambda: answered(f, "noted"), "noted", 60)
-                f.see("all caught up")
+                f.see("No agent needs you")
             time.sleep(2)
             prompt(f, COUNT)
             f.until(lambda: re.search(r"^\W*(1[0-9]|2[0-9])\W*$", main_area(f), re.M) or working(f), "counting", 60)

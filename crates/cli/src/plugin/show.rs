@@ -209,7 +209,7 @@ fn text(blocks: &[PluginBlock]) -> String {
             lines.push(String::new());
         }
         match block {
-            PluginBlock::Heading { text, detail, expanded, status, level, action } => {
+            PluginBlock::Heading { text, detail, expanded, status, level, action, .. } => {
                 let text = if action.is_some() { format!("[{text}]") } else { text.clone() };
                 let detail = detail.as_ref().map(|detail| format!("  {detail}"));
                 let marks = "#".repeat(2 + usize::from(*level));
@@ -358,6 +358,7 @@ mod tests {
         let blocks = vec![
             PluginBlock::Heading {
                 text: "Checks".into(),
+                icon: None,
                 detail: None,
                 expanded: None,
                 status: None,

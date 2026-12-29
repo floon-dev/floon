@@ -117,8 +117,7 @@ pub fn render(
         };
         if let Some(heading) = heading {
             y += 1;
-            let text = heading.to_uppercase();
-            put(buf, block.x + 2, y, &text, ctx.theme.heading, block.right());
+            put(buf, block.x + 2, y, heading, ctx.theme.heading, block.right());
             y += 1;
         }
         entry_row(*entry, *key, Rect { y, height: 1, ..block }, index, buf, ctx, hits);

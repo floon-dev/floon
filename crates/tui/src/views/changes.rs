@@ -569,7 +569,7 @@ fn draw_branch(
     let name = status.and_then(|status| status.branch.as_deref()).unwrap_or("no branch");
     let hit = Hit::Branch(index);
     let style = if ctx.hovered(hit) { Style::new().fg(ctx.theme.accent) } else { Style::new() };
-    let mut drawn = put(buf, icon.right() + 1, y, name, style.add_modifier(Modifier::BOLD), right);
+    let mut drawn = put(buf, icon.right() + 1, y, name, style, right);
     hits.add(Rect { x: icon.x, width: drawn.right().saturating_sub(icon.x), ..drawn }, hit);
     let Some(status) = status else { return };
     let counts = if let Some(unpublished) = &status.unpublished {
@@ -595,7 +595,7 @@ fn draw_branch(
     };
     for (count, text, style) in counts {
         let hit = Hit::GitCount(count, index);
-        drawn = put(buf, drawn.right() + 1, y, &text, style.add_modifier(Modifier::BOLD), right);
+        drawn = put(buf, drawn.right() + 1, y, &text, style, right);
         hits.add(drawn, hit);
     }
     if let Some(head) = &status.head {

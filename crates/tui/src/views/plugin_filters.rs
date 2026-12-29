@@ -20,7 +20,7 @@ use ratatui::{
 use super::{ViewContext, file_search::SearchField, fill_rounded, put, text_width, truncate};
 use crate::{
     hit::{Hit, HitMap, PluginHit},
-    views::plugin_view::PluginArea,
+    views::plugin_view::{PluginArea, whole_parts},
     widgets::TextInput,
 };
 
@@ -28,6 +28,8 @@ use crate::{
 const MAX_CHOSEN: u16 = 24;
 /// Columns between two choices.
 const APART: u16 = 2;
+/// Columns between what the field is for and how much there is.
+const APART_FROM_HINT: u16 = 3;
 /// Widest the field gets.
 const MAX_FIELD: u16 = 72;
 
@@ -181,14 +183,19 @@ impl Search {
         let row = Rect { width: row.width.min(MAX_FIELD), ..row };
         // How many there are lines up with what stands so much further in.
         let found = search.found.as_ref();
-        let found = found.map(|found| found.clone() + &" ".repeat(inset.into()));
+        let hint = search.hint.as_deref().unwrap_or("Search");
+        // What it is for is said before how much there is.
+        let empty = self.input.value().is_empty();
+        let room = row.width.saturating_sub(SearchField::AROUND + inset);
+        let room = room.saturating_sub(if empty { text_width(hint) + APART_FROM_HINT } else { 0 });
+        let found = found.map(|found| if empty { whole_parts(found, room.into()) } else { found });
+        let found = found.map(|found| found.to_owned() + &" ".repeat(inset.into()));
         let field = SearchField {
             input: &self.input,
-            hint: search.hint.as_deref().unwrap_or("Search"),
+            hint,
             count: found.as_deref(),
             typing,
             hit: Hit::Plugin(at.spot, PluginHit::Stop(stop)),
-            idle: Some(ctx.theme.group),
             outside: at.outside(ctx),
         };
         field.render(row, buf, ctx, hits)

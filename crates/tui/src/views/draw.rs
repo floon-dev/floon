@@ -367,7 +367,7 @@ pub fn widen(buf: &mut Buffer, card: Rect, background: Option<Color>) {
 /// Style of a sidebar's title, and of its active tab.
 #[must_use]
 pub fn panel_title(ctx: &ViewContext<'_>) -> Style {
-    ctx.theme.heading.fg(ctx.theme.accent)
+    ctx.theme.tab.fg(ctx.theme.accent)
 }
 
 /// Draws a small tinted label, e.g. "Needs you"; returns its area.

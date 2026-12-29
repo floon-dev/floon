@@ -29,8 +29,8 @@ pub fn lines(keys: &KeyConfig, plugins: &Plugins) -> Vec<String> {
         apart(&keys.focus_up, "Move to the split terminal above"),
         apart(&keys.focus_down, "Move to the split terminal below"),
         configured(&keys.switch_tab, "Switch to the previous tab"),
-        configured(&keys.previous_prompt, "Scroll to your last prompt, then to earlier ones"),
-        configured(&keys.next_prompt, "Scroll to the next prompt, then to the end"),
+        configured(&keys.previous_prompt, "Scroll to your last prompt, then earlier"),
+        configured(&keys.next_prompt, "Scroll to the next prompt, then the end"),
     ];
     let window = [
         configured(&keys.toggle_left, "Show or hide the left sidebar"),
@@ -38,7 +38,7 @@ pub fn lines(keys: &KeyConfig, plugins: &Plugins) -> Vec<String> {
         configured(&keys.toggle_sides, "Show or hide both sidebars"),
         configured(&keys.hide_projects, "Hide or show the projects marked to hide"),
         configured(&keys.screenshots, "Show or hide screenshots to paste"),
-        configured(&keys.phone, "Pair a phone or computer, or see those paired"),
+        configured(&keys.phone, "Pair a phone or computer, or see yours"),
         configured(&keys.quit, "Quit floon"),
     ];
     let files = [
@@ -54,10 +54,10 @@ pub fn lines(keys: &KeyConfig, plugins: &Plugins) -> Vec<String> {
     let list = list.and_then(|what| configured(&keys.plugin_commands, what));
     let mut lines = Vec::new();
     for (heading, group) in [
-        ("TERMINALS AND TABS", Vec::from(terminals)),
-        ("WINDOW", Vec::from(window)),
-        ("FILES AND GIT", Vec::from(files)),
-        ("PLUGINS", std::iter::once(list).chain(of_plugins).collect()),
+        ("Terminals and tabs", Vec::from(terminals)),
+        ("Window", Vec::from(window)),
+        ("Files and Git", Vec::from(files)),
+        ("Plugins", std::iter::once(list).chain(of_plugins).collect()),
     ] {
         let group: Vec<String> = group.into_iter().flatten().collect();
         if group.is_empty() {
@@ -103,7 +103,7 @@ mod tests {
     fn configured_keys_are_listed_and_turned_off_ones_left_out() {
         let keys = KeyConfig { toggle_sides: String::new(), ..KeyConfig::default() };
         let lines = lines(&keys, &Plugins::default());
-        assert_eq!(lines[..2], ["TERMINALS AND TABS", "Alt+N\tOpen a new tab"]);
+        assert_eq!(lines[..2], ["Terminals and tabs", "Alt+N\tOpen a new tab"]);
         assert!(!lines.iter().any(|line| line.contains("both sidebars")));
         assert!(lines.contains(&"Ctrl+Q\tQuit floon".to_owned()));
     }
@@ -111,7 +111,7 @@ mod tests {
     #[test]
     fn groups_are_apart_and_empty_ones_left_out() {
         let lines = lines(&KeyConfig::default(), &Plugins::default());
-        let at = lines.iter().position(|line| line == "WINDOW").unwrap();
+        let at = lines.iter().position(|line| line == "Window").unwrap();
         assert_eq!(lines[at - 1], "");
         let off = KeyConfig {
             toggle_left: String::new(),
@@ -124,7 +124,7 @@ mod tests {
             ..KeyConfig::default()
         };
         let lines = super::lines(&off, &Plugins::default());
-        assert!(!lines.iter().any(|line| line == "WINDOW"));
+        assert!(!lines.iter().any(|line| line == "Window"));
         assert_eq!(lines.iter().filter(|line| line.is_empty()).count(), 1);
     }
 

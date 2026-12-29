@@ -126,7 +126,9 @@ pub struct Theme {
     /// The window's frame: title bar and sidebars. The
     /// terminal card sits in it on the terminal's own background.
     pub bar: Style,
-    /// Section headings, e.g. of the sidebars.
+    /// The names of the tabs in the sidebars: the only ones there in bold.
+    pub tab: Style,
+    /// What names a part of a list or a dialog, quieter than what it names.
     pub heading: Style,
     /// Surface of floating panels: menus, dialogs, toasts.
     pub surface: Style,
@@ -187,7 +189,8 @@ impl Theme {
             section: Style::new().fg(Color::Gray),
             open: Style::new(),
             bar: Style::new(),
-            heading: Style::new().add_modifier(Modifier::BOLD | Modifier::DIM),
+            tab: Style::new().add_modifier(Modifier::BOLD | Modifier::DIM),
+            heading: Style::new().add_modifier(Modifier::DIM),
             surface: Style::new(),
             highlight: Style::new().fg(Color::Black).bg(accent),
             highlight_dim: Style::new().bg(Color::DarkGray),
@@ -219,7 +222,8 @@ impl Theme {
             section: Style::new().fg(palette.neutral(0.34)),
             open: Style::new().bg(palette.wash(accent_rgb, 0.1)),
             bar: Style::new().bg(palette.neutral(0.045)),
-            heading: Style::new().fg(palette.neutral(0.62)).add_modifier(Modifier::BOLD),
+            tab: Style::new().fg(palette.neutral(0.62)).add_modifier(Modifier::BOLD),
+            heading: Style::new().fg(palette.neutral(0.62)),
             surface: Style::new().bg(palette.neutral(0.085)),
             highlight: Style::new().fg(foreground).bg(palette.wash(accent_rgb, 0.28)),
             highlight_dim: Style::new().bg(palette.wash(accent_rgb, 0.15)),

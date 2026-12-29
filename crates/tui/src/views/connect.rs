@@ -459,15 +459,15 @@ fn render_start(
     hits: &mut HitMap,
 ) -> (Vec<DialogButton>, Option<Position>) {
     let right = inner.right();
-    let heading = ctx.theme.muted.add_modifier(Modifier::BOLD);
+    let heading = ctx.theme.heading;
     let mut y = inner.y;
     let order = listed(&devices.devices);
     // As many as there is room for, the one the keys are on among them.
     let room = usize::from(inner.height.saturating_sub(START_ROWS + 3)).max(1);
     let title = if order.len() > room {
-        format!("YOUR DEVICES · {}", order.len())
+        format!("Your devices · {}", order.len())
     } else {
-        "YOUR DEVICES".to_owned()
+        "Your devices".to_owned()
     };
     put(buf, inner.x, y, &title, heading, right);
     y += 1;
@@ -494,7 +494,7 @@ fn render_start(
     }
 
     y += 1;
-    put(buf, inner.x, y, "GOT A LINK?", heading, right);
+    put(buf, inner.x, y, "Got a link?", heading, right);
     y += 1;
     let what = "Paste it to join a session or pair your other computer.";
     put(buf, inner.x, y, what, Style::new(), right);

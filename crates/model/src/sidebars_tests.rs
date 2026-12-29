@@ -285,3 +285,67 @@ fn a_sidebar_that_loses_its_last_tab_beside_a_wide_one_folds_everywhere() {
     view.select_tab(&workspace, shell).unwrap();
     assert_eq!(open_now(&view, &workspace), [Right]);
 }
+
+/// Three projects, and a view that shows the first.
+fn projects() -> (Workspace, View, [crate::ProjectId; 3]) {
+    let mut workspace = Workspace::default();
+    let ids = ["/a", "/b", "/c"].map(|root| workspace.add_project(None, root.into()));
+    let mut view = View::default();
+    view.select_project(&workspace, ids[0]).unwrap();
+    (workspace, view, ids)
+}
+
+#[test]
+fn a_project_shows_the_tabs_it_was_left_with() {
+    let (workspace, mut view, [a, b, c]) = projects();
+    view.show_tab(plugin("ci"));
+    // One not seen before keeps what shows.
+    view.select_project(&workspace, b).unwrap();
+    assert_eq!(shown(&view, Right), Some(&plugin("ci")));
+    view.show_tab(plugin("outline"));
+    view.select_project(&workspace, a).unwrap();
+    assert_eq!(shown(&view, Right), Some(&plugin("ci")));
+    let mut view = read_again(&view);
+    view.select_project(&workspace, b).unwrap();
+    assert_eq!(shown(&view, Right), Some(&plugin("outline")));
+    // One the user hid since does not come back.
+    view.hide_tab(&plugin("ci"));
+    view.show_tab(Git);
+    view.select_project(&workspace, a).unwrap();
+    assert_eq!(shown(&view, Right), Some(&Git));
+    assert_eq!(view.sidebars().sidebar_of(&plugin("ci")), None);
+    // Nor does anything move, or a hidden sidebar open.
+    view.update_panel(Right, Some(false), None);
+    view.select_project(&workspace, c).unwrap();
+    view.select_project(&workspace, b).unwrap();
+    assert!(!is_open(&view, Right));
+}
+
+#[test]
+fn the_projects_stay_while_the_user_goes_through_them() {
+    let (workspace, mut view, [a, b, _]) = projects();
+    view.move_tab(&Files, Left, None);
+    view.show_tab(Files);
+    view.select_project(&workspace, b).unwrap();
+    view.show_tab(Projects);
+    view.show_tab(Git);
+    view.select_project(&workspace, a).unwrap();
+    assert_eq!(shown(&view, Left), Some(&Projects));
+    // Gone to another way, it is as it was.
+    view.show_tab(Files);
+    view.select_project(&workspace, b).unwrap();
+    assert_eq!((shown(&view, Left), shown(&view, Right)), (Some(&Projects), Some(&Git)));
+}
+
+#[test]
+fn a_project_that_comes_in_place_of_a_removed_one_is_as_it_was_left() {
+    let (mut workspace, mut view, [a, b, _]) = projects();
+    view.show_tab(Git);
+    view.select_project(&workspace, b).unwrap();
+    view.show_tab(Database);
+    let before = workspace.clone();
+    workspace.remove_project(b).unwrap();
+    view.follow(&before, &workspace);
+    assert_eq!(view.active_project(&workspace).map(|project| project.id), Some(a));
+    assert_eq!(shown(&view, Right), Some(&Git));
+}

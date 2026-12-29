@@ -171,7 +171,7 @@ def pair_by_command(phone, floon):
 
 def pair(phone, floon):
     floon.key("M-p")
-    floon.see("GOT A LINK?")
+    floon.see("Got a link?")
     floon.key("Enter")
     floon.see("Copy link", timeout=15)
     floon.key("c")
@@ -214,7 +214,7 @@ def main():
             if service:
                 f.serve()
             f.start()
-            f.see("NEEDS YOU")
+            f.see("No agent needs you")
             fresh_app(phone, relay)
             for name in names:
                 agents.start_agent(f, name)

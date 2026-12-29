@@ -418,20 +418,20 @@ pub fn render(
     let (top, bottom) = (area.y, area.bottom().saturating_sub(1));
     let repository = dialog.of.repository().file_name().unwrap_or_default().to_string_lossy();
     let (title, detail) = match &dialog.of {
-        Commits::Push(_) => (" PUSH ", format!(" to {repository} ")),
+        Commits::Push(_) => (" Push ", format!(" to {repository} ")),
         Commits::History(history) => {
             let branch = history.branch.as_deref().unwrap_or("no branch");
             match &history.direction {
                 Some(Direction::Incoming { upstream }) => {
-                    (" INCOMING ", format!(" {upstream} → {branch} · {repository} "))
+                    (" Incoming ", format!(" {upstream} → {branch} · {repository} "))
                 }
                 Some(Direction::Outgoing { upstream: Some(upstream) }) => {
-                    (" OUTGOING ", format!(" {branch} → {upstream} · {repository} "))
+                    (" Outgoing ", format!(" {branch} → {upstream} · {repository} "))
                 }
                 Some(Direction::Outgoing { upstream: None }) => {
-                    (" OUTGOING ", format!(" {branch}, on no remote yet · {repository} "))
+                    (" Outgoing ", format!(" {branch}, on no remote yet · {repository} "))
                 }
-                None => (" HISTORY ", format!(" {branch} · {repository} ")),
+                None => (" History ", format!(" {branch} · {repository} ")),
             }
         }
     };

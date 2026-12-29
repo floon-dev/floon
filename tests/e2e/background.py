@@ -34,7 +34,7 @@ def installed(name, **options):
             # Its first project is the test's folder, not the home folder, where
             # the system starts it.
             f.start()
-            f.see("NEEDS YOU")
+            f.see("No agent needs you")
             f.quit()
             f.cli("service", "install")
             yield f
@@ -55,7 +55,7 @@ def main():
             return json.loads(f.cli("service", "status", "--json"))
 
         def prompt():
-            f.see("NEEDS YOU")
+            f.see("No agent needs you")
 
         try:
             # Not while a window has the workspace, and nothing is left then.

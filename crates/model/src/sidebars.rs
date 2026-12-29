@@ -131,6 +131,11 @@ impl Sidebars {
         self.of(panel).shown()
     }
 
+    /// The tabs that show, one of each sidebar that has any.
+    pub(crate) fn shown(&self) -> impl Iterator<Item = &PanelTab> {
+        PanelKind::ALL.into_iter().filter_map(|panel| self.shown_in(panel))
+    }
+
     /// The sidebar that has a tab for `tab`.
     #[must_use]
     pub fn sidebar_of(&self, tab: &PanelTab) -> Option<PanelKind> {

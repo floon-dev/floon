@@ -345,13 +345,18 @@ Installing one adds nothing to a menu, a bar or the tabs.
   dragged to any place in either one. What is opened gets a tab, and it stays
   until the user hides it, with a right-click or in the list behind **▾**: the
   tabs there are, and below them the hidden ones, which a click brings back to
-  the sidebar the list was opened from. Whoever has no database hides **DB**; the
+  the sidebar the list was opened from. Whoever has no database hides **Database**; the
   projects can go too, as the top bar also counts the agents that wait. A
   sidebar that gets a tab it has no room for grows, up to a third of the
   window. The line between two tabs always stays; where it gets narrow, the
   buttons move together, then Git's counts go, then buttons, then tabs, and **▾** says how many: **+2 ▾**. The tab of a
   plugin that is off keeps its place for when it is on again; that of a removed
   one goes.
+- **Each project has its open tab.** Back in a project, the sidebars show what
+  they did when the user left it, such as CI while tests run there; one not
+  seen before keeps what shows. Which tabs there are, their order and the
+  sidebars' widths are the same for all, so that nothing has to be looked for.
+  Where the projects show they stay, as the user may be going through them.
 - **A sidebar never goes away.** Without tabs it folds to its narrow strip, as
   a hidden one does: a tab is let go there, and a click or its key opens it,
   empty, with a button to open a tab. The next time floon starts it is folded.

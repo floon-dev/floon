@@ -36,7 +36,7 @@ floon.view("list", async ({ project }) => {
     }),
   );
   return [
-    { type: "heading", text: `${branch} ${remotes[0]!.address}` },
+    { type: "heading", icon: "branch", text: `${branch} ${remotes[0]!.address}` },
     {
       type: "list",
       rows: [

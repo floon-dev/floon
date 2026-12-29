@@ -11,7 +11,7 @@ import zlib
 from floon import Floon
 from services import Relay
 
-LEFT, MIDDLE, RIGHT = (0, 30), (30, 118), (118, 150)
+LEFT, MIDDLE, RIGHT = (0, 30), (30, 112), (112, 150)
 SEED = """\
 git init -q -b main . && git config user.email t@example.com && git config user.name Test
 echo one > a.txt; mkdir src; echo hi > src/main.rs; git add .; git commit -qm 'First commit'
@@ -25,7 +25,7 @@ def open_floon(name, **options):
     floon = Floon(name, **options)
     floon.shell(SEED)
     floon.start()
-    floon.see("NEEDS YOU", "project$", "main")
+    floon.see("No agent needs you", "project$", "main")
     return floon
 
 
@@ -55,7 +55,7 @@ def workspace():
         f.see("left-3")
         # A further window has a workspace of its own.
         f.start(window="second")
-        f.see("NEEDS YOU", "project$", window="second")
+        f.see("No agent needs you", "project$", window="second")
         assert "left-3" not in f.screen("second")
         f.quit("second")
         # A program that runs is asked about.
@@ -95,7 +95,7 @@ def workspace():
         saved = json.loads((f.state / "state.json").read_text())
         assert len(json.dumps(saved)) > 100
         f.start()
-        f.see("NEEDS YOU")
+        f.see("No agent needs you")
         f.until(lambda: screen_has(f, "project$", 2), "the split restored")
         f.wait_at("2 project")
         # Closing the terminal window saves as quitting does.
@@ -130,9 +130,10 @@ def files():
         f.key("Enter")
         f.until(lambda: not (f.project / "renamed.txt").exists(), "moved to the trash")
         f.click("a.txt", double=True, within=RIGHT)
-        f.see("GNU nano", "two")
+        # Too narrow for nano's name: its keys tell it.
+        f.see("^X", "two")
         f.key("C-x")
-        f.gone("GNU nano")
+        f.gone("^X")
         # The menu offers the editor for a text, not for another file.
         f.shell("printf 'a\\0b' > data.bin")
         f.wait_at("data.bin", within=RIGHT)
@@ -143,7 +144,6 @@ def files():
         f.gone("Rename…")
         f.click("a.txt", button=2, within=RIGHT)
         f.click("Open in split")
-        # Too narrow for nano's name: its keys tell it.
         f.see("^X", "two")
         f.key("C-x")
         f.gone("^X")
@@ -166,6 +166,16 @@ def files():
         f.key("Enter")
         f.wait_at("brand-new", within=LEFT)
         assert (f.dir / "brand-new").is_dir()
+        # Each project has its open tab.
+        f.see("Search files")
+        f.click("Database", within=RIGHT)
+        f.see("Filter tables")
+        f.click("1 project", within=LEFT)
+        f.see("Search files")
+        f.click("1 brand-new", within=LEFT)
+        f.see("Filter tables")
+        f.click("Files", within=RIGHT)
+        f.see("Search files")
         f.click("+", within=(18, 24))
         f.see("New project")
         retype(f, str(f.dir / "other"))
@@ -204,21 +214,21 @@ def git():
     with open_floon("git") as f:
         f.shell("git init -q --bare ../remote.git && git remote add origin ../remote.git"
                 " && git push -qu origin main")
-        f.click("GIT", within=RIGHT)
+        f.click("Git", within=RIGHT)
         f.wait_at("Changes 1 file", within=RIGHT)
         f.click("a.txt", double=True, within=RIGHT)
-        f.see("CHANGES", "+1 −0", "+ two")
+        f.see("Changes  3 files changed", "+1 −0", "+ two")
         f.key("Escape")
-        f.gone("CHANGES")
+        f.gone("files changed")
         f.click("Commit message", within=RIGHT)
         f.type("Second commit")
         f.key("M-Enter")
         f.until(lambda: "Second commit" in f.shell("git log --oneline"), "committed")
         # The button, not the count of commits beside the branch.
         f.wait_at("↑1", within=RIGHT)
-        f.click("↓ ↑", dx=2, within=RIGHT)
-        f.see("PUSH", "Second commit")
-        f.click(" Push ")
+        f.click("↑ Push", within=RIGHT)
+        f.see(" Push  to ", "Second commit")
+        f.click(" Push ", nth=-1)
         f.until(lambda: "Second commit" in f.shell("git log --oneline origin/main"), "pushed")
         f.click("⑂ main", within=RIGHT)
         f.see("New branch")
@@ -232,7 +242,7 @@ def database():
     console."""
     with open_floon("database") as f:
         value = "sqlite3 -cmd '.timeout 2000' shop.sqlite 'select name from users where id = 1'"
-        f.click("DB", within=RIGHT)
+        f.click("Database", within=RIGHT)
         f.click("users", double=True, within=RIGHT)
         f.see("Read only", "ana@example.com", "1–2 of 2")
         f.click("Read only")
@@ -299,7 +309,7 @@ def edits():
     about before quitting."""
     with open_floon("edits") as f:
         names = "sqlite3 -cmd '.timeout 2000' shop.sqlite 'select group_concat(name) from (select name from users order by id)'"
-        f.click("DB", within=RIGHT)
+        f.click("Database", within=RIGHT)
         f.click("users", double=True, within=RIGHT)
         f.click("Read only")
         f.see("llow")
@@ -355,7 +365,7 @@ def json_values():
                 f"\"insert into boards(layout) values('{stored.replace(chr(34), chr(92) + chr(34))}')\"")
         value = "sqlite3 -cmd '.timeout 2000' shop.sqlite 'select layout from boards'"
         assert f.shell(value) == stored + "\n"
-        f.click("DB", within=RIGHT)
+        f.click("Database", within=RIGHT)
         f.click("boards", double=True, within=RIGHT)
         f.click("Read only")
         f.see("llow")
@@ -404,7 +414,7 @@ def screenshots():
     f.config.write_text(f.config.read_text() + f'\n[screenshots]\nfolder = "{pictures}"\n')
     with f:
         f.start()
-        f.see("NEEDS YOU", "project$")
+        f.see("No agent needs you", "project$")
         f.key("M-s")
         f.see("Screenshots you take show here")
         (pictures / "shot.png").write_bytes(png(64, 48))
@@ -463,7 +473,7 @@ def sharing():
         owner.key("c")
         owner.until(lambda: "://" in owner.copied(), "the link copied")
         visitor.click("Connect")
-        visitor.see("GOT A LINK?")
+        visitor.see("Got a link?")
         # What is typed or pasted anywhere in the dialog is the link.
         visitor.type("no link")
         visitor.key("Enter")
@@ -487,7 +497,7 @@ def sharing():
         owner.click(" Let write ")
         visitor.see("Give back")
         owner.key("Escape")
-        owner.gone("PEOPLE")
+        owner.gone("People")
         visitor.run("from the guest")
         owner.see("heard from the guest")
         visitor.click("Leave")
@@ -499,11 +509,11 @@ def devices():
     with Relay("devices") as relay, open_floon("home", relay=relay.url) as home, \
             open_floon("away", relay=relay.url) as away:
         home.key("M-p")
-        home.see("YOUR DEVICES", "Add a phone", "GOT A LINK?")
+        home.see("Your devices", "Add a phone", "Got a link?")
         home.key("Enter")
         home.see("Scan the code", "Copy link", timeout=15)
         home.key("Escape")
-        home.see("GOT A LINK?")
+        home.see("Got a link?")
         home.click("Add a computer")
         home.see("open Connect and paste this link", "Copy link", timeout=15)
         home.click("Copy link")
@@ -536,7 +546,7 @@ def startup():
         f.see("kept-42")
         # Phones and joined sessions are the first window's.
         f.start(window="second")
-        f.see("NEEDS YOU", "project$", window="second")
+        f.see("No agent needs you", "project$", window="second")
         f.key("M-p", window="second")
         f.see("Connecting works in the first floon window", window="second")
         f.key("Escape", window="second")

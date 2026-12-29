@@ -3716,6 +3716,12 @@ export type PluginBlock = {
    */
   expanded?: boolean | null;
   /**
+   * Before the text, for what a view as a whole is about: it then
+   * stands out as in floon's own tabs, where they begin with the
+   * branch.
+   */
+  icon?: PluginIcon | null;
+  /**
    * How far below others it stands: 1 for one that names a part of
    * what the heading at 0 before it names.
    */
@@ -3862,6 +3868,9 @@ export type PluginFound = {
   /** The address of the git repository its code is in. */
   repository: string;
 };
+
+/** An icon of an interface's own, drawn as it draws it elsewhere. */
+export type PluginIcon = "branch";
 
 /** Names a plugin, as its manifest does, e.g. `ci-status`. */
 export type PluginId = string;
@@ -4167,7 +4176,10 @@ export type PluginSearch = {
    * says by then.
    */
   action: string;
-  /** How much was found, e.g. `12 of 75`. */
+  /**
+   * How much was found, e.g. `12 of 75`, or how much there is while
+   * nothing is looked for.
+   */
   found?: string | null;
   /** What it is for, while empty, e.g. `Search tasks`. */
   hint?: string | null;
@@ -5316,6 +5328,11 @@ export type View = {
   hiding?: boolean;
   /** The tabs of the left sidebar. */
   left?: SidebarTabs;
+  /**
+   * The tabs the sidebars showed when the user went from a project to
+   * another: they show again once the user is back.
+   */
+  left_open?: Record<string, Array<PanelTab>>;
   panels?: Array<Panel>;
   /** The plugin's panel shown last. */
   plugin_panel?: PluginView | null;

@@ -30,9 +30,9 @@ def window():
         service = f.serve()
         assert "runs already" in f.cli("serve", code=1)
         f.start()
-        f.see("NEEDS YOU", "project$")
+        f.see("No agent needs you", "project$")
         # Something runs and changes wait: quitting asks nothing.
-        f.click("DB", within=RIGHT)
+        f.click("Database", within=RIGHT)
         f.click("users", double=True, within=RIGHT)
         f.click("Read only")
         f.see("llow")
@@ -46,14 +46,14 @@ def window():
         f.see("sleep 2")
         # A second window has its own workspace, as ever.
         f.start(window="second")
-        f.see("NEEDS YOU", "project$", window="second")
+        f.see("No agent needs you", "project$", window="second")
         assert "sleep 2" not in f.screen("second")
         f.quit("second")
         f.key("C-q")
         f.until(lambda: not f.running(), "the window closed at once", timeout=2)
         assert service.poll() is None
         f.start()
-        f.see("NEEDS YOU", "out-42")
+        f.see("No agent needs you", "out-42")
         f.click("2 ▦ users", within=MIDDLE)
         f.see("Anna", "1 row changed")
         f.click("1 project", within=MIDDLE)
@@ -61,10 +61,10 @@ def window():
         os.kill(pid(f), signal.SIGKILL)
         f.until(lambda: not f.running(), "the window is gone")
         f.start()
-        f.see("NEEDS YOU", "out-42")
+        f.see("No agent needs you", "out-42")
         f.kill()
         f.start()
-        f.see("NEEDS YOU", "out-42")
+        f.see("No agent needs you", "out-42")
         # The service dies: the window ends. Its socket stays, and the next
         # one takes it over.
         service.kill()
@@ -73,7 +73,7 @@ def window():
         assert (f.state / "state.sock").exists()
         service = f.serve()
         f.start()
-        f.see("NEEDS YOU", "1 project")
+        f.see("No agent needs you", "1 project")
         # Stopped, it saves and ends its window.
         service.send_signal(signal.SIGINT)
         assert service.wait(10) == 0
@@ -81,7 +81,7 @@ def window():
         assert not (f.state / "state.sock").exists()
         # In a window of its own, floon is as ever.
         f.start()
-        f.see("NEEDS YOU", "1 project")
+        f.see("No agent needs you", "1 project")
         assert "open in a window" in f.cli("serve", code=1)
         # The command line reaches it there too.
         assert "project" in f.cli("project", "list")
@@ -126,7 +126,7 @@ def odd_names():
         os.mkdir(os.fsencode(f.project) + b"/caf\xe9")
         f.serve()
         f.start()
-        f.see("NEEDS YOU", "project$", "caf")
+        f.see("No agent needs you", "project$", "caf")
         f.run("cd caf*; echo in-$((1+1))")
         f.see("in-2")
         time.sleep(1.5)  # Until floon saw where the shell is.
@@ -143,7 +143,7 @@ def projects():
     with Floon("projects") as f:
         f.serve()
         f.start()
-        f.see("NEEDS YOU", "project$")
+        f.see("No agent needs you", "project$")
         f.shell("mkdir -p other/sub")
         assert "Added" in f.cli("project", "add", "other")
         assert "already" in f.cli("project", "add", "./other")
@@ -175,7 +175,7 @@ def devices():
         f.see("▀▀▀", "Scan it", "://", window="add")
         link = "".join(re.search(r"https://\S+(?:\n\S+)*", f.screen("add"))[0].split())
         away.key("M-p")
-        away.see("GOT A LINK?")
+        away.see("Got a link?")
         away.type(link)
         away.key("Enter")
         f.see("wants to pair", "[y/N]", timeout=15, window="add")

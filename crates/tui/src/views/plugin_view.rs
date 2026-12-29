@@ -41,8 +41,8 @@ use std::{borrow::Cow, ops::Range, sync::Arc};
 use crossterm::event::{KeyCode, KeyEvent};
 use model::ProjectColor;
 use protocol::{
-    PluginAction, PluginBlock, PluginColumn, PluginContent, PluginId, PluginPoint, PluginRow,
-    PluginSearch, PluginTone,
+    PluginAction, PluginBlock, PluginColumn, PluginContent, PluginIcon, PluginId, PluginPoint,
+    PluginRow, PluginSearch, PluginTone,
 };
 use ratatui::{
     buffer::Buffer,
@@ -1698,7 +1698,9 @@ fn heading_line(
 ) {
     let Line::Heading { block, stop, x } = line else { return };
     let Some(shown) = viewer.block(*block) else { return };
-    let PluginBlock::Heading { text, detail, expanded, status, level, .. } = shown else { return };
+    let PluginBlock::Heading { text, icon, detail, expanded, status, level, .. } = shown else {
+        return;
+    };
     let (is_top, folds) = (opens(shown), *level == 0 && expanded.is_some());
     let mut x = row.x + x;
     let row = if folds { plugin_section::inside(row) } else { row };
@@ -1729,20 +1731,22 @@ fn heading_line(
         x += LEVEL;
     }
     let style = match level {
-        0 if folds && (chosen || (is_top && pointed)) => accent.add_modifier(Modifier::BOLD),
-        0 if is_top || (folds && pointed) => Style::new().add_modifier(Modifier::BOLD),
+        0 if folds && (chosen || (is_top && pointed)) => accent,
+        0 if is_top || icon.is_some() || (folds && pointed) => Style::new(),
         0 => ctx.theme.heading,
         _ => ctx.theme.muted,
     };
-    let text = if *level == 0 { text.to_uppercase().into() } else { Cow::from(text) };
+    if let Some(PluginIcon::Branch) = icon {
+        x = put(buf, x, row.y, ctx.theme.icons.branch, ctx.theme.muted, right).right() + 1;
+    }
     let mut parts = Row::new(row, x, right);
     let detail = detail.as_deref().and_then(|detail| {
         // It gives way to the name.
         let dot = if status.is_some() { text_width(LIVE) } else { 0 };
-        let room = right.saturating_sub(x + text_width(&text) + dot + GAP);
+        let room = right.saturating_sub(x + text_width(text) + dot + GAP);
         parts.detail(buf, whole_parts(detail, room.into()), ctx.theme.muted)
     });
-    let mut name = parts.label(buf, &text, style);
+    let mut name = parts.label(buf, text, style);
     if let Some(tone) = *status {
         let glows = tone == PluginTone::Busy;
         let style = if glows { ctx.theme.glow(ctx.glow) } else { tone_style(tone, ctx) };
@@ -1859,7 +1863,7 @@ fn row_line(
 
 /// `detail` without its last parts, between which there is a ` · `, where
 /// `room` is too short for all: rather one less than one cut in a word.
-fn whole_parts(detail: &str, room: usize) -> &str {
+pub(super) fn whole_parts(detail: &str, room: usize) -> &str {
     let ends = detail.rmatch_indices(" · ").map(|(at, _)| &detail[..at]);
     std::iter::once(detail)
         .chain(ends)
@@ -2211,6 +2215,7 @@ mod tests {
     fn a_heading_opens_and_closes_what_it_names() {
         let heading = PluginBlock::Heading {
             text: "Today".into(),
+            icon: None,
             detail: Some("2 prompts".into()),
             expanded: Some(true),
             status: None,
@@ -2226,6 +2231,7 @@ mod tests {
     fn rows_below_a_heading_within_another_belong_to_that_one() {
         let heading = |text: &str, expanded, level| PluginBlock::Heading {
             text: text.into(),
+            icon: None,
             detail: None,
             expanded,
             status: None,
@@ -2245,6 +2251,7 @@ mod tests {
         let day = |text: &str| day(text, true);
         let time = PluginBlock::Heading {
             text: "10:00".into(),
+            icon: None,
             detail: None,
             expanded: None,
             status: None,
@@ -2287,6 +2294,7 @@ mod tests {
     fn day(text: &str, expanded: bool) -> PluginBlock {
         PluginBlock::Heading {
             text: text.into(),
+            icon: None,
             detail: Some("2 prompts · $3".into()),
             expanded: Some(expanded),
             status: None,
@@ -2299,6 +2307,7 @@ mod tests {
     fn what_is_open_stands_in_a_frame_and_apart_from_what_is_closed() {
         let time = |text: &str| PluginBlock::Heading {
             text: text.into(),
+            icon: None,
             detail: None,
             expanded: None,
             status: None,

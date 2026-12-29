@@ -125,11 +125,6 @@ pub fn waits(plugin: Option<&Plugin>) -> Option<String> {
     }
 }
 
-/// What the tab says.
-pub(super) fn tab_name(tab: &PanelTab, seen: SeenTabs<'_>) -> String {
-    seen.title(tab).to_uppercase()
-}
-
 /// How much is said of the commits to sync, behind Git: the more, the better.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Counts {
@@ -217,8 +212,7 @@ impl Tabs {
         let waiting = if behind(PanelTab::Projects) { waiting(ctx) } else { None };
         let width = |tab: &PanelTab| {
             let waiting = waiting.as_ref().filter(|_| *tab == PanelTab::Projects);
-            text_width(&tab_name(tab, ctx.seen_tabs()))
-                + waiting.map_or(0, |(text, _)| text_width(text))
+            text_width(ctx.seen_tabs().title(tab)) + waiting.map_or(0, |(text, _)| text_width(text))
         };
         let widths = tabs.iter().map(width).collect();
         let active = tabs.iter().position(|tab| tab == shown).unwrap_or(0);
@@ -261,9 +255,9 @@ fn tabs_row(
         if active {
             panel_title(ctx)
         } else if ctx.hovered(hit) {
-            ctx.theme.heading.patch(ctx.theme.secondary)
+            ctx.theme.tab.patch(ctx.theme.secondary)
         } else {
-            ctx.theme.heading
+            ctx.theme.tab
         }
     };
     let mut x = row.x;
@@ -276,7 +270,7 @@ fn tabs_row(
             _ => &[],
         };
         let room = usize::from(right.saturating_sub(x + 1));
-        let label = format!(" {} ", truncate(&tab_name(tab, ctx.seen_tabs()), room));
+        let label = format!(" {} ", truncate(ctx.seen_tabs().title(tab), room));
         let hit = Hit::PanelTab(panel, index);
         let mut area = put(buf, x, row.y, &label, look(hit, index == tabs.active), right + 1);
         for (text, style) in counts {
@@ -346,7 +340,7 @@ pub fn width_with(seen: SeenTabs<'_>, panel: PanelKind, more: &PanelTab) -> u16 
     if !tabs.contains(more) {
         tabs.push(more.clone());
     }
-    let names: u16 = tabs.iter().map(|tab| text_width(&tab_name(tab, seen)) + BETWEEN).sum();
+    let names: u16 = tabs.iter().map(|tab| text_width(seen.title(tab)) + BETWEEN).sum();
     // The frame with the space inside it, and the list's button.
     names + MOST_BUTTONS * CLOSE + super::ICON_BUTTON + 3
 }
@@ -392,7 +386,7 @@ pub fn render(
     hits: &mut HitMap,
 ) {
     let content = panel_content(panel.card);
-    card(buf, panel.card, "", content.x, ctx.theme.border, ctx.theme.heading);
+    card(buf, panel.card, "", content.x, ctx.theme.border, ctx.theme.tab);
     let Some(shown) = ctx.seen_tabs().shown(panel.kind) else {
         render_empty(panel, content, buf, ctx, hits);
         return;
@@ -461,7 +455,7 @@ mod tests {
 
     #[test]
     fn the_tabs_make_do_with_the_room_there_is() {
-        // FILES, GIT, DB, and a plugin's.
+        // Four tabs, the last one a plugin's.
         let names = [5, 3, 2, 2];
         let fit = |room, tabs: usize, counts| {
             let fit = TabsFit::of(room, &names[..tabs], counts, 0);
@@ -493,12 +487,17 @@ mod tests {
         }
         let seen = SeenTabs { view: &view, plugins: &plugins };
         let width = width_with(seen, PanelKind::Left, &PanelTab::Database);
-        let names = PanelTab::OWN.map(|tab| text_width(&tab_name(&tab, seen)));
+        let names = PanelTab::OWN.map(|tab| text_width(seen.title(&tab)));
         // What the frame, the buttons and the list leave.
         let shown = |width: u16| {
             let room = width - MOST_BUTTONS * CLOSE - super::super::ICON_BUTTON - 3;
             TabsFit::of(room, &names, (0, 0), 0).shown
         };
         assert_eq!((shown(width).len(), shown(width - 1).len()), (4, 3));
+        // At first the right one has room for its own.
+        let view = View::default();
+        let seen = SeenTabs { view: &view, plugins: &plugins };
+        let right = view.panel(PanelKind::Right).unwrap().size;
+        assert!(width_with(seen, PanelKind::Right, &PanelTab::Database) <= right);
     }
 }

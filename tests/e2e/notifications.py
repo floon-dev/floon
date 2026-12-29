@@ -31,21 +31,21 @@ def main():
         logged = lambda text: any(text in log.read_text() for log in f.state.glob("logs/*"))
         try:
             f.start()
-            f.see("NEEDS YOU")
+            f.see("No agent needs you")
             time.sleep(1)
             start_agent(f, "claude")
             prompt(f, ASK)
-            f.until(lambda: "all caught up" not in f.screen(), "a question", 60)
+            f.until(lambda: "No agent needs you" not in f.screen(), "a question", 60)
             time.sleep(2)
             assert logged("relay"), "nothing logged of the relay"
             assert not logged("NotPushed"), "told while the user is at the computer"
             f.key("Enter")
             f.until(lambda: answered(f, "noted"), "noted", 60)
-            f.see("all caught up")
+            f.see("No agent needs you")
             time.sleep(1)
             prompt(f, ASK)
             f.type(FOCUS_LOST)
-            f.until(lambda: "all caught up" not in f.screen(), "a second question", 60)
+            f.until(lambda: "No agent needs you" not in f.screen(), "a second question", 60)
             f.until(lambda: logged("NotPushed"), "the phone told", 5)
             print(f"ok     {name}: quiet at the computer, told once away")
         finally:

@@ -917,7 +917,6 @@ const MIN_TITLE: u16 = 16;
 /// Widths of the detail columns, so they line up from row to row.
 #[derive(Debug, Clone, Copy)]
 struct Columns {
-    /// Zero where all sessions are of one agent, which then goes unnamed.
     agent: u16,
     branch: u16,
 }
@@ -929,9 +928,7 @@ impl Columns {
             let saved = sessions.iter().map(|s| (s.agent, s.branch.as_deref()));
             saved.chain(synced.iter().map(|v| (v.agent, v.branch.as_deref())))
         };
-        let first = rows().next().map(|(agent, _)| agent);
-        let mixed = rows().any(|(agent, _)| Some(agent) != first);
-        let agent = rows().map(|(agent, _)| text_width(agent.name())).max().filter(|_| mixed);
+        let agent = rows().map(|(agent, _)| text_width(agent.name())).max();
         let branch = rows()
             .filter_map(|(_, branch)| branch)
             .map(|branch| text_width(&truncate(branch, BRANCH_WIDTH)) + 2)

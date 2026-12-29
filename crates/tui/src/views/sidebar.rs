@@ -355,7 +355,7 @@ fn shared_rows(ctx: &ViewContext<'_>) -> u16 {
 /// a click shows one.
 fn render_shared(area: Rect, buf: &mut Buffer, ctx: &ViewContext<'_>, hits: &mut HitMap) {
     let right = area.right();
-    put(buf, area.x + TOGGLE, area.y, "SHARED WITH ME", ctx.theme.heading, right);
+    put(buf, area.x + TOGGLE, area.y, "Shared with me", ctx.theme.heading, right);
     let mut y = area.y + 1;
     for floon in &ctx.guest.floons {
         if y >= area.bottom() {
@@ -419,12 +419,9 @@ fn render_inbox(
     hits: &mut HitMap,
 ) {
     let right = area.right();
-    let heading =
-        put(buf, area.x + TOGGLE, area.y, &NEEDS_YOU.to_uppercase(), ctx.theme.heading, right);
+    let text = if waiting.is_empty() { "No agent needs you" } else { NEEDS_YOU };
+    let heading = put(buf, area.x + TOGGLE, area.y, text, ctx.theme.heading, right);
     if waiting.is_empty() {
-        // Right-aligned on the heading's row, like the rows' other details.
-        let mut text = Row::new(area, heading.right() + 1, right.saturating_sub(1)).min_label(0);
-        text.detail(buf, "all caught up", ctx.theme.muted);
         return;
     }
     let count = waiting.len().to_string();

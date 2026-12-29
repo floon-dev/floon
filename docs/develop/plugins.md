@@ -193,7 +193,7 @@ today and in other interfaces later. Name each view in the manifest:
 [[views]]
 id = "checks"
 title = "Checks"               # up to 24 characters
-place = "panel"                # beside Files, Git and DB; or "tab", a whole page
+place = "panel"                # beside Files, Git and Database; or "tab", a whole page
 ```
 
 and say in the program what it shows:
@@ -275,7 +275,7 @@ and `false` or `undefined` is left out, for `failed && "…"`:
 
 | `type` | Shows | |
 |---|---|---|
-| `heading` | What follows | `text`, `detail`; `expanded` and `action` for one that [opens and closes](#a-long-list); `status` for a dot after it; `level: 1` for one within another |
+| `heading` | What follows | `text`, `detail`; `icon` for [the first line](#the-first-line); `expanded` and `action` for one that [opens and closes](#a-long-list); `status` for a dot after it; `level: 1` for one within another |
 | `text` | A paragraph | `text`, `tone` |
 | `list` | Rows to go through, also as a [tree](#a-tree) | `rows` of `title`, `tone`, `detail`, `detail_tone`, `amount`, `status`, `action`, `actions`, `level`, `expanded`, `fold`, `card`, `text`, `output`; `empty`, said without rows; `follow`, [as in a chat](#a-long-list) |
 | `table` | Rows in columns | `columns`, each a title or `{ title, number: true }`; `rows` of `cells`, `action`, `actions` |
@@ -295,6 +295,18 @@ all, the last ones go.
 `amount` says how much a row is, at its end, where those of a list line up:
 `"$1.80"`, or `{ text: "$1.80", tone: "quiet" }`. With the usual ones quiet,
 those that matter stand out.
+
+#### The first line
+
+All tabs begin alike, with an icon and plain text: Files with its search field,
+Git with its branch. Let a panel begin with one of these too:
+
+- **A field to search in,** where the list can get long. Its `found` may say how
+  much there is while nothing is looked for: `140 prompts · $303.47`.
+- **A `heading` with an `icon`** for what all of it is about, such as
+  `{ type: "heading", text: "main", icon: "branch" }`.
+- **Its first row or heading,** where neither helps. Leave out what the user
+  sees already, such as the name of the panel.
 
 #### A long list
 

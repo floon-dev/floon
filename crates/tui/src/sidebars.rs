@@ -55,7 +55,7 @@ impl<'a> SeenTabs<'a> {
             PanelTab::Projects => "Projects",
             PanelTab::Files => "Files",
             PanelTab::Git => "Git",
-            PanelTab::Database => "DB",
+            PanelTab::Database => "Database",
             PanelTab::Plugin(view) => {
                 self.plugin_panel(view).map_or(view.plugin.0.as_str(), |(_, title)| title)
             }
