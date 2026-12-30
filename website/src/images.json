@@ -5,9 +5,9 @@
     "alt": "floon in a terminal window. On the left, the projects shop, api, docs and dotfiles with their tabs: two tabs show a spinner, one says Needs you. In the middle, a conversation with Claude Code about a discount code field, above a dev server. On the right, the project's file tree. The top bar says 2 working, 1 needs you."
   },
   "sessions": {
-    "width": 712,
+    "width": 704,
     "height": 360,
-    "alt": "floon's new-tab picker for the project shop. At the top: a new terminal, or a new session of Claude Code, Codex, Antigravity or OpenCode. Below, nine saved sessions, each with its agent, its branch, its size and when it was last used. Two of them are open."
+    "alt": "floon's new-tab picker for the project shop. At the top: a new terminal, or a new session of Claude Code, Codex, Antigravity or OpenCode. Below, nine saved sessions, each with its agent, its branch, its size and when it was last used."
   },
   "search": {
     "width": 312,
@@ -31,8 +31,8 @@
   },
   "devices": {
     "width": 576,
-    "height": 288,
-    "alt": "floon's Devices dialog. Phones: Pixel 9. Computers: workshop, seen 3 hours ago. Below, the line End-to-end encrypted, and the buttons Add a computer and Add your phone."
+    "height": 324,
+    "alt": "floon's Connect dialog. Your devices: the phone Pixel 9, connected, and the computer workshop, seen 3 hours ago. Below, Add a phone, Add a computer, a field for a link to join a session, and the line End-to-end encrypted."
   },
   "pitch-agents": {
     "width": 560,
@@ -52,7 +52,7 @@
   "phone-webapp": {
     "width": 270,
     "height": 600,
-    "alt": "The floon app’s browser with the shop project’s cart page, opened from the agent’s session"
+    "alt": "The floon app’s browser with the sales page of the shop project’s web app, opened from the agent’s session"
   },
   "git-history": {
     "width": 512,

@@ -21,9 +21,9 @@ images does. No picture on the site shows that panel at present.
 
 The Devices dialog is the one picture whose content is changed: the
 staged floon's phone and computer are made up (make-devices.py), so none
-is connected and the dialog shows them as away. RETYPE draws them as
+is connected and the dialog shows them as away. RETYPE draws the phone as
 connected, as floon does: the filled dot in place of the ring, and
-"Connected" in the accent color at the end of the row not chosen. Its
+"Phone · Connected" in the accent color at the end of the row. Its
 glyphs are the terminal's own, taken from cells of the captures and given
 the color.
 
@@ -40,7 +40,7 @@ from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CAPTURES = os.path.join(HERE, "captures")
-RAW = os.path.join(HERE, "stage", "raw")
+RAW = os.path.join(os.environ.get("SHOTS_STAGE", os.path.join(HERE, "stage", "sets", "website")), "raw")
 OUT = os.path.join(HERE, "..", "img")
 
 CELL_W, CELL_H = 16, 36
@@ -55,13 +55,13 @@ CUTS = {
     # agent's session. The card: the new-tab picker with the saved
     # sessions.
     "pitch-agents": ("hero-now", 1, 1, 70, 24),
-    "sessions": ("picker5", 4, 9, 92, 28),
+    "sessions": ("picker5", 4, 9, 91, 28),
 
     # Anywhere. The Share dialog of an agent's session, and the Devices
     # dialog with a phone and a computer (make-devices.py stages them).
     # The QR code is a real invite of the staged floon, long run out.
     "share": ("share", 31, 4, 129, 39),
-    "devices": ("devices", 45, 10, 116, 25),
+    "devices": ("devices", 19, 8, 90, 25),
 
     # Workspace. The lead: the projects panel beside two shells, one above
     # the other. The cards: the files panel with a search, the commits of
@@ -79,31 +79,18 @@ CUTS = {
 PASTE = {}
 PICTURE_COLUMNS, PICTURE_ROWS = 24, 7
 
-# Parts of a capture moved before anything is cut from it: capture:
-# [(capture to take from, first column, first row, last column, last row,
-# column and row it goes to)]. The hero was taken with 0.1.28, and nothing
-# on it looks different in 0.2.0: its version is set from its own digits.
-SPLICES = {
-    "hero-now": [
-        ("hero-now", 16, 45, 16, 45, 14, 45),  # the 2
-        ("hero-now", 12, 45, 12, 45, 16, 45),  # the 0
-        ("hero-now", 18, 45, 33, 45, 17, 45),  # "Up to date", a column on
-    ],
-}
-
 # Cells typed again before anything is cut: capture: [(column, row, color,
 # [the cell each glyph comes from, as (capture, column, row), or None for
 # an empty cell])], one cell after the other from that column on.
 ACCENT = (168, 179, 255)     # the theme's accent, as the Share dialog's dot has it
-CHOSEN = (201, 205, 212)     # text on the chosen row, which takes the row's color
 DOT = ("share", 36, 33)
+# "Connected", from "Computer", "Continue your synced sessions there" below.
+CONNECTED = [("devices", column, row) for column, row in (
+    (64, 12), (45, 15), (46, 15), (46, 15), (51, 15), (61, 15), (47, 15), (51, 15), (63, 15))]
 RETYPE = {
     "devices": [
-        (50, 16, CHOSEN, [DOT]),
-        (50, 19, ACCENT, [DOT]),
-        (100, 19, ACCENT, [None, None, None] + [("devices", column, row) for column, row in (
-            (71, 23), (54, 21), (50, 21), (57, 21), (56, 21), (62, 21), (53, 21), (67, 21), (68, 21),
-        )]),  # "Connected", from "Close" and "End-to-end encrypted"
+        (25, 11, ACCENT, [DOT]),
+        (64, 11, ACCENT, [None] * 6 + [("devices", column, 11) for column in range(64, 72)] + CONNECTED),
     ],
 }
 
@@ -162,14 +149,6 @@ def retype(image, entries):
 def load(capture):
     image = Image.open(os.path.join(CAPTURES, capture + ".webp")).convert("RGB")
     retype(image, RETYPE.get(capture, []))
-    parts = []
-    for other, column1, row1, column2, row2, column, row in SPLICES.get(capture, []):
-        source = image if other == capture else load(other)
-        box = ((column1 - 1) * CELL_W, (row1 - 1) * CELL_H, column2 * CELL_W, row2 * CELL_H)
-        parts.append((source.crop(box), ((column - 1) * CELL_W, (row - 1) * CELL_H)))
-    # All parts are taken before any is put, so none reads another's.
-    for part, place in parts:
-        image.paste(part, place)
     return image
 
 

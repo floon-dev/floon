@@ -1,125 +1,137 @@
-# The website's screenshots
+# The pictures of floon
 
-The pictures in `website/img` are cut from screenshots of a real floon:
-the build in `target/debug`, in a terminal (Ptyxis) on a hidden display
-(Xvfb), with its own home folder in `stage/`. Nothing here touches the
-installed floon or its saved workspace. `stage/` is not in git.
+Every picture of floon on the website, in the READMEs and on the plugins'
+pages is made here: from the released floon, in a terminal (Ptyxis) on a
+hidden display (Xvfb), with invented projects, sessions and answers. None
+of it touches your floon, your agents' sessions or your accounts.
 
-Needs: `Xvfb`, `ptyxis`, Python 3 with Pillow, `node`, and the agents
-that are to be shown (`claude`, `codex`, `agy`, `opencode`).
+Needs: Linux with `Xvfb`, `ptyxis`, `google-chrome`, `node`, Python 3 with
+Pillow, floon and Claude Code installed; for the phone also the Android
+emulator, and `floon-mobile` beside this repository. The plugins lie in
+`floon-plugins/` beside it, or where `PLUGINS_AT` says.
 
-## Taking a picture again
+## All of them, step by step
 
-    cargo build                    # the floon that is shown
-    ./make-repos.py                # the projects: shop, api, docs, dotfiles
-    ./make-state.py                # floon's projects, tabs and splits
-    ./stage.sh start 160 45        # hidden display, terminal, floon
-    ./keys.py click 15 4 , wait 1  # use floon: text, keys, mouse
-    ./shot.py name --ruler         # stage/raw/name.png, and one with
-                                   # column and row numbers
+    sets/website.sh                # and the other sets, see below
+    ./crop.py --keep hero-now share git-history database-console \
+      workspace-small q-ctt devices picker5
+    ./crop.py --sheet              # cuts website/img, and a sheet to check
+    ./keep-plugin.sh github-actions logbook prompt-history high-floon
+    ./og.sh; ./readme.sh; ./readme.sh ../../../floon-mobile
+    ./preview.py                   # the website with all of it, port 8137
+
+Look at every picture before you keep it: at its content, at its edges,
+and for names or paths of your computer. Those of `website/img` are in
+git, so an old and a new one are easy to compare.
+
+## The sets
+
+A set is one stage and the pictures taken on it. Its script builds the
+stage from nothing, does what the pictures need and takes them, into
+`stage/sets/<set>/raw`: `<name>.png`, and `<name>.ruler.png` with numbers
+for columns and rows. Sets have nothing in common and can run side by
+side, two at a time; not `website` and `github-actions`, whose shops both
+serve on port 3001.
+
+| Set | Shows | Window | Taken |
+|---|---|---|---|
+| `website` | shop, api, docs, dotfiles: two agents work, one asks | 160×45, 110×42, 95×45 | `hero-now`, `share`, `git-history`, `database-console`, `workspace-small`, `q-ctt`, `devices`, `picker5` |
+| `github-actions` | a commit whose tests failed, invented runs | 160×40 | `window` |
+| `logbook` | an invented month of ten tasks | 144×36, 110×53 | `window`, `search`, `task` |
+| `prompt-history` | a session of three days in the shop | 156×39 | `window`, `step`, `search` |
+| `high-floon` | the game, held still in chosen scenes | 160×40, 100×42, 104×52 | `window`, `levels`, `friday`, `tokio`, `needs-you`, `title`, `square` |
+| `phone` | the shop's agents, for the phone app | 160×42 | see below |
+
+A part of a set can be taken alone where its script names parts:
+`sets/website.sh sessions`, `sets/high-floon.sh square`.
+
+**When floon's interface changed,** clicks may miss: they are cells, column
+and row, in `sets/*.sh`. Take the picture before the click, find the cell
+in its `.ruler.png` and correct it. `crop.py` (`CUTS`) and
+`keep-plugin.sh` name the cells a picture is cut from.
+
+**To try something by hand,** with the stage of a set running:
+
+    export SET=website; source env.sh
+    ./keys.py click 15 4 , wait 1 , text "npm test" , key enter
+    ./shot.py look --ruler
+    ./cli.sh plugin list           # floon's commands, in the stage
     ./stage.sh stop
 
-    ./crop.py --keep name          # keeps it: captures/name.webp
-    ./crop.py --sheet              # cuts website/img/*.webp, and a sheet
-                                   # of all cuts to check them
+## What is invented, and where
 
-`captures/` holds the whole terminal of the captures that pictures are cut
-from, at full size: a picture can be cut differently, or another part
-shown, without taking it again. A capture that no picture uses does not
-stay; it is taken again when it is needed. Look at a capture before
-keeping it: the folder is in git, and the agents in the stage run with
-your own logins.
+| File | Holds |
+|---|---|
+| `make-repos.py` | the projects with their history, branches and database |
+| `make-sessions.py` | the agents' saved sessions |
+| `make-state.py` | floon's projects, tabs, splits and panels |
+| `make-devices.py` | a paired phone and computer |
+| `stand-in.py` | what Claude Code answers: it asks this instead of the API, so nobody's account or quota is used, and it answers the same each time |
+| `sets/<set>-work.py` | what a set has instead of the usual sessions |
+| `sets/<set>-clean.py` | what is taken out of a set's pictures |
+| `sets/high-floon-scene.ts` | the scene the game shows |
 
-`crop.py` lists which picture is cut from which capture in `captures/`, in
-cells of the terminal. The page shows each picture at half its pixels; the sizes it
-prints go into the `width` and `height` of the `<img>`.
+`prepare.sh` puts a stage together from these, `make-home.sh` its home
+folder, `env.sh` says where each set's stage, display and port are.
+It is always about four in the afternoon there. `stage/` is not in git.
 
-## What else is here
+One picture is changed after it was taken: the paired phone is made up,
+so it never is connected. `RETYPE` in `crop.py` draws it as connected, as
+floon shows it. A desktop notification cannot be taken: the hidden
+display has none; the page draws them itself.
 
-- `og.sh` draws `og.html` into `website/img/og.jpg`, the picture that
-  links to floon.dev show where they are shared. Run it again when the
-  headline or `hero.webp` changes.
-- `plugin-og.py` draws a plugin's `og-image.png`, the picture that links to
-  its page show, into the plugin's folder. Run it again when its name,
-  description, icon or pictures change.
-- `readme.sh` draws `readme-floon.html` and `readme-mobile.html` into the
-  pictures of the two READMEs, and `social-mobile.html` into the one that
-  links to the floon-mobile repo show. Run it again, for both, when `hero.webp`,
-  the phone's pictures or the balloon change.
-- `icons.sh` draws `website/favicon.svg` as `favicon.ico`, for browsers
-  that take no SVG. Run it again when the favicon changes. The home
-  screen icon comes from `website/art`.
-- `make-sessions.py` holds a few short Claude Code conversations in the
-  shop and dates them back, for the session picker.
-- `make-repos.py` also gives the shop a small SQLite database
-  (`data/shop.sqlite`) and the `.env` that names it, for the Database
-  tool, and two branches beside the one worked on, for the list of
-  branches. `make-repos.py --database` writes the database alone anew;
-  floon has to start again to read it.
-- `make-devices.py` gives the staged floon a phone and a computer that
-  are paired, with made-up keys, for the Devices dialog; `--none` takes
-  them away. Run it while floon is not running.
-- `theme-shot.sh <palette> <dark|light> <name>` takes a picture in
-  another color scheme of the terminal.
-- `relay.py` runs floon and types what `keys.py` sends; `enter.sh` is
-  what the terminal starts; `env.sh` holds the paths.
+## The phone app
 
-## Good to know
+The three pictures in `phone/` (1080×2400) come from an Android emulator.
+`crop.py` saves them smaller for the pages.
 
-- The agents in the stage are your own, with your own logins. `claude`
-  and `agy` (Antigravity) are wrappers in `stage/bin`, `codex` and
-  `opencode` are links to the real programs. Their folders in the staged
-  home are links to the real ones (`~/.claude`, `~/.codex`, `~/.gemini`
-  with Antigravity's, and OpenCode's folders under `~/.config`,
-  `~/.local/share`, `~/.local/state` and `~/.cache`), so the sessions
-  are saved there, under the stage's paths.
-- Start each agent, give it its task and take the picture while it works.
-  `stage/claude-settings.json` keeps the agents to the Edit tool, so that
-  their changes show as colored diffs.
-- Name a Claude Code session when it starts (`claude -n 'discount code
-  form'`), not with `/rename` and `/clear`: `/clear` begins a new session,
-  and with two agents in one folder floon then showed one's name on the
-  other's tab.
-  `"spinnerTipsEnabled": false` in `stage/claude-settings.json` keeps the
-  "Tip:" lines away. Claude Code's start banner (version, model, plan)
-  stays at the top of its pane until the conversation fills the pane:
-  in `hero-now` two questions and their answers fill it, and the frame
-  is taken right after the third prompt, before the first tool line.
-- The screenshots panel only lists pictures written to
-  `stage/home/Pictures` while floon runs: `make-shots.py <folder>` draws
-  six plain grey stand-ins with a picture sign and "takes" them there.
-  This terminal shows no images, so floon draws the small pictures in
-  rough blocks; `crop.py` then puts the pictures themselves
-  (`shots/1.png` …) in their place, as a terminal that shows images does.
-  The site shows no picture of that panel at present (`PASTE` in
-  `crop.py` is empty).
-- The Devices dialog is the one picture whose content is changed after
-  its capture: `make-devices.py` makes up a phone and a computer, so
-  neither is connected. `RETYPE` in `crop.py` draws them as connected, as
-  floon shows it: a filled dot, and "Connected" at the row's end.
-  `shots/shop-pages` holds real screenshots of a demo shop that were
-  tried first; they are not used.
-- A desktop notification cannot be captured here: the hidden display has
-  no notification service.
+    emulator -avd <name> -no-window -read-only    # keeps nothing of it
+    (cd ../../../floon-mobile && npx expo start --port 8082 --dev-client)
+    sets/phone.sh; sets/phone.sh agents           # floon, its agents
+    sets/phone.sh app; sets/phone.sh pair         # the app, and the two paired
+    sets/phone.sh shot agents
+    sets/phone.sh total
+    ./phone.py tap "Agents, one needs you" , sleep 1.5 , tap "cart total, Ready" , sleep 4
+    sets/phone.sh shot conversation
 
-## The phone app's pictures
+The emulator needs a development build of the app: the released one is
+for phones alone (arm64). The code comes from the checkout, so check out
+what is released. floon and the app meet at a relay on this computer
+(`cargo build --release -p relay`).
 
-`phone/` keeps the screenshots of the phone app as an Android emulator
-took them, 1080 x 2400; `crop.py` saves them smaller for the pages (its
-`PHONE` list). They are not taken with the rig above. How they were made:
+`phone-webapp.png`, a web page in the app's browser, is from December 2026
+and has no script: its page, an invented sales page, was not kept.
 
-1. A staged floon as above, but under a home folder of its own with the
-   demo projects in `~/Code`, since the app shows whole paths. Its
-   `config.toml` names a relay on this computer (`[remote] relay =
-   "ws://127.0.0.1:8797"`).
-2. In `floon-mobile`: `npm run dev` starts that relay and the app on a
-   running emulator (`emulator -avd <name> -no-window`).
-3. Pair them: Devices in floon, Add your phone, copy the link; in the app
-   Settings, Add machine, "Paste a pairing link instead".
-4. Android's demo mode sets the clock to 9:41 and clears the status bar;
-   the app runs in its light look.
-5. Start the agents in floon and give them the prompts; take the pictures
-   with `adb exec-out screencap -p`.
+## Drawn from them
 
-The agents are real, so every run reads a little differently. Look at
-each picture for paths and names of this computer before keeping it.
+| Script | Draws | Again when |
+|---|---|---|
+| `og.sh` | `website/img/og.jpg`, for links to floon.dev | the headline or `hero.webp` changes |
+| `readme.sh` | `assets/readme/floon.webp` | `hero.webp` changes |
+| `readme.sh <floon-mobile>` | that README's picture, and `social.jpg` for links to its repository | the phone's pictures change |
+| `plugin-og.py` | a plugin's `og-image.png` | its name, description, icon or pictures change; `keep-plugin.sh` runs it |
+| `icons.sh` | `website/favicon.ico` | `favicon.svg` changes |
+
+The balloon, the clouds and the home screen icon come from `website/art`.
+
+`website/src/images.json` holds each picture's size, half its pixels, as
+`crop.py` prints it, and its description for people who cannot see it.
+Correct both when a picture shows something else than before.
+
+## Publishing them
+
+1. **Plugins:** a new version of each plugin whose pictures changed, and
+   its entry in the list: the website shows the pictures of the commit
+   the list names.
+2. **Website:** a push to `main` that changes `website/` publishes it, and
+   reads the list again.
+3. **By hand on GitHub,** in each repository's settings under Social
+   preview: `website/img/og.jpg` for floon, `assets/readme/social.jpg` for
+   floon-mobile, `og-image.png` for a plugin.
+
+## Also here
+
+- `theme-shot.sh <palette> <dark|light> <name>` takes a picture in another
+  color scheme of the terminal.
+- `make-shots.py` and `PASTE` in `crop.py` are for a picture of the
+  screenshots panel, which no page shows at present.

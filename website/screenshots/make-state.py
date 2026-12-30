@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
-"""Writes floon's saved workspace of the staged home: the projects, their
-tabs and split terminals, with names and colors, as floon itself would
-have saved them. Run it while floon is not running; floon then starts
-with this layout, each terminal with a fresh shell.
+"""Writes floon's saved workspace of a staged home: the projects, their
+tabs and split terminals, their names and colors, and which panels stand
+beside them, as floon itself would have saved them. Run it while the
+staged floon is not running; it then starts with this layout, each
+terminal with a fresh shell.
 
-    make-state.py
+    SET=logbook ./make-state.py     (through a set's take.sh, usually)
 """
 import json
 import os
 import random
+import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-HOME = os.path.join(HERE, "stage", "home")
+STAGE = os.environ["SHOTS_STAGE"]
+SET = os.environ.get("SET", "website")
+HOME = os.path.join(STAGE, "home")
 STATE = os.path.join(HOME, ".local", "state", "floon", "state.json")
 
 random.seed(7)
@@ -29,11 +33,11 @@ def pane(folder, name=None):
 
 
 def split(axis, ratio, first, second):
-    return {"split": {"axis": axis, "ratio": ratio, "first": first, "second": second}}
+    return {"split": {"axis": axis, "ratio": ratio, "first": leaf(first), "second": leaf(second)}}
 
 
 def leaf(made):
-    return {"pane": made["id"]}
+    return {"pane": made["id"]} if "id" in made else made
 
 
 def tab(name, layout, panes):
@@ -45,43 +49,105 @@ def single(name, folder, pane_name=None):
     return tab(name, leaf(only), [only])
 
 
+def stacked(name, folder, ratio, upper=None, lower=None):
+    """Two terminals, one above the other."""
+    first, second = pane(folder, upper), pane(folder, lower)
+    return tab(name, split("vertical", ratio, first, second), [first, second])
+
+
 def project(name, color, tabs):
     return {"id": new_id(), "name": name, "root": os.path.join(HOME, name), "color": color, "tabs": tabs}
 
 
-# shop, first tab: an agent on the left, the dev server and the tests on
-# the right, one above the other.
-agent, server, tests = pane("shop"), pane("shop", "dev server"), pane("shop", "tests")
-discounts = tab(
-    "discount codes",
-    split("horizontal", 0.58, leaf(agent), split("vertical", 0.5, leaf(server), leaf(tests))),
-    [agent, server, tests],
-)
+def plugin(identity, view):
+    return {"plugin": {"plugin": identity, "view": view}}
 
-projects = [
-    project("shop", "orange", [discounts, single("checkout", "shop"), single("shell", "shop")]),
-    project("api", "sky", [single("rate limit", "api"), single("server", "api", "api server")]),
-    project("docs", "emerald", [single("handbook", "docs")]),
-    project("dotfiles", "violet", [single("dotfiles", "dotfiles")]),
-]
 
-state = {
-    "version": 2,
-    "workspace": {"projects": projects},
-    "view": {
-        "active_project": projects[0]["id"],
-        "active_tabs": {},
-        "focused": {},
-        "collapsed": [projects[3]["id"]],
-        "panels": [
-            {"kind": "projects", "side": "left", "size": 31, "visible": True},
-            {"kind": "tools", "side": "right", "size": 33, "visible": True},
-        ],
-        "tool": "files",
-        "folders": {},
-    },
-}
-os.makedirs(os.path.dirname(STATE), exist_ok=True)
-with open(STATE, "w") as file:
-    json.dump(state, file, indent=1)
-print("wrote", STATE)
+def area(*panels, shown=0, height=20):
+    return {"tabs": list(panels), "shown": shown, "height": height}
+
+
+# Which tabs each set has, and its sidebars: columns of the left one, of
+# the right one (None: folded), and the areas on the right.
+def shop(*tabs):
+    return project("shop", "orange", list(tabs))
+
+
+def layout():
+    small = "small" in sys.argv  # two shells, for the narrower window
+    if SET == "website":
+        return [
+            shop(stacked("discount codes", "shop", 0.5 if small else 0.755, None, None if small else "dev server"), single("checkout", "shop"), single("shell", "shop")),
+            project("api", "sky", [single("rate limit", "api"), single("server", "api")]),
+            project("docs", "emerald", [single("handbook", "docs")]),
+            project("dotfiles", "violet", [single("dotfiles", "dotfiles")]),
+        ], 31, 38, [area("files", "git", "database")]
+    if SET == "github-actions":
+        return [
+            shop(stacked("discount codes", "shop", 0.63, "tests", "dev server"), single("checkout", "shop"), single("shell", "shop")),
+            project("api", "sky", [single("rate limit", "api"), single("server", "api")]),
+            project("docs", "emerald", [single("handbook", "docs")]),
+        ], 32, 48, [area("files", "git", plugin("github-actions", "runs"), shown=2)]
+    if SET == "logbook":
+        return [
+            shop(single("invoices", "shop"), single("discount codes", "shop"), single("shell", "shop")),
+            project("api", "sky", [single("webhooks", "api"), single("server", "api")]),
+            project("docs", "emerald", [single("handbook", "docs")]),
+        ], 33, None, [area("files")]
+    if SET == "prompt-history":
+        return [
+            shop(single("checkout", "shop"), single("server", "shop")),
+            project("api", "sky", [single("webhooks", "api")]),
+            project("docs", "emerald", [single("handbook", "docs")]),
+        ], 28, 48, [area("files", "git", plugin("prompt-history", "prompts"), shown=2)]
+    if SET == "high-floon":
+        return [
+            shop(single("discount codes", "shop"), single("cart tests", "shop")),
+            project("api", "sky", [single("webhooks", "api")]),
+            project("docs", "emerald", [single("handbook", "docs")]),
+        ], 30, 38, [area("files")]
+    if SET == "phone":
+        return [
+            shop(single("discount codes", "Code/shop"), single("checkout", "Code/shop"), single("cart total", "Code/shop")),
+            project("api", "sky", [single("rate limit", "Code/api")]),
+            project("docs", "emerald", [single("handbook", "Code/docs")]),
+        ], 31, 38, [area("files")]
+    sys.exit(f"no layout for {SET}")
+
+
+def main():
+    projects, left, right, areas = layout()
+    if SET == "phone":  # The app shows whole paths: ~/Code/shop reads as it would.
+        for one in projects:
+            one["root"] = os.path.join(HOME, "Code", one["name"])
+        # Its web app: the app then offers to open it, with a globe.
+        projects[0]["preview"] = {"address": "http://localhost:3001", "enabled": True}
+    arrangement = {
+        "left": {"areas": [area("projects")], "open": True},
+        "right": {"areas": areas, "open": right is not None},
+    }
+    state = {
+        "version": 2,
+        "workspace": {"projects": projects},
+        "view": {
+            "active_project": projects[0]["id"],
+            "active_tabs": {},
+            "focused": {},
+            "collapsed": [one["id"] for one in projects if one["name"] == "dotfiles"],
+            "sidebars": {
+                "left_width": left,
+                "right_width": right or 38,
+                "by_project": {one["id"]: arrangement for one in projects},
+                "last": arrangement,
+            },
+            # Unfolded in the files, from the start.
+            "folders": {os.path.join(HOME, *path): True for path in (("shop", "src"), ("shop", "src", "cart"))} if SET == "website" else {},
+        },
+    }
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    with open(STATE, "w") as file:
+        json.dump(state, file, indent=1)
+    print("wrote", STATE)
+
+
+main()

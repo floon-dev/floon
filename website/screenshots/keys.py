@@ -21,7 +21,8 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FIFO = os.path.join(HERE, "stage", "run", "keys")
+STAGE = os.environ["SHOTS_STAGE"]
+FIFO = os.path.join(STAGE, "run", "keys")
 
 KEYS = {
     "enter": "\r", "esc": "\x1b", "tab": "\t", "shift+tab": "\x1b[Z", "backspace": "\x7f",

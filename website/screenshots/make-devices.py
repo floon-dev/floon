@@ -14,8 +14,7 @@ import random
 import sys
 import time
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-HOME = os.path.join(HERE, "stage", "home")
+HOME = os.path.join(os.environ["SHOTS_STAGE"], "home")
 DEVICES = os.path.join(HOME, ".local", "share", "floon", "remote", "devices.json")
 
 MINUTE, DAY = 60, 24 * 60 * 60

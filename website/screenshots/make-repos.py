@@ -17,9 +17,10 @@ import sqlite3
 import subprocess
 import sys
 import textwrap
+from datetime import datetime, timedelta
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-STAGE = os.path.join(HERE, "stage")
+STAGE = os.environ["SHOTS_STAGE"]
 HOME = os.path.join(STAGE, "home")
 REMOTES = os.path.join(STAGE, "remotes")
 
@@ -32,10 +33,16 @@ ENV = {
 }
 
 
+# From the day of the last commit below to yesterday.
+MOVED = timedelta(days=(datetime.now().date() - datetime(2026, 12, 4).date()).days - 1)
+
+
 def git(repo, *args, date=None):
     env = dict(ENV)
     if date:
-        env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = date
+        # As old as they would be if the last commit was made yesterday.
+        at = (datetime.fromisoformat(date) + MOVED).isoformat()
+        env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = at
     subprocess.run(["git", "-C", repo, *args], check=True, env=env, stdout=subprocess.DEVNULL)
 
 

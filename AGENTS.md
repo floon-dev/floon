@@ -156,6 +156,10 @@ The sources are in `website/src`; `mise run website` builds the pages and
 CSS, `mise run website-dev` serves them. A push to `main` that changes
 `website/`, `install.sh` or `mise.toml` puts it online.
 
+The pictures of floon, here, in the READMEs and on the plugins' pages, are
+made by scripts, with invented data: `website/screenshots/README.md` says
+how, `.claude/skills/update-pictures/SKILL.md` in which order.
+
 ## Git and releases
 
 - Commit, push and release only when the user asks for it: "commit" does

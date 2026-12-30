@@ -1,0 +1,21 @@
+[org/gnome/Ptyxis]
+profile-uuids=['floonshots']
+default-profile-uuid='floonshots'
+use-system-font=false
+font-name='JetBrains Mono 10'
+interface-style='dark'
+restore-window-size=false
+restore-session=false
+audible-bell=false
+visual-bell=false
+disable-padding=true
+prompt-on-close=false
+scrollbar-policy='never'
+cursor-blink-mode='off'
+default-columns=160
+default-rows=45
+
+[org/gnome/Ptyxis/Profiles/floonshots]
+label='floon'
+palette='floon'
+bold-is-bright=false

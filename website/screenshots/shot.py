@@ -15,8 +15,9 @@ import sys
 from PIL import Image, ImageDraw, ImageGrab
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-RAW = os.path.join(HERE, "stage", "raw")
-DISPLAY = ":97"
+STAGE = os.environ["SHOTS_STAGE"]
+RAW = os.path.join(STAGE, "raw")
+DISPLAY = os.environ["SHOTS_DISPLAY"]
 
 
 # The window sits at the top left of the display. Around the terminal's
@@ -31,7 +32,7 @@ def terminal_area(columns, rows):
 
 
 def size():
-    with open(os.path.join(HERE, "stage", "run", "keys.size")) as file:
+    with open(os.path.join(STAGE, "run", "keys.size")) as file:
         rows, columns = file.read().split()
     return int(columns), int(rows)
 
