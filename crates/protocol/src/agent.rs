@@ -102,6 +102,11 @@ pub struct ModelChoice {
     /// choice of effort.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub efforts: Vec<EffortChoice>,
+    /// The family it is shown under, e.g. `Opus`, after the models before
+    /// it of the same family, newest first; none where the agent offers no
+    /// family of more than one model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 /// How hard a model thinks, as the agent offers it.

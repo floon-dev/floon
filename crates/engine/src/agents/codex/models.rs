@@ -51,7 +51,7 @@ fn read_catalog(models: &Value, config: &str) -> Catalog {
         let levels = model["supported_reasoning_levels"].as_array().into_iter().flatten();
         let efforts = levels.filter_map(|level| level["effort"].as_str()).map(effort).collect();
         let name = model["display_name"].as_str().unwrap_or(slug).to_owned();
-        catalog.choices.push(ModelChoice { id: slug.to_owned(), name, efforts });
+        catalog.choices.push(ModelChoice { id: slug.to_owned(), name, efforts, group: None });
         if let Some(own) = model["default_reasoning_level"].as_str() {
             catalog.own_efforts.insert(slug.to_owned(), own.to_owned());
         }

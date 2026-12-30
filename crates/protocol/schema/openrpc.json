@@ -6843,6 +6843,13 @@
             },
             "type": "array"
           },
+          "group": {
+            "description": "The family it is shown under, e.g. `Opus`, after the models before\nit of the same family, newest first; none where the agent offers no\nfamily of more than one model.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "description": "Names it in `agent.set_model`.",
             "type": "string"
@@ -14323,7 +14330,7 @@
       "name": "MIT"
     },
     "title": "floon",
-    "version": "3.8.0"
+    "version": "3.9.0"
   },
   "methods": [
     {

@@ -179,6 +179,8 @@ fn catalog(book: &Mutex<Book>, agent: AgentKind, cwd: &Path) -> Result<Arc<Catal
         })?
         .filter(|catalog| !catalog.choices.is_empty())
         .ok_or_else(|| Failure::new(ErrorCode::CannotStart, format!("{name} lists no models")))?;
+    let mut catalog = catalog;
+    agents::models::arrange(&mut catalog.choices);
     let catalog = Arc::new(catalog);
     let mut book = book.lock().unwrap_or_else(PoisonError::into_inner);
     book.catalogs.insert(key, (Instant::now(), Arc::clone(&catalog)));

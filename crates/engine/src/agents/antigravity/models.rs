@@ -48,7 +48,12 @@ fn read_catalog(listed: &str, kept: Option<&str>) -> Catalog {
             None => (id.to_owned(), label.to_owned(), None),
         };
         let at = catalog.choices.iter().position(|choice| choice.id == base).unwrap_or_else(|| {
-            catalog.choices.push(ModelChoice { id: base.clone(), name, efforts: Vec::new() });
+            catalog.choices.push(ModelChoice {
+                id: base.clone(),
+                name,
+                efforts: Vec::new(),
+                group: None,
+            });
             catalog.choices.len() - 1
         });
         if let Some(level) = &level {

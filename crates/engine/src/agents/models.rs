@@ -88,6 +88,57 @@ impl Typed {
     }
 }
 
+/// Puts the models of each family together, newest first, the families in
+/// the order the agent first names them, and names each model's family:
+/// where one has more than one model. A family is the name without its
+/// versions: `Opus 5.6` and `Opus 4.6`, `GPT-6.3-Astra` and `GPT-6-Astra`.
+pub(crate) fn arrange(choices: &mut Vec<ModelChoice>) {
+    let read: Vec<(String, Vec<u64>)> = choices.iter().map(|choice| family(&choice.name)).collect();
+    let mut families: Vec<&str> = Vec::new();
+    for (name, _) in &read {
+        if !families.contains(&name.as_str()) {
+            families.push(name);
+        }
+    }
+    if families.len() == choices.len() {
+        return;
+    }
+    let rank = |at: usize| families.iter().position(|name| *name == read[at].0);
+    let mut order: Vec<usize> = (0..choices.len()).collect();
+    order.sort_by(|&one, &other| {
+        rank(one).cmp(&rank(other)).then_with(|| read[other].1.cmp(&read[one].1))
+    });
+    let mut taken: Vec<Option<ModelChoice>> =
+        std::mem::take(choices).into_iter().map(Some).collect();
+    for at in order {
+        if let Some(mut choice) = taken[at].take() {
+            choice.group = Some(read[at].0.clone());
+            choices.push(choice);
+        }
+    }
+}
+
+/// The family of a model's name, and its version: the words that are no
+/// version, and the numbers of the first that is.
+fn family(name: &str) -> (String, Vec<u64>) {
+    let mut words = Vec::new();
+    let mut version = None;
+    for word in name.split([' ', '-']).filter(|word| !word.is_empty()) {
+        let number = word.strip_prefix(['v', 'V']).unwrap_or(word);
+        let is_version = number.starts_with(|c: char| c.is_ascii_digit())
+            && number.chars().all(|c| c.is_ascii_digit() || c == '.');
+        if is_version {
+            version.get_or_insert_with(|| {
+                number.split('.').filter_map(|part| part.parse().ok()).collect()
+            });
+        } else {
+            words.push(word);
+        }
+    }
+    let family = if words.is_empty() { name.to_owned() } else { words.join(" ") };
+    (family, version.unwrap_or_default())
+}
+
 /// An effort as people call it.
 pub(crate) fn effort(id: &str) -> EffortChoice {
     let name = match id {
@@ -121,12 +172,65 @@ mod tests {
         assert_eq!(effort("low").id, "low");
     }
 
+    fn named(names: &[&str]) -> Vec<ModelChoice> {
+        let choice = |name: &&str| ModelChoice {
+            id: name.to_lowercase(),
+            name: (*name).to_owned(),
+            efforts: Vec::new(),
+            group: None,
+        };
+        names.iter().map(choice).collect()
+    }
+
+    #[test]
+    fn models_of_a_family_go_together_newest_first() {
+        let mut choices = named(&[
+            "Opus 5.6",
+            "Fable 5.2",
+            "Sonnet 5.6",
+            "Opus 5.5",
+            "Sonnet 4.6",
+            "Opus 5",
+            "Fable 5.1",
+        ]);
+        arrange(&mut choices);
+        let names: Vec<_> = choices.iter().map(|choice| choice.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Opus 5.6",
+                "Opus 5.5",
+                "Opus 5",
+                "Fable 5.2",
+                "Fable 5.1",
+                "Sonnet 5.6",
+                "Sonnet 4.6"
+            ]
+        );
+        assert_eq!(choices[1].group.as_deref(), Some("Opus"));
+        let mut choices = named(&["GPT-6.3-Astra", "GPT-6.1 Terra", "GPT-6-Astra"]);
+        arrange(&mut choices);
+        assert_eq!(choices[1].name, "GPT-6-Astra");
+        assert_eq!(choices[2].group.as_deref(), Some("GPT Terra"));
+    }
+
+    #[test]
+    fn models_of_no_family_stay_as_offered() {
+        let mut choices = named(&["Gemini Helium", "Gemini Hydrogen", "DeepSeek V4.1 Flash 1214"]);
+        arrange(&mut choices);
+        assert_eq!(
+            choices,
+            named(&["Gemini Helium", "Gemini Hydrogen", "DeepSeek V4.1 Flash 1214"])
+        );
+    }
+
     #[test]
     fn a_catalog_resolves_other_names_and_known_efforts() {
         let choice = ModelChoice {
             id: "opus".into(),
             name: "Opus".into(),
             efforts: vec![effort("low"), effort("high")],
+            group: None,
         };
         let catalog = Catalog {
             choices: vec![choice],

@@ -93,7 +93,7 @@ fn read_catalog(models: &Value, settings: &Value) -> Catalog {
             Vec::new()
         };
         let name = model["displayName"].as_str().unwrap_or(value).to_owned();
-        catalog.choices.push(ModelChoice { id: value.to_owned(), name, efforts });
+        catalog.choices.push(ModelChoice { id: value.to_owned(), name, efforts, group: None });
     }
     if let Some(resolved) = default.as_ref().and_then(|resolved| by_model.get(resolved)) {
         catalog.aliases.insert("default".to_owned(), resolved.clone());

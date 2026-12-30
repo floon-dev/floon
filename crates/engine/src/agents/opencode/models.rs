@@ -75,7 +75,7 @@ fn read_catalog(models: &Value, default: &Value) -> Catalog {
             catalog.own_efforts.insert(id.clone(), DEFAULT.to_owned());
         }
         let shown = model["name"].as_str().unwrap_or(&id).to_owned();
-        catalog.choices.push(ModelChoice { id, name: shown, efforts });
+        catalog.choices.push(ModelChoice { id, name: shown, efforts, group: None });
     }
     catalog.default = name(default).and_then(|model| catalog.in_use(&model, Some(DEFAULT)));
     catalog
