@@ -11,7 +11,7 @@ mod updates;
 
 use std::path::{Path, PathBuf};
 
-pub use claim::{Claim, ClaimError, socket, socket_beside_window};
+pub use claim::{Claim, ClaimError, first_in_use, socket, socket_beside_window};
 use client::Interface;
 use config::Config;
 use engine::EngineHandle;

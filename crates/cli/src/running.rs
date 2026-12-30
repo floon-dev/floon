@@ -138,7 +138,11 @@ pub async fn look(paths: &meta::Paths) -> miette::Result<State> {
 
 /// How floon runs where no service answers.
 fn without_service(paths: &meta::Paths) -> State {
-    if service::Claim::first(paths).is_ok() { State::Nothing } else { State::Window }
+    match service::first_in_use(paths) {
+        Ok(false) => State::Nothing,
+        // What cannot be told is taken for a window: nothing starts beside it.
+        Ok(true) | Err(_) => State::Window,
+    }
 }
 
 /// Why `serve` cannot start: floon runs.

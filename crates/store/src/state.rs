@@ -2,8 +2,9 @@
 //! and the lock that keeps a second instance from writing over it.
 
 use std::{
-    fs::File,
+    fs::{File, TryLockError},
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 use model::{View, Workspace};
@@ -11,6 +12,10 @@ use serde::{Deserialize, Serialize};
 
 /// Format version written by this build.
 const VERSION: u32 = 2;
+
+/// How long to wait for those that look whether the state is in use. Each
+/// takes microseconds.
+const LOOKS: Duration = Duration::from_secs(1);
 
 /// What is saved between runs.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -81,20 +86,45 @@ impl StateStore {
     }
 
     /// Claims the saved state for this instance, so that two instances do
-    /// not write over each other's changes. Fails while another holds it.
+    /// not write over each other's changes. Fails while another holds it,
+    /// but not because one just looks whether it [is in use](Self::in_use).
     pub fn lock(&self) -> Result<StateLock, StateError> {
-        let path = self.path.with_extension("lock");
+        let path = self.lock_path();
         let io = |source| StateError::Io { path: path.clone(), source };
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(io)?;
         }
-        let file =
-            File::options().create(true).truncate(false).write(true).open(&path).map_err(io)?;
-        match file.try_lock() {
-            Ok(()) => Ok(StateLock { _file: file }),
-            Err(std::fs::TryLockError::WouldBlock) => Err(StateError::Locked { path }),
-            Err(std::fs::TryLockError::Error(source)) => Err(io(source)),
+        let mut options = File::options();
+        let file = options.create(true).truncate(false).read(true).write(true);
+        let file = file.open(&path).map_err(io)?;
+        let end = Instant::now() + LOOKS;
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(StateLock { _file: file }),
+                Err(TryLockError::WouldBlock) => {}
+                Err(TryLockError::Error(source)) => return Err(io(source)),
+            }
+            // An instance shares it with nobody, those that look do.
+            if is_held(&file).map_err(io)? || Instant::now() > end {
+                return Err(StateError::Locked { path });
+            }
+            std::thread::sleep(Duration::from_millis(1));
         }
+    }
+
+    /// Whether an instance holds the saved state. Asking keeps none from
+    /// claiming it meanwhile.
+    pub fn in_use(&self) -> Result<bool, StateError> {
+        let path = self.lock_path();
+        match File::open(&path) {
+            Ok(file) => is_held(&file).map_err(|source| StateError::Io { path, source }),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(source) => Err(StateError::Io { path, source }),
+        }
+    }
+
+    fn lock_path(&self) -> PathBuf {
+        self.path.with_extension("lock")
     }
 
     /// The saved state, or `None` if nothing was saved yet. It is repaired
@@ -159,6 +189,15 @@ impl StateStore {
         }
         std::fs::rename(&self.path, &backup)?;
         Ok(backup)
+    }
+}
+
+/// Whether an instance holds the lock `file`.
+fn is_held(file: &File) -> std::io::Result<bool> {
+    match file.try_lock_shared() {
+        Ok(()) => file.unlock().map(|()| false),
+        Err(TryLockError::WouldBlock) => Ok(true),
+        Err(TryLockError::Error(source)) => Err(source),
     }
 }
 
@@ -368,5 +407,28 @@ mod tests {
         assert!(matches!(store.lock(), Err(StateError::Locked { .. })));
         drop(lock);
         assert!(store.lock().is_ok());
+    }
+
+    #[test]
+    fn looking_whether_it_is_in_use_keeps_nobody_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = StateStore::new(dir.path().join("state.json"));
+        assert!(!store.in_use().unwrap());
+        assert!(!store.lock_path().exists());
+        let lock = store.lock().unwrap();
+        assert!(store.in_use().unwrap());
+        drop(lock);
+        assert!(!store.in_use().unwrap());
+
+        // One that looks, and takes its time.
+        let looks = File::open(store.lock_path()).unwrap();
+        looks.lock_shared().unwrap();
+        assert!(!store.in_use().unwrap());
+        std::thread::scope(|scope| {
+            let starts = scope.spawn(|| store.lock());
+            std::thread::sleep(Duration::from_millis(50));
+            looks.unlock().unwrap();
+            assert!(starts.join().unwrap().is_ok());
+        });
     }
 }

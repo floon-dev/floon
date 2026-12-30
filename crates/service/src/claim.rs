@@ -83,6 +83,12 @@ impl Claim {
     }
 }
 
+/// Whether a floon holds the first window's workspace. Asking keeps none
+/// from claiming it meanwhile.
+pub fn first_in_use(paths: &meta::Paths) -> Result<bool, StateError> {
+    store_of(paths.state_dir(), 1).in_use()
+}
+
 /// Where a service that runs listens: it holds the first window's
 /// workspace.
 #[must_use]
