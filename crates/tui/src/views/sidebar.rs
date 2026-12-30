@@ -1,7 +1,8 @@
-//! The projects in a sidebar: projects with their tabs, and below them the agents
-//! waiting for the user.
+//! The projects in a sidebar, with their tabs, and below them the sessions
+//! shared with the user.
 
-use model::{PaneId, Project, Tab, TabId, Target};
+use crossterm::event::KeyCode;
+use model::{Project, ProjectId, Tab, TabId, Target, View, Workspace};
 use protocol::Status;
 use ratatui::{
     buffer::Buffer,
@@ -10,8 +11,8 @@ use ratatui::{
 };
 
 use super::{
-    Button, NEEDS_YOU, Row, ViewContext, fill_rounded, fill_row, letter_tile, pill, pill_width,
-    put, round_ends, text_width,
+    Button, NEEDS_YOU, Row, ViewContext, fill_rounded, fill_row, letter_tile, lift_text, pill,
+    pill_width, put, round_ends, text_width,
 };
 use crate::{
     hit::{Hit, HitMap},
@@ -32,11 +33,19 @@ const BRANCH_WIDTH: u16 = 18;
 /// show only if these are left.
 const PROJECT_ROWS_KEPT: u16 = 4;
 
-/// The scroll position of the projects list, when its rows do not fit.
-#[derive(Debug, Default, Clone, Copy)]
+/// The projects list: how it is scrolled, and the row the keys are on.
+#[derive(Debug, Default)]
 pub struct ProjectList {
     /// First row shown.
     pub first: usize,
+    /// Whether it has the keys instead of the terminal.
+    pub focused: bool,
+    /// The row the keys are on; none is the active one.
+    selected: Option<Shown>,
+    /// Whether the keys went to another row, to be scrolled into view.
+    moved: bool,
+    /// Rows that showed when it was last drawn.
+    height: usize,
     /// The active row last scrolled into view, and the list's height then:
     /// it is scrolled into view again when either changes, and otherwise
     /// left where the user scrolled.
@@ -44,32 +53,161 @@ pub struct ProjectList {
 }
 
 impl ProjectList {
+    /// Gives it the keys, on the row of `project` or else the active one.
+    pub fn focus(&mut self, project: Option<ProjectId>) {
+        self.focused = true;
+        self.selected = project.map(Shown::Project);
+    }
+
+    /// Takes the keys from it.
+    pub fn leave(&mut self) {
+        (self.focused, self.selected) = (false, None);
+    }
+
+    /// Moves with the arrows, folds with Left and Right, and opens with
+    /// Enter what a click on the row does.
+    pub fn key(&mut self, code: KeyCode, view: &View, workspace: &Workspace) -> ProjectOutcome {
+        let entries = entries(view, workspace);
+        let Some(last) = entries.len().checked_sub(1) else { return ProjectOutcome::Leave };
+        let at = self.selected_index(&entries).or_else(|| active_index(&entries, view, workspace));
+        let page = self.height.max(1);
+        let to = match code {
+            KeyCode::Esc => return ProjectOutcome::Leave,
+            KeyCode::Home => 0,
+            KeyCode::End => last,
+            _ => {
+                let Some(at) = at else {
+                    self.select(&entries, 0);
+                    return ProjectOutcome::None;
+                };
+                let (project, tab) = entries[at];
+                let is_open = !project.tabs.is_empty() && view.is_expanded(project.id);
+                match (code, tab) {
+                    (KeyCode::Up, _) => at.saturating_sub(1),
+                    (KeyCode::Down, _) => at + 1,
+                    (KeyCode::PageUp, _) => at.saturating_sub(page),
+                    (KeyCode::PageDown, _) => at + page,
+                    (KeyCode::Enter, Some((_, tab))) => return ProjectOutcome::Tab(tab.id),
+                    (KeyCode::Enter, None) if project.tabs.is_empty() => {
+                        return ProjectOutcome::Project(project.id);
+                    }
+                    (KeyCode::Enter, None) => {
+                        self.select(&entries, at);
+                        return ProjectOutcome::Expand(project.id, !is_open);
+                    }
+                    (KeyCode::Right, None) if is_open => at + 1,
+                    (KeyCode::Right, None) if !project.tabs.is_empty() => {
+                        self.select(&entries, at);
+                        return ProjectOutcome::Expand(project.id, true);
+                    }
+                    (KeyCode::Left, None) if is_open => {
+                        self.select(&entries, at);
+                        return ProjectOutcome::Expand(project.id, false);
+                    }
+                    // From a tab to its project.
+                    (KeyCode::Left, Some((index, _))) => at - index - 1,
+                    _ => at,
+                }
+            }
+        };
+        self.select(&entries, to.min(last));
+        ProjectOutcome::None
+    }
+
+    fn select(&mut self, entries: &[Entry<'_>], index: usize) {
+        self.selected = entries.get(index).map(shown);
+        self.moved = true;
+    }
+
+    fn selected_index(&self, entries: &[Entry<'_>]) -> Option<usize> {
+        let selected = self.selected?;
+        entries.iter().position(|entry| shown(entry) == selected)
+    }
+
     /// Scrolls by `delta` rows; the next frame keeps it in range.
     pub fn scroll(&mut self, delta: isize) {
         self.first = self.first.saturating_add_signed(delta);
     }
 
-    /// Keeps the list within its `total` rows, `height` of which show,
-    /// and brings `active` into view when it changed.
-    fn place(&mut self, total: usize, height: usize, active: Option<(Shown, usize)>) {
+    /// Keeps the list within its `total` rows, `height` of which show, and
+    /// brings `active` into view when it changed, and `selected`, the row
+    /// of the keys, when they moved.
+    fn place(
+        &mut self,
+        total: usize,
+        height: usize,
+        active: Option<(Shown, usize)>,
+        selected: Option<usize>,
+    ) {
+        self.height = height;
         if let Some((shown, index)) = active
             && self.revealed != Some((shown, height))
         {
             self.revealed = Some((shown, height));
-            if index < self.first {
-                self.first = index;
-            } else if index >= self.first + height {
-                self.first = index + 1 - height;
-            }
+            self.reveal(index);
+        }
+        if std::mem::take(&mut self.moved)
+            && let Some(index) = selected
+        {
+            self.reveal(index);
         }
         self.first = self.first.min(total.saturating_sub(height));
     }
+
+    fn reveal(&mut self, index: usize) {
+        if index < self.first {
+            self.first = index;
+        } else if index >= self.first + self.height {
+            self.first = index + 1 - self.height;
+        }
+    }
+}
+
+/// What a key in the list asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProjectOutcome {
+    None,
+    /// The keys go back to the terminal.
+    Leave,
+    /// Goes to a tab.
+    Tab(TabId),
+    /// Goes to a project without tabs.
+    Project(ProjectId),
+    /// Unfolds a project, or folds it.
+    Expand(ProjectId, bool),
+}
+
+/// A row: a project, or one of its tabs with its index.
+type Entry<'a> = (&'a Project, Option<(usize, &'a Tab)>);
+
+/// The rows of the list, from the top.
+fn entries<'a>(view: &'a View, workspace: &'a Workspace) -> Vec<Entry<'a>> {
+    let mut entries = Vec::new();
+    for project in view.visible_projects(workspace) {
+        entries.push((project, None));
+        if view.is_expanded(project.id) {
+            entries.extend(project.tabs.iter().enumerate().map(|tab| (project, Some(tab))));
+        }
+    }
+    entries
+}
+
+fn shown((project, tab): &Entry<'_>) -> Shown {
+    tab.map_or(Shown::Project(project.id), |(_, tab)| Shown::Tab(tab.id))
+}
+
+/// The row of the active tab, else of its project while that is folded.
+fn active_index(entries: &[Entry<'_>], view: &View, workspace: &Workspace) -> Option<usize> {
+    let project = view.active_project(workspace)?;
+    let tab = view.active_tab_of(project).filter(|_| view.is_expanded(project.id));
+    let active = tab.map_or(Shown::Project(project.id), |tab| Shown::Tab(tab.id));
+    entries.iter().position(|entry| shown(entry) == active)
 }
 
 /// What a row of the list shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Shown {
-    Project(model::ProjectId),
+    Project(ProjectId),
     Tab(TabId),
 }
 
@@ -81,27 +219,17 @@ pub fn render(
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
 ) {
-    let waiting = ctx.state.panes_with(Status::NeedsInput);
-    // The inbox sits at the bottom: a blank row, its heading, its entries;
-    // it grows upwards as agents wait, and is one line while none do.
-    let inbox_rows = u16::try_from(waiting.len()).unwrap_or(u16::MAX);
-    let inbox_top = area.bottom().saturating_sub(inbox_rows + 2);
-    let list = if inbox_top > area.y + 2 {
-        let inbox = Rect { y: inbox_top + 1, height: area.bottom() - inbox_top - 1, ..area };
-        render_inbox(inbox, &waiting, buf, ctx, hits);
-        Rect { height: inbox_top - area.y, ..area }
+    // Below the rows: a click beside them gives the list the keys.
+    hits.add(area, Hit::ProjectsArea);
+    // The sessions shared with the user at the bottom, as long as the
+    // projects keep a few rows.
+    let shared_rows = shared_rows(ctx);
+    let list = if shared_rows > 0 && area.height > shared_rows + PROJECT_ROWS_KEPT {
+        let top = area.bottom() - shared_rows;
+        render_shared(Rect { y: top + 1, height: shared_rows - 1, ..area }, buf, ctx, hits);
+        Rect { height: top - area.y, ..area }
     } else {
         area
-    };
-    // The sessions shared with the user above it, as long as the projects
-    // keep a few rows.
-    let shared_rows = shared_rows(ctx);
-    let list = if shared_rows > 0 && list.height > shared_rows + PROJECT_ROWS_KEPT {
-        let top = list.bottom() - shared_rows;
-        render_shared(Rect { y: top + 1, height: shared_rows - 1, ..list }, buf, ctx, hits);
-        Rect { height: top - list.y, ..list }
-    } else {
-        list
     };
     render_projects(list, list_state, buf, ctx, hits);
 }
@@ -131,39 +259,27 @@ fn render_projects(
     hits: &mut HitMap,
 ) {
     let view = ctx.state.view;
-    let mut entries = Vec::new();
-    for project in view.visible_projects(ctx.state.workspace) {
-        entries.push((project, None));
-        if view.is_expanded(project.id) {
-            entries.extend(project.tabs.iter().enumerate().map(|tab| (project, Some(tab))));
-        }
-    }
-    // The active tab's row, else its project's while folded.
-    let active = ctx.state.active_project().and_then(|project| {
-        let tab = view.active_tab_of(project).filter(|_| view.is_expanded(project.id));
-        let shown = tab.map_or(Shown::Project(project.id), |tab| Shown::Tab(tab.id));
-        let index = entries.iter().position(|(p, t)| match (shown, t) {
-            (Shown::Tab(id), Some((_, tab))) => tab.id == id,
-            (Shown::Project(id), None) => p.id == id,
-            _ => false,
-        })?;
-        Some((shown, index))
-    });
+    let entries = entries(view, ctx.state.workspace);
+    let active = active_index(&entries, view, ctx.state.workspace);
+    let selected = if list.focused { list.selected_index(&entries).or(active) } else { None };
+    let active = active.map(|index| (shown(&entries[index]), index));
     // The line saying how many projects are hidden sits right below the
     // last row, and at the bottom when the rows fill the list.
     let hidden = view.hidden_count(ctx.state.workspace);
     let line = hidden > 0 && area.height > 1;
     let height = if line { area.height - 1 } else { area.height };
-    list.place(entries.len(), usize::from(height), active);
-    let shown = u16::try_from(entries.len().saturating_sub(list.first)).unwrap_or(u16::MAX);
-    let hidden_row = line.then(|| Rect::new(area.x, area.y + shown.min(height), area.width, 1));
+    list.place(entries.len(), usize::from(height), active, selected);
+    let below = u16::try_from(entries.len().saturating_sub(list.first)).unwrap_or(u16::MAX);
+    let hidden_row = line.then(|| Rect::new(area.x, area.y + below.min(height), area.width, 1));
     let area = Rect { height, ..area };
 
     let rows = (area.y..area.bottom()).map(|y| Rect::new(area.x, y, area.width, 1));
-    for (row, (project, tab)) in rows.zip(entries.into_iter().skip(list.first)) {
+    for (row, (index, (project, tab))) in rows.zip(entries.into_iter().enumerate().skip(list.first))
+    {
+        let has_keys = selected == Some(index);
         match tab {
-            None => project_row(row, buf, project, ctx, hits),
-            Some((index, tab)) => tab_row(row, index, project, tab, buf, ctx, hits),
+            None => project_row(row, project, has_keys, buf, ctx, hits),
+            Some(tab) => tab_row(row, project, tab, has_keys, buf, ctx, hits),
         }
     }
     if let Some(row) = hidden_row {
@@ -196,9 +312,9 @@ fn hidden_line(
 /// number and label under the name; a guide ties it to the project.
 fn tab_row(
     row: Rect,
-    index: usize,
     project: &Project,
-    tab: &Tab,
+    (index, tab): (usize, &Tab),
+    has_keys: bool,
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
@@ -206,7 +322,9 @@ fn tab_row(
     let hit = Hit::SidebarTab(tab.id);
     let project_active = ctx.state.view.is_active_project(ctx.state.workspace, project.id);
     let active = project_active && ctx.state.view.is_active_tab(project, tab.id);
-    if active {
+    if has_keys {
+        fill_row(buf, row, ctx.theme.highlight);
+    } else if active {
         fill_row(buf, row, ctx.theme.active);
     } else if ctx.hovered(hit) || ctx.mark_hovered(Target::Tab(tab.id)) {
         fill_row(buf, row, ctx.theme.hover);
@@ -248,13 +366,17 @@ fn tab_row(
         None => format!("{} {}", index + 1, ctx.state.tab_label(tab)),
     };
     text.label(buf, &label, style);
+    if has_keys {
+        lift_text(buf, row, ctx.theme.highlight);
+    }
     hits.add(row, hit);
 }
 
 fn project_row(
     row: Rect,
-    buf: &mut Buffer,
     project: &Project,
+    has_keys: bool,
+    buf: &mut Buffer,
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
 ) {
@@ -268,7 +390,9 @@ fn project_row(
     // A band across the row heads the project's group of tabs; the active
     // project's is washed in its color.
     let color = ctx.theme.project_color(project.color);
-    let band = if hovered {
+    let band = if has_keys {
+        ctx.theme.highlight
+    } else if hovered {
         ctx.theme.hover
     } else if active {
         ctx.theme.active_group(color)
@@ -286,8 +410,6 @@ fn project_row(
         let style = if hovered { Style::new() } else { ctx.theme.muted };
         put(buf, row.x + TOGGLE, row.y, toggle, style, row.right());
     }
-    let (badge, badge_style) = badge(project, ctx);
-    put(buf, row.x + BADGE_LETTER - 1, row.y, &badge, badge_style, row.right());
     hits.add(row, hit);
 
     // What plugins say of it at the end; then the branch; before it the
@@ -323,6 +445,12 @@ fn project_row(
     }
     // Bold for every project: they head their tabs.
     text.label(buf, &project.name, Style::new().add_modifier(Modifier::BOLD));
+    if has_keys {
+        lift_text(buf, row, ctx.theme.highlight);
+    }
+    // Last, as it keeps its colour on every row.
+    let (badge, badge_style) = badge(project, ctx);
+    put(buf, row.x + BADGE_LETTER - 1, row.y, &badge, badge_style, row.right());
 }
 
 /// A project's badge: the tile of its first letter, in its color.
@@ -410,38 +538,6 @@ fn render_shared(area: Rect, buf: &mut Buffer, ctx: &ViewContext<'_>, hits: &mut
     }
 }
 
-/// Agents waiting for the user, across all projects; a click jumps there.
-fn render_inbox(
-    area: Rect,
-    waiting: &[PaneId],
-    buf: &mut Buffer,
-    ctx: &ViewContext<'_>,
-    hits: &mut HitMap,
-) {
-    let right = area.right();
-    let text = if waiting.is_empty() { "No agent needs you" } else { NEEDS_YOU };
-    let heading = put(buf, area.x + TOGGLE, area.y, text, ctx.theme.heading, right);
-    if waiting.is_empty() {
-        return;
-    }
-    let count = waiting.len().to_string();
-    pill(buf, heading.right() + 1, area.y, &count, ctx.theme.tint(ctx.theme.attention), right);
-    for (y, pane) in (area.y + 1..area.bottom()).zip(waiting) {
-        let row = Rect::new(area.x, y, area.width, 1);
-        let hit = Hit::Inbox(*pane);
-        if ctx.hovered(hit) {
-            fill_rounded(buf, row, ctx.theme.hover, ctx.theme.bar_color());
-        }
-        put(buf, area.x + TOGGLE, y, symbols::DOT, Style::new().fg(ctx.theme.attention), right);
-        let mut text = Row::new(row, area.x + TOGGLE + 2, right.saturating_sub(1)).gap(1);
-        if let Some(place) = super::wording::pane_place(&ctx.state, *pane) {
-            text.detail(buf, &place, ctx.theme.muted);
-        }
-        text.label(buf, &ctx.state.pane_label(*pane), Style::new().add_modifier(Modifier::BOLD));
-        hits.add(row, hit);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -450,20 +546,20 @@ mod tests {
     fn the_list_reveals_a_new_active_row_once() {
         let mut list = ProjectList::default();
         let tab = Shown::Tab(TabId::new());
-        list.place(30, 10, Some((tab, 25)));
+        list.place(30, 10, Some((tab, 25)), None);
         assert_eq!(list.first, 16);
         // Scrolled away by the user, it stays while the active row is the same.
         list.scroll(-10);
-        list.place(30, 10, Some((tab, 25)));
+        list.place(30, 10, Some((tab, 25)), None);
         assert_eq!(list.first, 6);
         list.scroll(100);
-        list.place(30, 10, Some((tab, 25)));
+        list.place(30, 10, Some((tab, 25)), None);
         assert_eq!(list.first, 20);
         // A smaller list brings it back into view.
-        list.place(30, 5, Some((tab, 25)));
+        list.place(30, 5, Some((tab, 25)), None);
         assert_eq!(list.first, 21);
         // Rows that fit do not scroll.
-        list.place(5, 10, None);
+        list.place(5, 10, None, None);
         assert_eq!(list.first, 0);
     }
 }

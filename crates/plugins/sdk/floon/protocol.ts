@@ -699,43 +699,45 @@ export interface Methods {
     hiding: boolean;
   }; result: Done };
   /**
-   * Shows a tool in the sidebar that has its tab, hidden or not. For interfaces that know no tabs, see `view.show_panel_tab`.
+   * Opens a panel in the sidebars, or moves it there, and shows it: among the tabs of its area, and its sidebar. Without a place it stays where it is, or comes below the others on the right.
    * Needs the right `workspace`.
    */
-  "view.select_tool": { params: {
-    tool: Tool;
+  "view.open_panel": { params: {
+    panel: Panel;
+    place?: PanelPlace | null;
   }; result: Done };
   /**
-   * Shows a plugin's panel in the sidebar that has its tab, hidden or not. For interfaces that know no tabs, see `view.show_panel_tab`.
+   * Closes a panel, and its area if it was the only one there.
    * Needs the right `workspace`.
    */
-  "view.select_plugin_panel": { params: {
-    plugin: PluginId;
-    /** Its id within the plugin. */
-    view: string;
+  "view.close_panel": { params: {
+    panel: Panel;
   }; result: Done };
   /**
-   * Shows a tab of a sidebar, and that sidebar. What has no tab gets one, which stays.
+   * Makes areas of the sidebars as high as these.
    * Needs the right `workspace`.
    */
-  "view.show_panel_tab": { params: {
-    tab: PanelTab;
+  "view.resize_panels": { params: {
+    areas: Array<AreaHeight>;
   }; result: Done };
   /**
-   * Takes a tab from its sidebar, until it is shown again.
+   * Gives every project the panels that show now, where they are and as they are. From then on each project changes on its own again.
    * Needs the right `workspace`.
    */
-  "view.hide_panel_tab": { params: {
-    tab: PanelTab;
-  }; result: Done };
+  "view.use_panels_everywhere": { params: {}; result: Done };
   /**
-   * Moves a tab to a sidebar, before another tab there or behind all, and gives it one if it has none.
+   * Gives the other projects back the panels they had before that.
    * Needs the right `workspace`.
    */
-  "view.move_panel_tab": { params: {
-    before?: PanelTab | null;
-    panel: PanelKind;
-    tab: PanelTab;
+  "view.bring_back_panels": { params: {}; result: Done };
+  /**
+   * Shows a sidebar or folds it, and makes it wider or narrower.
+   * Needs the right `workspace`.
+   */
+  "view.set_sidebar": { params: {
+    open?: boolean | null;
+    side: SidebarSide;
+    width?: number | null;
   }; result: Done };
   /**
    * Remembers what the user opened or ran of a plugin, to offer it first.
@@ -743,15 +745,6 @@ export interface Methods {
    */
   "view.use_plugin": { params: {
     used: PluginUse;
-  }; result: Done };
-  /**
-   * Shows, hides or resizes a sidebar.
-   * Needs the right `workspace`.
-   */
-  "view.update_panel": { params: {
-    kind: PanelKind;
-    size?: number | null;
-    visible?: boolean | null;
   }; result: Done };
   /**
    * Input for the terminal of a pane.
@@ -1755,6 +1748,32 @@ export type AgentSessions = {
 
 /** What an agent is doing. */
 export type AgentState = "idle" | "working" | "needs_input";
+
+/** An area of a sidebar. */
+export type Area = {
+  /**
+   * Its part of the sidebar's height, compared with those of the areas
+   * above and below it.
+   */
+  height: number;
+  /** Which of them shows. */
+  shown?: number;
+  /** Its panels, from left to right; never none. */
+  tabs: Array<Panel>;
+};
+
+/** How high the area of a panel is to be. */
+export type AreaHeight = {
+  height: number;
+  /** Any of its panels. */
+  panel: Panel;
+};
+
+/** What the sidebars have in a project. */
+export type Arrangement = {
+  left: Sidebar;
+  right: Sidebar;
+};
 
 /** What waits for the owner's answer. */
 export type Ask = {
@@ -3550,24 +3569,25 @@ export type PaneInput = {
   scroll: Scroll;
 };
 
-/** A docked panel. */
-export type Panel = {
-  kind: PanelKind;
-  side: Side;
-  /** Width (left/right) or height (top/bottom) in cells. */
-  size: number;
-  visible: boolean;
+/** Something an area of a sidebar can show. */
+export type Panel = "projects" | "files" | "git" | "database" | {
+  plugin: PluginView;
 };
 
-/**
- * The sidebars beside the main area. Each shows one of its tabs at a time,
- * see `PanelTab`.
- */
-export type PanelKind = "projects" | "tools";
-
-/** Something a sidebar can have a tab for. */
-export type PanelTab = "projects" | "files" | "git" | "database" | {
-  plugin: PluginView;
+/** Where a panel opens. */
+export type PanelPlace = {
+  tab_before: Panel;
+} | {
+  tab_after: Panel;
+} | {
+  new_area: {
+    /**
+     * A panel of the area it goes above, which may be its own; below
+     * all without one.
+     */
+    above?: Panel | null;
+    side: SidebarSide;
+  };
 };
 
 /** Someone a session was shared with, as they named themselves. */
@@ -4867,15 +4887,40 @@ export type ShownView = {
   view: string;
 };
 
-/** Screen edge a panel is docked to. */
-export type Side = "left" | "right" | "top" | "bottom";
+/** The areas of one sidebar, from top to bottom. */
+export type Sidebar = {
+  areas?: Array<Area>;
+  /** Whether it shows, rather than being folded to the window's edge. */
+  open?: boolean;
+};
 
-/** The tabs of a sidebar. */
-export type SidebarTabs = {
-  /** The one that shows; the first where it is not there. */
-  shown?: PanelTab | null;
-  /** All, in order. */
-  tabs?: Array<PanelTab>;
+/** The side of the window a sidebar is on. */
+export type SidebarSide = "left" | "right";
+
+/**
+ * The sidebars of a window.
+ *
+ * Every project has an arrangement of its own. How wide the sidebars are,
+ * and whether they show beside a program that wants all the room, is the
+ * same for all.
+ */
+export type Sidebars = {
+  /**
+   * The sidebars opened beside a tab that wants all the room, see
+   * `Pane.wide`: the others are folded there.
+   */
+  beside_wide?: Array<SidebarSide>;
+  /** The arrangement of each project the user was in. */
+  by_project?: Record<string, Arrangement>;
+  /**
+   * The one that showed last: a project the user was not in before starts
+   * with it.
+   */
+  last?: Arrangement;
+  /** The columns of the left one. */
+  left_width?: number;
+  /** The columns of the right one. */
+  right_width?: number;
 };
 
 /** Two layouts sharing an area. */
@@ -5117,9 +5162,6 @@ export type Target = {
   pane: PaneId;
 };
 
-/** A tool for the active tab, such as its files. */
-export type Tool = "files" | "git" | "database" | "plugin";
-
 /** How a tool call went. */
 export type ToolState = "done" | "failed" | "running" | "denied";
 
@@ -5307,12 +5349,6 @@ export type View = {
   active_project?: ProjectId | null;
   /** The tab shown of each project. */
   active_tabs?: Record<string, TabId>;
-  /**
-   * The sidebars the user opened beside a tab that wants all the room,
-   * see `Pane.wide`: all others are folded there,
-   * and `panels` stays as it is beside any other tab.
-   */
-  beside_wide?: Array<PanelKind>;
   /** Whether the git panel lists changed files in their folders. */
   changes_by_folder?: boolean;
   /** Projects whose tabs are folded in the list of projects. */
@@ -5326,16 +5362,6 @@ export type View = {
   folders?: Record<string, boolean>;
   /** Whether the projects marked `Project.hideable` are hidden. */
   hiding?: boolean;
-  /** The tabs of the left sidebar. */
-  left?: SidebarTabs;
-  /**
-   * The tabs the sidebars showed when the user went from a project to
-   * another: they show again once the user is back.
-   */
-  left_open?: Record<string, Array<PanelTab>>;
-  panels?: Array<Panel>;
-  /** The plugin's panel shown last. */
-  plugin_panel?: PluginView | null;
   /** What the user used of plugins, the latest first. */
   plugin_uses?: Array<PluginUse>;
   /**
@@ -5350,13 +5376,7 @@ export type View = {
    * like in editors.
    */
   recent_tabs?: Record<string, Array<TabId>>;
-  /** The tabs of the right sidebar. */
-  right?: SidebarTabs;
-  /**
-   * The tool shown last. This and the plugin's panel are for older
-   * interfaces, which show one at a time: `Self.sidebars` says it all.
-   */
-  tool?: Tool;
+  sidebars?: Sidebars;
 };
 
 /**
@@ -5400,41 +5420,31 @@ export type ViewCommand = {
     expanded: boolean;
   };
 } | {
-  method: "view.update_panel";
+  method: "view.open_panel";
   params: {
-    kind: PanelKind;
-    size?: number | null;
-    visible?: boolean | null;
+    panel: Panel;
+    place?: PanelPlace | null;
   };
 } | {
-  method: "view.select_tool";
+  method: "view.close_panel";
   params: {
-    tool: Tool;
+    panel: Panel;
   };
 } | {
-  method: "view.select_plugin_panel";
-  /** Names something a plugin shows: a panel or a page. */
+  method: "view.resize_panels";
   params: {
-    plugin: PluginId;
-    /** Its id within the plugin. */
-    view: string;
+    areas: Array<AreaHeight>;
   };
 } | {
-  method: "view.show_panel_tab";
-  params: {
-    tab: PanelTab;
-  };
+  method: "view.use_panels_everywhere";
 } | {
-  method: "view.hide_panel_tab";
-  params: {
-    tab: PanelTab;
-  };
+  method: "view.bring_back_panels";
 } | {
-  method: "view.move_panel_tab";
+  method: "view.set_sidebar";
   params: {
-    before?: PanelTab | null;
-    panel: PanelKind;
-    tab: PanelTab;
+    open?: boolean | null;
+    side: SidebarSide;
+    width?: number | null;
   };
 } | {
   method: "view.use_plugin";

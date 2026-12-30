@@ -3,13 +3,14 @@
 //! engine answers them.
 
 use crossterm::event::{KeyEvent, KeyModifiers, MouseEvent};
-use model::{PanelTab, ProjectId, Sheet, TabId, Tool};
+use model::{Panel, ProjectId, Sheet, TabId};
 use protocol::{Command, DatabaseReply, DatabaseRequest, RequestId};
 
 use super::App;
 use crate::{
     actions::{self, Action, DatabaseAction, DatabaseItem, SheetAction},
     hit::{DatabaseHit, Hit, SheetHit},
+    panels::Tool,
     sheets::{SheetDrag, SheetTab, SheetView},
     views::{
         connection_dialog::{ConnectionDialog, ConnectionOutcome, Tested},
@@ -112,7 +113,7 @@ impl App {
     /// Shows the databases of the active project while the Database tool
     /// is.
     pub(super) fn refresh_database(&mut self) {
-        if !self.shows_tab(&PanelTab::Database) {
+        if !self.panels().shows(&Panel::Database) {
             return;
         }
         let project = self.snapshot().active_project().map(|project| project.id);

@@ -7,7 +7,7 @@ use std::{
 };
 
 use crossterm::event::{KeyModifiers, MouseButton as CtButton, MouseEvent, MouseEventKind};
-use model::{Axis, PaneId, PanelTab, ProjectId, Side, TabId, Target, Tool};
+use model::{Axis, PaneId, Panel, ProjectId, TabId, Target};
 use protocol::{
     ChangeRowKind, Command, EntryKind, FileStatus, PaneInput, PluginMarkAt, RowKind, ViewCommand,
 };
@@ -16,13 +16,14 @@ use screen::{MouseAction, MouseButton, MouseInput, Scroll};
 
 use super::{App, Drag, Hint, disk::FileMenu};
 use crate::{
-    actions::{self, Action, MenuEntry, PanelAction},
+    actions::{self, Action, MenuEntry},
     hit::{
         DialogButton, GitCount, Hit, Movable, PaneButton, PluginHit, PluginSpot, PluginsHit,
         SheetHit, ShellButton,
     },
     input::{modifiers, mouse_button},
     keys::label,
+    panels::Tool,
     pointer::Pointer,
     selection::Selection,
     sheets::SheetDrag,
@@ -151,21 +152,21 @@ impl App {
             self.shelf.scroll(delta, self.layout.main);
         } else if self.layout.top_bar.contains(at) {
             self.tab_strip.scroll(delta);
-        } else if let Some(panel) = self.layout.panels.iter().find(|p| p.card.contains(at)) {
-            let panel = panel.kind;
-            match self.visible_tab(panel) {
-                Some(PanelTab::Projects) => self.project_list.scroll(delta),
-                Some(PanelTab::Plugin(_)) => {
-                    if let Some(viewer) = self.tools.plugins.viewer(PluginSpot::Panel(panel)) {
+        } else if self.layout.inbox.is_some_and(|area| area.contains(at)) {
+            self.tools.inbox.scroll.by(delta);
+        } else if let Some(area) = self.layout.areas().find(|area| area.card.contains(at)) {
+            match &area.panel {
+                Panel::Projects => self.tools.projects.scroll(delta),
+                Panel::Plugin(_) => {
+                    if let Some(viewer) = self.tools.plugins.viewer(PluginSpot::Panel(area.id)) {
                         viewer.list().0.by(delta * 3);
                     }
                 }
-                Some(own) => {
-                    if let Some((list, _)) = own.tool().and_then(|tool| self.tools.list(tool)) {
-                        list.by(delta * 3);
+                own => {
+                    if let Some(tool) = Tool::of(own) {
+                        self.tools.list(tool).0.by(delta * 3);
                     }
                 }
-                None => {}
             }
         } else if let Some(Hit::Plugin(spot, _)) = hit {
             if let Some(viewer) = self.tools.plugins.viewer(spot) {
@@ -214,6 +215,12 @@ impl App {
     ) -> bool {
         let at = Position::new(mouse.column, mouse.row);
         if self.switcher.is_some() && self.on_switcher_press(button, hit) {
+            return false;
+        }
+        if let Some(Hit::Toast(id)) = hit {
+            if button == CtButton::Left {
+                self.press_toast(id);
+            }
             return false;
         }
         if let Some(Hit::MoveHandle(which)) = hit
@@ -322,8 +329,8 @@ impl App {
                 Some(Hit::PickerRow(index)) if button == CtButton::Left => {
                     self.choose_in_picker(index);
                 }
-                Some(Hit::PanelRowHide(index)) if button == CtButton::Left => {
-                    self.hide_listed_tab(index);
+                Some(Hit::PanelRowAdd(index)) if button == CtButton::Left => {
+                    self.add_listed_panel(index);
                 }
                 Some(Hit::ManagePlugins) => {
                     self.picker = None;
@@ -342,7 +349,7 @@ impl App {
                             .map(|grab| Drag::PickerScrollbar { grab });
                     }
                 }
-                Some(Hit::Overlay | Hit::PickerRow(_) | Hit::PanelRowHide(_)) => {}
+                Some(Hit::Overlay | Hit::PickerRow(_) | Hit::PanelRowAdd(_)) => {}
                 _ => self.picker = None,
             }
             return false;
@@ -382,6 +389,10 @@ impl App {
                 // Like in a browser, the middle button closes a tab.
                 Hit::Tab(tab) | Hit::SidebarTab(tab) | Hit::CloseTab(tab) => {
                     self.perform(Action::CloseTab(tab))
+                }
+                Hit::PanelTab(area, index) => {
+                    self.close_panel_tab(area, index);
+                    false
                 }
                 // And "+" opens a terminal right away, without the picker.
                 Hit::NewTab => match self.snapshot().active_project() {
@@ -442,6 +453,12 @@ impl App {
                 self.press_tool_scrollbar(tool, mouse.row);
                 return false;
             }
+            Hit::InboxScrollbar => {
+                let inbox = &mut self.tools.inbox;
+                let grab = inbox.scroll.grab(mouse.row, inbox.total);
+                self.drag = grab.map(|grab| Drag::InboxScrollbar { grab });
+                return false;
+            }
             Hit::Scrollbar(pane) => {
                 self.press_scrollbar(pane, mouse.row);
                 return false;
@@ -454,8 +471,12 @@ impl App {
                 });
                 return false;
             }
-            Hit::PanelEdge(kind) => {
-                self.drag = self.layout.panel(kind).copied().map(Drag::Panel);
+            Hit::SidebarEdge(side) => {
+                self.drag = self.layout.sidebar(side).cloned().map(Drag::SidebarEdge);
+                return false;
+            }
+            Hit::AreaEdge(area) => {
+                self.press_area_edge(area, mouse.row);
                 return false;
             }
             Hit::Tab(tab) => {
@@ -497,8 +518,15 @@ impl App {
                     Some(found) if found.tabs.is_empty() => {
                         Action::Command(ViewCommand::SelectProject { project }.into())
                     }
-                    _ => return false,
+                    _ => {
+                        self.tools.focus_projects(Some(project));
+                        return false;
+                    }
                 }
+            }
+            Hit::ProjectsArea => {
+                self.tools.focus_projects(None);
+                return false;
             }
             Hit::NewProject => Action::NewProject,
             Hit::ShowHidden => {
@@ -524,11 +552,22 @@ impl App {
                 return false;
             }
             Hit::Shell(button) => return self.on_shell_button(button),
-            Hit::PanelTab(panel, index) => {
-                self.press_panel_tab(panel, index);
+            Hit::PanelTab(area, index) => {
+                self.press_panel_tab(area, index);
                 return false;
             }
-            Hit::Panels(panel) => Action::Panel(PanelAction::List(panel)),
+            Hit::PanelList(area) => {
+                self.list_panels_in(area);
+                return false;
+            }
+            Hit::ClosePanel(area) => {
+                self.close_panel_in(area);
+                return false;
+            }
+            Hit::OpenPanel(side) => {
+                self.list_panels_for(side);
+                return false;
+            }
             Hit::Plugin(spot, part) => {
                 let at = Position::new(mouse.column, mouse.row);
                 self.on_plugin_view_press(spot, part, at);
@@ -568,7 +607,8 @@ impl App {
             }
             Hit::MenuItem(_)
             | Hit::PickerRow(_)
-            | Hit::PanelRowHide(_)
+            | Hit::PanelRowAdd(_)
+            | Hit::Toast(_)
             | Hit::ManagePlugins
             | Hit::PickerScrollbar
             | Hit::FetchBranches
@@ -642,11 +682,16 @@ impl App {
                 | Hit::ExpandChanges(_)
                 | Hit::GroupChanges(_)
                 | Hit::ToolScrollbar(_)
+                | Hit::InboxScrollbar
                 | Hit::ResetFolders
+                | Hit::ExpandProjects(_)
                 | Hit::Database(_)
                 | Hit::Plugin(PluginSpot::Panel(_), _)
                 | Hit::PanelTab(..)
-                | Hit::Panels(_)
+                | Hit::PanelList(_)
+                | Hit::ClosePanel(_)
+                | Hit::AreaEdge(_)
+                | Hit::SidebarEdge(_)
         );
         if !in_tools {
             self.tools.focus(None);
@@ -703,10 +748,9 @@ impl App {
     /// The buttons of the title bar.
     fn on_shell_button(&mut self, button: ShellButton) -> bool {
         let action = match button {
-            ShellButton::TogglePanel(kind) => {
-                let visible = self.view.is_open(&self.workspace, kind);
-                let toggle = ViewCommand::UpdatePanel { kind, visible: Some(!visible), size: None };
-                Action::Command(toggle.into())
+            ShellButton::ToggleSidebar(side) => {
+                self.toggle_sidebars(&[side]);
+                return false;
             }
             ShellButton::Quit => Action::RequestQuit,
             ShellButton::TabsBack | ShellButton::TabsForward => {
@@ -761,7 +805,7 @@ impl App {
         if button != CtButton::Left {
             return;
         }
-        if let Some(Drag::PanelTab { from, moved, .. }) = &mut self.drag {
+        if let Some(Drag::Panel { from, moved, .. }) = &mut self.drag {
             *moved |= from.x.abs_diff(mouse.column) >= TAB_DRAG_START || from.y != mouse.row;
         }
         match self.drag.clone() {
@@ -773,16 +817,9 @@ impl App {
                     ratio,
                 });
             }
-            Some(Drag::Panel(panel)) => {
-                let size = match panel.side {
-                    Side::Left => mouse.column.saturating_sub(panel.card.x),
-                    Side::Right => panel.card.right().saturating_sub(mouse.column + 1),
-                    Side::Top => mouse.row.saturating_sub(panel.card.y),
-                    Side::Bottom => panel.card.bottom().saturating_sub(mouse.row + 1),
-                };
-                let resize =
-                    ViewCommand::UpdatePanel { kind: panel.kind, visible: None, size: Some(size) };
-                self.engine.send(resize.into());
+            Some(Drag::SidebarEdge(sidebar)) => self.drag_sidebar_edge(&sidebar, mouse.column),
+            Some(Drag::AreaEdge { sidebar, area, below }) => {
+                self.drag_area_edge(&sidebar, area, mouse.row.saturating_sub(below));
             }
             Some(Drag::Select) => {
                 if let Some(selection) = self.selection
@@ -793,9 +830,12 @@ impl App {
             }
             Some(Drag::Scrollbar { pane, grab }) => self.scroll_to(pane, mouse.row, grab),
             Some(Drag::ToolScrollbar { tool, grab }) => {
-                if let Some((list, total)) = self.tools.list(tool) {
-                    list.drag(mouse.row, grab, total);
-                }
+                let (list, total) = self.tools.list(tool);
+                list.drag(mouse.row, grab, total);
+            }
+            Some(Drag::InboxScrollbar { grab }) => {
+                let inbox = &mut self.tools.inbox;
+                inbox.scroll.drag(mouse.row, grab, inbox.total);
             }
             Some(Drag::PluginScrollbar { spot, grab }) => {
                 if let Some(viewer) = self.tools.plugins.viewer(spot) {
@@ -851,8 +891,8 @@ impl App {
             Some(Drag::Project { project, from, moved }) => {
                 self.drag_project(project, from, moved, mouse.row);
             }
-            // Where a sidebar's tab goes is drawn, until it is let go.
-            Some(Drag::PanelTab { .. } | Drag::Forward(..)) | None => {}
+            // Where a panel goes is drawn, until it is let go.
+            Some(Drag::Panel { .. } | Drag::Forward(..)) | None => {}
         }
     }
 
@@ -943,8 +983,12 @@ impl App {
             }
             // Another button let go while one is held: the drag goes on.
             drag @ Some(Drag::Forward(..)) => self.drag = drag,
-            Some(Drag::PanelTab { tab, moved: true, .. }) if button == CtButton::Left => {
-                self.drop_panel_tab(&tab);
+            Some(Drag::Panel { panel, area, moved, .. }) if button == CtButton::Left => {
+                if moved {
+                    self.drop_panel(panel);
+                } else if self.is_alone_in(area) {
+                    self.list_panels_in(area);
+                }
             }
             // A project clicked, not moved: it folds or unfolds.
             Some(Drag::Project { project, moved: false, .. })
@@ -996,8 +1040,8 @@ impl App {
     /// Grabs the thumb of a tool's list, or jumps to where its track was
     /// clicked.
     pub(super) fn press_tool_scrollbar(&mut self, tool: Tool, row: u16) {
-        let grab = self.tools.list(tool).and_then(|(list, total)| list.grab(row, total));
-        if let Some(grab) = grab {
+        let (list, total) = self.tools.list(tool);
+        if let Some(grab) = list.grab(row, total) {
             self.drag = Some(Drag::ToolScrollbar { tool, grab });
         }
     }
@@ -1055,23 +1099,19 @@ impl App {
             Axis::Horizontal => Pointer::ResizeColumns,
             Axis::Vertical => Pointer::ResizeRows,
         };
-        let side = |side: Side| match side {
-            Side::Left | Side::Right => Pointer::ResizeColumns,
-            Side::Top | Side::Bottom => Pointer::ResizeRows,
-        };
         let pointer = match (&self.drag, self.hover) {
             (Some(Drag::Divider { divider, .. }), _) => axis(divider.axis),
-            (Some(Drag::Panel(panel)), _) => side(panel.side),
-            (Some(Drag::DiffSplit), _) | (None, Some(Hit::DiffSplit)) => Pointer::ResizeColumns,
+            (Some(Drag::DiffSplit | Drag::SidebarEdge(_)), _)
+            | (None, Some(Hit::DiffSplit | Hit::SidebarEdge(_))) => Pointer::ResizeColumns,
             (Some(Drag::Select | Drag::Sheet(SheetDrag::Text)), _)
             | (None, Some(Hit::Sheet(SheetHit::Editor))) => Pointer::Text,
-            (Some(Drag::Sheet(SheetDrag::Split)), _)
-            | (None, Some(Hit::Sheet(SheetHit::Split))) => Pointer::ResizeRows,
+            (Some(Drag::Sheet(SheetDrag::Split) | Drag::AreaEdge { .. }), _)
+            | (None, Some(Hit::Sheet(SheetHit::Split) | Hit::AreaEdge(_))) => Pointer::ResizeRows,
             (
                 Some(
                     Drag::Move { .. }
                     | Drag::Tab { moved: true, .. }
-                    | Drag::PanelTab { moved: true, .. }
+                    | Drag::Panel { moved: true, .. }
                     | Drag::SidebarTab { moved: true, .. }
                     | Drag::Project { moved: true, .. },
                 ),
@@ -1082,11 +1122,12 @@ impl App {
                 Some(
                     Drag::Forward(..)
                     | Drag::Tab { moved: false, .. }
-                    | Drag::PanelTab { moved: false, .. }
+                    | Drag::Panel { moved: false, .. }
                     | Drag::SidebarTab { moved: false, .. }
                     | Drag::Project { moved: false, .. }
                     | Drag::Scrollbar { .. }
                     | Drag::ToolScrollbar { .. }
+                    | Drag::InboxScrollbar { .. }
                     | Drag::PluginScrollbar { .. }
                     | Drag::PluginsScrollbar { .. }
                     | Drag::DiffScrollbar { .. }
@@ -1106,6 +1147,7 @@ impl App {
                     | Hit::Overlay
                     | Hit::Scrollbar(_)
                     | Hit::ToolScrollbar(_)
+                    | Hit::InboxScrollbar
                     | Hit::DiffScrollbar(_)
                     | Hit::Plugin(_, PluginHit::Area | PluginHit::Scrollbar)
                     | Hit::PluginsDialog(
@@ -1125,9 +1167,6 @@ impl App {
             }
             (None, Some(Hit::Divider(index))) => {
                 self.layout.dividers.get(index).map_or(Pointer::Default, |d| axis(d.axis))
-            }
-            (None, Some(Hit::PanelEdge(kind))) => {
-                self.layout.panel(kind).map_or(Pointer::Default, |p| side(p.side))
             }
             (None, Some(Hit::PaneBody(pane))) => {
                 if self.wants_mouse(pane) {
@@ -1228,7 +1267,6 @@ impl App {
                 };
                 self.file_menu(entry, Some(&found.root))
             }
-            Hit::PanelTab(panel, index) => self.panel_tab_menu(panel, index),
             Hit::ChangeRow(index) | Hit::ChangeCheck(index) => {
                 self.tools.focus(Some(Tool::Git));
                 let _ = self.tools.changes.click(index, false);

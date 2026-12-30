@@ -1,5 +1,5 @@
-//! The views of plugins this window shows, one in each sidebar and one in a
-//! tab, and what those shown before last said: shown again, it is there
+//! The views of plugins this window shows, the panels in the sidebars and
+//! one in a tab, and what those shown before last said: shown again, it is there
 //! at once.
 
 use std::{
@@ -7,7 +7,7 @@ use std::{
     sync::Arc,
 };
 
-use model::PanelKind;
+use model::PluginView;
 use protocol::{PluginContent, PluginViewIn};
 use ratatui::layout::Position;
 
@@ -23,8 +23,8 @@ pub struct PluginViews {
     /// Counts what showed.
     now: u64,
     shown: BTreeMap<PluginSpot, PluginViewIn>,
-    /// The sidebar whose plugin has the keys instead of the terminal.
-    pub focused: Option<PanelKind>,
+    /// The panel that has the keys instead of the terminal.
+    pub focused: Option<PluginView>,
 }
 
 impl PluginViews {
@@ -55,6 +55,16 @@ impl PluginViews {
     #[must_use]
     pub fn at(&self, spot: PluginSpot) -> Option<&PluginViewIn> {
         self.shown.get(&spot)
+    }
+
+    /// Where the panel that has the keys shows.
+    #[must_use]
+    pub fn focused_spot(&self) -> Option<PluginSpot> {
+        let focused = self.focused.as_ref()?;
+        let is_it = |(spot, at): &(&PluginSpot, &PluginViewIn)| {
+            matches!(spot, PluginSpot::Panel(_)) && at.view == *focused
+        };
+        self.shown.iter().find(is_it).map(|(spot, _)| *spot)
     }
 
     /// The view at `spot`, as this window shows it.
@@ -114,7 +124,8 @@ impl PluginViews {
 
 #[test]
 fn a_view_shown_again_still_has_what_it_said() {
-    use model::{PluginId, PluginView, ProjectId};
+    use crate::panels::AreaId;
+    use model::{PluginId, ProjectId, SidebarSide};
     let project = ProjectId::new();
     let view = |name: String| PluginViewIn {
         view: PluginView { plugin: PluginId("p".into()), view: name },
@@ -123,7 +134,7 @@ fn a_view_shown_again_still_has_what_it_said() {
     };
     let (one, two) = (view("one".into()), view("two".into()));
     let mut views = PluginViews::default();
-    let panel = PluginSpot::Panel(PanelKind::Right);
+    let panel = PluginSpot::Panel(AreaId { side: SidebarSide::Right, index: 0 });
     let only = |view: &PluginViewIn| BTreeMap::from([(panel, view.clone())]);
     assert_eq!(views.follow(only(&one)), Some(vec![one.clone()]));
     assert_eq!(views.follow(only(&one)), None, "nothing new to ask for");

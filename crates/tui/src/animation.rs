@@ -7,9 +7,11 @@
 
 use std::time::{Duration, Instant};
 
-use model::{PanelKind, Side};
+use model::SidebarSide;
 use ratatui::{buffer::Buffer, layout::Rect, style::Color};
 use tachyonfx::{EffectManager, Interpolation, Motion, fx};
+
+use crate::panels::AreaId;
 
 /// Time between frames while an animation runs.
 pub const FRAME: Duration = Duration::from_millis(16);
@@ -28,7 +30,7 @@ pub enum Anim {
     Menu,
     Dialog,
     Toast(u64),
-    Panel(PanelKind),
+    Panel(AreaId),
 }
 
 #[derive(Default)]
@@ -55,6 +57,12 @@ impl Animations {
         animations
     }
 
+    /// Runs them wherever the test does.
+    #[cfg(test)]
+    pub fn always() -> Self {
+        Self { enabled: true, ..Self::default() }
+    }
+
     pub fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled && !crate::desktop::over_ssh();
     }
@@ -70,18 +78,16 @@ impl Animations {
 
     /// Lets a panel that was just shown at `area` slide in from `side`,
     /// out of the `frame` color it sits on.
-    pub fn slide_in(&mut self, kind: PanelKind, area: Rect, side: Side, frame: Color) {
+    pub fn slide_in(&mut self, id: AreaId, area: Rect, frame: Color) {
         if !self.enabled || area.is_empty() {
             return;
         }
-        let motion = match side {
-            Side::Left => Motion::LeftToRight,
-            Side::Right => Motion::RightToLeft,
-            Side::Top => Motion::UpToDown,
-            Side::Bottom => Motion::DownToUp,
+        let motion = match id.side {
+            SidebarSide::Left => Motion::LeftToRight,
+            SidebarSide::Right => Motion::RightToLeft,
         };
         let effect = fx::sweep_in(motion, 8, 0, frame, (SLIDE_MS, Interpolation::QuadOut));
-        self.effects.add_unique_effect(Anim::Panel(kind), effect.with_area(area));
+        self.effects.add_unique_effect(Anim::Panel(id), effect.with_area(area));
     }
 
     #[must_use]
@@ -115,7 +121,7 @@ mod tests {
 
     #[test]
     fn animations_finish() {
-        let mut animations = Animations { enabled: true, ..Animations::default() };
+        let mut animations = Animations::always();
         let area = Rect::new(0, 0, 10, 5);
         animations.appear(Anim::Dialog, area);
         assert!(animations.is_running());

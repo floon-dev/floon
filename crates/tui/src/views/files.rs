@@ -21,6 +21,7 @@ use super::{
 };
 use crate::{
     hit::{Hit, HitMap},
+    panels::Tool,
     widgets::ListScroll,
 };
 
@@ -347,7 +348,7 @@ pub fn render(
         render_tree(browser, area, track, buf, ctx, hits);
     }
     let (list, total) = browser.list();
-    list_scrollbar(list, total, Hit::ToolScrollbar(model::Tool::Files), buf, ctx, hits);
+    list_scrollbar(list, total, Hit::ToolScrollbar(Tool::Files), buf, ctx, hits);
 }
 
 fn render_tree(

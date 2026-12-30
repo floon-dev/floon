@@ -475,6 +475,73 @@
           }
         ]
       },
+      "Area": {
+        "description": "An area of a sidebar.",
+        "properties": {
+          "height": {
+            "description": "Its part of the sidebar's height, compared with those of the areas\nabove and below it.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "shown": {
+            "default": 0,
+            "description": "Which of them shows.",
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "tabs": {
+            "description": "Its panels, from left to right; never none.",
+            "items": {
+              "$ref": "#/components/schemas/Panel"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "tabs",
+          "height"
+        ],
+        "type": "object"
+      },
+      "AreaHeight": {
+        "description": "How high the area of a panel is to be.",
+        "properties": {
+          "height": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "panel": {
+            "$ref": "#/components/schemas/Panel",
+            "description": "Any of its panels."
+          }
+        },
+        "required": [
+          "panel",
+          "height"
+        ],
+        "type": "object"
+      },
+      "Arrangement": {
+        "description": "What the sidebars have in a project.",
+        "properties": {
+          "left": {
+            "$ref": "#/components/schemas/Sidebar"
+          },
+          "right": {
+            "$ref": "#/components/schemas/Sidebar"
+          }
+        },
+        "required": [
+          "left",
+          "right"
+        ],
+        "type": "object"
+      },
       "Ask": {
         "description": "What waits for the owner's answer.",
         "oneOf": [
@@ -7313,50 +7380,7 @@
         ]
       },
       "Panel": {
-        "description": "A docked panel.",
-        "properties": {
-          "kind": {
-            "$ref": "#/components/schemas/PanelKind"
-          },
-          "side": {
-            "$ref": "#/components/schemas/Side"
-          },
-          "size": {
-            "description": "Width (left/right) or height (top/bottom) in cells.",
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "visible": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "kind",
-          "side",
-          "size",
-          "visible"
-        ],
-        "type": "object"
-      },
-      "PanelKind": {
-        "description": "The sidebars beside the main area. Each shows one of its tabs at a time,\nsee `PanelTab`.",
-        "oneOf": [
-          {
-            "const": "projects",
-            "description": "The left one, named after what it has unless the user moves it.",
-            "type": "string"
-          },
-          {
-            "const": "tools",
-            "description": "The right one, named after the tools it has at first.",
-            "type": "string"
-          }
-        ]
-      },
-      "PanelTab": {
-        "description": "Something a sidebar can have a tab for.",
+        "description": "Something an area of a sidebar can show.",
         "oneOf": [
           {
             "const": "projects",
@@ -7388,6 +7412,69 @@
             },
             "required": [
               "plugin"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "PanelPlace": {
+        "description": "Where a panel opens.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "A tab, left of this one.",
+            "properties": {
+              "tab_before": {
+                "$ref": "#/components/schemas/Panel"
+              }
+            },
+            "required": [
+              "tab_before"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A tab, right of this one.",
+            "properties": {
+              "tab_after": {
+                "$ref": "#/components/schemas/Panel"
+              }
+            },
+            "required": [
+              "tab_after"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "An area of its own.",
+            "properties": {
+              "new_area": {
+                "properties": {
+                  "above": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Panel"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "A panel of the area it goes above, which may be its own; below\nall without one."
+                  },
+                  "side": {
+                    "$ref": "#/components/schemas/SidebarSide"
+                  }
+                },
+                "required": [
+                  "side"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "new_area"
             ],
             "type": "object"
           }
@@ -11418,37 +11505,95 @@
         ],
         "type": "object"
       },
-      "Side": {
-        "description": "Screen edge a panel is docked to.",
+      "Sidebar": {
+        "description": "The areas of one sidebar, from top to bottom.",
+        "properties": {
+          "areas": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Area"
+            },
+            "type": "array"
+          },
+          "open": {
+            "default": false,
+            "description": "Whether it shows, rather than being folded to the window's edge.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "SidebarSide": {
+        "description": "The side of the window a sidebar is on.",
         "enum": [
           "left",
-          "right",
-          "top",
-          "bottom"
+          "right"
         ],
         "type": "string"
       },
-      "SidebarTabs": {
-        "description": "The tabs of a sidebar.",
+      "Sidebars": {
+        "description": "The sidebars of a window.\n\nEvery project has an arrangement of its own. How wide the sidebars are,\nand whether they show beside a program that wants all the room, is the\nsame for all.",
         "properties": {
-          "shown": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/PanelTab"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The one that shows; the first where it is not there."
-          },
-          "tabs": {
-            "default": [],
-            "description": "All, in order.",
+          "beside_wide": {
+            "description": "The sidebars opened beside a tab that wants all the room, see\n`Pane.wide`: the others are folded there.",
             "items": {
-              "$ref": "#/components/schemas/PanelTab"
+              "$ref": "#/components/schemas/SidebarSide"
             },
             "type": "array"
+          },
+          "by_project": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Arrangement"
+            },
+            "default": {},
+            "description": "The arrangement of each project the user was in.",
+            "type": "object"
+          },
+          "last": {
+            "$ref": "#/components/schemas/Arrangement",
+            "default": {
+              "left": {
+                "areas": [
+                  {
+                    "height": 20,
+                    "shown": 0,
+                    "tabs": [
+                      "projects"
+                    ]
+                  }
+                ],
+                "open": true
+              },
+              "right": {
+                "areas": [
+                  {
+                    "height": 20,
+                    "shown": 0,
+                    "tabs": [
+                      "files"
+                    ]
+                  }
+                ],
+                "open": true
+              }
+            },
+            "description": "The one that showed last: a project the user was not in before starts\nwith it."
+          },
+          "left_width": {
+            "default": 28,
+            "description": "The columns of the left one.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "right_width": {
+            "default": 38,
+            "description": "The columns of the right one.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "type": "object"
@@ -12236,31 +12381,6 @@
           }
         ]
       },
-      "Tool": {
-        "description": "A tool for the active tab, such as its files.",
-        "oneOf": [
-          {
-            "const": "files",
-            "description": "The folders of the active tab's terminals.",
-            "type": "string"
-          },
-          {
-            "const": "git",
-            "description": "What changed in their repositories.",
-            "type": "string"
-          },
-          {
-            "const": "database",
-            "description": "The project's databases.",
-            "type": "string"
-          },
-          {
-            "const": "plugin",
-            "description": "A plugin's panel: `View.plugin_panel`.",
-            "type": "string"
-          }
-        ]
-      },
       "ToolState": {
         "description": "How a tool call went.",
         "oneOf": [
@@ -13013,13 +13133,6 @@
             "description": "The tab shown of each project.",
             "type": "object"
           },
-          "beside_wide": {
-            "description": "The sidebars the user opened beside a tab that wants all the room,\nsee `Pane.wide`: all others are folded there,\nand `panels` stays as it is beside any other tab.",
-            "items": {
-              "$ref": "#/components/schemas/PanelKind"
-            },
-            "type": "array"
-          },
           "changes_by_folder": {
             "description": "Whether the git panel lists changed files in their folders.",
             "type": "boolean"
@@ -13053,54 +13166,6 @@
             "description": "Whether the projects marked `Project.hideable` are hidden.",
             "type": "boolean"
           },
-          "left": {
-            "$ref": "#/components/schemas/SidebarTabs",
-            "default": {
-              "tabs": []
-            },
-            "description": "The tabs of the left sidebar."
-          },
-          "left_open": {
-            "additionalProperties": {
-              "items": {
-                "$ref": "#/components/schemas/PanelTab"
-              },
-              "type": "array"
-            },
-            "description": "The tabs the sidebars showed when the user went from a project to\nanother: they show again once the user is back.",
-            "type": "object"
-          },
-          "panels": {
-            "default": [
-              {
-                "kind": "projects",
-                "side": "left",
-                "size": 28,
-                "visible": true
-              },
-              {
-                "kind": "tools",
-                "side": "right",
-                "size": 38,
-                "visible": true
-              }
-            ],
-            "items": {
-              "$ref": "#/components/schemas/Panel"
-            },
-            "type": "array"
-          },
-          "plugin_panel": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/PluginView"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The plugin's panel shown last."
-          },
           "plugin_uses": {
             "description": "What the user used of plugins, the latest first.",
             "items": {
@@ -13128,17 +13193,39 @@
             "description": "The tabs of each project in the order they were last shown, the\nlatest last: closing the shown tab goes back to the one before,\nlike in editors.",
             "type": "object"
           },
-          "right": {
-            "$ref": "#/components/schemas/SidebarTabs",
+          "sidebars": {
+            "$ref": "#/components/schemas/Sidebars",
             "default": {
-              "tabs": []
-            },
-            "description": "The tabs of the right sidebar."
-          },
-          "tool": {
-            "$ref": "#/components/schemas/Tool",
-            "default": "files",
-            "description": "The tool shown last. This and the plugin's panel are for older\ninterfaces, which show one at a time: `Self.sidebars` says it all."
+              "by_project": {},
+              "last": {
+                "left": {
+                  "areas": [
+                    {
+                      "height": 20,
+                      "shown": 0,
+                      "tabs": [
+                        "projects"
+                      ]
+                    }
+                  ],
+                  "open": true
+                },
+                "right": {
+                  "areas": [
+                    {
+                      "height": 20,
+                      "shown": 0,
+                      "tabs": [
+                        "files"
+                      ]
+                    }
+                  ],
+                  "open": true
+                }
+              },
+              "left_width": 28,
+              "right_width": 38
+            }
           }
         },
         "type": "object"
@@ -13326,18 +13413,138 @@
             "type": "object"
           },
           {
-            "description": "Shows, hides or resizes a sidebar.",
+            "description": "Opens a panel in the sidebars, or moves it there, and shows it: among\nthe tabs of its area, and its sidebar. Without a place it stays where\nit is, or comes below the others on the right.",
             "properties": {
               "method": {
-                "const": "view.update_panel",
+                "const": "view.open_panel",
                 "type": "string"
               },
               "params": {
                 "properties": {
-                  "kind": {
-                    "$ref": "#/components/schemas/PanelKind"
+                  "panel": {
+                    "$ref": "#/components/schemas/Panel"
                   },
-                  "size": {
+                  "place": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/PanelPlace"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "panel"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "method",
+              "params"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Closes a panel, and its area if it was the only one there.",
+            "properties": {
+              "method": {
+                "const": "view.close_panel",
+                "type": "string"
+              },
+              "params": {
+                "properties": {
+                  "panel": {
+                    "$ref": "#/components/schemas/Panel"
+                  }
+                },
+                "required": [
+                  "panel"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "method",
+              "params"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Makes areas of the sidebars as high as these.",
+            "properties": {
+              "method": {
+                "const": "view.resize_panels",
+                "type": "string"
+              },
+              "params": {
+                "properties": {
+                  "areas": {
+                    "items": {
+                      "$ref": "#/components/schemas/AreaHeight"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "areas"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "method",
+              "params"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Gives every project the panels that show now, where they are and as\nthey are. From then on each project changes on its own again.",
+            "properties": {
+              "method": {
+                "const": "view.use_panels_everywhere",
+                "type": "string"
+              }
+            },
+            "required": [
+              "method"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Gives the other projects back the panels they had before that.",
+            "properties": {
+              "method": {
+                "const": "view.bring_back_panels",
+                "type": "string"
+              }
+            },
+            "required": [
+              "method"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Shows a sidebar or folds it, and makes it wider or narrower.",
+            "properties": {
+              "method": {
+                "const": "view.set_sidebar",
+                "type": "string"
+              },
+              "params": {
+                "properties": {
+                  "open": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "side": {
+                    "$ref": "#/components/schemas/SidebarSide"
+                  },
+                  "width": {
                     "format": "uint16",
                     "maximum": 65535,
                     "minimum": 0,
@@ -13345,161 +13552,10 @@
                       "integer",
                       "null"
                     ]
-                  },
-                  "visible": {
-                    "type": [
-                      "boolean",
-                      "null"
-                    ]
                   }
                 },
                 "required": [
-                  "kind"
-                ],
-                "type": "object"
-              }
-            },
-            "required": [
-              "method",
-              "params"
-            ],
-            "type": "object"
-          },
-          {
-            "description": "Shows a tool in the sidebar that has its tab, hidden or not. For\ninterfaces that know no tabs, see `view.show_panel_tab`.",
-            "properties": {
-              "method": {
-                "const": "view.select_tool",
-                "type": "string"
-              },
-              "params": {
-                "properties": {
-                  "tool": {
-                    "$ref": "#/components/schemas/Tool"
-                  }
-                },
-                "required": [
-                  "tool"
-                ],
-                "type": "object"
-              }
-            },
-            "required": [
-              "method",
-              "params"
-            ],
-            "type": "object"
-          },
-          {
-            "description": "Shows a plugin's panel in the sidebar that has its tab, hidden or\nnot. For interfaces that know no tabs, see `view.show_panel_tab`.",
-            "properties": {
-              "method": {
-                "const": "view.select_plugin_panel",
-                "type": "string"
-              },
-              "params": {
-                "description": "Names something a plugin shows: a panel or a page.",
-                "properties": {
-                  "plugin": {
-                    "$ref": "#/components/schemas/PluginId"
-                  },
-                  "view": {
-                    "description": "Its id within the plugin.",
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "plugin",
-                  "view"
-                ],
-                "type": "object"
-              }
-            },
-            "required": [
-              "method",
-              "params"
-            ],
-            "type": "object"
-          },
-          {
-            "description": "Shows a tab of a sidebar, and that sidebar. What has no tab gets one,\nwhich stays.",
-            "properties": {
-              "method": {
-                "const": "view.show_panel_tab",
-                "type": "string"
-              },
-              "params": {
-                "properties": {
-                  "tab": {
-                    "$ref": "#/components/schemas/PanelTab"
-                  }
-                },
-                "required": [
-                  "tab"
-                ],
-                "type": "object"
-              }
-            },
-            "required": [
-              "method",
-              "params"
-            ],
-            "type": "object"
-          },
-          {
-            "description": "Takes a tab from its sidebar, until it is shown again.",
-            "properties": {
-              "method": {
-                "const": "view.hide_panel_tab",
-                "type": "string"
-              },
-              "params": {
-                "properties": {
-                  "tab": {
-                    "$ref": "#/components/schemas/PanelTab"
-                  }
-                },
-                "required": [
-                  "tab"
-                ],
-                "type": "object"
-              }
-            },
-            "required": [
-              "method",
-              "params"
-            ],
-            "type": "object"
-          },
-          {
-            "description": "Moves a tab to a sidebar, before another tab there or behind all, and\ngives it one if it has none.",
-            "properties": {
-              "method": {
-                "const": "view.move_panel_tab",
-                "type": "string"
-              },
-              "params": {
-                "properties": {
-                  "before": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/components/schemas/PanelTab"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
-                  "panel": {
-                    "$ref": "#/components/schemas/PanelKind"
-                  },
-                  "tab": {
-                    "$ref": "#/components/schemas/PanelTab"
-                  }
-                },
-                "required": [
-                  "tab",
-                  "panel"
+                  "side"
                 ],
                 "type": "object"
               }
@@ -16861,130 +16917,25 @@
       "x-right": "workspace"
     },
     {
-      "description": "Shows a tool in the sidebar that has its tab, hidden or not. For interfaces that know no tabs, see `view.show_panel_tab`.",
+      "description": "Opens a panel in the sidebars, or moves it there, and shows it: among the tabs of its area, and its sidebar. Without a place it stays where it is, or comes below the others on the right.",
       "errors": [],
-      "name": "view.select_tool",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "name": "tool",
-          "required": true,
-          "schema": {
-            "$ref": "#/components/schemas/Tool"
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/Done"
-        }
-      },
-      "summary": "Shows a tool in the sidebar that has its tab, hidden or not.",
-      "x-right": "workspace"
-    },
-    {
-      "description": "Shows a plugin's panel in the sidebar that has its tab, hidden or not. For interfaces that know no tabs, see `view.show_panel_tab`.",
-      "errors": [],
-      "name": "view.select_plugin_panel",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "name": "plugin",
-          "required": true,
-          "schema": {
-            "$ref": "#/components/schemas/PluginId"
-          }
-        },
-        {
-          "description": "Its id within the plugin.",
-          "name": "view",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/Done"
-        }
-      },
-      "summary": "Shows a plugin's panel in the sidebar that has its tab, hidden or not.",
-      "x-right": "workspace"
-    },
-    {
-      "description": "Shows a tab of a sidebar, and that sidebar. What has no tab gets one, which stays.",
-      "errors": [],
-      "name": "view.show_panel_tab",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "name": "tab",
-          "required": true,
-          "schema": {
-            "$ref": "#/components/schemas/PanelTab"
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/Done"
-        }
-      },
-      "summary": "Shows a tab of a sidebar, and that sidebar.",
-      "x-right": "workspace"
-    },
-    {
-      "errors": [],
-      "name": "view.hide_panel_tab",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "name": "tab",
-          "required": true,
-          "schema": {
-            "$ref": "#/components/schemas/PanelTab"
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/Done"
-        }
-      },
-      "summary": "Takes a tab from its sidebar, until it is shown again.",
-      "x-right": "workspace"
-    },
-    {
-      "errors": [],
-      "name": "view.move_panel_tab",
+      "name": "view.open_panel",
       "paramStructure": "by-name",
       "params": [
         {
           "name": "panel",
           "required": true,
           "schema": {
-            "$ref": "#/components/schemas/PanelKind"
+            "$ref": "#/components/schemas/Panel"
           }
         },
         {
-          "name": "tab",
-          "required": true,
-          "schema": {
-            "$ref": "#/components/schemas/PanelTab"
-          }
-        },
-        {
-          "name": "before",
+          "name": "place",
           "required": false,
           "schema": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/PanelTab"
+                "$ref": "#/components/schemas/PanelPlace"
               },
               {
                 "type": "null"
@@ -16999,7 +16950,128 @@
           "$ref": "#/components/schemas/Done"
         }
       },
-      "summary": "Moves a tab to a sidebar, before another tab there or behind all, and gives it one if it has none.",
+      "summary": "Opens a panel in the sidebars, or moves it there, and shows it: among the tabs of its area, and its sidebar.",
+      "x-right": "workspace"
+    },
+    {
+      "errors": [],
+      "name": "view.close_panel",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "panel",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Panel"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Done"
+        }
+      },
+      "summary": "Closes a panel, and its area if it was the only one there.",
+      "x-right": "workspace"
+    },
+    {
+      "errors": [],
+      "name": "view.resize_panels",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "areas",
+          "required": true,
+          "schema": {
+            "items": {
+              "$ref": "#/components/schemas/AreaHeight"
+            },
+            "type": "array"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Done"
+        }
+      },
+      "summary": "Makes areas of the sidebars as high as these.",
+      "x-right": "workspace"
+    },
+    {
+      "description": "Gives every project the panels that show now, where they are and as they are. From then on each project changes on its own again.",
+      "errors": [],
+      "name": "view.use_panels_everywhere",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Done"
+        }
+      },
+      "summary": "Gives every project the panels that show now, where they are and as they are.",
+      "x-right": "workspace"
+    },
+    {
+      "errors": [],
+      "name": "view.bring_back_panels",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Done"
+        }
+      },
+      "summary": "Gives the other projects back the panels they had before that.",
+      "x-right": "workspace"
+    },
+    {
+      "errors": [],
+      "name": "view.set_sidebar",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "side",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/SidebarSide"
+          }
+        },
+        {
+          "name": "open",
+          "required": false,
+          "schema": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        {
+          "name": "width",
+          "required": false,
+          "schema": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Done"
+        }
+      },
+      "summary": "Shows a sidebar or folds it, and makes it wider or narrower.",
       "x-right": "workspace"
     },
     {
@@ -17022,51 +17094,6 @@
         }
       },
       "summary": "Remembers what the user opened or ran of a plugin, to offer it first.",
-      "x-right": "workspace"
-    },
-    {
-      "errors": [],
-      "name": "view.update_panel",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "name": "kind",
-          "required": true,
-          "schema": {
-            "$ref": "#/components/schemas/PanelKind"
-          }
-        },
-        {
-          "name": "size",
-          "required": false,
-          "schema": {
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          }
-        },
-        {
-          "name": "visible",
-          "required": false,
-          "schema": {
-            "type": [
-              "boolean",
-              "null"
-            ]
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/Done"
-        }
-      },
-      "summary": "Shows, hides or resizes a sidebar.",
       "x-right": "workspace"
     },
     {

@@ -316,7 +316,7 @@ How blocks go to and fro:
 |---|---|---|
 | **Reacts to events** | "Claude needs you" to Slack; tests after each turn | Built: events and methods |
 | **Commands**, in the list of plugins, by shortcut, on the command line | "Send failed check to agent" | Built |
-| **Panels**, for a tab beside Files, Git and Database | Pull requests, issues, containers | Built |
+| **Panels**, in the sidebars beside Files, Git and Database | Pull requests, issues, containers | Built |
 | **Tabs**, a whole page in the main area | A task board | Built |
 | **Marks** on a project, tab, agent or commit, and in the status bar | "CI failed" | Built |
 | **Notices and questions** to the user | "Deploy to production?" | Built |
@@ -333,7 +333,7 @@ How blocks go to and fro:
 ### Where plugins show up
 
 Built for thirty plugins, not three: **a plugin offers, the user decides.**
-Installing one adds nothing to a menu, a bar or the tabs.
+Installing one adds nothing to a menu, a bar or the sidebars.
 
 - **One list has everything plugins do,** behind **Plugins** in the bottom bar,
   Alt+X, and one entry, **Plugins…**, in the menu of a project, a terminal, a
@@ -341,37 +341,21 @@ Installing one adds nothing to a menu, a bar or the tabs.
   for. Each plugin is one row, however many commands it has, and says there
   what it has to say; what was used last comes first, and a search goes
   through all commands, pages and panels.
-- **The tabs of both sidebars are the user's.** Any tab, floon's own too, is
-  dragged to any place in either one. What is opened gets a tab, and it stays
-  until the user hides it, with a right-click or in the list behind **▾**: the
-  tabs there are, and below them the hidden ones, which a click brings back to
-  the sidebar the list was opened from. Whoever has no database hides **Database**; the
-  projects can go too, as the top bar also counts the agents that wait. A
-  sidebar that gets a tab it has no room for grows, up to a third of the
-  window. The line between two tabs always stays; where it gets narrow, the
-  buttons move together, then Git's counts go, then buttons, then tabs, and **▾** says how many: **+2 ▾**. The tab of a
-  plugin that is off keeps its place for when it is on again; that of a removed
-  one goes.
-- **Each project has its open tab.** Back in a project, the sidebars show what
-  they did when the user left it, such as CI while tests run there; one not
-  seen before keeps what shows. Which tabs there are, their order and the
-  sidebars' widths are the same for all, so that nothing has to be looked for.
-  Where the projects show they stay, as the user may be going through them.
-- **A sidebar never goes away.** Without tabs it folds to its narrow strip, as
-  a hidden one does: a tab is let go there, and a click or its key opens it,
-  empty, with a button to open a tab. The next time floon starts it is folded.
+- **Panels stand in the sidebars, where the user wants them.** How that works
+  is a page of its own: [Panels](panels.md). A plugin says that it has a panel,
+  never where it goes, and none opens by itself. Many plugins need none: a game
+  runs in a tab, a report is a page.
 - **A program can have all the room.** Beside a tab started with `wide` both
   sidebars are folded to their strips. Nothing is put back afterwards, as
   nothing changed: how the sidebars are beside such tabs is kept apart, also
   when the user opens one there, so a program that crashes leaves no trace. The
   bars stay: they take two rows, and have the tabs and the agents that wait.
-- **A tab has one name,** the same in every place and at every width, and
+- **A panel has one name,** the same in every place and at every width, and
   the user cannot change it: docs, texts and people talk about the same thing.
 - **The bottom bar has one message of plugins,** the most important. The list
   has the others.
-- **What the tabs are and what was used last is part of the view** the service
-  keeps for each window (`view.show_panel_tab`, `view.hide_panel_tab`, `view.move_panel_tab`,
-  `view.use_plugin`).
+- **What was used last is part of the view** the service keeps for each window
+  (`view.use_plugin`).
 
 ### The Plugins dialog
 

@@ -4,7 +4,7 @@
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
 use engine::{Client, ClientOptions, ForPlugins, PluginServer};
-use model::{PanelKind, PanelTab, PluginView, View, Workspace};
+use model::{Panel, PanelPlace, PluginView, SidebarSide, View, Workspace};
 use protocol::{
     Command, Event, Grant, Plugin, PluginBlock, PluginContent, PluginId, PluginViewIn, Plugins,
     Topics, ViewCommand,
@@ -148,12 +148,14 @@ async fn view(hears: &mut Client, is_it: impl Fn(&View) -> bool) -> Arc<View> {
     .await
 }
 
-fn tabs(view: &View, panel: PanelKind) -> Vec<PanelTab> {
-    view.sidebars().tabs_in(panel).to_vec()
+/// The panels of the user's sidebar on `side`, in the one project there is.
+fn panels(view: &View, side: SidebarSide) -> Vec<Panel> {
+    let arrangement = view.arrangement(&Workspace::default());
+    arrangement.areas(side).iter().flat_map(model::Area::tabs).cloned().collect()
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_plugins_tab_is_the_users_own_and_goes_with_the_plugin() {
+async fn a_plugins_panel_is_the_users_own_and_goes_with_the_plugin() {
     let folder = tempfile::tempdir().unwrap();
     let engine::Started { handle, client: mut first, .. } =
         engine::start(store::Saved::default(), None, folder.path());
@@ -162,19 +164,17 @@ async fn a_plugins_tab_is_the_users_own_and_goes_with_the_plugin() {
         plugins.publish(Plugins { plugins: all, ..Plugins::default() });
     };
     publish(&mut plugins, vec![with_panel("logs", true), with_panel("ci", true)]);
-    let tab =
-        |id: &str| PanelTab::Plugin(PluginView { plugin: PluginId(id.into()), view: "p".into() });
+    let panel =
+        |id: &str| Panel::Plugin(PluginView { plugin: PluginId(id.into()), view: "p".into() });
     let does = |command: ViewCommand| first.connection.send(command.into());
-    let [logs, ci] = ["logs", "ci"].map(tab);
-    does(ViewCommand::MovePanelTab {
-        tab: logs.clone(),
-        panel: PanelKind::Left,
-        before: Some(PanelTab::Projects),
-    });
-    does(ViewCommand::ShowPanelTab { tab: ci.clone() });
-    let shows_ci = |view: &View| view.sidebars().shown_in(PanelKind::Right) == Some(&ci);
+    let [logs, ci] = ["logs", "ci"].map(panel);
+    let above = Some(Panel::Projects);
+    let place = Some(PanelPlace::NewArea { side: SidebarSide::Left, above });
+    does(ViewCommand::OpenPanel { panel: logs.clone(), place });
+    does(ViewCommand::OpenPanel { panel: ci.clone(), place: None });
+    let shows_ci = |view: &View| panels(view, SidebarSide::Right).contains(&ci);
     let now = view(&mut first, shows_ci).await;
-    assert_eq!(tabs(&now, PanelKind::Left), [logs.clone(), PanelTab::Projects]);
+    assert_eq!(panels(&now, SidebarSide::Left), [logs.clone(), Panel::Projects]);
 
     // A phone may not know which plugins there are.
     let mut phone = handle.connect(ClientOptions::device(Grant::Owner, Topics::INTERFACE));
@@ -184,13 +184,12 @@ async fn a_plugins_tab_is_the_users_own_and_goes_with_the_plugin() {
 
     // Turned off, it keeps its place.
     publish(&mut plugins, vec![with_panel("logs", false), with_panel("ci", true)]);
-    first.connection.send(ViewCommand::ShowPanelTab { tab: PanelTab::Git }.into());
-    let shows_git =
-        |view: &View| view.sidebars().shown_in(PanelKind::Right) == Some(&PanelTab::Git);
+    first.connection.send(ViewCommand::OpenPanel { panel: Panel::Git, place: None }.into());
+    let shows_git = |view: &View| panels(view, SidebarSide::Right).contains(&Panel::Git);
     let now = view(&mut first, shows_git).await;
-    assert_eq!(tabs(&now, PanelKind::Left), [logs, PanelTab::Projects]);
+    assert_eq!(panels(&now, SidebarSide::Left), [logs, Panel::Projects]);
     // Removed, it leaves nothing behind.
     publish(&mut plugins, vec![with_panel("ci", true)]);
-    let now = view(&mut first, |view| tabs(view, PanelKind::Left).len() == 1).await;
-    assert_eq!(tabs(&now, PanelKind::Left), [PanelTab::Projects]);
+    let now = view(&mut first, |view| panels(view, SidebarSide::Left).len() == 1).await;
+    assert_eq!(panels(&now, SidebarSide::Left), [Panel::Projects]);
 }

@@ -11,6 +11,9 @@ mod git;
 mod guest;
 mod keyboard;
 mod mouse;
+mod panels;
+#[cfg(test)]
+mod panels_tests;
 mod perform;
 mod plugin_ui;
 mod plugins;
@@ -18,9 +21,6 @@ mod plugins_dialog;
 mod prompts;
 mod requests;
 mod share;
-mod sidebars;
-#[cfg(test)]
-mod sidebars_tests;
 mod sync;
 #[cfg(test)]
 mod testing;
@@ -36,7 +36,7 @@ use client::{Client, Connection, Interface, ScreenSource};
 use config::Config;
 use crossterm::event::{Event as InputEvent, EventStream, MouseEvent, MouseEventKind};
 use futures::StreamExt;
-use model::{PaneId, PanelKind, PanelTab, PersonId, ProjectId, TabId, Tool, View, Workspace};
+use model::{PaneId, Panel, PersonId, ProjectId, SidebarSide, TabId, View, Workspace};
 use protocol::{
     Activity, AgentSessions, Answer, Command, DatabaseReply, ErrorCode, Event, Failure, PaneInput,
     RequestId, SyncState, UpdateProgress, UpdateRequest, Updates, ViewCommand, WindowUse,
@@ -49,9 +49,10 @@ use crate::{
     Result,
     animation::{self, Animations},
     clipboard::Clipboard,
-    geometry::{Divider, PanelArea, ScreenLayout},
+    geometry::{Divider, ScreenLayout},
     hit::{CommitsList, DiffPane, Hit, HitMap, Movable, PluginSpot},
     keys::KeyBinding,
+    panels::{AreaId, Tool, place::PlacedSidebar},
     plugin_keys::PluginKeys,
     pointer::Pointer,
     screen_guard::ScreenGuard,
@@ -71,7 +72,6 @@ use crate::{
         question_dialog::QuestionDialog,
         screenshots::Shelf,
         share::ShareDialog,
-        sidebar::ProjectList,
         tab_switcher::TabSwitcher,
         toast::{Toast, ToastKind},
         tools::ToolViews,
@@ -165,7 +165,15 @@ enum Drag {
         divider: Divider,
         panes: Vec<PaneId>,
     },
-    Panel(PanelArea),
+    /// Moving the edge of a sidebar, as wide as it was when grabbed.
+    SidebarEdge(PlacedSidebar),
+    /// Moving the line below an area, held `below` rows under it; the
+    /// sidebar as it was when grabbed.
+    AreaEdge {
+        sidebar: PlacedSidebar,
+        area: AreaId,
+        below: u16,
+    },
     Select,
     /// Moving the thumb of the Plugins dialog's scrollbar, held so far below
     /// its top.
@@ -176,6 +184,10 @@ enum Drag {
     /// its top.
     ToolScrollbar {
         tool: Tool,
+        grab: u16,
+    },
+    /// Moving that of the agents waiting for the user.
+    InboxScrollbar {
         grab: u16,
     },
     /// Moving a dialog by its title, from where it was when grabbed at
@@ -222,10 +234,11 @@ enum Drag {
         from: u16,
         moved: bool,
     },
-    /// Moving a tab of a sidebar, grabbed at `from`; it goes where it is let
-    /// go, and Esc leaves it where it was.
-    PanelTab {
-        tab: PanelTab,
+    /// Holding the panel of an area by its name, from `from`; it goes where
+    /// it is let go, and Esc leaves it where it was.
+    Panel {
+        panel: Panel,
+        area: AreaId,
         from: Position,
         moved: bool,
     },
@@ -249,7 +262,7 @@ enum Drag {
 struct Shown {
     /// Whether a frame was drawn; the first one does not animate.
     drawn: bool,
-    panels: Vec<PanelKind>,
+    panels: Vec<Panel>,
     menu: Option<Rect>,
     dialog: Option<Rect>,
     picker: Option<Rect>,
@@ -263,6 +276,15 @@ struct Shown {
     join: Option<Rect>,
     /// Highest toast id drawn so far.
     toast: Option<u64>,
+}
+
+impl Shown {
+    /// A frame was drawn with the panels of `layout`, those of tabs that do
+    /// not show too.
+    fn see_panels(&mut self, layout: &ScreenLayout) {
+        self.drawn = true;
+        self.panels = layout.areas().flat_map(|area| area.tabs.iter().cloned()).collect();
+    }
 }
 
 /// When the hovered element shows its hint.
@@ -300,7 +322,7 @@ struct App {
     prompt_keys: prompts::PromptKeys,
     /// The request for a prompt made last.
     prompt_asked: Option<RequestId>,
-    /// Show or hide the left panel, the right one, both.
+    /// Show or hide the left sidebar, the right one, both.
     panel_keys: PanelKeys,
     /// Shows or hides the screenshots.
     screenshots_key: Option<KeyBinding>,
@@ -393,7 +415,6 @@ struct App {
     /// The whole screen as last drawn.
     screen: Rect,
     selection: Option<Selection>,
-    project_list: ProjectList,
     /// The tools' views: files, git.
     tools: ToolViews,
     toasts: Vec<Toast>,
@@ -510,7 +531,6 @@ impl App {
             disk_asks: HashMap::new(),
             screen: Rect::default(),
             selection: None,
-            project_list: ProjectList::default(),
             tools: ToolViews::default(),
             toasts: Vec::new(),
             devices: Arc::default(),
@@ -946,7 +966,7 @@ impl App {
                 workspace.find_tab(*tab).is_some()
             }
             Some(Drag::Project { project, .. }) => workspace.project(*project).is_some(),
-            Some(Drag::PanelTab { tab, .. }) => self.has_dragged_tab(tab),
+            Some(Drag::Panel { panel, .. }) => self.has_dragged_panel(panel),
             _ => true,
         };
         if !drag_valid {
@@ -955,15 +975,11 @@ impl App {
         self.pane_sizes.retain(|pane, _| workspace.find_pane(*pane).is_some());
     }
 
-    /// Rebuilds the tools' views. While a sidebar with Files or Git shows,
-    /// the folders of the active tab are watched, whichever of its tabs is
-    /// chosen: the git panel shows the changes of their repositories, and
-    /// switching is instant.
+    /// Rebuilds the panels' contents. While Files or Git shows, the folders of
+    /// the active tab are watched: Git shows the changes of their
+    /// repositories.
     fn refresh_tools(&mut self) {
-        let of_files = |tab: &PanelTab| matches!(tab, PanelTab::Files | PanelTab::Git);
-        let shown = PanelKind::ALL.into_iter().any(|panel| {
-            self.shows_panel(panel) && self.view.sidebars().tabs_in(panel).iter().any(of_files)
-        });
+        let shown = [Panel::Files, Panel::Git].iter().any(|panel| self.panels().shows(panel));
         let roots = if shown { self.snapshot().file_roots() } else { Vec::new() };
         if !shown {
             self.tools.files.search.close();
@@ -1248,15 +1264,15 @@ impl PanelKeys {
         }
     }
 
-    /// The sides whose panels `key` shows or hides.
-    fn sides(self, key: &crossterm::event::KeyEvent) -> Option<&'static [model::Side]> {
+    /// The sidebars `key` shows or hides.
+    fn sides(self, key: &crossterm::event::KeyEvent) -> Option<&'static [SidebarSide]> {
         let matches = |binding: Option<KeyBinding>| binding.is_some_and(|b| b.matches(key));
         if matches(self.left) {
-            Some(&[model::Side::Left])
+            Some(&[SidebarSide::Left])
         } else if matches(self.right) {
-            Some(&[model::Side::Right])
+            Some(&[SidebarSide::Right])
         } else if matches(self.both) {
-            Some(&[model::Side::Left, model::Side::Right])
+            Some(&SidebarSide::ALL)
         } else {
             None
         }

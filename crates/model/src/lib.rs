@@ -15,12 +15,12 @@
 mod agent;
 mod ids;
 mod layout;
+mod panels;
+#[cfg(test)]
+mod panels_tests;
 mod plugin;
 mod preview;
 mod sharing;
-mod sidebars;
-#[cfg(test)]
-mod sidebars_tests;
 mod sync;
 mod view;
 mod workspace;
@@ -28,12 +28,12 @@ mod workspace;
 pub use agent::{AgentKind, SessionRef};
 pub use ids::{PaneId, PersonId, ProjectId, TabId};
 pub use layout::{Axis, Branch, Layout, Split, SplitPath};
+pub use panels::{Area, AreaHeight, Arrangement, Panel, PanelPlace, SidebarSide, Sidebars};
 pub use plugin::{PluginId, PluginPage, PluginView};
 pub use preview::{Address, AddressError, Origin, Preview};
 pub use sharing::{NAME_CHARS, Person, Share};
-pub use sidebars::{PanelTab, Sidebars};
 pub use sync::SyncMode;
-pub use view::{Panel, PanelKind, PluginUse, Side, Tool, View};
+pub use view::{PluginUse, Side, View};
 pub use workspace::{
     Body, Error, Pane, Project, ProjectColor, Result, Sheet, Tab, TabKind, Target, Workspace,
 };

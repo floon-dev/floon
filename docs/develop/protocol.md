@@ -98,7 +98,7 @@ subscription. Each call names all it watches from then on:
 | `files.find` | `files.found`, while folders are still read |
 
 - **`workspace.changed`** has the projects, tabs and panes, which all share,
-  and the client's **own view**: what it shows and which panels are open.
+  and the client's **own view**: what it shows and which panels are open, for each project.
 - **`workspace.overview`** has what floon works out for every interface:
   each pane's and tab's status and label, which agents wait and work. Show
   it rather than working it out again.

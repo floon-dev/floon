@@ -31,6 +31,7 @@ use super::{
 };
 use crate::{
     hit::{DatabaseHit, Hit, HitMap},
+    panels::Tool,
     widgets::{ListScroll, TextInput},
 };
 
@@ -673,7 +674,7 @@ pub fn render(
         let y = area.y + u16::try_from(total).unwrap_or(0) + 1;
         put(buf, area.x + 1, y, "None found in .env.", ctx.theme.muted, area.right());
     }
-    list_scrollbar(&view.scroll, total, Hit::ToolScrollbar(model::Tool::Database), buf, ctx, hits);
+    list_scrollbar(&view.scroll, total, Hit::ToolScrollbar(Tool::Database), buf, ctx, hits);
 }
 
 /// Row `index` of the tree on `line`.

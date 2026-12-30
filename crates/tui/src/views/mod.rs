@@ -24,12 +24,12 @@ pub mod files;
 mod folder_list;
 pub mod form;
 pub mod grid;
+pub mod inbox;
 pub mod join;
 pub mod lines;
 pub mod linked;
 pub mod menu;
 pub mod new_tab;
-pub mod panel_list;
 pub mod panels;
 pub mod panes;
 pub mod picker;
@@ -52,7 +52,6 @@ pub mod shortcuts;
 pub mod sidebar;
 pub mod status_bar;
 pub mod sync;
-pub mod tab_drag;
 pub mod tab_switcher;
 pub mod table_info;
 pub mod table_view;
@@ -71,7 +70,7 @@ pub use draw::{
     dialog_buttons, fill_rounded, fill_row, floating_card, letter_tile, lift_text, list_scrollbar,
     panel_title, pill, pill_width, put, round_ends, slot, widen,
 };
-/// Text of the pills and headings for agents asking the user something.
+/// Text of the pills and the list of agents asking the user something.
 pub const NEEDS_YOU: &str = "Needs you";
 
 pub use text::{ago, display_path, file_size, fit, grouped, text_width, took, truncate, wrap};

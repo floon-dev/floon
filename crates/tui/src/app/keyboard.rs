@@ -14,6 +14,7 @@ use crate::{
         empty::Starters,
         file_search::SearchKey,
         picker::{Choice, Entry, Picker},
+        sidebar::ProjectOutcome,
         tab_switcher::TabSwitcher,
         toast::ToastKind,
     },
@@ -27,8 +28,7 @@ impl App {
         if self.came_too_early(key) {
             return false;
         }
-        if key.code == KeyCode::Esc && matches!(self.drag, Some(Drag::PanelTab { moved: true, .. }))
-        {
+        if key.code == KeyCode::Esc && matches!(self.drag, Some(Drag::Panel { moved: true, .. })) {
             self.drag = None;
             return false;
         }
@@ -223,7 +223,8 @@ impl App {
             return Some(false);
         }
         if let Some(sides) = self.panel_keys.sides(&key) {
-            return Some(self.toggle_sides(sides));
+            self.toggle_sidebars(sides);
+            return Some(false);
         }
         // Last: floon's own shortcuts come first.
         self.on_plugin_key(&key).then_some(false)
@@ -245,29 +246,6 @@ impl App {
             let command = ViewCommand::SetHiding { hiding: !hides };
             self.perform(Action::Command(command.into()));
         }
-    }
-
-    /// Shows or hides the sidebars on `sides`: with several, hides them all
-    /// if any shows, else shows those that have tabs, or all where none has.
-    fn toggle_sides(&mut self, sides: &[model::Side]) -> bool {
-        let mut panels: Vec<_> = self
-            .view
-            .panels_now(&self.workspace)
-            .filter(|panel| sides.contains(&panel.side))
-            .collect();
-        let visible = !panels.iter().any(|panel| panel.visible);
-        let has_tabs = |panel: &model::Panel| !self.view.sidebars().tabs_in(panel.kind).is_empty();
-        if visible && panels.iter().any(has_tabs) && panels.len() > 1 {
-            panels.retain(has_tabs);
-        }
-        for panel in panels {
-            let update =
-                ViewCommand::UpdatePanel { kind: panel.kind, visible: Some(visible), size: None };
-            if self.perform(Action::Command(update.into())) {
-                return true;
-            }
-        }
-        false
     }
 
     /// Goes back to the tab shown before, and lists the others in case
@@ -327,20 +305,50 @@ impl App {
         }
     }
 
+    /// Keys for the tool that has them, if one does; returns whether it
+    /// took the key.
+    fn on_tool_key(&mut self, key: KeyEvent) -> bool {
+        (self.tools.projects.focused && self.on_projects_key(key))
+            || (self.tools.files.focused && self.on_files_key(key))
+            || (self.tools.changes.focused && self.on_changes_key(key))
+            || (self.tools.database.focused && self.on_database_key(key))
+            || (self.tools.plugins.focused.is_some() && self.on_plugin_panel_key(key))
+    }
+
+    /// Keys for the projects while they have them: they move with the
+    /// arrows, fold with Left and Right, go to a tab with Enter and give them
+    /// back with Esc. Other keys go back to the terminal. Returns whether it
+    /// took the key.
+    fn on_projects_key(&mut self, key: KeyEvent) -> bool {
+        if !is_list_key(key) {
+            self.tools.focus(None);
+            return false;
+        }
+        let command = match self.tools.projects.key(key.code, &self.view, &self.workspace) {
+            ProjectOutcome::None => return true,
+            ProjectOutcome::Expand(project, expanded) => {
+                self.engine.send(ViewCommand::SetProjectExpanded { project, expanded }.into());
+                return true;
+            }
+            ProjectOutcome::Leave => {
+                self.tools.focus(None);
+                return true;
+            }
+            ProjectOutcome::Tab(tab) => ViewCommand::SelectTab { tab },
+            ProjectOutcome::Project(project) => ViewCommand::SelectProject { project },
+        };
+        // As with a click there, the keys are for what shows now.
+        self.tools.focus(None);
+        self.stop_visiting();
+        self.engine.send(command.into());
+        true
+    }
+
     /// Keys for the file browser while it has them: it moves with the
     /// arrows, unfolds with Enter and gives them back with Esc; F2 (or
     /// Shift+F6, like in `JetBrains` editors) renames, Delete deletes. Other
     /// keys go back to the terminal; typing searches the files by name.
     /// Returns whether it took the key.
-    /// Keys for the tool that has them, if one does; returns whether it
-    /// took the key.
-    fn on_tool_key(&mut self, key: KeyEvent) -> bool {
-        (self.tools.files.focused && self.on_files_key(key))
-            || (self.tools.changes.focused && self.on_changes_key(key))
-            || (self.tools.database.focused && self.on_database_key(key))
-            || self.tools.plugins.focused.is_some_and(|panel| self.on_plugin_panel_key(panel, key))
-    }
-
     pub(super) fn on_files_key(&mut self, mut key: KeyEvent) -> bool {
         if key.code == KeyCode::F(6) && key.modifiers == KeyModifiers::SHIFT {
             key = KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE);
@@ -470,7 +478,6 @@ impl App {
         }
         let index = picker.lit(hover);
         let branches = matches!(picker.of, Choice::Branch(_));
-        let tabs = matches!(picker.of, Choice::Panels(_));
         let unsearched = picker.query.value().is_empty();
         match key.code {
             KeyCode::Esc | KeyCode::Left | KeyCode::Backspace
@@ -486,6 +493,10 @@ impl App {
                 self.open_plugins();
             }
             KeyCode::Tab if matches!(picker.of, Choice::Folder(_)) => self.look_inside(index),
+            // As its button says.
+            KeyCode::Char('+') if matches!(picker.of, Choice::Panels(_)) => {
+                self.add_listed_panel(index);
+            }
             KeyCode::Esc => self.picker = None,
             KeyCode::Enter if picker.keeps_enter() => {}
             KeyCode::Enter => self.choose_in_picker(index),
@@ -500,13 +511,9 @@ impl App {
                     picker.reset();
                 }
                 // Delete with nothing after the cursor to delete deletes
-                // the branch, or hides the tab.
-                if !typed && key.code == KeyCode::Delete {
-                    if branches {
-                        self.delete_branch(index);
-                    } else if tabs {
-                        self.hide_listed_tab(index);
-                    }
+                // the branch.
+                if !typed && key.code == KeyCode::Delete && branches {
+                    self.delete_branch(index);
                 }
                 if searched {
                     // Other rows are under the pointer now: the first that
@@ -554,10 +561,6 @@ impl App {
     pub(super) fn clamp_picker(&mut self) {
         let (total, rows) = self.picker_size();
         if let Some(picker) = &mut self.picker {
-            // The first tab hidden brings a heading along.
-            if matches!(picker.of, Choice::Panels(_)) {
-                picker.grow(total);
-            }
             picker.clamp(total, rows);
         }
         self.settle_picker(true);
@@ -566,7 +569,7 @@ impl App {
     /// Takes the picker's row on from a heading.
     pub(super) fn settle_picker(&mut self, forward: bool) {
         let Some(picker) = &self.picker else { return };
-        if !matches!(picker.of, Choice::Plugins(_) | Choice::Panels(_)) {
+        if !matches!(picker.of, Choice::Plugins(_)) {
             return;
         }
         let ctx = self.view_context();

@@ -201,6 +201,42 @@ class Floon:
             self.mouse(button, x + dx, y, "m", window=window)
         return x, y
 
+    def panel(self, name, at="Files", area=False, window="main"):
+        """Opens a panel from the list of the area that has `at`: as a tab
+        there, or in a new area below it."""
+        self.list_panels(at, window=window)
+        self.type(name, window=window)
+        self.type("+", window=window) if area else self.key("Enter", window=window)
+        self.gone("Search panels", window=window)
+        self.name_of(name, window=window)
+
+    def list_panels(self, at, window="main"):
+        """Opens the list of all panels in the area that has `at`."""
+        x, y = self.name_of(at, window=window)
+        sign = next(at for at in self.find("▾", window=window) if at[1] == y and at[0] > x)
+        self.mouse(0, *sign, window=window)
+        self.mouse(0, *sign, "m", window=window)
+        self.see("Search panels", window=window)
+
+    def names_of(self, name, window="main"):
+        """Where the tabs called `name` are, on the top line of a frame."""
+        lines = self.screen(window).split("\n")
+        tops = [(x, y) for x, y in self.find(f" {name} ", window=window) if y and "╭" in lines[y][:x + 1]]
+        return [(x + 1, y) for x, y in tops]
+
+    def name_of(self, name, window="main"):
+        self.until(lambda: self.names_of(name, window), f"a tab called {name}", window=window)
+        return self.names_of(name, window)[0]
+
+    def close_panel(self, name, window="main"):
+        """Closes the panel `name`, which shows, with the cross in its frame."""
+        x, y = self.name_of(name, window=window)
+        # Its own, not that of the sidebar on the other side.
+        cross = next(at for at in self.find("×", window=window) if at[1] == y and at[0] > x)
+        self.mouse(0, *cross, window=window)
+        self.mouse(0, *cross, "m", window=window)
+        self.until(lambda: not self.names_of(name, window), f"{name} closed", window=window)
+
     def find(self, text, within=None, window="main"):
         found = []
         for y, line in enumerate(self.screen(window).split("\n")):

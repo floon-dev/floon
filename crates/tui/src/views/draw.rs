@@ -2,7 +2,7 @@
 //! and rows.
 
 use super::{
-    ViewContext,
+    ViewContext, lines,
     text::{text_width, truncate},
 };
 use crate::{
@@ -281,7 +281,9 @@ pub fn centered(screen: Rect, width: u16, height: u16) -> Rect {
 }
 
 /// The scrollbar of a list of `total` rows, e.g. in a sidebar, on
-/// its track while the list does not fit; `hit` grabs it.
+/// its track while the list does not fit; `hit` grabs it. On a frame the
+/// thumb is the frame's own line, only heavier: in a colour of its own it
+/// would look like a gap in a frame that is lit.
 pub fn list_scrollbar(
     list: &ListScroll,
     total: usize,
@@ -293,11 +295,14 @@ pub fn list_scrollbar(
     let track = list.track;
     let Some(thumb) = scrollbar::thumb(track.height, list.position(total)) else { return };
     let hovered = ctx.hovered(hit);
-    let style = if hovered { ctx.theme.border_active } else { ctx.theme.border };
     for y in track.y + thumb.start..track.y + thumb.start + thumb.len {
-        if let Some(cell) = buf.cell_mut((track.x, y)) {
-            cell.set_symbol("┃").set_style(style);
+        let Some(cell) = buf.cell_mut((track.x, y)) else { continue };
+        if hovered {
+            cell.set_style(ctx.theme.border_active);
+        } else if !lines::is_line(cell.symbol()) {
+            cell.set_style(ctx.theme.border);
         }
+        cell.set_symbol("┃");
     }
     hits.add(track, hit);
 }

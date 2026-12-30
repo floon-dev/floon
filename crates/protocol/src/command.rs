@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 
 use model::{
-    Axis, Branch, Origin, PaneId, PanelKind, PanelTab, PersonId, PluginUse, PluginView, Preview,
-    ProjectColor, ProjectId, Sheet, TabId, Target, Tool,
+    AreaHeight, Axis, Branch, Origin, PaneId, Panel, PanelPlace, PersonId, PluginUse, PluginView,
+    Preview, ProjectColor, ProjectId, Sheet, SidebarSide, TabId, Target,
 };
 use screen::{GridSize, KeyInput, MouseInput, Scroll};
 use serde::{Deserialize, Serialize};
@@ -401,31 +401,27 @@ pub enum ViewCommand {
     /// Expands or collapses every project.
     #[serde(rename = "view.set_all_expanded")]
     SetAllExpanded { expanded: bool },
-    /// Shows, hides or resizes a sidebar.
-    #[serde(rename = "view.update_panel")]
-    UpdatePanel { kind: PanelKind, visible: Option<bool>, size: Option<u16> },
-    /// Shows a tool in the sidebar that has its tab, hidden or not. For
-    /// interfaces that know no tabs, see `view.show_panel_tab`.
-    #[serde(rename = "view.select_tool")]
-    SelectTool { tool: Tool },
-    /// Shows a plugin's panel in the sidebar that has its tab, hidden or
-    /// not. For interfaces that know no tabs, see `view.show_panel_tab`.
-    #[serde(rename = "view.select_plugin_panel")]
-    SelectPluginPanel {
-        #[serde(flatten)]
-        panel: PluginView,
-    },
-    /// Shows a tab of a sidebar, and that sidebar. What has no tab gets one,
-    /// which stays.
-    #[serde(rename = "view.show_panel_tab")]
-    ShowPanelTab { tab: PanelTab },
-    /// Takes a tab from its sidebar, until it is shown again.
-    #[serde(rename = "view.hide_panel_tab")]
-    HidePanelTab { tab: PanelTab },
-    /// Moves a tab to a sidebar, before another tab there or behind all, and
-    /// gives it one if it has none.
-    #[serde(rename = "view.move_panel_tab")]
-    MovePanelTab { tab: PanelTab, panel: PanelKind, before: Option<PanelTab> },
+    /// Opens a panel in the sidebars, or moves it there, and shows it: among
+    /// the tabs of its area, and its sidebar. Without a place it stays where
+    /// it is, or comes below the others on the right.
+    #[serde(rename = "view.open_panel")]
+    OpenPanel { panel: Panel, place: Option<PanelPlace> },
+    /// Closes a panel, and its area if it was the only one there.
+    #[serde(rename = "view.close_panel")]
+    ClosePanel { panel: Panel },
+    /// Makes areas of the sidebars as high as these.
+    #[serde(rename = "view.resize_panels")]
+    ResizePanels { areas: Vec<AreaHeight> },
+    /// Gives every project the panels that show now, where they are and as
+    /// they are. From then on each project changes on its own again.
+    #[serde(rename = "view.use_panels_everywhere")]
+    UsePanelsEverywhere,
+    /// Gives the other projects back the panels they had before that.
+    #[serde(rename = "view.bring_back_panels")]
+    BringBackPanels,
+    /// Shows a sidebar or folds it, and makes it wider or narrower.
+    #[serde(rename = "view.set_sidebar")]
+    SetSidebar { side: SidebarSide, open: Option<bool>, width: Option<u16> },
     /// Remembers what the user opened or ran of a plugin, to offer it first.
     #[serde(rename = "view.use_plugin")]
     UsePlugin { used: PluginUse },
@@ -445,12 +441,12 @@ pub enum ViewCommand {
     GroupChangesByFolder { by_folder: bool },
 }
 
-/// Folders, roots, panes or views a request names at most: more than any screen
+/// Folders, roots, panes, views or areas a request names at most: more than any screen
 /// shows, few enough that no request ties up the engine.
 pub const MOST_NAMED: usize = 256;
 
 impl Command {
-    /// Refuses one that names more folders, roots, panes or views than
+    /// Refuses one that names more folders, roots, panes, views or areas than
     /// [`MOST_NAMED`].
     pub fn check_named(&self) -> Result<(), Failure> {
         let named = match self {
@@ -458,6 +454,7 @@ impl Command {
             Self::FindFiles { roots, .. } => roots.len(),
             Self::WatchConversations { panes } | Self::WatchScreens { panes } => panes.len(),
             Self::WatchPlugins { views } => views.len(),
+            Self::View(ViewCommand::ResizePanels { areas }) => areas.len(),
             _ => 0,
         };
         if named > MOST_NAMED {
@@ -658,12 +655,12 @@ impl ViewCommand {
             Self::SelectTab { tab } | Self::PreviewTab { tab } => Some(Target::Tab(*tab)),
             Self::FocusPane { pane } | Self::RevealPane { pane } => Some(Target::Pane(*pane)),
             Self::SetAllExpanded { .. }
-            | Self::UpdatePanel { .. }
-            | Self::SelectTool { .. }
-            | Self::SelectPluginPanel { .. }
-            | Self::ShowPanelTab { .. }
-            | Self::HidePanelTab { .. }
-            | Self::MovePanelTab { .. }
+            | Self::OpenPanel { .. }
+            | Self::ClosePanel { .. }
+            | Self::ResizePanels { .. }
+            | Self::UsePanelsEverywhere
+            | Self::BringBackPanels
+            | Self::SetSidebar { .. }
             | Self::UsePlugin { .. }
             | Self::SetFolderExpanded { .. }
             | Self::ResetFolders

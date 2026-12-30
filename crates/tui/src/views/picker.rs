@@ -1,12 +1,12 @@
 //! A picker over the terminals: for a new tab of a project, a terminal, a
 //! coding agent or one of its saved sessions to continue; or a branch of a
 //! repository to switch to, look through or delete, or a new one to make;
-//! something a plugin does; a tab of the sidebars; or the folder of a project.
+//! something a plugin does; a panel of the sidebars; or the folder of a project.
 //! A search narrows long lists; the wheel scrolls.
 
 use std::{iter, path::PathBuf};
 
-use model::{PanelKind, PanelTab, ProjectId};
+use model::{Panel, ProjectId};
 use protocol::{
     AgentSession, Branch, BranchPlace, Branches, Command, FoundFolder, GitRequest, Plugin,
     PluginPlace, PluginTarget, PluginViewInfo, SyncedVersion,
@@ -25,13 +25,13 @@ use super::{
     folder_list::FolderChoice,
     lift_text,
     new_tab::NewTab,
-    panel_list::{self, PanelChoice},
+    panels::list::{self as panel_list, PanelChoice},
     placement::Offset,
     plugin_list::{self, PluginChoice},
     put, round_ends, text_width, truncate,
 };
 use crate::{
-    actions::{Action, PanelAction},
+    actions::Action,
     hit::{Hit, HitMap, Movable},
     plugin_uses::PluginStart,
     widgets::{TextInput, scrollbar},
@@ -45,18 +45,17 @@ const MAX_ROWS: u16 = 14;
 /// than shows at first.
 const PLUGINS_WIDTH: u16 = 84;
 const MIN_ROWS: u16 = 8;
-/// Columns of the list of tabs.
-const PANELS_WIDTH: u16 = 46;
 /// Columns and rows of the list of folders, which stays as large while
 /// other folders are found.
 const FOLDERS_SIZE: (u16, u16) = (84, 12);
-/// Up to so many rows of panels are seen at a glance: without the search
-/// field, until something is typed.
-const GLANCE: u16 = 12;
-/// Rows besides the list: frame, blank, footer; and the search field with the
-/// blank below it.
-const CHROME: u16 = 4;
+/// Rows over the list: the search field and the blank or line below it.
 const SEARCH: u16 = 2;
+/// Rows of the footer, with the blank above it.
+const FOOTER: u16 = 2;
+/// Rows of the frame.
+const FRAME: u16 = 2;
+/// Rows of an entry below the list, with the line that sets it apart.
+const BELOW: u16 = 2;
 /// Columns between the frame and the content.
 const PAD_X: u16 = 2;
 
@@ -69,7 +68,7 @@ pub enum Choice {
     Branch(BranchChoice),
     /// Something a plugin does.
     Plugins(PluginChoice),
-    /// What the sidebars can show, and where.
+    /// A panel to open, and where.
     Panels(PanelChoice),
     /// The folder of a project.
     Folder(FolderChoice),
@@ -106,8 +105,10 @@ pub enum Entry<'a> {
     /// Lists what the plugins do for the project.
     AllPlugins,
     /// One of floon's own panels.
-    Panel(&'static PanelTab),
+    Panel(&'static Panel),
     PluginPanel(&'a Plugin, &'a PluginViewInfo),
+    /// Gives every project the panels that show.
+    PanelsEverywhere,
     /// A folder, and the project that has it.
     Folder(&'a FoundFolder, Option<ProjectId>),
     /// Makes the folder that was typed.
@@ -136,6 +137,7 @@ impl Entry<'_> {
             | Self::NewFolder(_)
             | Self::Heading(_) => None,
             Self::Synced(_) => Some("Continue it here"),
+            Self::PanelsEverywhere => Some("Each can still change later"),
             Self::Branch(_, branch) if branch.remote.is_some() => {
                 Some("Check out as a local branch")
             }
@@ -208,11 +210,10 @@ impl Picker {
         Self::sized(of, PLUGINS_WIDTH, MIN_ROWS, ctx)
     }
 
-    /// What the sidebars can show, below `at`; what is opened comes to
-    /// `panel`.
+    /// All panels, to open one as `choice` says.
     #[must_use]
-    pub fn panels(at: Position, panel: PanelKind, ctx: &ViewContext<'_>) -> Self {
-        Self::sized(Choice::Panels(PanelChoice { at, panel }), PANELS_WIDTH, 1, ctx)
+    pub fn panels(choice: PanelChoice, width: u16, ctx: &ViewContext<'_>) -> Self {
+        Self::sized(Choice::Panels(choice), width, 1, ctx)
     }
 
     /// The folders for a new project, or for `project` to move to.
@@ -225,10 +226,40 @@ impl Picker {
     fn sized(of: Choice, width: u16, least: u16, ctx: &ViewContext<'_>) -> Self {
         let mut picker = Self::new(of);
         let choices: Vec<_> = picker.entries(ctx).iter().map(Entry::is_choice).collect();
-        let rows = u16::try_from(choices.len()).unwrap_or(MAX_ROWS);
+        let listed = choices.len() - picker.below();
+        let rows = u16::try_from(listed).unwrap_or(MAX_ROWS).saturating_add(picker.rows_below());
         picker.size = (width, rows.clamp(least, MAX_ROWS));
         picker.settle(true, &choices);
         picker
+    }
+
+    /// How many entries, the last ones, are not part of what scrolls: below
+    /// it they are in sight however long the list is.
+    fn below(&self) -> usize {
+        match &self.of {
+            Choice::Panels(choice) => usize::from(choice.offers_everywhere(self.query.value())),
+            _ => 0,
+        }
+    }
+
+    fn rows_below(&self) -> u16 {
+        if self.below() == 0 { 0 } else { BELOW }
+    }
+
+    /// Whether it is a menu that hangs from a panel: its search field says
+    /// what it lists, and its rows what they do, so it has no title and no
+    /// footer.
+    fn is_menu(&self) -> bool {
+        matches!(self.of, Choice::Panels(_))
+    }
+
+    fn footer_rows(&self) -> u16 {
+        if self.is_menu() { 0 } else { FOOTER }
+    }
+
+    /// Rows besides the list.
+    fn chrome(&self) -> u16 {
+        FRAME + SEARCH + self.rows_below() + self.footer_rows()
     }
 
     /// Goes on from a row that cannot be chosen to the next that can, or
@@ -291,10 +322,10 @@ impl Picker {
         }
     }
 
-    /// The tab the panel at `index` has, or would have.
+    /// The panel at `index`, if one is there.
     #[must_use]
-    pub fn panel_at(&self, index: usize, ctx: &ViewContext<'_>) -> Option<PanelTab> {
-        panel_list::tab_of(self.entries(ctx).get(index)?)
+    pub fn panel_at(&self, index: usize, ctx: &ViewContext<'_>) -> Option<Panel> {
+        panel_list::panel_of(self.entries(ctx).get(index)?)
     }
 
     /// The branches it offers, if it offers branches.
@@ -370,7 +401,12 @@ impl Picker {
                 choice.branches.as_ref().map_or_else(Vec::new, |b| branch_entries(b, query))
             }
             Choice::Plugins(choice) => choice.entries(query, ctx),
-            Choice::Panels(_) => panel_list::entries(query, ctx),
+            Choice::Panels(choice) => {
+                let everywhere = choice.offers_everywhere(query);
+                let mut entries = panel_list::entries(query, ctx);
+                entries.extend(everywhere.then_some(Entry::PanelsEverywhere));
+                entries
+            }
             Choice::Folder(choice) => choice.entries(ctx),
         }
     }
@@ -403,8 +439,11 @@ impl Picker {
         let entry = *self.entries(ctx).get(index)?;
         match &self.of {
             Choice::Plugins(choice) => choice.action(&entry),
-            Choice::Panels(PanelChoice { panel, .. }) => panel_list::tab_of(&entry)
-                .map(|tab| Action::Panel(PanelAction::Show { tab, panel: *panel })),
+            Choice::Panels(_) if matches!(entry, Entry::PanelsEverywhere) => {
+                Some(Action::UsePanelsEverywhere)
+            }
+            Choice::Panels(choice) => panel_list::panel_of(&entry)
+                .map(|panel| Action::OpenPanel { place: choice.place(&panel, ctx), panel }),
             Choice::NewTab(project) => match entry {
                 Entry::PluginStart(start) => {
                     let project = Some(*project);
@@ -470,7 +509,8 @@ impl Picker {
     pub fn base_area(&self, screen: Rect) -> Rect {
         let (width, rows) = self.size;
         let width = width.min(screen.width.saturating_sub(8));
-        let height = (rows + self.above() + CHROME).min(screen.height.saturating_sub(4));
+        let height =
+            (rows + FRAME + SEARCH + self.footer_rows()).min(screen.height.saturating_sub(4));
         match &self.of {
             Choice::Panels(PanelChoice { at, .. }) => {
                 let x = at.x.min(screen.right().saturating_sub(width));
@@ -481,21 +521,16 @@ impl Picker {
         }
     }
 
-    /// Rows over the list: the search field's, where it has one.
-    fn above(&self) -> u16 {
-        let glance = matches!(self.of, Choice::Panels(_)) && self.size.1 <= GLANCE;
-        if glance && self.query.value().is_empty() { 0 } else { SEARCH }
-    }
-
     /// How many rows of the list show at once.
     #[must_use]
     pub fn rows(&self, screen: Rect) -> usize {
-        usize::from(self.base_area(screen).height.saturating_sub(self.above() + CHROME))
+        usize::from(self.base_area(screen).height.saturating_sub(self.chrome()))
     }
 
     /// Scrolls the list by `delta` rows, within its `total`; the
     /// keyboard's row stays among the rows shown.
     pub fn scroll_by(&mut self, delta: isize, total: usize, rows: usize) {
+        let total = total.saturating_sub(self.below());
         self.scroll = self.scroll.saturating_add_signed(delta).min(total.saturating_sub(rows));
         let last_shown = (self.scroll + rows).min(total).saturating_sub(1);
         self.selected = self.selected.clamp(self.scroll, last_shown.max(self.scroll));
@@ -504,7 +539,7 @@ impl Picker {
     /// Keeps the scroll position and the keyboard's row within a list that
     /// may have shrunk, e.g. after sessions were removed.
     pub fn clamp(&mut self, total: usize, rows: usize) {
-        self.scroll = self.scroll.min(total.saturating_sub(rows));
+        self.scroll = self.scroll.min((total - self.below().min(total)).saturating_sub(rows));
         self.selected = self.selected.min(total.saturating_sub(1));
     }
 
@@ -514,10 +549,11 @@ impl Picker {
             return;
         }
         self.selected = self.selected.saturating_add_signed(delta).min(total - 1);
-        if self.selected < self.scroll {
-            self.scroll = self.selected;
-        } else if self.selected >= self.scroll + rows {
-            self.scroll = self.selected + 1 - rows;
+        let listed = self.selected.min(total.saturating_sub(self.below() + 1));
+        if listed < self.scroll {
+            self.scroll = listed;
+        } else if listed >= self.scroll + rows {
+            self.scroll = listed + 1 - rows;
         }
     }
 
@@ -528,7 +564,7 @@ impl Picker {
         match hover {
             Some(
                 Hit::PickerRow(index)
-                | Hit::PanelRowHide(index)
+                | Hit::PanelRowAdd(index)
                 | Hit::BranchHistory(index)
                 | Hit::BranchDelete(index)
                 | Hit::LookInside(index),
@@ -543,16 +579,15 @@ impl Picker {
     pub fn track(&self, screen: Rect) -> Rect {
         let area = self.area(screen);
         let inner = area.inner(Margin::new(PAD_X, 1));
-        let above = self.above();
-        let height = inner.height.saturating_sub(above + 2);
-        Rect::new(area.right().saturating_sub(2), inner.y + above, 1, height)
+        let height = area.height.saturating_sub(self.chrome());
+        Rect::new(area.right().saturating_sub(2), inner.y + SEARCH, 1, height)
     }
 
     /// How far the list of `total` rows is scrolled, `rows` of them shown.
     fn position(&self, total: usize, rows: usize) -> ScrollPosition {
         let as_rows = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
         ScrollPosition {
-            total: as_rows(total),
+            total: as_rows(total.saturating_sub(self.below())),
             offset: as_rows(self.scroll),
             visible: as_rows(rows),
         }
@@ -614,15 +649,20 @@ pub fn render(
     if inner.height < 4 {
         return None;
     }
-    let above = picker.above();
     let field = Rect { height: 1, ..inner };
-    let cursor = (above > 0).then(|| search_field(picker, field, buf, ctx));
+    let cursor = Some(search_field(picker, field, buf, ctx));
+
+    if picker.is_menu() {
+        rule(field, field.bottom(), buf, ctx);
+    }
 
     let entries = picker.entries(ctx);
-    let list = Rect { y: inner.y + above, height: inner.height.saturating_sub(above + 2), ..inner };
+    let height = area.height.saturating_sub(picker.chrome());
+    let list = Rect { y: inner.y + SEARCH, height, ..inner };
     if entries.is_empty() {
         let text = nothing(picker);
-        put(buf, list.x + 2, list.y, text, ctx.theme.muted, list.right());
+        let start = if picker.is_menu() { panel_list::TEXT } else { 2 };
+        put(buf, list.x + start, list.y, text, ctx.theme.muted, list.right());
         // Below the plugins is the way to turn one on.
         if !matches!(picker.of, Choice::Plugins(_)) {
             return cursor;
@@ -636,13 +676,20 @@ pub fn render(
     };
     let outside = ctx.theme.surface_color();
     let highlighted = picker.lit(ctx.hover);
-    let visible = entries.iter().enumerate().skip(picker.scroll).take(usize::from(list.height));
-    for (row_y, (index, entry)) in (list.y..).zip(visible) {
+    let listed = entries.len() - picker.below();
+    let rows = || entries.iter().enumerate();
+    let visible = rows().take(listed).skip(picker.scroll).take(usize::from(list.height));
+    let below = (list.bottom() + BELOW - 1..).zip(rows().skip(listed));
+    let visible = (list.y..).zip(visible).chain(below);
+    if picker.below() > 0 {
+        rule(list, list.bottom(), buf, ctx);
+    }
+    for (row_y, (index, entry)) in visible {
         let row = Rect::new(list.x, row_y, list.width, 1);
         if index == highlighted {
             fill_rounded(buf, row, ctx.theme.highlight, outside);
         }
-        entry_row(picker, row, entry, columns, buf, ctx);
+        entry_row(picker, row, (entry, index == highlighted), columns, buf, ctx);
         if index == highlighted {
             lift_text(buf, row, ctx.theme.highlight);
         }
@@ -650,12 +697,15 @@ pub fn render(
             hits.add(row, Hit::PickerRow(index));
         }
         if index == highlighted {
-            lit_buttons(row, (index, entry), buf, ctx, hits);
+            lit_buttons(picker, row, (index, entry), buf, ctx, hits);
         }
     }
 
     list_track(picker, (entries.len(), usize::from(list.height)), screen, buf, ctx, hits);
 
+    if picker.is_menu() {
+        return cursor;
+    }
     let footer = footer(picker, &entries, usize::from(list.height), ctx);
     let line = Rect { y: inner.bottom() - 1, height: 1, ..inner };
     let end = match picker.of {
@@ -666,11 +716,17 @@ pub fn render(
     cursor
 }
 
+/// A line at `y` between what is in `area`.
+fn rule(area: Rect, y: u16, buf: &mut Buffer, ctx: &ViewContext<'_>) {
+    let line = "─".repeat(usize::from(area.width));
+    put(buf, area.x, y, &line, ctx.theme.border, area.right());
+}
+
 /// One row: what `entry` is, in the way this picker lists it.
 fn entry_row(
     picker: &Picker,
     row: Rect,
-    entry: &Entry<'_>,
+    (entry, is_lit): (&Entry<'_>, bool),
     columns: Columns,
     buf: &mut Buffer,
     ctx: &ViewContext<'_>,
@@ -699,8 +755,10 @@ fn entry_row(
         Entry::AllPlugins => {
             start_row(row, ctx.theme.icons.plugin, plugin_list::NAME, buf, ctx);
         }
-        _ if matches!(picker.of, Choice::Panels(_)) => {
-            panel_list::row(row, entry, buf, ctx);
+        Entry::PanelsEverywhere => panel_list::everywhere_row(row, buf),
+        _ if let Choice::Panels(choice) = &picker.of => {
+            let choice = (choice, picker.query.value());
+            panel_list::row(row, (entry, is_lit), choice, buf, ctx);
         }
         Entry::PluginStart(_)
         | Entry::Plugin(_)
@@ -726,6 +784,7 @@ fn entry_row(
 
 /// The lit row's own buttons, over its end.
 fn lit_buttons(
+    picker: &Picker,
     row: Rect,
     (index, entry): (usize, &Entry<'_>),
     buf: &mut Buffer,
@@ -735,7 +794,9 @@ fn lit_buttons(
     match entry {
         Entry::Branch(place, _) => branches::row_buttons(row, index, *place, buf, ctx, hits),
         Entry::Panel(_) | Entry::PluginPanel(..) => {
-            panel_list::lit_sign(row, (index, entry), buf, ctx, hits);
+            if let Choice::Panels(choice) = &picker.of {
+                panel_list::row_button(row, (index, entry), choice, buf, ctx, hits);
+            }
         }
         Entry::Folder(..) => FolderChoice::row_button(row, index, buf, ctx, hits),
         _ => {}
@@ -750,7 +811,7 @@ fn title(picker: &Picker, ctx: &ViewContext<'_>) -> String {
         }
         Choice::Branch(choice) => branches::title(choice),
         Choice::Plugins(choice) => choice.title(ctx),
-        Choice::Panels(_) => "Tabs".to_owned(),
+        Choice::Panels(_) => String::new(),
         Choice::Folder(choice) => choice.title(ctx),
     }
 }
@@ -764,7 +825,7 @@ fn nothing(picker: &Picker) -> &'static str {
         Choice::Branch(_) => "No branches match the search",
         Choice::Plugins(_) if picker.query.value().is_empty() => "None of your plugins is on",
         Choice::Plugins(_) => "Nothing found in your plugins",
-        Choice::Panels(_) => "No tabs match the search",
+        Choice::Panels(_) => "No panels match the search",
         Choice::Folder(choice) => choice.nothing(picker.query.value()),
     }
 }
@@ -867,7 +928,7 @@ fn footer(picker: &Picker, entries: &[Entry<'_>], rows: usize, ctx: &ViewContext
             (branches.count(), "branch", "branches")
         }
         Choice::Plugins(choice) => return choice.footer(picker.query.value(), entries),
-        Choice::Panels(choice) => return choice.footer(ctx).to_owned(),
+        Choice::Panels(_) => return String::new(),
         Choice::Folder(choice) => {
             return choice.footer(entries.get(picker.lit(ctx.hover))).to_owned();
         }
@@ -886,17 +947,23 @@ fn footer(picker: &Picker, entries: &[Entry<'_>], rows: usize, ctx: &ViewContext
 /// where its cursor is.
 fn search_field(picker: &Picker, row: Rect, buf: &mut Buffer, ctx: &ViewContext<'_>) -> Position {
     let field = Style::new().bg(ctx.theme.active.bg.unwrap_or_default());
-    fill_row(buf, row, field);
-    round_ends(buf, row, ctx.theme.surface_color());
-    put(buf, row.x + 2, row.y, ctx.theme.icons.search, ctx.theme.muted, row.right());
-    let text = Rect { x: row.x + 5, width: row.width.saturating_sub(7), ..row };
+    // A menu has a line below it instead.
+    let (field, sign, start) = if picker.is_menu() {
+        (ctx.theme.surface, panel_list::SIGN, panel_list::TEXT)
+    } else {
+        fill_row(buf, row, field);
+        round_ends(buf, row, ctx.theme.surface_color());
+        (field, 2, 5)
+    };
+    put(buf, row.x + sign, row.y, ctx.theme.icons.search, ctx.theme.muted, row.right());
+    let text = Rect { x: row.x + start, width: row.width.saturating_sub(start + 2), ..row };
     if picker.query.value().is_empty() {
         let hint = match &picker.of {
             Choice::NewTab(_) => "Search sessions",
             Choice::Branch(_) => "Search branches",
             Choice::Plugins(choice) if choice.inside.is_some() => "Search this plugin",
             Choice::Plugins(_) => "Search plugins and what they do",
-            Choice::Panels(_) => "Search tabs",
+            Choice::Panels(_) => "Search panels",
             Choice::Folder(_) => "Name or path of a folder",
         };
         put(buf, text.x, text.y, hint, ctx.theme.muted, text.right());

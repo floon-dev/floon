@@ -32,7 +32,7 @@ def window():
         f.start()
         f.see("No agent needs you", "project$")
         # Something runs and changes wait: quitting asks nothing.
-        f.click("Database", within=RIGHT)
+        f.panel("Database")
         f.click("users", double=True, within=RIGHT)
         f.click("Read only")
         f.see("llow")

@@ -260,8 +260,33 @@ def measure():
             time.sleep(0.02)
     keep("tab switched, ms", switches)
 
-    terminal.click(terminal.find(" Database "))
+    lists = []
+    for _ in range(10):
+        begun = time.perf_counter()
+        terminal.click(terminal.find("Files ▾"))
+        terminal.see("Search panels")
+        lists.append((time.perf_counter() - begun) * 1000)
+        terminal.write("\x1b")
+        terminal.until(lambda: not terminal.find("Search panels"), "the list closed")
+        terminal.settle(0.05)
+    keep("list of panels opened, ms", lists)
+    terminal.click(terminal.find("Files ▾"))
+    terminal.see("Search panels")
+    terminal.write("data+")
     terminal.see("big ")
+    terminal.settle(0.5)
+    # The line below Files follows the pointer.
+    x, y = terminal.find("Database ▾")
+    x += 18
+    terminal.write(f"\x1b[<0;{x + 1};{y + 1}M")
+    moves = []
+    for step in range(40):
+        row = y + 1 + step % 8
+        terminal.write(f"\x1b[<32;{x + 1};{row + 1}M")
+        moves.append(terminal.until(lambda: (terminal.find("Database ▾") or (0, 0))[1] == row, "the line moved"))
+        time.sleep(0.01)
+    terminal.write(f"\x1b[<0;{x + 1};{row + 1}m")
+    keep("line between two panels dragged, ms", moves)
     terminal.settle(0.5)
     x, y = next((line.index("big"), y) for y, line in enumerate(terminal.lines()) if "▦ big" in line)
     begun = time.perf_counter()

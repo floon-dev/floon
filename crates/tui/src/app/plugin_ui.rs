@@ -4,10 +4,10 @@
 use std::{collections::BTreeMap, sync::Arc, time::Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use model::{PanelKind, PanelTab, PluginView, ProjectId, TabId};
+use model::{Panel, PluginView, ProjectId, SidebarSide, TabId};
 use protocol::{
     Command, PluginContent, PluginId, PluginMarkAt, PluginPlace, PluginRequest, PluginTone,
-    PluginViewIn, ViewCommand,
+    PluginViewIn, PluginViewInfo, ViewCommand,
 };
 use ratatui::layout::Position;
 
@@ -53,11 +53,11 @@ impl App {
     pub(super) fn follow_plugin_views(&mut self) {
         let project = self.snapshot().active_project().map(|project| project.id);
         let of = |view: PluginView| Some(PluginViewIn { view, project: project?, apart: None });
-        let panels =
-            PanelKind::ALL.into_iter().filter_map(|panel| match self.visible_tab(panel)? {
-                PanelTab::Plugin(view) => Some((PluginSpot::Panel(panel), view)),
-                _ => None,
-            });
+        let seen = self.panels();
+        let areas = SidebarSide::ALL.into_iter().filter(|side| seen.is_open(*side));
+        let panels = areas
+            .flat_map(|side| seen.areas(side))
+            .filter_map(|area| Some((PluginSpot::Panel(area.id), area.shown.plugin()?.clone())));
         let page = self.snapshot().active_tab().and_then(|tab| Some(tab.page()?.view.clone()));
         let shown = panels.chain(page.map(|view| (PluginSpot::Page, view)));
         let shown: BTreeMap<_, _> =
@@ -88,7 +88,7 @@ impl App {
         let place = self.plugins.view(&view).map(|(_, info)| info.place);
         match (place, project) {
             (Some(PluginPlace::Panel), _) => {
-                self.show_tab(PanelTab::Plugin(view));
+                self.open_panel(Panel::Plugin(view));
             }
             (Some(PluginPlace::Tab), Some(project)) => {
                 self.engine.send(Command::OpenPage { project, view });
@@ -109,6 +109,12 @@ impl App {
             .clone()
             .map(|view| PluginView { plugin: plugin.id.clone(), view })
             .filter(|view| self.plugins.view(view).is_some());
+        let there = match mark.at {
+            Some(PluginMarkAt::Project(project)) => Some(project),
+            Some(PluginMarkAt::Tab(tab)) => self.workspace.find_tab(tab).map(|(p, _)| p.id),
+            Some(PluginMarkAt::Pane(pane)) => self.workspace.find_pane(pane).map(|(p, ..)| p.id),
+            Some(PluginMarkAt::Commit(_)) | None => None,
+        };
         // The panel shows the project the user is in.
         let go = match mark.at {
             Some(PluginMarkAt::Project(project))
@@ -124,7 +130,11 @@ impl App {
             self.engine.send(go.into());
         }
         let Some(view) = view else { return false };
-        self.open_plugin_view(view, None);
+        let is_panel = |(_, info): (_, &PluginViewInfo)| info.place == PluginPlace::Panel;
+        match there.filter(|_| self.plugins.view(&view).is_some_and(is_panel)) {
+            Some(project) => self.open_panel_in(project, Panel::Plugin(view)),
+            None => self.open_plugin_view(view, None),
+        }
         true
     }
 
@@ -139,9 +149,9 @@ impl App {
         self.plugins.every_mark().filter(|(_, mark)| mark.tone == PluginTone::Busy).any(
             |(_, mark)| match &mark.at {
                 Some(PluginMarkAt::Commit(_)) => {
-                    self.shows_tab(&PanelTab::Git) || self.commits.is_some()
+                    self.panels().shows(&Panel::Git) || self.commits.is_some()
                 }
-                Some(_) => mark.sign && self.shows_tab(&PanelTab::Projects),
+                Some(_) => mark.sign && self.panels().shows(&Panel::Projects),
                 None => mark.sign,
             },
         )
@@ -156,8 +166,9 @@ impl App {
 
     /// Keys for the plugin's panel while it has them; Esc gives them back,
     /// as do those it has no use for.
-    pub(super) fn on_plugin_panel_key(&mut self, panel: PanelKind, key: KeyEvent) -> bool {
-        if self.on_plugin_view_key(PluginSpot::Panel(panel), key) {
+    pub(super) fn on_plugin_panel_key(&mut self, key: KeyEvent) -> bool {
+        let spot = self.tools.plugins.focused_spot();
+        if spot.is_some_and(|spot| self.on_plugin_view_key(spot, key)) {
             return true;
         }
         self.tools.focus(None);
@@ -180,16 +191,16 @@ impl App {
 
     /// Gives the keys to the plugin's view at `spot`.
     pub(super) fn focus_plugin_at(&mut self, spot: PluginSpot) {
-        match spot {
-            PluginSpot::Panel(panel) => self.tools.focus_plugin(panel),
-            PluginSpot::Page => self.tools.focus(None),
+        match self.tools.plugins.at(spot) {
+            Some(at) if spot != PluginSpot::Page => self.tools.focus_plugin(at.view.clone()),
+            _ => self.tools.focus(None),
         }
     }
 
     /// A press in a plugin's view.
     pub(super) fn on_plugin_view_press(&mut self, spot: PluginSpot, hit: PluginHit, at: Position) {
-        if let PluginSpot::Panel(panel) = spot {
-            self.tools.focus_plugin(panel);
+        if spot != PluginSpot::Page {
+            self.focus_plugin_at(spot);
         }
         let Some(viewer) = self.tools.plugins.viewer(spot) else { return };
         match hit {
@@ -280,8 +291,8 @@ impl App {
     /// one has them.
     pub(super) fn paste_into_plugin(&mut self, text: &str) -> bool {
         let page = self.shown_page_tab().is_some() && self.guest.visiting.is_none();
-        let spot = match self.tools.plugins.focused {
-            Some(panel) => PluginSpot::Panel(panel),
+        let spot = match self.tools.plugins.focused_spot() {
+            Some(panel) => panel,
             None if page => PluginSpot::Page,
             None => return false,
         };

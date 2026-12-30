@@ -2,24 +2,29 @@
 //! and buttons, and what it asks for the sidebars is done as the service
 //! does it.
 
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::HashSet,
+    sync::{Arc, Mutex},
+};
 
 use client::{Connection, ScreenSource, Transport};
 use config::Config;
 use crossterm::event::{
     KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind as Mouse,
 };
-use model::{PaneId, PanelKind, PanelTab, PluginView, View, Workspace};
+use model::{PaneId, Panel, PluginView, SidebarSide, View, Workspace};
 use protocol::{
-    Answer, Command, DiskRequest, Event, Plugin, PluginAbout, PluginAccess, PluginId, PluginPlace,
-    PluginSource, PluginState, PluginViewInfo, Plugins, RequestId, ViewCommand,
+    Activity, AgentActivity, AgentKind, AgentState, Answer, Command, DiskRequest, Event,
+    PaneActivity, Plugin, PluginAbout, PluginAccess, PluginId, PluginPlace, PluginSource,
+    PluginState, PluginViewInfo, Plugins, RequestId, ViewCommand,
 };
-use ratatui::{buffer::Buffer, layout::Rect};
+use ratatui::{buffer::Buffer, layout::Rect, style::Color};
 
 use super::{App, Drag, Options};
 use crate::{
     geometry::ScreenLayout,
     hit::{Hit, HitMap},
+    panels::AreaId,
     theme::Theme,
     views,
 };
@@ -60,7 +65,7 @@ pub(super) struct TestApp {
 }
 
 impl TestApp {
-    /// With a panel of each of `plugins`, which have no tab.
+    /// With a panel of each of `plugins`, none of them open.
     pub fn new((width, height): (u16, u16), plugins: &[&str]) -> Self {
         let asked = Asked::default();
         let screens: Arc<dyn ScreenSource> = Arc::new(NoScreens);
@@ -90,6 +95,23 @@ impl TestApp {
     pub fn has_plugins(&mut self, plugins: Vec<Plugin>) {
         let plugins = Arc::new(Plugins { served: true, plugins, ..Plugins::default() });
         self.app.on_engine_event(Event::Plugins { plugins });
+        self.settle();
+    }
+
+    /// What runs, by terminal: an agent's state, or else a program.
+    pub fn runs(&mut self, programs: &[(PaneId, Option<AgentState>)]) {
+        let panes = programs.iter().map(|&(pane, state)| {
+            let agent = state.map(|state| AgentActivity {
+                kind: AgentKind::ClaudeCode,
+                state,
+                session: None,
+                question: None,
+            });
+            let program = "sleep".to_owned();
+            (pane, PaneActivity { program, busy: true, agent, branch: None })
+        });
+        let activity = Arc::new(Activity { panes: panes.collect(), ..Activity::default() });
+        self.app.on_engine_event(Event::Activity { activity });
         self.settle();
     }
 
@@ -132,26 +154,34 @@ impl TestApp {
 
     fn change_view(&mut self, command: ViewCommand) {
         let mut view = (*self.app.view).clone();
+        let workspace = &self.app.workspace;
         self.done.push(command.clone());
         match command {
             ViewCommand::UsePlugin { used } => view.use_plugin(used),
             ViewCommand::SelectProject { project } => {
-                view.select_project(&self.app.workspace, project).unwrap();
+                view.select_project(workspace, project).unwrap();
             }
             ViewCommand::RevealPane { pane } => {
-                view.reveal_pane(&self.app.workspace, pane).unwrap();
+                view.reveal_pane(workspace, pane).unwrap();
             }
-            command => view.change_sidebars(&self.app.workspace, |view| match command {
-                ViewCommand::ShowPanelTab { tab } => view.show_tab(tab),
-                ViewCommand::HidePanelTab { tab } => view.hide_tab(&tab),
-                ViewCommand::MovePanelTab { tab, panel, before } => {
-                    view.move_tab(&tab, panel, before.as_ref());
+            ViewCommand::SelectTab { tab } => view.select_tab(workspace, tab).unwrap(),
+            ViewCommand::SetProjectExpanded { project, expanded } => {
+                view.set_expanded(workspace, project, expanded).unwrap();
+            }
+            ViewCommand::OpenPanel { panel, place } => view.open_panel(workspace, panel, place),
+            ViewCommand::ClosePanel { panel } => view.close_panel(workspace, &panel),
+            ViewCommand::ResizePanels { areas } => view.resize_panels(workspace, &areas),
+            ViewCommand::UsePanelsEverywhere => view.use_panels_everywhere(workspace),
+            ViewCommand::BringBackPanels => view.bring_back_panels(workspace),
+            ViewCommand::SetSidebar { side, open, width } => {
+                if let Some(width) = width {
+                    view.set_sidebar_width(side, width);
                 }
-                ViewCommand::UpdatePanel { kind, visible, size } => {
-                    view.update_panel(kind, visible, size);
+                if let Some(open) = open {
+                    view.set_sidebar_open(workspace, side, open);
                 }
-                other => panic!("{other:?} is not of the sidebars"),
-            }),
+            }
+            other => panic!("{other:?} is not of the sidebars"),
         }
         if view != *self.app.view {
             let workspace = Arc::clone(&self.app.workspace);
@@ -159,18 +189,19 @@ impl TestApp {
         }
     }
 
-    /// Draws the sidebars, a list over them and a tab that is dragged.
+    /// Draws the sidebars, a list over them and a panel that is dragged.
     fn draw(&mut self) {
         let app = &mut self.app;
-        let layout = ScreenLayout::compute(self.screen, &app.workspace, &app.view);
+        let layout = ScreenLayout::compute(self.screen, app.panels(), app.waiting());
         app.free_unseen_keys(&layout);
         let (mut buf, mut hits) = (Buffer::empty(self.screen), HitMap::default());
-        let (mut tools, mut projects) = (std::mem::take(&mut app.tools), app.project_list);
+        let mut tools = std::mem::take(&mut app.tools);
         let ctx = app.view_context();
-        views::panels::render(&layout, &mut projects, &mut tools, &mut buf, &ctx, &mut hits);
-        if let Some(Drag::PanelTab { tab, moved: true, .. }) = &app.drag {
-            views::tab_drag::render(tab, app.pointer_at, &layout, &mut buf, &ctx, &hits);
+        views::panels::render(&layout, &mut tools, &mut buf, &ctx, &mut hits);
+        if let Some(Drag::Panel { panel, moved: true, .. }) = &app.drag {
+            views::panels::drag::render(panel, app.pointer_at, &layout, &mut buf, &ctx, &hits);
         }
+        views::toast::render(&app.toasts, self.screen, &mut buf, &ctx, &mut hits);
         if let Some(picker) = &app.picker {
             views::picker::render(picker, self.screen, &mut buf, &ctx, &mut hits);
         }
@@ -180,7 +211,7 @@ impl TestApp {
         if let Some(dialog) = &app.connect {
             views::connect::render(dialog, &app.devices, self.screen, &mut buf, &ctx, &mut hits);
         }
-        (app.tools, app.project_list) = (tools, projects);
+        app.tools = tools;
         (app.layout, app.hits, app.screen) = (layout, hits, self.screen);
         app.refresh_hover();
         self.drawn = buf;
@@ -216,36 +247,78 @@ impl TestApp {
         self.mouse(Mouse::Up(MouseButton::Left), at.x + 1, at.y);
     }
 
-    /// Holds the tab `hit` over a place.
+    /// Holds `hit` over a place.
     pub fn drag(&mut self, hit: Hit, (column, row): (u16, u16)) {
         let at = self.place_of(hit);
         self.mouse(Mouse::Down(MouseButton::Left), at.x + 1, at.y);
         self.mouse(Mouse::Drag(MouseButton::Left), column, row);
     }
 
-    pub fn tabs(&self, panel: PanelKind) -> Vec<PanelTab> {
-        self.app.view.sidebars().tabs_in(panel).to_vec()
+    /// The tabs of each area of a sidebar, from top to bottom.
+    pub fn tabs(&self, side: SidebarSide) -> Vec<Vec<Panel>> {
+        let seen = self.app.panels();
+        seen.areas(side).map(|area| area.tabs.into_iter().cloned().collect()).collect()
     }
 
-    pub fn shown(&self, panel: PanelKind) -> Option<PanelTab> {
-        self.app.view.sidebars().shown_in(panel).cloned()
+    /// The panels that show in a sidebar, from top to bottom.
+    pub fn panels(&self, side: SidebarSide) -> Vec<Panel> {
+        let seen = self.app.panels();
+        seen.areas(side).map(|area| area.shown.clone()).collect()
     }
 
-    /// The tab whose row is lit in the list of tabs.
-    pub fn lit(&self) -> Option<PanelTab> {
+    pub fn is_open(&self, side: SidebarSide) -> bool {
+        self.app.panels().is_open(side)
+    }
+
+    /// The area `panel` was last drawn in.
+    pub fn area_of(&self, panel: &Panel) -> AreaId {
+        let area = self.app.layout.areas().find(|area| area.panel == *panel);
+        area.unwrap_or_else(|| panic!("{panel:?} does not show")).id
+    }
+
+    /// The right line of a frame, without its corners: its symbols, and its
+    /// colours, each once.
+    pub fn right_line(&self, frame: Rect) -> (String, HashSet<Color>) {
+        let cells = (frame.y + 1..frame.bottom() - 1).map(|y| &self.drawn[(frame.right() - 1, y)]);
+        (
+            cells.clone().map(ratatui::buffer::Cell::symbol).collect(),
+            cells.map(|cell| cell.fg).collect(),
+        )
+    }
+
+    /// Whether the frame of `panel` is lit whole.
+    pub fn is_lit(&self, panel: &Panel) -> bool {
+        let area = self.app.layout.areas().find(|area| area.panel == *panel).unwrap();
+        let lit = self.app.view_context().theme.border_active.fg;
+        self.right_line(area.card).1 == lit.into_iter().collect()
+    }
+
+    pub fn name_of(&self, panel: &Panel) -> Hit {
+        self.app.tab_of(panel).unwrap_or_else(|| panic!("{panel:?} is not there"))
+    }
+
+    /// Lets go of what is dragged.
+    pub fn drop_at(&mut self, (column, row): (u16, u16)) {
+        self.mouse(Mouse::Up(MouseButton::Left), column, row);
+    }
+
+    /// The panel whose row is lit in the list of them.
+    pub fn lit(&self) -> Option<Panel> {
         let picker = self.app.picker.as_ref().expect("no list is open");
         picker.panel_at(picker.lit(self.app.pointer_hover()), &self.app.view_context())
     }
 
-    /// Goes down in that list to `tab`.
-    pub fn light(&mut self, tab: &PanelTab) {
-        for _ in 0..20 {
-            if self.lit().as_ref() == Some(tab) {
-                return;
+    /// Goes to `panel` in that list.
+    pub fn light(&mut self, panel: &Panel) {
+        for step in [KeyCode::Down, KeyCode::Up] {
+            for _ in 0..20 {
+                if self.lit().as_ref() == Some(panel) {
+                    return;
+                }
+                self.key(step);
             }
-            self.key(KeyCode::Down);
         }
-        panic!("{tab:?} is not in the list");
+        panic!("{panel:?} is not in the list");
     }
 }
 
@@ -268,7 +341,7 @@ pub(super) fn plugin(id: &str) -> Plugin {
     }
 }
 
-/// The tab of its panel.
-pub(super) fn tab_of(id: &str) -> PanelTab {
-    PanelTab::Plugin(PluginView { plugin: PluginId(id.into()), view: "panel".into() })
+/// Its panel.
+pub(super) fn panel_of(id: &str) -> Panel {
+    Panel::Plugin(PluginView { plugin: PluginId(id.into()), view: "panel".into() })
 }

@@ -82,13 +82,13 @@ The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrp
 | [`view.reset_folders`](#viewreset_folders) | Folds every folder of the file browser back to how it starts. |
 | [`view.group_changes_by_folder`](#viewgroup_changes_by_folder) | Lists the git panel's changed files in their folders, or plainly. |
 | [`view.set_hiding`](#viewset_hiding) | Hides the projects marked hideable, or shows them again. |
-| [`view.select_tool`](#viewselect_tool) | Shows a tool in the sidebar that has its tab, hidden or not. |
-| [`view.select_plugin_panel`](#viewselect_plugin_panel) | Shows a plugin's panel in the sidebar that has its tab, hidden or not. |
-| [`view.show_panel_tab`](#viewshow_panel_tab) | Shows a tab of a sidebar, and that sidebar. |
-| [`view.hide_panel_tab`](#viewhide_panel_tab) | Takes a tab from its sidebar, until it is shown again. |
-| [`view.move_panel_tab`](#viewmove_panel_tab) | Moves a tab to a sidebar, before another tab there or behind all, and gives it one if it has none. |
+| [`view.open_panel`](#viewopen_panel) | Opens a panel in the sidebars, or moves it there, and shows it: among the tabs of its area, and its sidebar. |
+| [`view.close_panel`](#viewclose_panel) | Closes a panel, and its area if it was the only one there. |
+| [`view.resize_panels`](#viewresize_panels) | Makes areas of the sidebars as high as these. |
+| [`view.use_panels_everywhere`](#viewuse_panels_everywhere) | Gives every project the panels that show now, where they are and as they are. |
+| [`view.bring_back_panels`](#viewbring_back_panels) | Gives the other projects back the panels they had before that. |
+| [`view.set_sidebar`](#viewset_sidebar) | Shows a sidebar or folds it, and makes it wider or narrower. |
 | [`view.use_plugin`](#viewuse_plugin) | Remembers what the user opened or ran of a plugin, to offer it first. |
-| [`view.update_panel`](#viewupdate_panel) | Shows, hides or resizes a sidebar. |
 | [`terminal.input`](#terminalinput) | Input for the terminal of a pane. |
 | [`terminal.watch`](#terminalwatch) | The panes whose screens the client shows: floon tells each now and whenever it changes, in `terminal.screen`, and stops for those not named any more. |
 | [`agent.prompt`](#agentprompt) | Writes a prompt to the agent in a pane and sends it off, as that agent takes one. |
@@ -1061,56 +1061,58 @@ Hides the projects marked hideable, or shows them again. Hidden projects keep ru
 
 Result: `{}` · Right: `workspace`
 
-### `view.select_tool`
+### `view.open_panel`
 
-Shows a tool in the sidebar that has its tab, hidden or not. For interfaces that know no tabs, see `view.show_panel_tab`.
+Opens a panel in the sidebars, or moves it there, and shows it: among the tabs of its area, and its sidebar. Without a place it stays where it is, or comes below the others on the right.
 
 | Parameter | Type | |
 |---|---|---|
-| `tool` | Tool | |
+| `panel` | Panel | |
+| `place` (optional) | PanelPlace or null | |
 
 Result: `{}` · Right: `workspace`
 
-### `view.select_plugin_panel`
+### `view.close_panel`
 
-Shows a plugin's panel in the sidebar that has its tab, hidden or not. For interfaces that know no tabs, see `view.show_panel_tab`.
+Closes a panel, and its area if it was the only one there.
 
 | Parameter | Type | |
 |---|---|---|
-| `plugin` | PluginId | |
-| `view` | string | Its id within the plugin. |
+| `panel` | Panel | |
 
 Result: `{}` · Right: `workspace`
 
-### `view.show_panel_tab`
+### `view.resize_panels`
 
-Shows a tab of a sidebar, and that sidebar. What has no tab gets one, which stays.
+Makes areas of the sidebars as high as these.
 
 | Parameter | Type | |
 |---|---|---|
-| `tab` | PanelTab | |
+| `areas` | AreaHeight[] | |
 
 Result: `{}` · Right: `workspace`
 
-### `view.hide_panel_tab`
+### `view.use_panels_everywhere`
 
-Takes a tab from its sidebar, until it is shown again.
-
-| Parameter | Type | |
-|---|---|---|
-| `tab` | PanelTab | |
+Gives every project the panels that show now, where they are and as they are. From then on each project changes on its own again.
 
 Result: `{}` · Right: `workspace`
 
-### `view.move_panel_tab`
+### `view.bring_back_panels`
 
-Moves a tab to a sidebar, before another tab there or behind all, and gives it one if it has none.
+Gives the other projects back the panels they had before that.
+
+Result: `{}` · Right: `workspace`
+
+### `view.set_sidebar`
+
+Shows a sidebar or folds it, and makes it wider or narrower.
 
 | Parameter | Type | |
 |---|---|---|
-| `panel` | PanelKind | |
-| `tab` | PanelTab | |
-| `before` (optional) | PanelTab or null | |
+| `side` | SidebarSide | |
+| `open` (optional) | boolean or null | |
+| `width` (optional) | integer or null | |
 
 Result: `{}` · Right: `workspace`
 
@@ -1121,18 +1123,6 @@ Remembers what the user opened or ran of a plugin, to offer it first.
 | Parameter | Type | |
 |---|---|---|
 | `used` | PluginUse | |
-
-Result: `{}` · Right: `workspace`
-
-### `view.update_panel`
-
-Shows, hides or resizes a sidebar.
-
-| Parameter | Type | |
-|---|---|---|
-| `kind` | PanelKind | |
-| `size` (optional) | integer or null | |
-| `visible` (optional) | boolean or null | |
 
 Result: `{}` · Right: `workspace`
 

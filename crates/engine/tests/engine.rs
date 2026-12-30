@@ -3,7 +3,7 @@
 use std::{sync::Arc, time::Duration};
 
 use engine::{ClientOptions, Connection};
-use model::{Axis, View, Workspace};
+use model::{Axis, SidebarSide, View, Workspace};
 use protocol::{
     Answer, AskId, AskKind, Command, DatabaseReply, DatabaseRequest, DeviceRequest, Devices,
     DiskReply, DiskRequest, ErrorCode, Event, Grant, Opened, PaneInput, RequestId, Topic, Topics,
@@ -508,7 +508,9 @@ async fn a_program_with_all_the_room_leaves_the_sidebars_as_they_were() {
     let dir = tempfile::tempdir().unwrap();
     let mut started = engine::start(Saved::default(), None, dir.path());
     let (mut workspace, mut view) = first_model(&mut started.client.events).await;
-    let open = |w: &Workspace, v: &View| v.panels_now(w).filter(|panel| panel.visible).count();
+    let open = |w: &Workspace, v: &View| {
+        SidebarSide::ALL.into_iter().filter(|side| v.is_open(w, *side)).count()
+    };
     let shows = |w: &Workspace, v: &View| v.active_tab(w).is_some_and(model::Tab::is_wide);
     let before = (*view).clone();
     assert_eq!(open(&workspace, &view), 2);
@@ -522,14 +524,13 @@ async fn a_program_with_all_the_room_leaves_the_sidebars_as_they_were() {
     assert_eq!(open(&workspace, &view), 0);
     let (running, beside_it) = ((*workspace).clone(), (*view).clone());
     // One is opened beside it.
-    let kind = model::PanelKind::Left;
-    let update = ViewCommand::UpdatePanel { kind, visible: Some(true), size: None };
+    let update = ViewCommand::SetSidebar { side: SidebarSide::Left, open: Some(true), width: None };
     connection.send(update.into());
     wait_for(events, &mut workspace, &mut view, |w, v| open(w, v) == 1).await;
     let pane = view.focused_pane(&workspace).unwrap();
     connection.send(Command::ClosePane { pane });
     wait_for(events, &mut workspace, &mut view, |w, v| !shows(w, v)).await;
-    assert_eq!(view.panels(), before.panels());
+    assert_eq!(view.arrangement(&workspace), before.arrangement(&workspace));
     assert_eq!(open(&workspace, &view), 2);
 
     // floon starts again: its tab is gone, and the one before it shows.

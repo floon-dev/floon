@@ -141,13 +141,33 @@ fn apply_view(
             view.set_all_expanded(workspace, expanded);
             Ok(())
         }
-        ViewCommand::UpdatePanel { .. }
-        | ViewCommand::SelectTool { .. }
-        | ViewCommand::SelectPluginPanel { .. }
-        | ViewCommand::ShowPanelTab { .. }
-        | ViewCommand::HidePanelTab { .. }
-        | ViewCommand::MovePanelTab { .. } => {
-            view.change_sidebars(workspace, |view| change_sidebars(view, command));
+        ViewCommand::OpenPanel { panel, place } => {
+            view.open_panel(workspace, panel, place);
+            Ok(())
+        }
+        ViewCommand::ClosePanel { panel } => {
+            view.close_panel(workspace, &panel);
+            Ok(())
+        }
+        ViewCommand::ResizePanels { areas } => {
+            view.resize_panels(workspace, &areas);
+            Ok(())
+        }
+        ViewCommand::UsePanelsEverywhere => {
+            view.use_panels_everywhere(workspace);
+            Ok(())
+        }
+        ViewCommand::BringBackPanels => {
+            view.bring_back_panels(workspace);
+            Ok(())
+        }
+        ViewCommand::SetSidebar { side, open, width } => {
+            if let Some(open) = open {
+                view.set_sidebar_open(workspace, side, open);
+            }
+            if let Some(width) = width {
+                view.set_sidebar_width(side, width);
+            }
             Ok(())
         }
         ViewCommand::UsePlugin { used } => {
@@ -170,21 +190,6 @@ fn apply_view(
             view.set_changes_by_folder(by_folder);
             Ok(())
         }
-    }
-}
-
-/// The part of [`apply_view`] about the sidebars.
-fn change_sidebars(view: &mut View, command: ViewCommand) {
-    match command {
-        ViewCommand::UpdatePanel { kind, visible, size } => view.update_panel(kind, visible, size),
-        ViewCommand::SelectTool { tool } => view.select_tool(tool),
-        ViewCommand::SelectPluginPanel { panel } => view.select_plugin_panel(panel),
-        ViewCommand::ShowPanelTab { tab } => view.show_tab(tab),
-        ViewCommand::HidePanelTab { tab } => view.hide_tab(&tab),
-        ViewCommand::MovePanelTab { tab, panel, before } => {
-            view.move_tab(&tab, panel, before.as_ref());
-        }
-        _ => {}
     }
 }
 

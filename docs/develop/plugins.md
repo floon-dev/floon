@@ -252,8 +252,9 @@ setInterval(() => load().then(() => floon.refresh("checks"), console.error), 60_
 - An error `render` throws shows in place of the view, so throw one that
   says what to do.
 - The user opens panels and pages from the list of plugins (Alt+X), and pages
-  from the `+` of the tabs too. A panel gets a tab in a sidebar for as
-  long as the user wants one, where they want it: they arrange their tabs.
+  from the `+` of the tabs too. A panel gets an area in a sidebar or is a tab of
+  one, and it is the user who says [where and how high](../design/panels.md). It
+  can be as low as three rows, so begin with what matters most.
 
 **See what you made** without the window, and choose something in it by its
 title, one in a row's menu after the row's:
@@ -298,7 +299,7 @@ those that matter stand out.
 
 #### The first line
 
-All tabs begin alike, with an icon and plain text: Files with its search field,
+All panels begin alike, with an icon and plain text: Files with its search field,
 Git with its branch. Let a panel begin with one of these too:
 
 - **A field to search in,** where the list can get long. Its `found` may say how

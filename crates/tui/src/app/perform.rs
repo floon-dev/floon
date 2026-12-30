@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use model::{PaneId, PanelTab, ProjectId, Target, Tool};
+use model::{PaneId, Panel, ProjectId, Target};
 use protocol::{Attention, Command, EntryKind, FileOp, GitRequest, PaneInput, Status, ViewCommand};
 use ratatui::layout::Position;
 
@@ -12,6 +12,7 @@ use crate::{
     actions::{self, Action},
     desktop,
     hit::{Hit, ShellButton},
+    panels::Tool,
     views::{
         self,
         changes::ChangeOutcome,
@@ -110,7 +111,8 @@ impl App {
             | Action::ActInPlugin { .. }
             | Action::ManagePlugins
             | Action::ListPlugins(_) => self.perform_for_plugins(action),
-            Action::Panel(action) => self.perform_on_panels(action),
+            Action::OpenPanel { panel, place } => self.choose_panel(panel, place),
+            Action::UsePanelsEverywhere => self.use_panels_everywhere(),
             Action::AskToSync(pane) => self.ask_to_sync(pane),
             Action::CopySelection => self.perform_copy(),
             Action::Paste(pane) => match self.clipboard.paste() {
@@ -520,7 +522,7 @@ impl App {
 
     /// Switches to the file browser and shows `path` in it.
     fn show_in_files(&mut self, path: &Path) {
-        self.show_tab(PanelTab::Files);
+        self.open_panel(Panel::Files);
         self.reveal_in_tree(path, EntryKind::File);
     }
 
@@ -548,37 +550,25 @@ impl App {
     pub(super) fn toast(&mut self, message: impl Into<String>, kind: ToastKind) {
         self.toasts.push(Toast::new(message, kind));
     }
+
+    /// Does what the button of a toast offers, which has served its purpose.
+    pub(super) fn press_toast(&mut self, id: u64) {
+        let Some(at) = self.toasts.iter().position(|toast| toast.id == id) else { return };
+        if let Some(button) = self.toasts.remove(at).button {
+            self.perform(button.action);
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::HashMap, sync::Arc};
+    use std::sync::Arc;
 
     use crossterm::event::KeyCode;
-    use protocol::{Activity, AgentActivity, AgentKind, AgentState, Event, PaneActivity};
+    use protocol::{AgentState, Event};
 
     use super::*;
     use crate::{app::testing::TestApp, hit::DialogButton};
-
-    /// What runs, by terminal: an agent's state, or else a program.
-    fn runs(test: &mut TestApp, programs: &[(PaneId, Option<AgentState>)]) {
-        let panes: HashMap<PaneId, PaneActivity> = programs
-            .iter()
-            .map(|&(pane, state)| {
-                let agent = state.map(|state| AgentActivity {
-                    kind: AgentKind::ClaudeCode,
-                    state,
-                    session: None,
-                    question: None,
-                });
-                let program = "sleep".to_owned();
-                (pane, PaneActivity { program, busy: true, agent, branch: None })
-            })
-            .collect();
-        let activity = Arc::new(Activity { panes, ..Activity::default() });
-        test.app.on_engine_event(Event::Activity { activity });
-        test.settle();
-    }
 
     fn lit(test: &TestApp) -> Option<PaneId> {
         test.app.dialog.as_ref()?.running.as_ref()?.lit
@@ -593,13 +583,13 @@ mod tests {
         let mut test = TestApp::new((100, 40), &[]);
         assert!(test.app.perform(Action::RequestQuit), "nothing runs");
         let panes: Vec<PaneId> = test.app.workspace.panes().map(|pane| pane.id).collect();
-        runs(&mut test, &[(panes[0], None), (panes[1], Some(AgentState::Idle))]);
+        test.runs(&[(panes[0], None), (panes[1], Some(AgentState::Idle))]);
         assert!(!test.app.perform(Action::RequestQuit));
         test.settle();
         // An agent that waits goes on next time.
         assert!(lists(&test, panes[0]) && !lists(&test, panes[1]));
         // It works again: the list follows.
-        runs(&mut test, &[(panes[0], None), (panes[1], Some(AgentState::Working))]);
+        test.runs(&[(panes[0], None), (panes[1], Some(AgentState::Working))]);
         assert!(lists(&test, panes[1]));
 
         // The keys go down the list, and up from it back to the button.
@@ -608,7 +598,7 @@ mod tests {
         test.key(KeyCode::Down);
         assert_eq!(lit(&test), Some(panes[1]));
         // Its program ends: they go to the one left.
-        runs(&mut test, &[(panes[0], None)]);
+        test.runs(&[(panes[0], None)]);
         assert_eq!(lit(&test), Some(panes[0]));
         test.key(KeyCode::Up);
         assert_eq!(lit(&test), None);
@@ -626,7 +616,7 @@ mod tests {
         workspace.rename(Target::Tab(tab), "tests").unwrap();
         let view = Arc::clone(&test.app.view);
         test.app.on_engine_event(Event::Model { workspace: Arc::new(workspace), view });
-        runs(&mut test, &[(pane, None)]);
+        test.runs(&[(pane, None)]);
         test.app.perform(Action::RequestQuit);
         test.settle();
         let row = test.text_of(Hit::Running(pane));
@@ -637,7 +627,7 @@ mod tests {
     fn closing_and_removing_list_only_their_own() {
         let mut test = TestApp::new((100, 40), &[]);
         let panes: Vec<PaneId> = test.app.workspace.panes().map(|pane| pane.id).collect();
-        runs(&mut test, &[(panes[0], None), (panes[1], Some(AgentState::Idle))]);
+        test.runs(&[(panes[0], None), (panes[1], Some(AgentState::Idle))]);
         let project = test.app.workspace.projects[1].id;
         let tab = test.app.workspace.projects[1].tabs[0].id;
         for action in [Action::CloseTab(tab), Action::RemoveProject(project)] {
@@ -659,7 +649,7 @@ mod tests {
         let panes: Vec<PaneId> = workspace.panes().map(|pane| pane.id).collect();
         let view = Arc::clone(&test.app.view);
         test.app.on_engine_event(Event::Model { workspace: Arc::new(workspace), view });
-        runs(&mut test, &panes.iter().map(|pane| (*pane, None)).collect::<Vec<_>>());
+        test.runs(&panes.iter().map(|pane| (*pane, None)).collect::<Vec<_>>());
         test.app.perform(Action::RequestQuit);
         for pane in &panes {
             test.key(KeyCode::Down);

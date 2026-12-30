@@ -27,6 +27,7 @@ use super::{
 };
 use crate::{
     hit::{GitButton, GitCount, Hit, HitMap},
+    panels::Tool,
     widgets::{ListScroll, TextArea},
 };
 
@@ -151,18 +152,6 @@ impl ChangesView {
     #[must_use]
     pub fn status(&self, repository: &Path) -> Option<&GitStatus> {
         self.changes.get(repository).map(AsRef::as_ref)
-    }
-
-    /// The commits to update with and to push, `(behind, ahead)`, over
-    /// all repositories shown.
-    #[must_use]
-    pub fn commits_to_sync(&self) -> (usize, usize) {
-        self.list
-            .repositories
-            .iter()
-            .filter_map(|(path, _)| self.status(path))
-            .map(GitStatus::commits_to_sync)
-            .fold((0, 0), |(behind, ahead), (b, a)| (behind + b, ahead + a))
     }
 
     /// Whether any git operation runs, for the spinner.
@@ -501,7 +490,7 @@ fn render_list(
             lift_text(buf, line, ctx.theme.highlight);
         }
     }
-    list_scrollbar(&view.scroll, total, Hit::ToolScrollbar(model::Tool::Git), buf, ctx, hits);
+    list_scrollbar(&view.scroll, total, Hit::ToolScrollbar(Tool::Git), buf, ctx, hits);
 }
 
 /// The branch and how it stands, or how many repositories; the buttons to

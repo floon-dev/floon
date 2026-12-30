@@ -8,6 +8,7 @@ use std::{
 };
 
 use crossterm::{cursor::SetCursorStyle, execute};
+use model::SidebarSide;
 use protocol::{Command, GitStatus, PaneInput, Snapshot, Status};
 use ratatui::layout::Rect;
 use screen::{CursorShape, GridSize};
@@ -61,7 +62,9 @@ impl App {
                 .iter()
                 .position(|d| d.tab == divider.tab && d.path == divider.path)
                 .map(Hit::Divider),
-            Some(Drag::Panel(panel)) => Some(Hit::PanelEdge(panel.kind)),
+            Some(Drag::SidebarEdge(sidebar)) => Some(Hit::SidebarEdge(sidebar.side)),
+            Some(Drag::AreaEdge { area, .. }) => Some(Hit::AreaEdge(*area)),
+            Some(Drag::Panel { panel, .. }) => self.tab_of(panel),
             Some(Drag::DiffSplit) => Some(Hit::DiffSplit),
             Some(Drag::Tab { tab, moved: true, .. }) => Some(Hit::Tab(*tab)),
             Some(Drag::SidebarTab { tab, moved: true, .. }) => Some(Hit::SidebarTab(*tab)),
@@ -136,27 +139,27 @@ impl App {
                     (!key.is_empty())
                         .then(|| Cow::Owned(format!("Quit · {}", crate::keys::label(key))))
                 }
-                Hit::Shell(ShellButton::TogglePanel(kind)) => {
-                    let panel = self.view.panel(kind);
-                    let visible = self.view.is_open(&self.workspace, kind);
-                    let text = match (kind, visible) {
-                        (model::PanelKind::Left, true) => "Hide the left sidebar",
-                        (model::PanelKind::Left, false) => "Show the left sidebar",
-                        (model::PanelKind::Right, true) => "Hide the right sidebar",
-                        (model::PanelKind::Right, false) => "Show the right sidebar",
+                Hit::Shell(ShellButton::ToggleSidebar(side)) => {
+                    let text = match (side, self.panels().is_open(side)) {
+                        (SidebarSide::Left, true) => "Hide the left sidebar",
+                        (SidebarSide::Left, false) => "Show the left sidebar",
+                        (SidebarSide::Right, true) => "Hide the right sidebar",
+                        (SidebarSide::Right, false) => "Show the right sidebar",
                     };
                     // With the shortcut of its side, if there is one.
                     let keys = &self.options.config.keys;
-                    let key = match panel.map(|panel| panel.side) {
-                        Some(model::Side::Left) => keys.toggle_left.as_str(),
-                        Some(model::Side::Right) => keys.toggle_right.as_str(),
-                        _ => "",
+                    let key = match side {
+                        SidebarSide::Left => keys.toggle_left.as_str(),
+                        SidebarSide::Right => keys.toggle_right.as_str(),
                     };
                     Some(if key.is_empty() {
                         Cow::Borrowed(text)
                     } else {
                         Cow::Owned(format!("{text} · {}", crate::keys::label(key)))
                     })
+                }
+                Hit::PanelTab(area, _) if self.is_alone_in(area) => {
+                    Some(Cow::Borrowed("All panels · drag to move"))
                 }
                 Hit::Shell(ShellButton::Plugins) => {
                     let text = hit.hint().unwrap_or_default();
@@ -231,7 +234,7 @@ impl App {
     pub(super) fn draw(&mut self, guard: &mut ScreenGuard) -> Result<()> {
         let size = guard.size()?;
         let screen = Rect::new(0, 0, size.width, size.height);
-        let layout = ScreenLayout::compute(screen, &self.workspace, &self.view);
+        let layout = ScreenLayout::compute(screen, self.panels(), self.waiting());
         self.free_unseen_keys(&layout);
         let mut hits = HitMap::default();
         let mut cursor = None;
@@ -239,7 +242,6 @@ impl App {
         // Moved out while drawing, as the view context borrows the whole app.
         let mut animations = std::mem::take(&mut self.animations);
         let mut tab_strip = self.tab_strip;
-        let mut project_list = self.project_list;
         let mut tools = std::mem::take(&mut self.tools);
         let mut push = self.commits.take();
         let mut diff = self.diff.take();
@@ -267,7 +269,7 @@ impl App {
                 }
                 let buf = frame.buffer_mut();
                 buf.set_style(screen, ctx.theme.bar);
-                views::panels::render(&layout, &mut project_list, &mut tools, buf, &ctx, &mut hits);
+                views::panels::render(&layout, &mut tools, buf, &ctx, &mut hits);
                 // While the file browser has the keys, the terminal's
                 // cursor does not blink as if it had them.
                 cursor = views::panes::render(&layout, buf, &ctx, &mut hits);
@@ -360,7 +362,8 @@ impl App {
                 let bottom =
                     shelf_area.map_or(layout.status_bar.y.saturating_sub(1), |area| area.y);
                 let above_bottom = Rect { height: bottom, ..screen };
-                for (id, area) in views::toast::render(&self.toasts, above_bottom, buf, &ctx) {
+                let toasts = views::toast::render(&self.toasts, above_bottom, buf, &ctx, &mut hits);
+                for (id, area) in toasts {
                     covered.push(area);
                     if previous.toast.is_none_or(|last| id > last) {
                         animations.appear(Anim::Toast(id), area);
@@ -368,9 +371,8 @@ impl App {
                     shown.toast = shown.toast.max(Some(id));
                 }
                 shown.toast = shown.toast.max(previous.toast);
-                if let Some(Drag::PanelTab { tab, moved: true, .. }) = &self.drag {
-                    let at = self.pointer_at;
-                    views::tab_drag::render(tab, at, &layout, buf, &ctx, &hits);
+                if let Some(Drag::Panel { panel, moved: true, .. }) = &self.drag {
+                    views::panels::drag::render(panel, self.pointer_at, &layout, buf, &ctx, &hits);
                     cursor = None;
                 }
                 if cursor.is_some_and(|at| covered.iter().any(|area| area.contains(at))) {
@@ -454,8 +456,7 @@ impl App {
                         cursor = None;
                     }
                 }
-                shown.drawn = true;
-                shown.panels = layout.panels.iter().map(|panel| panel.kind).collect();
+                shown.see_panels(&layout);
                 animate_new(&mut animations, &shown, &previous, &layout, ctx.theme.frame_color());
                 animations.apply(buf, screen);
                 if let Some(position) = cursor {
@@ -470,7 +471,6 @@ impl App {
         self.sheets = sheets;
         self.animations = animations;
         self.tab_strip = tab_strip;
-        self.project_list = project_list;
         self.shown = shown;
         self.layout = layout;
         self.hits = hits;
@@ -567,7 +567,7 @@ fn cell_pixels() -> (u16, u16) {
 
 /// Animates what this frame shows and the one before did not: overlays
 /// appear, panels slide in. Nothing moves in the first frame.
-fn animate_new(
+pub(super) fn animate_new(
     animations: &mut crate::animation::Animations,
     shown: &Shown,
     previous: &Shown,
@@ -591,9 +591,10 @@ fn animate_new(
         }
     }
     if previous.drawn {
-        for panel in &layout.panels {
-            if !previous.panels.contains(&panel.kind) {
-                animations.slide_in(panel.kind, panel.card, panel.side, frame);
+        for area in layout.areas() {
+            // Only a new area: in one that was there, another tab shows at once.
+            if !area.tabs.iter().any(|panel| previous.panels.contains(panel)) {
+                animations.slide_in(area.id, area.card, frame);
             }
         }
     }

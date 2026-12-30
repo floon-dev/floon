@@ -3,8 +3,10 @@
 //! Views register the areas they draw; mouse events are resolved against
 //! the map of the last frame. Later registrations lie on top.
 
-use model::{PaneId, PanelKind, ProjectId, TabId, Tool};
+use model::{PaneId, ProjectId, SidebarSide, TabId};
 use ratatui::layout::{Position, Rect};
+
+use crate::panels::{AreaId, Tool};
 
 /// Buttons in a pane header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -22,7 +24,8 @@ pub enum PaneButton {
 /// Global buttons of the app shell (in the top bar).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ShellButton {
-    TogglePanel(PanelKind),
+    /// Folds a sidebar, or opens it.
+    ToggleSidebar(SidebarSide),
     /// Scroll the tab strip.
     TabsBack,
     TabsForward,
@@ -122,12 +125,15 @@ pub enum Hit {
     Scrollbar(PaneId),
     /// Index into the frame's dividers.
     Divider(usize),
-    PanelEdge(PanelKind),
+    /// The line beside a sidebar: dragged, it resizes it.
+    SidebarEdge(SidebarSide),
     Tab(TabId),
     CloseTab(TabId),
     NewTab,
     Project(ProjectId),
     SidebarTab(TabId),
+    /// The projects' panel, beside its rows.
+    ProjectsArea,
     NewProject,
     /// Expands (`true`) or collapses every project.
     ExpandProjects(bool),
@@ -137,16 +143,18 @@ pub enum Hit {
     SettingsField(SettingsField),
     /// A color swatch of the project settings, by its index.
     SettingsColor(usize),
-    /// An entry of the "needs you" inbox.
+    /// An agent waiting for the user, where these are listed or counted.
     Inbox(PaneId),
+    /// The scrollbar of that list.
+    InboxScrollbar,
     /// Opens the session picker of a project.
     Sessions(ProjectId),
     /// Says that a project's folder is missing; asks for another.
     MissingFolder(ProjectId),
     /// Index into the picker's rows.
     PickerRow(usize),
-    /// Hides the tab of a row.
-    PanelRowHide(usize),
+    /// Opens the panel of a row in an area of its own.
+    PanelRowAdd(usize),
     /// The way from the list of what plugins do to the Plugins dialog.
     ManagePlugins,
     /// The picker's scrollbar.
@@ -262,10 +270,20 @@ pub enum Hit {
     Connection(ConnectionHit),
     /// In what a plugin shows.
     Plugin(PluginSpot, PluginHit),
-    /// A tab of a sidebar, by its place.
-    PanelTab(PanelKind, usize),
-    /// The list of all the sidebars can show, behind the tabs of one.
-    Panels(PanelKind),
+    /// The name of a panel in an area, by its place among the tabs there:
+    /// shows it, or opens the list of all where it is alone; dragged, it
+    /// moves.
+    PanelTab(AreaId, usize),
+    /// Opens the list of all panels, for an area with several.
+    PanelList(AreaId),
+    /// Closes the panel that shows in an area.
+    ClosePanel(AreaId),
+    /// Opens the list of all panels, for an empty sidebar.
+    OpenPanel(SidebarSide),
+    /// What a toast offers to do, by the toast's id.
+    Toast(u64),
+    /// The line below an area: dragged, it resizes it and the next one.
+    AreaEdge(AreaId),
     /// In a plugin's question.
     Question(QuestionHit),
 }
@@ -274,7 +292,7 @@ pub enum Hit {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PluginSpot {
     /// In a sidebar.
-    Panel(PanelKind),
+    Panel(AreaId),
     /// In a tab of its own.
     Page,
 }
@@ -691,11 +709,13 @@ impl Hit {
             Self::StopSeeking(_) => "Stop, and go to the end",
             Self::PaneNewer(_) => "Close this terminal, then continue the newer one from the project's sessions",
             Self::Divider(_)
-            | Self::PanelEdge(_)
+            | Self::SidebarEdge(_)
+            | Self::AreaEdge(_)
             | Self::DiffSplit
             | Self::Sheet(SheetHit::Split) => "Drag to resize",
             Self::Scrollbar(_)
             | Self::ToolScrollbar(_)
+            | Self::InboxScrollbar
             | Self::DiffScrollbar(_)
             | Self::CommitsScrollbar(_)
             | Self::PickerScrollbar
@@ -707,7 +727,6 @@ impl Hit {
                 | SheetHit::OutputScrollbar
                 | SheetHit::Sideways,
             ) => "Drag to scroll",
-            Self::PanelTab(..) => "Drag to move it, also to the other sidebar",
             Self::CloseTab(_) => "Close tab",
             Self::NewTab => "New tab",
             Self::NewProject => "New project",
@@ -715,8 +734,9 @@ impl Hit {
             Self::ExpandProjects(false) => "Collapse all projects",
             Self::ShowHidden => "Show hidden projects",
             Self::Database(DatabaseHit::Add) => "Add a database",
-            Self::Panels(_) => "Open or hide tabs",
-            Self::PanelRowHide(_) => "Hide this tab · Del",
+            Self::PanelList(_) => "All panels",
+            Self::ClosePanel(_) => "Close",
+            Self::PanelRowAdd(_) => "Open in a new area · +",
             Self::ManagePlugins => "Settings, updates, and new plugins",
             Self::Plugin(_, PluginHit::More(_)) => "More · Space",
             Self::Plugin(_, PluginHit::Fold(_)) => "Details · →",
@@ -751,7 +771,7 @@ impl Hit {
             Self::Project(_) => "The project's folder",
             Self::MissingFolder(_) => "The project's folder is gone: choose where it is now",
             Self::Inbox(_) => "Go to this terminal",
-            Self::Shell(ShellButton::TogglePanel(_)) => "Show or hide the sidebar",
+            Self::Shell(ShellButton::ToggleSidebar(_)) => "Show or hide the sidebar",
             Self::Shell(ShellButton::Quit) => "Quit",
             Self::ChangeCheck(_) => "Include in commit",
             // The app names the commits and the branch.
@@ -767,7 +787,7 @@ impl Hit {
             Self::DiffFile(_) => "Show the diff · double-click to open",
             Self::CommitsButton(CommitsButton::Diff) => "Show the diff · Ctrl+D",
             Self::DiffClose => "Close · Esc",
-            Self::MoveHandle(_) => "Drag to move",
+            Self::MoveHandle(_) | Self::PanelTab(..) => "Drag to move",
             Self::DiffFold(_, Unfold::Down) => "Show 20 more lines down",
             Self::DiffFold(_, Unfold::Up) => "Show 20 more lines up",
             Self::DiffFold(_, Unfold::All) => "Show hidden lines · A for the whole file",
@@ -804,6 +824,7 @@ impl Hit {
             // Rows of lists and trees say nothing: they show what they are.
             Self::Tab(_)
             | Self::SidebarTab(_)
+            | Self::ProjectsArea
             | Self::FileRow(_)
             | Self::FileMatch(_)
             | Self::ChangeRow(_)
@@ -860,6 +881,8 @@ impl Hit {
             | Self::PluginsDialog(_)
             | Self::SettingsField(_)
             | Self::SettingsColor(_)
+            | Self::OpenPanel(_)
+            | Self::Toast(_)
             // Said by what it shows: see the app's tooltips.
             | Self::PaneButton(_, PaneButton::Sync) => return None,
         })

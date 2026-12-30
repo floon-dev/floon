@@ -7,7 +7,7 @@ use std::{
 };
 
 use config::KeyConfig;
-use model::{Axis, PaneId, PanelKind, PanelTab, PluginView, ProjectId, TabId, Target};
+use model::{Axis, PaneId, Panel, PanelPlace, PluginView, ProjectId, TabId, Target};
 use protocol::{
     Command, EntryKind, PluginId, PluginTarget, PluginViewIn, PromptSought, SyncMode, ViewCommand,
 };
@@ -105,8 +105,13 @@ pub enum Action {
     },
     /// List what the plugins do, to do it for this.
     ListPlugins(PluginTarget),
-    /// Do something with the tabs of the sidebars.
-    Panel(PanelAction),
+    /// Open a panel in a sidebar, at `place` or where it is.
+    OpenPanel {
+        panel: Panel,
+        place: Option<PanelPlace>,
+    },
+    /// Give every project the panels that show now.
+    UsePanelsEverywhere,
     /// Opens the Plugins dialog.
     ManagePlugins,
     /// Quit after confirmation if programs are running.
@@ -155,24 +160,12 @@ impl Action {
             | Self::ShowInFiles(_)
             | Self::ShowChanges(_)
             | Self::ManagePlugins
-            | Self::Panel(_)
+            | Self::OpenPanel { .. }
+            | Self::UsePanelsEverywhere
             | Self::RequestQuit
             | Self::Quit => None,
         }
     }
-}
-
-/// What can be done with the tabs of the sidebars.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PanelAction {
-    /// Show it and give it the keys; what has no tab gets one in `panel`.
-    Show { tab: PanelTab, panel: PanelKind },
-    /// Move it to the other sidebar.
-    Move { tab: PanelTab, to: PanelKind },
-    /// Take it from its sidebar.
-    Hide(PanelTab),
-    /// List all there are, below the tabs of this sidebar.
-    List(PanelKind),
 }
 
 /// What can be done with the databases of a project.

@@ -163,9 +163,10 @@ impl StateStore {
 }
 
 /// Format 1 kept the view inside the workspace: the active project, each
-/// project's active tab and folding, each tab's focus, and the panels.
+/// project's active tab and folding, and each tab's focus. Its sidebars had
+/// other things in them: they start afresh.
 mod v1 {
-    use model::{PaneId, Panel, ProjectId, TabId, View, Workspace};
+    use model::{PaneId, ProjectId, TabId, View, Workspace};
     use serde::Deserialize;
 
     use super::Saved;
@@ -178,8 +179,6 @@ mod v1 {
     #[derive(Deserialize)]
     struct OldView {
         active_project: Option<ProjectId>,
-        #[serde(default)]
-        panels: Vec<Panel>,
         #[serde(default)]
         projects: Vec<OldProject>,
     }
@@ -228,17 +227,12 @@ mod v1 {
         if let Some(project) = old.active_project {
             let _ = view.select_project(&workspace, project);
         }
-        for panel in old.panels {
-            view.update_panel(panel.kind, Some(panel.visible), Some(panel.size));
-        }
         Ok(Saved { workspace, view })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use model::{PanelKind, PanelTab};
-
     use super::*;
 
     #[test]
@@ -256,24 +250,6 @@ mod tests {
     }
 
     #[test]
-    fn a_view_saved_before_sidebars_had_tabs_gets_them() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = StateStore::new(dir.path().join("state.json"));
-        let text = r#"{"version": 2, "workspace": {"projects": []}, "view": {
-            "panels": [{"kind": "projects", "side": "left", "size": 28, "visible": true},
-                       {"kind": "tools", "side": "right", "size": 32, "visible": true}],
-            "tool": "git"}}"#;
-        std::fs::write(store.path(), text).unwrap();
-        let mut view = store.load().unwrap().unwrap().view;
-        view.fold_empty_sidebars();
-        for panel in PanelKind::ALL {
-            assert!(!view.sidebars().tabs_in(panel).is_empty(), "{panel:?} has tabs");
-            assert!(view.panel(panel).unwrap().visible, "{panel:?} stays open");
-        }
-        assert_eq!(view.sidebars().shown_in(PanelKind::Right), Some(&PanelTab::Git));
-    }
-
-    #[test]
     fn migrates_format_1() {
         let dir = tempfile::tempdir().unwrap();
         let store = StateStore::new(dir.path().join("state.json"));
@@ -288,7 +264,6 @@ mod tests {
         let text = format!(
             r#"{{"version": 1, "workspace": {{
                 "active_project": "{p2}",
-                "panels": [{{"kind": "details", "side": "right", "size": 40, "visible": true}}],
                 "projects": [
                   {{"id": "{p1}", "name": "one", "root": "/one", "color": "red",
                     "expanded": false, "active_tab": "{t1}",
@@ -306,7 +281,6 @@ mod tests {
         let active = view.active_project(&workspace).unwrap();
         assert_eq!(active.name, "two");
         assert!(!view.is_expanded(workspace.projects[0].id));
-        assert!(view.panel(PanelKind::Right).is_some_and(|p| p.visible && p.size == 40));
         assert_eq!(view.focused_pane(&workspace), Some(active.tabs[0].panes()[0].id));
     }
 
@@ -355,7 +329,9 @@ mod tests {
         workspace.add_project(Some("demo".into()), dir.path().to_owned());
         store.save(&workspace, &View::default()).unwrap();
         let text = std::fs::read_to_string(store.path()).unwrap();
-        let text = text.replace(r#""kind": "details""#, r#""kind": "files""#);
+        let of_newer = text.replace(r#""files""#, r#""weather""#);
+        assert_ne!(text, of_newer);
+        let text = of_newer;
         std::fs::write(store.path(), text).unwrap();
         let saved = store.load().unwrap().unwrap();
         assert_eq!(saved.workspace, workspace);

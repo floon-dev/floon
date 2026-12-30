@@ -144,7 +144,7 @@ interface slow to read is sent the newest, not all.
 - **Git:** status, diff, commit, push, update, branches, history
 - **Sharing sessions:** invites, guests, who writes, web apps
 - **Screenshots:** listing and dismissing them
-- **Views:** each client's own active tab, panels and open folders
+- **Views:** each client's own active tab, [panels](../design/panels.md) and open folders
 
 ### For floon's own interface
 

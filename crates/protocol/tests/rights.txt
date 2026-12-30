@@ -72,13 +72,13 @@ view.set_folder_expanded                 yes            | -     -     -
 view.reset_folders                       yes            | -     -     -
 view.group_changes_by_folder             yes            | -     -     -
 view.set_hiding                          yes            | -     -     -
-view.select_tool                         yes            | -     -     -
-view.select_plugin_panel                 yes            | -     -     -
-view.show_panel_tab                      yes            | -     -     -
-view.hide_panel_tab                      yes            | -     -     -
-view.move_panel_tab                      yes            | -     -     -
+view.open_panel                          yes            | -     -     -
+view.close_panel                         yes            | -     -     -
+view.resize_panels                       yes            | -     -     -
+view.use_panels_everywhere               yes            | -     -     -
+view.bring_back_panels                   yes            | -     -     -
+view.set_sidebar                         yes            | -     -     -
 view.use_plugin                          yes            | -     -     -
-view.update_panel                        yes            | -     -     -
 terminal.input key                       yes            | -     yes   -
 terminal.input mouse                     yes            | -     yes   -
 terminal.input paste                     yes            | -     yes   -

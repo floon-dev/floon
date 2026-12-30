@@ -166,15 +166,15 @@ def files():
         f.key("Enter")
         f.wait_at("brand-new", within=LEFT)
         assert (f.dir / "brand-new").is_dir()
-        # Each project has its open tab.
+        # Each project has its open panels.
         f.see("Search files")
-        f.click("Database", within=RIGHT)
+        f.panel("Database")
         f.see("Filter tables")
         f.click("1 project", within=LEFT)
         f.see("Search files")
         f.click("1 brand-new", within=LEFT)
         f.see("Filter tables")
-        f.click("Files", within=RIGHT)
+        f.panel("Files", at="Database")
         f.see("Search files")
         f.click("+", within=(18, 24))
         f.see("New project")
@@ -214,7 +214,7 @@ def git():
     with open_floon("git") as f:
         f.shell("git init -q --bare ../remote.git && git remote add origin ../remote.git"
                 " && git push -qu origin main")
-        f.click("Git", within=RIGHT)
+        f.panel("Git")
         f.wait_at("Changes 1 file", within=RIGHT)
         f.click("a.txt", double=True, within=RIGHT)
         f.see("Changes  3 files changed", "+1 −0", "+ two")
@@ -242,7 +242,7 @@ def database():
     console."""
     with open_floon("database") as f:
         value = "sqlite3 -cmd '.timeout 2000' shop.sqlite 'select name from users where id = 1'"
-        f.click("Database", within=RIGHT)
+        f.panel("Database")
         f.click("users", double=True, within=RIGHT)
         f.see("Read only", "ana@example.com", "1–2 of 2")
         f.click("Read only")
@@ -309,7 +309,7 @@ def edits():
     about before quitting."""
     with open_floon("edits") as f:
         names = "sqlite3 -cmd '.timeout 2000' shop.sqlite 'select group_concat(name) from (select name from users order by id)'"
-        f.click("Database", within=RIGHT)
+        f.panel("Database")
         f.click("users", double=True, within=RIGHT)
         f.click("Read only")
         f.see("llow")
@@ -365,7 +365,7 @@ def json_values():
                 f"\"insert into boards(layout) values('{stored.replace(chr(34), chr(92) + chr(34))}')\"")
         value = "sqlite3 -cmd '.timeout 2000' shop.sqlite 'select layout from boards'"
         assert f.shell(value) == stored + "\n"
-        f.click("Database", within=RIGHT)
+        f.panel("Database")
         f.click("boards", double=True, within=RIGHT)
         f.click("Read only")
         f.see("llow")

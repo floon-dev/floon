@@ -639,7 +639,7 @@ def trouble():
         f.see("Row 0 of")
         f.click("project$")
         quick("show")
-        f.click("Files")
+        f.close_panel("Trouble")
         f.gone("Row 0 of")
         f.click("project$")
         goes("hang")
@@ -925,8 +925,10 @@ def panel():
             file.write_text(text.replace("api.github.com", f"127.0.0.1:{github.server_port}"))
         f.plugin("add", folder, "--yes")
         assert not f.listed("pull-requests")["full_access"]
-        # Beside Files, and named even where the tabs are tight.
+        # Beside Files, and then with all the room.
         show(f, "Pulls")
+        f.see("Pulls ▾", "Files ▾")
+        f.close_panel("Files")
         f.see("Shows the pull requests")
         assert not github.asked, "nothing is fetched before it is chosen"
         f.click("Choose one")
@@ -992,20 +994,20 @@ def panel():
         f.key("End")
         f.click("Refresh")
         f.see("limit is reached")
-        # Hidden, it asks for nothing; another tool comes back at once.
-        f.click("Files")
+        # Closed, it asks for nothing, and shows at once what it did.
+        f.close_panel("Pulls")
         f.gone("limit is reached")
         github.limited = False
         asked = len(github.asked)
-        f.click("Pulls", within=(112, 150))
+        show(f, "Pulls")
         f.see("limit is reached")
         f.plugin("restart", "pull-requests")
         f.see("me/shop")
         assert len(github.asked) > asked
-        # Turned off, its panel and marks are gone, and Files shows.
+        # Turned off, its panel and marks are gone.
         f.plugin("disable", "pull-requests")
         f.gone("Pulls")
-        f.see("Search files")
+        f.see("Nothing open here")
         f.gone("20 pulls")
         f.plugin("enable", "pull-requests")
         f.see("Pulls", "me/shop", "20 pulls")
@@ -1076,16 +1078,17 @@ def account():
         assert host.asked[-1] == ("GET", f"/checks/{head}", True)
         # The sign of the commit, in the git panel and the history, leads to
         # the plugin's panel.
-        f.click("Git")
+        f.panel("Git")
         f.see("⑂ main ↑2 ✗")
         f.click("↺")
         f.see(f"{head[:7]} ✗ Second")
         f.click("✗ Second")
         f.gone("History")
         f.see("Signed in", "assertion failed", "✓ lint")
+        f.close_panel("Git")
         # On the project there is the sign alone, which leads there too, and
         # says more when pointed at.
-        f.click("Files")
+        f.close_panel("Checks")
         f.gone("Signed in")
         x, y = f.wait_at("✗", within=(0, 30))
         f.mouse(35, x, y)
@@ -1369,10 +1372,10 @@ def other():
         f.quit()
 
 
-def tabs():
-    """The tabs of the right panel are the user's: floon's own go, plugins'
-    come, and all stays after a restart. And what the bottom bar has."""
-    with Plugins("plugin-tabs") as f:
+def many():
+    """Plugins with panels: none opens by itself, all are in the list, which
+    is searched. And what the bottom bar has of them."""
+    with Plugins("plugin-many") as f:
         f.start()
         f.see("project$")
         for n in range(3):
@@ -1386,63 +1389,40 @@ def tabs():
                 f'await floon.marks([{{ text: "spoken {n}", tone: "{["good", "bad", "plain"][n]}" }}]);\n'
                 f'floon.view("list", async () => [{{ type: "text", text: "This is {n}" }}]);\n')
             f.plugin("add", folder, "--yes")
-        f.see("project$", "Files", "Git", "Database")
         bar = lambda: f.screen().rstrip("\n").split("\n")[-1]
-        top = lambda: f.screen().split("\n")[1].split("╭")[-1]
-        # Of three messages the one that matters, and no tab nobody asked for.
+        # Of three messages the one that matters, and no panel nobody asked for.
         f.see("spoken 1")
         assert "spoken 0" not in bar() and "spoken 2" not in bar(), bar()
-        assert "Say" not in top(), top()
-        arrow = lambda: f.click("▾", within=(112, 150))
+        assert "Say" not in f.screen().replace("Says", ""), f.screen()
+        # All of them by name, and those that show say so.
+        f.list_panels("Files")
         row = lambda text: next(y for x, y in f.find(text) if y > 2)
-        # Database goes, a plugin's comes.
-        arrow()
-        # Few enough to see at a glance: no search field yet.
-        f.see("Hidden", "Say1  Says 1", "Drag tabs to arrange them")
-        assert "Search tabs" not in f.screen(), f.screen()
-        f.until(lambda: row("Projects") < row("Files") < row("Database") < row("Hidden") < row("Say1"), "each in its place")
-        # The cross of a row hides its tab, and the list stays.
-        x, y = next(at for at in f.find("Database") if at[1] > 2)
-        f.mouse(35, x, y)
-        time.sleep(0.2)
-        cross = next(at for at in f.find("×") if at[1] == y)
-        f.mouse(0, *cross)
-        f.mouse(0, *cross, end="m")
-        f.until(lambda: row("Hidden") < row("Database"), "DB among the hidden ones")
-        f.click("Say1  Says 1")
+        names = ["Database", "Files", "Git", "Projects", "Say0", "Say1", "Say2"]
+        rows = [row(name) for name in names]
+        assert rows == sorted(rows), f.screen()
+        line = lambda name: f.screen().split("\n")[row(name)]
+        assert "✓ Files" in line("Files") and "✓ Projects" in line("Projects"), f.screen()
+        assert "✓" not in line("Git") + line("Say1"), f.screen()
+        f.type("say1")
+        f.gone("Say0")
+        f.key("Enter")
+        f.see("Files ─ Say1 ▾", "This is 1")
+        f.gone("Search files")
+        # From elsewhere a panel comes beside those that show.
+        show(f, "Say0")
+        f.see("Files ─ Say1 ▾", "Say0 ▾", "This is 0", "This is 1")
+        # Turned off it leaves its area, and is there again once it is on.
+        f.plugin("disable", "says-0")
+        f.gone("This is 0")
         f.see("This is 1")
-        f.gone("Hidden")
-        assert "Database" not in top() and "Say1" in top(), top()
-        # What is opened stays, whatever is opened after it.
-        for n in (0, 2):
-            f.key("M-x")
-            f.type(f"open say{n}")
-            f.key("Enter")
-            f.see(f"This is {n}")
-        arrow()
-        f.see("Hidden")
-        assert max(row(f"Say{n}") for n in range(3)) < row("Hidden") < row("Database"), f.screen()
-        # What was found is lit, wherever the pointer rests; Del hides it.
-        x, y = f.wait_at("Say1  Says 1")
-        f.mouse(35, x, y)
-        f.type("say0")
-        f.gone("Says 1")
-        f.key("Delete")
-        f.see("Hidden")
-        f.key("Escape")
-        f.gone("Hidden")
-        f.see("Say2")
-        f.click("Say2", button=2)
-        f.see("Move to the left sidebar")
-        f.click("Hide this tab")
-        f.gone("Say2")
+        f.plugin("enable", "says-0")
+        f.see("This is 0")
         f.quit()
         f.start()
-        f.see("project$", "Say1")
-        assert "Database" not in top() and "Files" in top(), top()
-        # What was opened last comes first in the list.
+        f.see("project$", "This is 0", "This is 1")
+        # What was opened last comes first in the list of plugins.
         f.key("M-x")
-        f.see("Recent", "Open Say2")
+        f.see("Recent", "Open Say0")
         f.key("Escape")
         f.gone("Recent")
         # Devices and joining are one dialog.
@@ -1453,96 +1433,152 @@ def tabs():
         f.quit()
 
 
-def sidebars():
-    """Any tab goes to any place in either sidebar: dragged, or from its
-    menu; and stays there. A sidebar without tabs stays too, folded."""
-    with Plugins("sidebar-tabs") as f:
+def panels():
+    """The areas of the sidebars and their tabs: opened, split, resized,
+    dragged, closed to the last one, folded; for each project, and the same
+    after a restart."""
+    with Plugins("panels") as f:
         f.start()
-        f.see("project$", "Projects", "Files", "Git", "Database")
-        top = lambda: f.screen().split("\n")[1]
-        left, right = (lambda: top()[:28]), (lambda: top()[111:])
-        in_order = lambda text, *names: [text.find(n) for n in names] == sorted(text.find(n) for n in names) and all(n in text for n in names)
+        f.see("project$", "Projects ▾", "Files ▾")
+        # At first the projects and the files, and nothing else.
+        assert not f.names_of("Git") and not f.names_of("Database"), f.screen()
+        at = lambda name: (f.names_of(name) or [None])[0]
+        same = lambda *names: all(at(n) for n in names) and len({at(n)[1] for n in names}) == 1 \
+            and [at(n)[0] for n in names] == sorted(at(n)[0] for n in names)
+        left = lambda name: at(name) is not None and at(name)[0] < 40
+        right = lambda name: at(name) is not None and at(name)[0] > 100
+        line = lambda y: f.screen().split("\n")[y]
+        strip = lambda: line(1).rstrip()[-3:] == "╭─╮"
+        left_strip = lambda: line(1).lstrip()[:3] == "╭─╮"
 
-        def drag(text, to, drop=True):
-            x, y = next(at for at in f.find(text) if at[1] == f.find("Projects")[0][1] or at[1] <= 2)
+        def drag(name, *to, drop=True):
+            x, y = at(name)
             f.mouse(0, x + 1, y)
             f.mouse(32, x + 5, y + 1)
             f.mouse(32, *to)
             if drop:
                 f.mouse(0, *to, end="m")
 
-        # In its sidebar: to the front.
-        x, y = f.find("Files")[0]
-        drag("Database", (x, y))
-        f.until(lambda: in_order(right(), "Database", "Files", "Git"), "DB first")
-        # To the other one; both show something then.
-        drag("Files", (20, 10))
-        f.until(lambda: in_order(left(), "Projects", "Files") and "Files" not in right(), "Files on the left")
-        # Esc leaves it where it was.
-        drag("Git", (20, 10), drop=False)
+        # In new areas, each below the one it was opened from.
+        f.panel("Git", area=True)
+        f.panel("Database", area=True)
+        order = lambda *names: all(at(n) for n in names) and [at(n)[1] for n in names] == sorted(at(n)[1] for n in names)
+        f.until(lambda: order("Files", "Database", "Git"), "one below the other")
+        # All frames begin and end with the terminal's.
+        assert at("Projects")[1] == at("Files")[1] == 1, f.screen()
+        assert line(40).count("╰") == 3 and line(40).count("╯") == 3, f.screen()
+        # The line between two is dragged: only those two change.
+        low, git = at("Database")[1], at("Git")[1]
+        x = at("Database")[0] + 18
+        f.mouse(0, x, low)
+        f.mouse(32, x, low + 3)
+        f.mouse(0, x, low + 3, end="m")
+        f.until(lambda: at("Database")[1] == low + 3, "the edge moved")
+        assert at("Git")[1] == git, f.screen()
+        # On its edge it goes above another; on the middle it is a tab there.
+        # Esc leaves everything as it was.
+        drag("Git", at("Files")[0] + 4, 3)
+        f.until(lambda: order("Git", "Files", "Database"), "above the files")
+        drag("Files", 12, 33)
+        f.until(lambda: left("Files") and order("Projects", "Files"), "below the projects")
+        drag("Database", 12, 12, drop=False)
         f.key("Escape")
-        f.mouse(0, 20, 10, end="m")
+        f.mouse(0, 12, 12, end="m")
         time.sleep(0.4)
-        assert "Git" in right() and "Git" not in left(), top()
-        # The last ones go too, and the sidebar folds.
-        for name in ("Git", "Database"):
-            f.click(name, button=2)
-            f.click("Move to the left sidebar")
-            f.gone("Move to the left sidebar")
-        # It got as wide as its tabs need.
-        f.until(lambda: in_order(top()[:50], "Projects", "Files", "Git", "Database"), "all four on the left")
-        f.until(lambda: "Git" not in right() and "Database" not in right(), "nothing on the right")
-        strip = lambda: f.screen().split("\n")[1].rstrip()[-3:]
-        f.until(lambda: strip() == "╭─╮", "its strip")
-        # It opens all the same, and says how to fill it.
-        f.key("C-S-Right")
-        f.see("No tabs here", "Open a tab")
-        f.click("Open a tab")
-        f.see("Choose one for this sidebar")
-        f.key("Escape")
-        f.gone("Choose one for this sidebar")
-        # Not after a restart; the strip is there.
+        assert right("Database") and left("Files"), f.screen()
+        # From the list, one that is open shows where it is.
+        f.panel("Files", at="Git")
+        assert left("Files"), f.screen()
+        drag("Files", at("Git")[0] + 4, at("Git")[1])
+        f.until(lambda: same("Git", "Files") and right("Git"), "a tab behind the other")
+        f.see("Search files")
+        # A press shows a tab; dragged along the names, it changes the order.
+        f.click("Git", within=(100, 160))
+        f.gone("Search files")
+        drag("Files", at("Git")[0], at("Git")[1])
+        f.until(lambda: same("Files", "Git"), "the other way round")
+        f.see("Search files")
+        drag("Database", at("Git")[0] + 3, at("Git")[1])
+        f.until(lambda: same("Files", "Git", "Database"), "all three in one area")
+        f.see("Filter tables")
+        # A narrow sidebar has those without room in the list.
+        edge = at("Files")[0] - 2
+        f.mouse(0, edge, 30)
+        f.mouse(32, edge + 14, 30)
+        f.mouse(0, edge + 14, 30, end="m")
+        f.until(lambda: f.find("+1 ▾") or f.find("+2 ▾"), "not all have room")
+        assert right("Database"), f.screen()
+        f.mouse(0, edge + 14, 30)
+        f.mouse(32, edge, 30)
+        f.mouse(0, edge, 30, end="m")
+        f.until(lambda: same("Files", "Git", "Database"), "all have room again")
+        # Out into an area of its own, and to the other sidebar.
+        drag("Database", at("Files")[0] + 5, 37)
+        f.until(lambda: order("Files", "Database"), "an area of its own")
+        drag("Git", 12, 33)
+        f.until(lambda: left("Git") and order("Projects", "Git"), "on the left")
+        # Another project starts with what shows, and has its own from there.
+        f.shell("mkdir -p ../second")
+        f.click("+", within=(16, 26))
+        f.see("New project")
+        f.key("End")
+        f.tmux("send-keys", "-t", "main", "-N", 120, "BSpace")
+        f.type(str(f.dir / "second"))
+        f.key("Enter")
+        f.see("second$")
+        f.until(lambda: left("Git") and right("Database"), "it starts with what shows")
+        f.close_panel("Git")
+        f.close_panel("Database")
+        f.click("1 project", within=(0, 30))
+        f.until(lambda: left("Git") and right("Database"), "as it was left")
+        # All can have the layout of one, until that is undone.
+        f.list_panels("Files")
+        f.click("Use layout in all projects")
+        f.see("All projects use this layout now", "Undo")
+        f.click("1 second", within=(0, 30))
+        f.until(lambda: left("Git") and right("Database"), "the second has it too")
+        f.click("Undo")
+        f.gone("All projects use this layout now")
+        f.until(lambda: not at("Git") and not at("Database"), "the second as before")
+        f.click("1 project", within=(0, 30))
+        f.until(lambda: left("Git") and right("Database"), "the first keeps it")
         f.quit()
         f.start()
-        f.see("project$", "Projects")
-        assert "No tabs here" not in f.screen() and strip() == "╭─╮", f.screen()
-        # Both hidden, both have their strip, and the key brings back what
-        # there is.
+        f.see("project$")
+        f.until(lambda: left("Git") and right("Database") and order("Files", "Database"), "the same after a restart")
+        # Every one can go; the sidebar folds, and never vanishes.
+        f.close_panel("Files")
+        f.close_panel("Database")
+        f.until(strip, "its strip")
+        f.close_panel("Git")
+        f.close_panel("Projects")
+        f.until(lambda: left_strip() and strip(), "both strips")
+        f.quit()
+        f.start()
+        f.see("project$")
+        f.until(lambda: left_strip() and strip(), "both strips after a restart")
+        # Empty, each opens with its key, and says how to fill it.
+        f.key("C-S-Right")
+        f.see("Nothing open here", "Open a panel")
+        f.key("C-S-Right")
+        f.gone("Nothing open here")
+        f.key("C-S-Left")
+        f.click("Open a panel")
+        f.see("Search panels")
+        f.type("proj")
+        f.key("Enter")
+        f.until(lambda: left("Projects"), "the projects again")
+        # One key folds both, and brings back what was open.
         f.key("C-S-Up")
-        f.gone("Projects")
-        assert strip() == "╭─╮" and f.screen().split("\n")[1].lstrip()[:3] == "╭─╮", f.screen()
+        f.until(lambda: not at("Projects"), "both folded")
+        assert left_strip() and strip(), f.screen()
         f.key("C-S-Up")
-        f.see("Projects")
-        assert strip() == "╭─╮", f.screen()
-        # A tab is let go at the strip, and nothing covers the terminal.
-        f.click("Projects")
-        drag("Projects", (140, 30), drop=False)
+        f.until(lambda: left("Projects"), "the projects back")
+        # Let go at a strip, it opens that sidebar.
+        drag("Projects", 140, 30, drop=False)
         f.see("right sidebar")
         f.mouse(0, 140, 30, end="m")
-        f.until(lambda: "Projects" in right(), "the projects on the right")
-        # And back to the front.
-        x, y = f.find("Files")[0]
-        drag("Projects", (x, y))
-        f.until(lambda: left().lstrip(" ╭").startswith("Projects"), "the projects first")
-        f.quit()
-        f.start()
-        f.see("project$")
-        f.until(lambda: left().lstrip(" ╭").startswith("Projects"), "the same after a restart")
-        # The projects can go as well, and every other: that stays too.
-        for name in ("Projects", "Files", "Git", "Database"):
-            f.click(name, button=2)
-            f.click("Hide this tab")
-            f.gone("Hide this tab")
-        both = lambda: strip() == "╭─╮" and f.screen().split("\n")[1].lstrip()[:3] == "╭─╮"
-        f.until(both, "both strips")
-        f.quit()
-        f.start()
-        f.see("project$")
-        f.until(both, "both strips after a restart")
-        f.key("C-S-Left")
-        f.click("Open a tab")
-        f.click("Projects")
-        f.until(lambda: "Projects" in left(), "the projects again")
+        f.until(lambda: right("Projects") and left_strip(), "the projects on the right")
         f.quit()
 
 
@@ -1765,7 +1801,7 @@ def agent(name):
             delete(f, made)
 
 
-SCENARIOS = [life, limits, projects, installs, listed, published, trouble, crashes, ends, commands, settings, used, panel, account, page, work, told, other, tabs, sidebars, dialog, service]
+SCENARIOS = [life, limits, projects, installs, listed, published, trouble, crashes, ends, commands, settings, used, panel, account, page, work, told, other, many, panels, dialog, service]
 AGENTS = ["claude", "codex", "opencode", "antigravity"]
 
 

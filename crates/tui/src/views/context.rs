@@ -19,9 +19,9 @@ use super::{
 
 use crate::{
     hit::{Hit, HitMap},
+    panels::SeenPanels,
     selection::Selection,
     sharing::Sharing,
-    sidebars::SeenTabs,
     theme::{Theme, symbols},
 };
 
@@ -63,10 +63,10 @@ pub fn unix_now() -> u64 {
 }
 
 impl<'a> ViewContext<'a> {
-    /// The tabs of the sidebars.
+    /// The panels of the sidebars.
     #[must_use]
-    pub fn seen_tabs(&self) -> SeenTabs<'a> {
-        SeenTabs { view: self.state.view, plugins: self.plugins }
+    pub fn panels(&self) -> SeenPanels<'a> {
+        SeenPanels { workspace: self.state.workspace, view: self.state.view, plugins: self.plugins }
     }
 }
 
