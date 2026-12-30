@@ -36,6 +36,7 @@ mod git;
 mod git_requests;
 mod history;
 mod launch;
+mod models;
 mod monitor;
 mod parts;
 mod plugin_views;
@@ -210,6 +211,7 @@ pub fn start_with(
         observer,
         scanner,
         work_books: work::WorkBooks::default(),
+        models: models::Models::default(),
         writer,
         folders,
         search,
@@ -309,6 +311,8 @@ struct Engine {
     scanner: Worker<History, AgentSessions>,
     /// Reads what agents did in saved sessions, for who asks.
     work_books: work::WorkBooks,
+    /// What agents offer of models, and what floon switched them to.
+    models: models::Models,
     writer: Worker<(), Result<(), StateError>>,
     /// Folders shown in file browsers.
     folders: Folders,
@@ -635,6 +639,10 @@ impl Engine {
             }
             Command::ReadWork { project, agent, session } => {
                 self.read_work(due, project, agent, &session);
+            }
+            Command::Models { pane } => self.models(due, pane),
+            Command::SetModel { pane, model, effort, confirmed } => {
+                self.set_model(due, pane, model, effort, confirmed);
             }
             Command::ShowPrompt { pane, prompt } => self.show_prompt(due, pane, prompt),
             Command::StopSeeking { pane } => self.stop_seeking(due, pane),

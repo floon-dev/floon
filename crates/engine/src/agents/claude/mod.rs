@@ -5,6 +5,7 @@
 //! git branch, the titles Claude gives the session and the prompts.
 
 mod conversation;
+mod models;
 mod prompts;
 mod saved;
 mod work;
@@ -15,13 +16,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use protocol::{AgentKind, AgentSession};
+use protocol::{AgentKind, AgentSession, ModelInUse};
 use serde_json::Value;
 
 use super::{
     Agent, Form, Snapshot, Transcript,
     form::{self},
-    option_value,
+    models::{Catalog, InUse, Switch},
+    option_value, search_path,
     work::{LinesReader, WorkReader},
 };
 use crate::history::{SessionFiles, clean, json_lines, read_tail, session_files, text, unix_time};
@@ -83,6 +85,24 @@ impl Agent for Claude {
         let path = conversation::find(id)?;
         let helpers = path.clone();
         Some(Box::new(LinesReader::<work::Lines>::new(path, move || work::helpers(&helpers))))
+    }
+
+    fn models(&self, cwd: &Path) -> io::Result<Option<Catalog>> {
+        let Some(program) = super::program_path("claude") else { return Ok(None) };
+        models::catalog(&program, &search_path::get(), cwd, &config()?).map(Some)
+    }
+
+    fn model_in_use(&self, id: &str, catalog: &Catalog) -> InUse {
+        conversation::find(id).map_or_else(InUse::default, |path| models::in_use(&path, catalog))
+    }
+
+    fn switch_model(
+        &self,
+        _session: Option<&str>,
+        to: &ModelInUse,
+        from: Option<&ModelInUse>,
+    ) -> Option<Switch> {
+        Some(models::switch(to, from))
     }
 
     fn form(&self, id: &str) -> Option<Form> {
@@ -200,6 +220,7 @@ fn parse(path: &Path, head: &str, tail: &str, updated: u64) -> Option<AgentSessi
     let mut branch = None;
     let mut prompt = None;
     let mut slash_command = None;
+    let mut switched = false;
     for line in json_lines(head) {
         if text(&line, "entrypoint").is_some_and(|entry| entry.starts_with("sdk")) {
             return None;
@@ -209,7 +230,10 @@ fn parse(path: &Path, head: &str, tail: &str, updated: u64) -> Option<AgentSessi
         if prompt.is_none() {
             prompt = typed_prompt(&line);
         }
-        slash_command = slash_command.or_else(|| typed_command(&line));
+        match typed_command(&line) {
+            Some(name) if is_switch(&name) => switched = true,
+            found => slash_command = slash_command.or(found),
+        }
     }
     // The latest title of each kind; a name the user gave wins over a
     // generated one, which Claude Code writes right after it.
@@ -232,7 +256,10 @@ fn parse(path: &Path, head: &str, tail: &str, updated: u64) -> Option<AgentSessi
             last_message = Some(time);
         }
     }
-    let title = clean(&custom.or(generated).or(prompt).or(slash_command)?)?;
+    // Where only the model was switched, nothing names it yet: it keeps the
+    // agent's name, and stays found, as which model it uses is read from it.
+    let unnamed = switched.then(|| AgentKind::ClaudeCode.name().to_owned());
+    let title = clean(&custom.or(generated).or(prompt).or(slash_command).or(unnamed)?)?;
     Some(AgentSession {
         agent: AgentKind::ClaudeCode,
         id,
@@ -273,9 +300,15 @@ fn typed_command(line: &Value) -> Option<String> {
     command(line["message"]["content"].as_str()?)
 }
 
-/// The slash command a message runs, like `/model`.
+/// The slash command a message runs, like `/compact`.
 fn command(text: &str) -> Option<String> {
     tag(text, "command-name").map(str::to_owned).filter(|name| name.starts_with('/'))
+}
+
+/// Whether `command` switches the model or its effort, as floon does when
+/// asked to: not something said in the conversation, nor a session's name.
+fn is_switch(command: &str) -> bool {
+    matches!(command, "/model" | "/effort")
 }
 
 /// What a message holds between `<name>` and `</name>`: Claude Code sends
@@ -436,9 +469,23 @@ mod tests {
 
     #[test]
     fn sessions_of_only_commands_are_named_after_them() {
-        let head = r#"{"type":"user","message":{"content":"<command-name>/model</command-name>\n<command-args></command-args>"},"cwd":"/src"}"#;
+        let head = r#"{"type":"user","message":{"content":"<command-name>/init</command-name>\n<command-args></command-args>"},"cwd":"/src"}"#;
         let session = parse(Path::new("/x/a.jsonl"), head, head, 0).unwrap();
-        assert_eq!(session.title, "/model");
+        assert_eq!(session.title, "/init");
+    }
+
+    #[test]
+    fn sessions_whose_model_was_only_switched_keep_the_agents_name() {
+        let line = |command: &str| {
+            format!(
+                r#"{{"type":"user","message":{{"content":"<command-name>{command}</command-name>\n<command-args>x</command-args>"}},"cwd":"/src"}}"#
+            )
+        };
+        let head = [line("/model"), line("/effort")].join("\n");
+        let session = parse(Path::new("/x/a.jsonl"), &head, &head, 0).unwrap();
+        assert_eq!(session.title, "Claude Code");
+        let head = [line("/model"), line("/init")].join("\n");
+        assert_eq!(parse(Path::new("/x/a.jsonl"), &head, &head, 0).unwrap().title, "/init");
     }
 
     #[test]

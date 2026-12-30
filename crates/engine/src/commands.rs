@@ -81,6 +81,8 @@ pub(crate) fn apply(
         | Command::ReadEarlier { .. }
         | Command::ReadImage { .. }
         | Command::ReadWork { .. }
+        | Command::Models { .. }
+        | Command::SetModel { .. }
         | Command::ShowPrompt { .. }
         | Command::StopSeeking { .. }
         | Command::File(_)

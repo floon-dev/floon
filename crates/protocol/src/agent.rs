@@ -79,3 +79,47 @@ impl AgentSessions {
         self.of(project).iter().find(|session| session.agent == agent && session.id == id)
     }
 }
+
+/// The models an agent offers in a session, and the one it uses: what
+/// `agent.models` answers.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AgentModels {
+    /// All the agent offers to this user, in its order.
+    pub models: Vec<ModelChoice>,
+    /// The model and effort the session uses, where floon can tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<ModelInUse>,
+}
+
+/// A model an agent offers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ModelChoice {
+    /// Names it in `agent.set_model`.
+    pub id: String,
+    /// What people call it, e.g. `Opus 5.6`.
+    pub name: String,
+    /// The efforts it takes, from the least; none where it takes no
+    /// choice of effort.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub efforts: Vec<EffortChoice>,
+}
+
+/// How hard a model thinks, as the agent offers it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct EffortChoice {
+    /// Names it in `agent.set_model`, e.g. `xhigh`.
+    pub id: String,
+    /// What people call it, e.g. `Extra high`.
+    pub name: String,
+}
+
+/// The model a session uses, and its effort.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ModelInUse {
+    /// A [`ModelChoice::id`].
+    pub model: String,
+    /// An [`EffortChoice::id`] of it, where it takes one and floon can
+    /// tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+}

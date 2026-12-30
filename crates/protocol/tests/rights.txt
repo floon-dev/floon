@@ -88,12 +88,14 @@ terminal.watch                           yes            | yes   yes   yes
 agent.prompt                             yes            | -     yes   -
 agent.answer                             yes            | -     yes   -
 agent.interrupt                          yes            | -     yes   -
+agent.set_model                          yes            | -     -     -
 agent.show_prompt                        yes            | -     -     -
 agent.stop_seeking                       yes            | -     -     -
 agent.watch                              yes            | yes   yes   -
 agent.read_earlier                       yes            | yes   yes   -
 agent.read_image                         yes            | yes   yes   -
 agent.read_work                          yes            | -     -     -
+agent.models                             yes            | -     -     -
 agent.read_attachment                    yes            | -     -     -
 notifications.set                        yes            | yes   yes   yes
 files.watch                              yes            | -     -     -

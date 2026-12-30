@@ -19,7 +19,7 @@ use std::{
 use protocol::{AgentKind, Content, Conversation, Entry, FileChange, Note, ToolState};
 use serde_json::Value;
 
-use super::{command, config_dir, tag, unpasted};
+use super::{command, config_dir, is_switch, tag, unpasted};
 use crate::{
     agents::changes::{self, Patch},
     agents::transcript::{
@@ -436,8 +436,10 @@ pub(super) fn user(line: &Value) -> Option<Content> {
         return Some(Content::Note { note: Note::Interrupted, text: None });
     }
     let text = if text.starts_with('<') {
-        // A command, or the output Claude Code shows of one.
+        // A command, or the output Claude Code shows of one; a switch of the
+        // model is shown by it, not as a prompt.
         command(text)
+            .filter(|name| !is_switch(name))
             .map(|name| match tag(text, "command-args").map(str::trim) {
                 Some(args) if !args.is_empty() => format!("{name} {args}"),
                 _ => name,
@@ -778,9 +780,9 @@ mod tests {
             prompt(
                 "p1",
                 None,
-                "<command-name>/model</command-name>\n<command-args>opus</command-args>",
+                "<command-name>/review</command-name>\n<command-args>42</command-args>",
             ),
-            prompt("p2", Some("p1"), "<local-command-stdout>Set model</local-command-stdout>"),
+            prompt("p2", Some("p1"), "<local-command-stdout>Reviewed</local-command-stdout>"),
             line(
                 "p3",
                 Some("p2"),
@@ -797,8 +799,26 @@ mod tests {
         let walk = chain(&lines).walk();
         assert_eq!(
             kinds(&walk.entries),
-            ["prompt /model opus", "Interrupted", "prompt !git status"]
+            ["prompt /review 42", "Interrupted", "prompt !git status"]
         );
+    }
+
+    #[test]
+    fn switching_the_model_is_not_a_prompt() {
+        let lines = [
+            prompt(
+                "p1",
+                None,
+                "<command-name>/model</command-name>\n<command-args>haiku</command-args>",
+            ),
+            prompt(
+                "p2",
+                Some("p1"),
+                "<command-name>/effort</command-name>\n<command-args>low</command-args>",
+            ),
+            prompt("p3", Some("p2"), "Run the tests"),
+        ];
+        assert_eq!(kinds(&chain(&lines).walk().entries), ["prompt Run the tests"]);
     }
 
     #[test]

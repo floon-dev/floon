@@ -235,6 +235,7 @@ impl Serialize for Answer {
             Self::Earlier(earlier) => earlier.serialize(serializer),
             Self::Image(image) => image.serialize(serializer),
             Self::Work(work) => work.serialize(serializer),
+            Self::Models(models) => models.serialize(serializer),
             Self::File(file) => file.serialize(serializer),
             Self::Invited(invited) => invited.serialize(serializer),
             Self::PluginAdded(added) => added.serialize(serializer),

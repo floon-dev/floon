@@ -9,6 +9,7 @@
 //! the steps of each in `brain/<id>/.system_generated/logs/transcript.jsonl`,
 //! a JSON Lines file. `agy --conversation <id>` continues one.
 
+mod models;
 mod prompts;
 mod saved;
 mod work;
@@ -19,13 +20,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use protocol::{AgentKind, AgentSession, Content, Entry, Note, ToolState};
+use protocol::{AgentKind, AgentSession, Content, Entry, ModelInUse, Note, ToolState};
 use serde_json::Value;
 
 use super::{
     Agent, Form, FormKeys, Snapshot, Transcript,
     form::{self, FormQuestion},
-    option_value,
+    models::{Catalog, InUse, Switch},
+    option_value, search_path,
     steps::{Lines, Steps, StepsTranscript},
     transcript::{self, Image, capped, excerpt},
     work::{LinesReader, WorkReader},
@@ -86,6 +88,30 @@ impl Agent for Antigravity {
         path.is_file().then(|| {
             Box::new(LinesReader::<work::Lines>::new(path, Vec::new)) as Box<dyn WorkReader>
         })
+    }
+
+    fn models(&self, _cwd: &Path) -> io::Result<Option<Catalog>> {
+        let Some(program) = super::program_path("agy") else { return Ok(None) };
+        models::catalog(&program, &search_path::get(), &home_dir()?).map(Some)
+    }
+
+    fn model_in_use(&self, id: &str, catalog: &Catalog) -> InUse {
+        let Some(home) = home() else { return InUse::default() };
+        let path = home.join("brain").join(id).join(".system_generated/logs/transcript.jsonl");
+        models::in_use(&path, catalog)
+    }
+
+    fn switch_model(
+        &self,
+        _session: Option<&str>,
+        to: &ModelInUse,
+        _from: Option<&ModelInUse>,
+    ) -> Option<Switch> {
+        Some(models::switch(to))
+    }
+
+    fn effort_rereads(&self) -> bool {
+        true
     }
 
     fn form(&self, id: &str) -> Option<Form> {

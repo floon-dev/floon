@@ -7,6 +7,7 @@
 //! `codex resume <id>` continues one.
 
 mod conversation;
+mod models;
 mod prompts;
 mod saved;
 mod work;
@@ -16,7 +17,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use protocol::{AgentKind, AgentSession};
+use protocol::{AgentKind, AgentSession, ModelInUse};
 use serde_json::Value;
 use term::{KeyCode, KeyInput, Modifiers};
 
@@ -24,6 +25,8 @@ use self::conversation::{Rollout, reply_answers};
 use super::{
     Agent, Form, FormKeys, Snapshot, Transcript,
     form::{self, FormQuestion, Opener},
+    models::{Catalog, InUse, Switch},
+    search_path,
     steps::{Lines, StepsTranscript},
     work::{LinesReader, WorkReader},
 };
@@ -93,6 +96,25 @@ impl Agent for Codex {
                 .inspect_err(|err| tracing::debug!(%err, "cannot read the helpers of Codex"))
                 .unwrap_or_default()
         })))
+    }
+
+    fn models(&self, _cwd: &Path) -> io::Result<Option<Catalog>> {
+        let program = super::program_path("codex");
+        models::catalog(program.as_deref(), &search_path::get(), &home_dir()?).map(Some)
+    }
+
+    fn model_in_use(&self, id: &str, catalog: &Catalog) -> InUse {
+        let database = home().and_then(|home| database(&home));
+        database.map_or_else(InUse::default, |database| models::in_use(&database, id, catalog))
+    }
+
+    fn switch_model(
+        &self,
+        _session: Option<&str>,
+        to: &ModelInUse,
+        from: Option<&ModelInUse>,
+    ) -> Option<Switch> {
+        Some(models::switch(to, from))
     }
 
     fn form(&self, id: &str) -> Option<Form> {

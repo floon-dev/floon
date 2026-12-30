@@ -369,13 +369,15 @@ impl Command {
             | Self::ReadEarlier { .. }
             | Self::ReadImage { .. }
             | Self::ReadWork { .. }
+            | Self::Models { .. }
             | Self::ShowPrompt { .. }
             | Self::StopSeeking { .. }
             | Self::ReadAttachment { .. } => Right::AgentsRead,
             Self::SetNotifications { .. }
             | Self::Prompt { .. }
             | Self::Answer { .. }
-            | Self::Interrupt { .. } => Right::Agents,
+            | Self::Interrupt { .. }
+            | Self::SetModel { .. } => Right::Agents,
             Self::WatchFolders { .. } | Self::FindFiles { .. } => Right::FilesRead,
             Self::File(_) => Right::Files,
             Self::Disk(_) => Right::Disk,

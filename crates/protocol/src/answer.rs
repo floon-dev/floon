@@ -7,8 +7,8 @@ use model::{PaneId, ProjectId, TabId};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AskId, DatabaseReply, DiskReply, Entry, Fetched, Found, GitReply, InviteId, PluginAdded,
-    PluginAnswered, PluginLog, PluginRan, PluginsFound, SessionWork, Topic,
+    AgentModels, AskId, DatabaseReply, DiskReply, Entry, Fetched, Found, GitReply, InviteId,
+    PluginAdded, PluginAnswered, PluginLog, PluginRan, PluginsFound, SessionWork, Topic,
 };
 
 /// The answer to a request.
@@ -27,6 +27,7 @@ pub enum Answer {
     Earlier(Earlier),
     Image(ImageData),
     Work(Arc<SessionWork>),
+    Models(AgentModels),
     File(FileData),
     Invited(Invited),
     PluginAdded(PluginAdded),
@@ -216,7 +217,8 @@ codes! {
     DatabaseFailed = -32040,
     /// The SSH server is not known yet: `data` has its key, to trust it.
     UnknownHost = -32041,
-    /// It destroys data, or runs in production: to be sent again with `confirmed`.
+    /// It destroys data, runs in production or costs more: to be sent again
+    /// with `confirmed`.
     NeedsConfirmation = -32042,
     /// The transaction ended before.
     TransactionOver = -32043,

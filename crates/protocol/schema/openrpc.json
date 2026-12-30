@@ -110,7 +110,7 @@
         "data": {
           "kind": "needs_confirmation"
         },
-        "message": "It destroys data, or runs in production: to be sent again with `confirmed`."
+        "message": "It destroys data, runs in production or costs more: to be sent again with `confirmed`."
       },
       "no_agent": {
         "code": -32020,
@@ -379,6 +379,33 @@
           "open_code"
         ],
         "type": "string"
+      },
+      "AgentModels": {
+        "description": "The models an agent offers in a session, and the one it uses: what\n`agent.models` answers.",
+        "properties": {
+          "current": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelInUse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The model and effort the session uses, where floon can tell."
+          },
+          "models": {
+            "description": "All the agent offers to this user, in its order.",
+            "items": {
+              "$ref": "#/components/schemas/ModelChoice"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "models"
+        ],
+        "type": "object"
       },
       "AgentSession": {
         "description": "A session an agent saved, which can be continued.",
@@ -2219,6 +2246,71 @@
                 },
                 "required": [
                   "pane"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "method",
+              "params"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The models the agent in a pane offers, with their efforts, and the\none its session uses. The agent may take a few seconds to tell.",
+            "properties": {
+              "method": {
+                "const": "agent.models",
+                "type": "string"
+              },
+              "params": {
+                "properties": {
+                  "pane": {
+                    "$ref": "#/components/schemas/PaneId"
+                  }
+                },
+                "required": [
+                  "pane"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "method",
+              "params"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Has the agent in a pane go on with `model` and `effort`, ones of\n`agent.models`, as the user would choose them there. Where the agent\nwould read the whole conversation again for it, slower and with more\ntokens, it is refused with `needs_confirmation` until sent again\nwith `confirmed`. Some agents keep the choice for their new sessions\ntoo.",
+            "properties": {
+              "method": {
+                "const": "agent.set_model",
+                "type": "string"
+              },
+              "params": {
+                "properties": {
+                  "confirmed": {
+                    "description": "The user knows that the conversation is read again.",
+                    "type": "boolean"
+                  },
+                  "effort": {
+                    "description": "The effort; without it, the agent's own for the model.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "pane": {
+                    "$ref": "#/components/schemas/PaneId"
+                  }
+                },
+                "required": [
+                  "pane",
+                  "model"
                 ],
                 "type": "object"
               }
@@ -4797,6 +4889,24 @@
         ],
         "type": "object"
       },
+      "EffortChoice": {
+        "description": "How hard a model thinks, as the agent offers it.",
+        "properties": {
+          "id": {
+            "description": "Names it in `agent.set_model`, e.g. `xhigh`.",
+            "type": "string"
+          },
+          "name": {
+            "description": "What people call it, e.g. `Extra high`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
       "Entry": {
         "description": "One thing said or done in a conversation.",
         "oneOf": [
@@ -5065,7 +5175,7 @@
           },
           {
             "const": "needs_confirmation",
-            "description": "It destroys data, or runs in production: to be sent again with `confirmed`.",
+            "description": "It destroys data, runs in production or costs more: to be sent again\nwith `confirmed`.",
             "type": "string"
           },
           {
@@ -6722,6 +6832,51 @@
             "type": "object"
           }
         ]
+      },
+      "ModelChoice": {
+        "description": "A model an agent offers.",
+        "properties": {
+          "efforts": {
+            "description": "The efforts it takes, from the least; none where it takes no\nchoice of effort.",
+            "items": {
+              "$ref": "#/components/schemas/EffortChoice"
+            },
+            "type": "array"
+          },
+          "id": {
+            "description": "Names it in `agent.set_model`.",
+            "type": "string"
+          },
+          "name": {
+            "description": "What people call it, e.g. `Opus 5.6`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "ModelInUse": {
+        "description": "The model a session uses, and its effort.",
+        "properties": {
+          "effort": {
+            "description": "An `EffortChoice.id` of it, where it takes one and floon can\ntell.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "description": "A `ModelChoice.id`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model"
+        ],
+        "type": "object"
       },
       "Modifiers": {
         "items": {
@@ -14168,7 +14323,7 @@
       "name": "MIT"
     },
     "title": "floon",
-    "version": "3.7.0"
+    "version": "3.8.0"
   },
   "methods": [
     {
@@ -17293,6 +17448,68 @@
       "x-right": "agents"
     },
     {
+      "description": "Has the agent in a pane go on with `model` and `effort`, ones of `agent.models`, as the user would choose them there. Where the agent would read the whole conversation again for it, slower and with more tokens, it is refused with `needs_confirmation` until sent again with `confirmed`. Some agents keep the choice for their new sessions too.",
+      "errors": [
+        {
+          "$ref": "#/components/errors/no_agent"
+        },
+        {
+          "$ref": "#/components/errors/not_found"
+        },
+        {
+          "$ref": "#/components/errors/needs_confirmation"
+        },
+        {
+          "$ref": "#/components/errors/cannot_start"
+        }
+      ],
+      "name": "agent.set_model",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "model",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "pane",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/PaneId"
+          }
+        },
+        {
+          "description": "The user knows that the conversation is read again.",
+          "name": "confirmed",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          }
+        },
+        {
+          "description": "The effort; without it, the agent's own for the model.",
+          "name": "effort",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/Done"
+        }
+      },
+      "summary": "Has the agent in a pane go on with `model` and `effort`, ones of `agent.models`, as the user would choose them there.",
+      "x-right": "agents"
+    },
+    {
       "description": "Scrolls the terminal of the agent in a pane so that one of the user's prompts is at its top, or as far up as it goes, and answers once it shows. Not found when the terminal has no such prompt (any more).",
       "errors": [
         {
@@ -17511,6 +17728,36 @@
         }
       },
       "summary": "Reads what the agent did in a saved session of `project`, one of `agent.sessions`: when it worked, with which tokens, and what was committed meanwhile.",
+      "x-right": "agents.read"
+    },
+    {
+      "description": "The models the agent in a pane offers, with their efforts, and the one its session uses. The agent may take a few seconds to tell.",
+      "errors": [
+        {
+          "$ref": "#/components/errors/no_agent"
+        },
+        {
+          "$ref": "#/components/errors/cannot_start"
+        }
+      ],
+      "name": "agent.models",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "pane",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/PaneId"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/AgentModels"
+        }
+      },
+      "summary": "The models the agent in a pane offers, with their efforts, and the one its session uses.",
       "x-right": "agents.read"
     },
     {

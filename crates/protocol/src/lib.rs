@@ -46,7 +46,10 @@ mod work;
 
 pub use account::{AccountFetch, AccountRequest, Fetched};
 pub use activity::{Activity, AgentActivity, AgentState, PaneActivity, Question, QuestionPart};
-pub use agent::{AgentKind, AgentSession, AgentSessions, Launch};
+pub use agent::{
+    AgentKind, AgentModels, AgentSession, AgentSessions, EffortChoice, Launch, ModelChoice,
+    ModelInUse,
+};
 pub use answer::{
     Answer, Earlier, ErrorCode, Failure, FileData, ImageData, Invited, Opened, Subscribed,
 };

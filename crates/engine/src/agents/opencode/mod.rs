@@ -11,6 +11,7 @@
 //! conversations are there too ([`conversation`]).
 
 mod conversation;
+mod models;
 mod prompts;
 mod saved;
 mod work;
@@ -20,14 +21,17 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use protocol::{AgentKind, AgentSession};
+use protocol::{AgentKind, AgentSession, ModelInUse};
 use rusqlite::OptionalExtension;
 use serde_json::Value;
 
 use self::conversation::{Messages, Session};
 use super::{
-    Agent, Form, FormKeys, Snapshot, Transcript, form, option_value, program_path, search_path,
-    steps::StepsTranscript, work::WorkReader,
+    Agent, Form, FormKeys, Snapshot, Transcript, form,
+    models::{Catalog, InUse, Switch},
+    option_value, program_path, search_path,
+    steps::StepsTranscript,
+    work::WorkReader,
 };
 use crate::history::{SessionFiles, clean, folder_list, open_database};
 
@@ -81,6 +85,24 @@ impl Agent for OpenCode {
     fn work(&self, id: &str) -> Option<Box<dyn WorkReader>> {
         let database = database().filter(|database| database.is_file())?;
         Some(Box::new(work::Reader::new(database, id)))
+    }
+
+    fn models(&self, cwd: &Path) -> io::Result<Option<Catalog>> {
+        let Some(program) = program_path("opencode") else { return Ok(None) };
+        models::catalog(&program, &search_path::get(), cwd).map(Some)
+    }
+
+    fn model_in_use(&self, id: &str, catalog: &Catalog) -> InUse {
+        database().map_or_else(InUse::default, |database| models::in_use(&database, id, catalog))
+    }
+
+    fn switch_model(
+        &self,
+        session: Option<&str>,
+        to: &ModelInUse,
+        _from: Option<&ModelInUse>,
+    ) -> Option<Switch> {
+        models::switch(session?, to)
     }
 
     fn form(&self, id: &str) -> Option<Form> {

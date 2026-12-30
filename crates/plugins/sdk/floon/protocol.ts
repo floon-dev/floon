@@ -806,6 +806,19 @@ export interface Methods {
     pane: PaneId;
   }; result: Done };
   /**
+   * Has the agent in a pane go on with `model` and `effort`, ones of `agent.models`, as the user would choose them there. Where the agent would read the whole conversation again for it, slower and with more tokens, it is refused with `needs_confirmation` until sent again with `confirmed`. Some agents keep the choice for their new sessions too.
+   * Needs the right `agents`.
+   * Fails with `no_agent`, `not_found`, `needs_confirmation`, `cannot_start`.
+   */
+  "agent.set_model": { params: {
+    /** The user knows that the conversation is read again. */
+    confirmed?: boolean;
+    /** The effort; without it, the agent's own for the model. */
+    effort?: string | null;
+    model: string;
+    pane: PaneId;
+  }; result: Done };
+  /**
    * Scrolls the terminal of the agent in a pane so that one of the user's prompts is at its top, or as far up as it goes, and answers once it shows. Not found when the terminal has no such prompt (any more).
    * Needs the right `agents.read`.
    * Fails with `not_found`, `no_agent`.
@@ -860,6 +873,14 @@ export interface Methods {
     project: ProjectId;
     session: string;
   }; result: SessionWork };
+  /**
+   * The models the agent in a pane offers, with their efforts, and the one its session uses. The agent may take a few seconds to tell.
+   * Needs the right `agents.read`.
+   * Fails with `no_agent`, `cannot_start`.
+   */
+  "agent.models": { params: {
+    pane: PaneId;
+  }; result: AgentModels };
   /**
    * Reads a file that came with a prompt, a `PromptFile.id`. Only from paired devices, and only while floon keeps it.
    * Needs the right `agents.read`.
@@ -1718,6 +1739,17 @@ export type AgentActivity = {
  */
 export type AgentKind = "claude_code" | "codex" | "antigravity" | "open_code";
 
+/**
+ * The models an agent offers in a session, and the one it uses: what
+ * `agent.models` answers.
+ */
+export type AgentModels = {
+  /** The model and effort the session uses, where floon can tell. */
+  current?: ModelInUse | null;
+  /** All the agent offers to this user, in its order. */
+  models: Array<ModelChoice>;
+};
+
 /** A session an agent saved, which can be continued. */
 export type AgentSession = {
   agent: AgentKind;
@@ -2193,6 +2225,21 @@ export type Command = {
 } | {
   method: "agent.interrupt";
   params: {
+    pane: PaneId;
+  };
+} | {
+  method: "agent.models";
+  params: {
+    pane: PaneId;
+  };
+} | {
+  method: "agent.set_model";
+  params: {
+    /** The user knows that the conversation is read again. */
+    confirmed?: boolean;
+    /** The effort; without it, the agent's own for the model. */
+    effort?: string | null;
+    model: string;
     pane: PaneId;
   };
 } | {
@@ -2852,6 +2899,14 @@ export type Edits = {
   updates: Array<[Array<[string, string]>, Array<Set>]>;
 };
 
+/** How hard a model thinks, as the agent offers it. */
+export type EffortChoice = {
+  /** Names it in `agent.set_model`, e.g. `xhigh`. */
+  id: string;
+  /** What people call it, e.g. `Extra high`. */
+  name: string;
+};
+
 /** One thing said or done in a conversation. */
 export type Entry = {
   /** When, in milliseconds since 1970, where the agent records it. */
@@ -3369,6 +3424,30 @@ export type Managed = {
 } | {
   by: "package_manager";
   name: string;
+};
+
+/** A model an agent offers. */
+export type ModelChoice = {
+  /**
+   * The efforts it takes, from the least; none where it takes no
+   * choice of effort.
+   */
+  efforts?: Array<EffortChoice>;
+  /** Names it in `agent.set_model`. */
+  id: string;
+  /** What people call it, e.g. `Opus 5.6`. */
+  name: string;
+};
+
+/** The model a session uses, and its effort. */
+export type ModelInUse = {
+  /**
+   * An `EffortChoice.id` of it, where it takes one and floon can
+   * tell.
+   */
+  effort?: string | null;
+  /** A `ModelChoice.id`. */
+  model: string;
 };
 
 export type Modifiers = Array<"shift" | "alt" | "ctrl" | "super">;

@@ -241,6 +241,27 @@ pub enum Command {
     /// Stops the turn of the agent in a pane, as the user would.
     #[serde(rename = "agent.interrupt")]
     Interrupt { pane: PaneId },
+    /// The models the agent in a pane offers, with their efforts, and the
+    /// one its session uses. The agent may take a few seconds to tell.
+    #[serde(rename = "agent.models")]
+    Models { pane: PaneId },
+    /// Has the agent in a pane go on with `model` and `effort`, ones of
+    /// `agent.models`, as the user would choose them there. Where the agent
+    /// would read the whole conversation again for it, slower and with more
+    /// tokens, it is refused with `needs_confirmation` until sent again
+    /// with `confirmed`. Some agents keep the choice for their new sessions
+    /// too.
+    #[serde(rename = "agent.set_model")]
+    SetModel {
+        pane: PaneId,
+        model: String,
+        /// The effort; without it, the agent's own for the model.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
+        /// The user knows that the conversation is read again.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        confirmed: bool,
+    },
     /// Opens an invite to join `pane`, for
     /// [`INVITE_FOR`](crate::INVITE_FOR), or keeps the open one that long
     /// again. Its link comes with `sharing.changed`. Only a pane
@@ -583,6 +604,8 @@ impl Command {
             | Self::Prompt { pane, .. }
             | Self::Answer { pane, .. }
             | Self::Interrupt { pane }
+            | Self::Models { pane }
+            | Self::SetModel { pane, .. }
             | Self::ShowPrompt { pane, .. }
             | Self::StopSeeking { pane }
             | Self::SetSync { pane, .. }

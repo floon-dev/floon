@@ -114,6 +114,10 @@ subscription. Each call names all it watches from then on:
 - **`agent.read_work`** says when the agent of a saved session worked, with
   which tokens, and which commits that led to ([how](../design/work.md)).
   Ask again once the session's `updated` changed.
+- **`agent.models`** has the models and efforts the agent in a pane offers,
+  and the one it goes on with; `agent.set_model` switches them. Where the
+  agent would read the whole conversation again, it fails with
+  `needs_confirmation` and the message to show, until sent `confirmed`.
 
 ## Screens
 

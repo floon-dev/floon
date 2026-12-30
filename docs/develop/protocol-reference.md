@@ -1,6 +1,6 @@
 # Protocol reference
 
-Every method and event of version 3, revision 7. [protocol.md](protocol.md) says how they are used. Generated from the code: do not edit.
+Every method and event of version 3, revision 8. [protocol.md](protocol.md) says how they are used. Generated from the code: do not edit.
 
 The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrpc.json), which also describes all of this for programs ([OpenRPC](https://open-rpc.org)).
 
@@ -94,12 +94,14 @@ The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrp
 | [`agent.prompt`](#agentprompt) | Writes a prompt to the agent in a pane and sends it off, as that agent takes one. |
 | [`agent.answer`](#agentanswer) | Answers the question the agent in a pane asks. |
 | [`agent.interrupt`](#agentinterrupt) | Stops the turn of the agent in a pane, as the user would. |
+| [`agent.set_model`](#agentset_model) | Has the agent in a pane go on with `model` and `effort`, ones of `agent.models`, as the user would choose them there. |
 | [`agent.show_prompt`](#agentshow_prompt) | Scrolls the terminal of the agent in a pane so that one of the user's prompts is at its top, or as far up as it goes, and answers once it shows. |
 | [`agent.stop_seeking`](#agentstop_seeking) | Ends what `agent.show_prompt` began in a pane while it takes long, as `seeking` on its screen says: the terminal goes to its end. |
 | [`agent.watch`](#agentwatch) | The panes whose agents' conversations the sender shows: the engine sends each now and whenever it goes on, in `agent.conversation`, and stops for those not named any more. |
 | [`agent.read_earlier`](#agentread_earlier) | Reads the entries of the conversation in `pane` that came before the entry `before`, as many as floon sends at once. |
 | [`agent.read_image`](#agentread_image) | Reads image `index` of what the tool call `tool` returned, as the agent saw it (a screenshot it took, a picture it opened). |
 | [`agent.read_work`](#agentread_work) | Reads what the agent did in a saved session of `project`, one of `agent.sessions`: when it worked, with which tokens, and what was committed meanwhile. |
+| [`agent.models`](#agentmodels) | The models the agent in a pane offers, with their efforts, and the one its session uses. |
 | [`agent.read_attachment`](#agentread_attachment) | Reads a file that came with a prompt, a `PromptFile.id`. |
 | [`notifications.set`](#notificationsset) | How floon reaches a paired device while its app is not open: said on connecting and whenever the app goes to the background or comes back. |
 | [`files.watch`](#fileswatch) | The folders whose entries the sender shows: the engine lists them now and again whenever they change, in `files.folder`, and stops watching those not named any more. |
@@ -226,7 +228,7 @@ The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrp
 | `invalid_params` | -32602 | The parameters are not the method's. |
 | `invalid_request` | -32600 | The message is JSON, but no request. |
 | `method_not_found` | -32601 | There is no such method. |
-| `needs_confirmation` | -32042 | It destroys data, or runs in production: to be sent again with `confirmed`. |
+| `needs_confirmation` | -32042 | It destroys data, runs in production or costs more: to be sent again with `confirmed`. |
 | `no_agent` | -32020 | No agent runs in the pane. |
 | `not_a_folder` | -32010 | A folder named is not one. |
 | `not_allowed` | -32003 | The client may not do this. |
@@ -1182,6 +1184,19 @@ Stops the turn of the agent in a pane, as the user would.
 
 Result: `{}` · Right: `agents` · Errors: `no_agent`
 
+### `agent.set_model`
+
+Has the agent in a pane go on with `model` and `effort`, ones of `agent.models`, as the user would choose them there. Where the agent would read the whole conversation again for it, slower and with more tokens, it is refused with `needs_confirmation` until sent again with `confirmed`. Some agents keep the choice for their new sessions too.
+
+| Parameter | Type | |
+|---|---|---|
+| `model` | string | |
+| `pane` | PaneId | |
+| `confirmed` (optional) | boolean | The user knows that the conversation is read again. |
+| `effort` (optional) | string or null | The effort; without it, the agent's own for the model. |
+
+Result: `{}` · Right: `agents` · Errors: `no_agent`, `not_found`, `needs_confirmation`, `cannot_start`
+
 ### `agent.show_prompt`
 
 Scrolls the terminal of the agent in a pane so that one of the user's prompts is at its top, or as far up as it goes, and answers once it shows. Not found when the terminal has no such prompt (any more).
@@ -1249,6 +1264,16 @@ Reads what the agent did in a saved session of `project`, one of `agent.sessions
 | `session` | string | |
 
 Result: SessionWork · Right: `agents.read` · Errors: `not_found`
+
+### `agent.models`
+
+The models the agent in a pane offers, with their efforts, and the one its session uses. The agent may take a few seconds to tell.
+
+| Parameter | Type | |
+|---|---|---|
+| `pane` | PaneId | |
+
+Result: AgentModels · Right: `agents.read` · Errors: `no_agent`, `cannot_start`
 
 ### `agent.read_attachment`
 

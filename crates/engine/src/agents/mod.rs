@@ -23,6 +23,7 @@ mod claude;
 mod codex;
 mod form;
 mod headings;
+pub(crate) mod models;
 mod opencode;
 mod prompts;
 mod question;
@@ -40,7 +41,7 @@ use std::{
 };
 
 use model::PaneId;
-use protocol::{AgentKind, AgentSession, AgentState, shell};
+use protocol::{AgentKind, AgentSession, AgentState, ModelInUse, shell};
 use term::{KeyCode, KeyInput, Modifiers, ProgramStatus};
 
 pub(crate) use self::{
@@ -125,6 +126,35 @@ pub(crate) trait Agent: Sync {
 
     /// How its prompts show in a terminal, and how it goes to one.
     fn prompts(&self) -> &'static dyn term::Prompts;
+
+    /// The models it offers in `cwd`, with their efforts; `None` where
+    /// floon cannot tell. May run its program: called from a background
+    /// worker.
+    fn models(&self, _cwd: &Path) -> io::Result<Option<models::Catalog>> {
+        Ok(None)
+    }
+
+    /// What the record of session `id` says of its model. Reads the file
+    /// system: called from a background worker.
+    fn model_in_use(&self, _id: &str, _catalog: &models::Catalog) -> models::InUse {
+        models::InUse::default()
+    }
+
+    /// How its session `session` goes on with `to` instead of `from`.
+    fn switch_model(
+        &self,
+        _session: Option<&str>,
+        _to: &ModelInUse,
+        _from: Option<&ModelInUse>,
+    ) -> Option<models::Switch> {
+        None
+    }
+
+    /// Another effort has it read the conversation again too, as each is a
+    /// model of its own.
+    fn effort_rereads(&self) -> bool {
+        false
+    }
 
     /// The key that stops its turn.
     fn interrupt(&self) -> KeyInput {
@@ -252,6 +282,17 @@ pub(crate) fn transcript(agent: AgentKind, id: &str) -> Option<Box<dyn Transcrip
     is_plain(id).then(|| of(agent).transcript(id)).flatten()
 }
 
+/// What the record of `agent`'s session `id` says of its model.
+pub(crate) fn model_in_use(agent: AgentKind, id: &str, catalog: &models::Catalog) -> models::InUse {
+    if is_plain(id) { of(agent).model_in_use(id, catalog) } else { models::InUse::default() }
+}
+
+/// The folders agents' programs are found in: the `PATH` of the user's
+/// shell.
+pub(crate) fn search_path() -> std::ffi::OsString {
+    search_path::get()
+}
+
 /// Reads what `agent` did in its session `id`; `None` if there is no record
 /// of it, or the id is not plain enough to name a file.
 pub(crate) fn work(agent: AgentKind, id: &str) -> Option<Box<dyn WorkReader>> {
@@ -284,7 +325,7 @@ pub(crate) fn portable(snapshot: Snapshot) -> Snapshot {
 }
 
 /// Where `program` is on the `PATH` of the user's shell.
-fn program_path(program: &str) -> Option<PathBuf> {
+pub(crate) fn program_path(program: &str) -> Option<PathBuf> {
     std::env::split_paths(&search_path::get())
         .map(|dir| dir.join(program))
         .find(|path| path.is_file())

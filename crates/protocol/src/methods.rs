@@ -5,9 +5,9 @@
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 
 use crate::{
-    Answer, Branches, Described, Earlier, ErrorCode, Fetched, FileData, FileDiff, Found, History,
-    ImageData, Invited, Opened, PluginAdded, PluginAnswered, PluginLog, PluginRan, PluginsFound,
-    SessionWork, Subscribed,
+    AgentModels, Answer, Branches, Described, Earlier, ErrorCode, Fetched, FileData, FileDiff,
+    Found, History, ImageData, Invited, Opened, PluginAdded, PluginAnswered, PluginLog, PluginRan,
+    PluginsFound, SessionWork, Subscribed,
     database::{
         DatabaseColumns, DatabaseConnections, DatabaseConsole, DatabaseCount, DatabaseEdited,
         DatabaseEdits, DatabaseRan, DatabaseRows, DatabaseSaved, DatabaseSettings,
@@ -109,6 +109,7 @@ methods! {
     "agent.prompt" [NoAgent, CannotChangeFile],
     "agent.answer" [NoAgent, QuestionGone, NotFound],
     "agent.interrupt" [NoAgent],
+    "agent.set_model" [NoAgent, NotFound, NeedsConfirmation, CannotStart],
     "agent.show_prompt" [NotFound, NoAgent],
     "agent.stop_seeking" [NoAgent],
     "agent.watch",
@@ -174,6 +175,9 @@ methods! {
 
     SessionWork => |work| Answer::Work(work.into());
     "agent.read_work" [NotFound],
+
+    AgentModels => Answer::Models;
+    "agent.models" [NoAgent, CannotStart],
 
     FileData => Answer::File;
     "agent.read_attachment" [NotFound],
