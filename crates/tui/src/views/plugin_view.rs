@@ -81,6 +81,8 @@ const OUTPUT: u16 = SIGN + LEVEL;
 const MOST_BROKEN: usize = 20;
 /// Widest a detail is that always stays beside its title, such as a time.
 const SHORT_DETAIL: u16 = 8;
+/// Between the parts of a detail.
+const PART: &str = " · ";
 /// Columns between a table's columns, and the fewest one shrinks to.
 const GAP: u16 = 2;
 const MIN_COLUMN: u16 = 6;
@@ -251,6 +253,9 @@ pub struct PluginViewer {
     /// Whether some of it opens and closes: what stands at the right then
     /// lines up with what is within the frames.
     folds: bool,
+    /// How many parts of their details all headings that open and close have
+    /// room for: what one of them does not tell, none does.
+    parts: usize,
     /// The title of the card that shows all of its text.
     whole: Option<String>,
     /// The widths of each table's columns, by its block; of a list those of its
@@ -677,6 +682,7 @@ impl PluginViewer {
         (self.lines, self.stops) = (layout.lines, layout.stops);
         (self.cards, self.columns) = (layout.cards, layout.columns);
         (self.sections, self.folds) = (layout.sections, layout.folds);
+        self.parts = layout.parts.unwrap_or(usize::MAX);
         self.field = self.lines.iter().find_map(|line| match line {
             Line::Search { stop, .. } => Some(*stop),
             _ => None,
@@ -855,8 +861,10 @@ fn moves(content: &PluginContent) -> bool {
 #[derive(Clone, Copy)]
 struct Fit {
     width: u16,
-    /// Where a row at the top level starts, before its arrow.
+    /// Where a row at `level` starts, before its arrow: at the top one, or at
+    /// that of what is in a card.
     x: u16,
+    level: u8,
     /// In a tree every row has room for an arrow, so that signs line up.
     arrow: u16,
     /// The widest amount, and the room kept for one beside a row without.
@@ -877,7 +885,7 @@ impl Fit {
     }
 
     fn start(&self, row: &PluginRow) -> u16 {
-        self.x + LEVEL * u16::from(row.level) + self.arrow
+        self.x + LEVEL * u16::from(row.level.saturating_sub(self.level)) + self.arrow
     }
 
     /// What the detail and the amount of `row` take beside its title.
@@ -919,6 +927,18 @@ fn opens(block: &PluginBlock) -> bool {
     matches!(block, PluginBlock::Heading { level: 0, expanded: Some(true), .. })
 }
 
+/// What a heading takes before its detail, with the gap after it.
+fn heading_name(text: &str, has_dot: bool) -> u16 {
+    text_width(text) + if has_dot { text_width(LIVE) } else { 0 } + GAP
+}
+
+/// How many of the parts of `detail` there is `room` for; one at least, which
+/// is cut.
+fn parts_in(detail: &str, room: u16) -> usize {
+    let told = whole_parts(detail, room.into());
+    if text_width(told) > room { 1 } else { told.split(PART).count() }
+}
+
 /// Laying blocks out.
 #[derive(Default)]
 struct Layout<'a> {
@@ -931,6 +951,8 @@ struct Layout<'a> {
     /// Where the frame began that is not at its end yet.
     section: Option<usize>,
     folds: bool,
+    /// How many parts of their details all that open and close have room for.
+    parts: Option<usize>,
     /// The widest amount of all lists: what stands before them ends in the same
     /// column in each.
     amounts: u16,
@@ -979,13 +1001,19 @@ impl<'a> Layout<'a> {
         let Some(from) = self.section.take() else { return false };
         self.lines.push(Line::End);
         self.sections.push(from..self.lines.len());
-        self.width += 2 * plugin_section::FRAME;
+        self.width += 2 * plugin_section::AROUND;
         true
     }
 
     fn add(&mut self, index: usize, block: &PluginBlock) {
         match block {
-            PluginBlock::Heading { text, expanded, level, action, .. } => {
+            PluginBlock::Heading { text, expanded, level, action, detail, status, .. } => {
+                if let (Some(_), 0, Some(detail)) = (expanded, *level, detail) {
+                    let name = SIGN + LEVEL + heading_name(text, status.is_some());
+                    let after = SIGN + plugin_section::AROUND;
+                    let fits = parts_in(detail, self.width.saturating_sub(name + after));
+                    self.parts = Some(self.parts.map_or(fits, |parts| parts.min(fits)));
+                }
                 self.heading(index, text, (*expanded, *level), action.as_ref());
             }
             PluginBlock::Text { text, tone } => self.text(text, *tone),
@@ -1085,27 +1113,30 @@ impl<'a> Layout<'a> {
             self.stops[stop].expanded = expanded;
         }
         self.folds |= folds;
-        // The frame stands where there is a gap elsewhere.
-        let x = LEVEL * u16::from(level) + if self.section.is_some() { 0 } else { SIGN };
+        // In a frame, its parts start where its name does.
+        let deeper = level.saturating_sub(self.section.is_some().into());
+        let x = SIGN + LEVEL * u16::from(deeper);
         if folds && expanded == Some(true) {
             self.section = Some(self.lines.len());
-            self.width = self.width.saturating_sub(2 * plugin_section::FRAME);
+            self.width = self.width.saturating_sub(2 * plugin_section::AROUND);
         }
         self.lines.push(Line::Heading { block, stop, x });
     }
 
     fn rows(&mut self, block: usize, rows: &[PluginRow]) {
-        // In a frame, titles start where its name does.
+        // In a frame, titles start where its name does: cards have no arrow.
         let framed = self.section.is_some();
-        let arrows = framed || rows.iter().any(|row| row.expanded.is_some());
-        let (x, arrow) = (if framed { 0 } else { SIGN }, if arrows { LEVEL } else { 0 });
+        let arrows = rows.iter().any(|row| row.expanded.is_some() && !(framed && row.card));
+        let arrow = if arrows { LEVEL } else { 0 };
         let groups = plugin_card::groups(rows);
         let single = groups.iter().filter(|group| !plugin_card::is_open(&rows[group.start]));
         let single: Vec<_> = single.map(|group| &rows[group.start]).collect();
         // Beside what is in a card there is room for them where all others have one.
         let all_have = groups.iter().all(|group| rows[group.start].amount.is_some());
         let (amounts, kept) = (self.amounts, if all_have { self.amounts } else { 0 });
-        let fit = Fit { width: self.width, x, arrow, amounts, kept, stacked: false }.with(&single);
+        let fit =
+            Fit { width: self.width, x: SIGN, level: 0, arrow, amounts, kept, stacked: false };
+        let fit = fit.with(&single);
         self.columns[block] = vec![amounts, kept];
         for group in groups {
             if plugin_card::is_open(&rows[group.start]) {
@@ -1147,7 +1178,7 @@ impl<'a> Layout<'a> {
         self.said(row, stop, x, fit.width.saturating_sub(spaced(fit.kept)));
         // The rows in it start where its text does.
         let parts = &rows[at + 1..group.end];
-        let fit = Fit { x: x.saturating_sub(LEVEL * u16::from(row.level + 1)), arrow: 0, ..fit }
+        let fit = Fit { x, level: row.level + 1, arrow: 0, ..fit }
             .with(&parts.iter().collect::<Vec<_>>());
         let ends = row.detail.is_some() || row.amount.is_some();
         if ends || !parts.is_empty() {
@@ -1557,10 +1588,10 @@ pub fn render(
         cursor = draw_line(viewer, line, row, at, buf, ctx, hits).or(cursor);
     }
     for (row, (index, line)) in rows(scrolls).zip(viewer.lines.iter().enumerate().skip(first)) {
-        let mut inner = row;
+        let (mut inner, mut bar) = (row, row.x);
         let framed = |lines: &Range<usize>| (lines.start + 1..lines.end).contains(&index);
         if viewer.sections.iter().any(framed) {
-            inner = plugin_section::inside(row);
+            (inner, bar) = (plugin_section::inside(row), plugin_section::left(row));
             if *line == Line::End {
                 plugin_section::bottom(row, ctx.theme.section, buf);
             } else {
@@ -1579,7 +1610,7 @@ pub fn render(
             hits.add(inner, Hit::Plugin(spot, PluginHit::Stop(card.stop)));
             let busy = viewer.row_at(card.lines.end - 1).is_some_and(is_busy);
             let band = ctx.theme.open_glow(ctx.glow).filter(|_| busy);
-            plugin_card::ground(row.x, inner, band.unwrap_or(ctx.theme.open), buf, ctx);
+            plugin_card::ground(bar, inner, band.unwrap_or(ctx.theme.open), buf, ctx);
         }
         cursor = draw_line(viewer, line, inner, at, buf, ctx, hits).or(cursor);
     }
@@ -1657,7 +1688,7 @@ fn draw_line(
         Line::Search { block, stop } => {
             if let Some(PluginBlock::Filters { search: Some(search), .. }) = viewer.block(*block) {
                 let typing = at.focused && viewer.typing();
-                let inset = u16::from(viewer.folds);
+                let inset = if viewer.folds { plugin_section::AROUND } else { 0 };
                 return viewer.search.draw(search, *stop, (typing, inset), row, at, buf, ctx, hits);
             }
         }
@@ -1697,8 +1728,8 @@ fn draw_line(
 }
 
 /// A heading: its arrow, if it opens and closes, its text and detail. A line
-/// joins them where it opens and closes or parts what such a one names, and
-/// is the top of a frame while that is open.
+/// joins them where it opens and closes, and is the top of a frame while that
+/// is open. One within the frame is only its text.
 fn heading_line(
     viewer: &PluginViewer,
     line: &Line,
@@ -1715,6 +1746,7 @@ fn heading_line(
     };
     let (is_top, folds) = (opens(shown), *level == 0 && expanded.is_some());
     let mut x = row.x + x;
+    let around = row;
     let row = if folds { plugin_section::inside(row) } else { row };
     // A line has no ground to fill: its name tells that it is chosen.
     let lit = match stop {
@@ -1729,12 +1761,11 @@ fn heading_line(
     let accent = Style::new().fg(ctx.theme.accent);
     // One that names all lines up with those that name a part.
     let names_all = viewer.folds && *level == 0 && !folds;
-    let right = row.right().saturating_sub(SIGN + u16::from(names_all));
+    let inset = if names_all { plugin_section::AROUND } else { 0 };
+    let right = row.right().saturating_sub(SIGN + inset);
     if let Some(expanded) = expanded {
-        if is_top {
-            // The frame says that it is open: an arrow would touch its corner.
-            plugin_section::line(x, x + 1, row.y, ctx.theme.section, buf);
-        } else if stop.is_some() {
+        // Open, the corner of the frame is there instead.
+        if !is_top && stop.is_some() {
             let icons = ctx.theme.icons;
             let arrow = if *expanded { icons.expanded } else { icons.collapsed };
             let style = if chosen || pointed { accent } else { ctx.theme.muted };
@@ -1754,9 +1785,9 @@ fn heading_line(
     let mut parts = Row::new(row, x, right);
     let detail = detail.as_deref().and_then(|detail| {
         // It gives way to the name.
-        let dot = if status.is_some() { text_width(LIVE) } else { 0 };
-        let room = right.saturating_sub(x + text_width(text) + dot + GAP);
-        parts.detail(buf, whole_parts(detail, room.into()), ctx.theme.muted)
+        let room = right.saturating_sub(x + heading_name(text, status.is_some()));
+        let told = if folds { first_parts(detail, viewer.parts) } else { detail };
+        parts.detail(buf, whole_parts(told, room.into()), ctx.theme.muted)
     });
     let mut name = parts.label(buf, text, style);
     if let Some(tone) = *status {
@@ -1764,7 +1795,7 @@ fn heading_line(
         let style = if glows { ctx.theme.glow(ctx.glow) } else { tone_style(tone, ctx) };
         name = put(buf, name.right() + 1, row.y, LIVE.trim_end(), style, parts.label_end());
     }
-    if folds || *level > 0 {
+    if folds {
         let style = if is_top { ctx.theme.section } else { ctx.theme.border };
         // Up to the corner where nothing stands before that.
         let end = if is_top { row.right() } else { right };
@@ -1775,8 +1806,7 @@ fn heading_line(
         finish(viewer, *stop, row, lit, buf, ctx);
     }
     if is_top {
-        let frame = Rect { x: row.x - plugin_section::FRAME, width: row.width + 2, ..row };
-        plugin_section::top(frame, ctx.theme.section, buf);
+        plugin_section::top(around, ctx.theme.section, buf);
     }
 }
 
@@ -1873,10 +1903,16 @@ fn row_line(
     }
 }
 
+/// The first `count` parts of `detail`.
+fn first_parts(detail: &str, count: usize) -> &str {
+    let end = count.checked_sub(1).and_then(|last| detail.match_indices(PART).nth(last));
+    end.map_or(detail, |(at, _)| &detail[..at])
+}
+
 /// `detail` without its last parts, between which there is a ` · `, where
 /// `room` is too short for all: rather one less than one cut in a word.
 pub(super) fn whole_parts(detail: &str, room: usize) -> &str {
-    let ends = detail.rmatch_indices(" · ").map(|(at, _)| &detail[..at]);
+    let ends = detail.rmatch_indices(PART).map(|(at, _)| &detail[..at]);
     std::iter::once(detail)
         .chain(ends)
         .find(|part| usize::from(text_width(part)) <= room)
@@ -2341,7 +2377,7 @@ mod tests {
         ];
         let viewer = viewer(blocks, 40);
         let shown = viewer.lines.iter().map(|line| match line {
-            // Titles in a frame stand where its name does, a frame further in.
+            // Titles in a frame stand where its name does, counted from within.
             Line::Heading { block, x, .. } => match viewer.block(*block) {
                 Some(PluginBlock::Heading { text, .. }) => format!("{text} {x}"),
                 other => panic!("{other:?}"),
@@ -2354,11 +2390,22 @@ mod tests {
         assert_eq!(
             shown.collect::<Vec<_>>(),
             [
-                "1 1", "2 1", "", "3 1", "10:00 2", "row 2", "12:00 2", "row 2", "end", "", "4 1",
-                "row 2", "end", "", "5 1"
+                "1 1", "2 1", "", "3 1", "10:00 1", "row 1", "12:00 1", "row 1", "end", "", "4 1",
+                "row 1", "end", "", "5 1"
             ]
         );
         assert_eq!(viewer.sections, [3..9, 10..13]);
+    }
+
+    #[test]
+    fn all_days_tell_the_same() {
+        let days = || vec![day("Wed 30 Sep", false), day("Today", true)];
+        let parts = |width| viewer(days(), width).parts;
+        // `2 prompts · $3` beside the longest name, and what is around it.
+        let room = SIGN + LEVEL + 10 + GAP + 14 + SIGN + plugin_section::AROUND;
+        assert_eq!((parts(room), parts(room - 1), parts(room - 9)), (2, 1, 1));
+        assert_eq!(first_parts("2 prompts · $3", 2), "2 prompts · $3");
+        assert_eq!(first_parts("2 prompts · $3", 1), "2 prompts");
     }
 
     #[test]

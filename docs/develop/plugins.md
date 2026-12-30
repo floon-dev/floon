@@ -326,8 +326,8 @@ Keep each row to one line and let few things stand out:
   closed. If something in it is under way then, say so with the `status`
   `"busy"`: a dot that breathes stands after its name. In a view with a field to search in, it stays below that while what
   it names scrolls by. Without an `action` it cannot be closed, such as in what
-  was searched for. Headings of `level: 1` are thinner lines that part what is
-  in it.
+  was searched for. Headings of `level: 1` part what is in it: quiet text
+  without a line.
 - **More on one of them:** let rows open as a [card](#a-card), one at a time.
 - **The newest at the end:** with `follow`, the view begins at the end of the
   list and stays there while rows come, until the user scrolls away. Give it

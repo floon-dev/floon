@@ -1,15 +1,15 @@
 //! What a heading of a plugin's view names, where that opens and closes: a
-//! line with its name, which becomes the top of a frame once it is open. Lines
-//! within part it further.
+//! line with its name, which becomes the top of a frame once it is open. Names
+//! within part it further, without a line of their own.
 //!
 //! ```text
-//! › DEC 26 ───────── 2 prompts · $2.73
+//! › Yesterday ────── 2 prompts · $2.73
 //!
-//! ╭─ DEC 27 ──────── 3 prompts · $4.10 ╮
-//! │  18:25 ─────────────────────────── │
-//! │  Shorter checkout            $0.60 │
-//! │  20:35 ─────────────────────────── │
-//! │  Nicer buttons               $3.50 │
+//! ╭ Today ────────── 3 prompts · $4.10 ╮
+//! │ 18:25                              │
+//! │ Shorter checkout             $0.60 │
+//! │ 20:35                              │
+//! │ Nicer buttons                $3.50 │
 //! ╰────────────────────────────────────╯
 //! ```
 
@@ -17,12 +17,23 @@ use ratatui::{buffer::Buffer, layout::Rect, style::Style};
 
 use super::put;
 
-/// Columns of the frame at each side.
-pub(super) const FRAME: u16 = 1;
+/// Columns beside the frame, which keep it apart from that of the panel.
+const MARGIN: u16 = 1;
+/// Columns that it takes at each side of what is in it.
+pub(super) const AROUND: u16 = MARGIN + 1;
 
 /// The room within the frame.
 pub(super) fn inside(row: Rect) -> Rect {
-    Rect { x: row.x + FRAME, width: row.width.saturating_sub(2 * FRAME), ..row }
+    inset(row, AROUND)
+}
+
+/// The column of the line at its left.
+pub(super) fn left(row: Rect) -> u16 {
+    row.x + MARGIN
+}
+
+fn inset(row: Rect, by: u16) -> Rect {
+    Rect { x: row.x + by, width: row.width.saturating_sub(2 * by), ..row }
 }
 
 /// The corners beside the name.
@@ -41,9 +52,10 @@ pub(super) fn bottom(row: Rect, style: Style, buf: &mut Buffer) {
 }
 
 fn ends(row: Rect, (left, right): (&str, &str), style: Style, buf: &mut Buffer) {
-    if row.width >= 2 * FRAME {
+    let row = inset(row, MARGIN);
+    if row.width >= 2 {
         put(buf, row.x, row.y, left, style, row.right());
-        put(buf, row.right() - FRAME, row.y, right, style, row.right());
+        put(buf, row.right() - 1, row.y, right, style, row.right());
     }
 }
 

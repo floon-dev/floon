@@ -119,7 +119,8 @@ pub struct Theme {
     pub hover: Style,
     /// A row that heads a group, e.g. a project above its tabs.
     pub group: Style,
-    /// The frame around a part of a list which is open.
+    /// The frame around a part of a list which is open: a little of the
+    /// accent, far from the frame of the panel that has the keys.
     pub section: Style,
     /// The ground of a row which is open, with all there is to it.
     pub open: Style,
@@ -219,7 +220,7 @@ impl Theme {
             active: Style::new().bg(palette.neutral(0.19)),
             hover: Style::new().bg(palette.neutral(0.15)),
             group: Style::new().bg(palette.neutral(0.07)),
-            section: Style::new().fg(palette.neutral(0.34)),
+            section: Style::new().fg(palette.wash(accent_rgb, 0.5)),
             open: Style::new().bg(palette.wash(accent_rgb, 0.1)),
             bar: Style::new().bg(palette.neutral(0.045)),
             tab: Style::new().fg(palette.neutral(0.62)).add_modifier(Modifier::BOLD),

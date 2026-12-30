@@ -283,14 +283,16 @@ How blocks go to and fro:
 - **What narrows a view down stays at its top** while the rest scrolls, unless
   that would leave it less than two thirds of the height.
 - **How strong a line is says how much it parts.** What is open stands in a
-  frame, with a blank line around it; what is closed is a line with its name;
-  within a frame, thinner lines part it. A blank line there would part more than
-  the frame does, so there is none.
+  frame with a little of the accent, and a blank line around it; what is closed
+  is a line with its name; within a frame, quiet names part it, without lines.
+  A blank line there would part more than the frame does, so there is none.
 - **What is chosen is what is open.** A row that opens as a card has no second
   mark for being chosen: the plugin opens it as it is chosen, and the interface
   asks to close it once the user goes on, or clicks it again. So it needs no
   arrow, and what was closed with the mouse is no longer marked: with the keys
   it is, to show where they are.
+- **Headings that open and close tell the same.** Where one has no room for a
+  part of its detail, all leave that out: else it would seem to be missing.
 - **What stands before amounts ends in one column,** in all lists of a view and
   in what is open. For that a card has no button for its menu, either: a right
   click opens it.
