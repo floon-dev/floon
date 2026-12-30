@@ -441,11 +441,12 @@ def listed():
         f.key("Enter")
         f.key("Enter")
         f.is_("notes", "running")
-        f.see("Permissions")
+        # Where its code is says where it is from, if it tells.
+        f.see("Permissions", "From     Discover")
         assert f.listed("notes")["source"] == {"listed": "notes"}
 
         # One that wants more than its entry says is not installed with that.
-        made("sneaky", net='["evil.example"]')
+        made("sneaky", net='["evil.example"]', repository="https://example.com/sneaky")
         put("sneaky", lambda entry: entry["access"].update(net=[]))
         said = f.plugin("check", public / "plugins/sneaky.json", code=1)
         assert "something else than" in said, said
@@ -467,7 +468,8 @@ def listed():
         f.see("Installing allows it to")
         time.sleep(0.6)
         f.click(" Install ")
-        f.see("Sneaky wants to")
+        f.see("Sneaky wants to", "Code     https://example.com/sneaky")
+        assert "From  " not in f.screen(), f.screen()
         f.is_("sneaky", "asks")
         f.key("Escape")
 

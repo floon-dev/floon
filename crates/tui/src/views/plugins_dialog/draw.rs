@@ -844,13 +844,15 @@ impl Lines<'_, '_> {
                 }
             }
         }
-        let from = plugin.source.for_people(display_path);
-        let label = match plugin.source {
-            PluginSource::Folder(_) => "Folder",
-            PluginSource::Repository(_) | PluginSource::Listed(_) => "From",
+        let (label, from) = match &plugin.source {
+            PluginSource::Folder(_) => ("Folder", Some(plugin.source.for_people(display_path))),
+            PluginSource::Repository(_) => ("From", Some(plugin.source.for_people(display_path))),
+            // As most are: where its code is says enough.
+            PluginSource::Listed(_) if about.repository.is_some() => ("From", None),
+            PluginSource::Listed(_) => ("From", Some("Discover".to_owned())),
         };
         self.about(&[
-            (label, Some(&from)),
+            (label, from.as_ref()),
             ("Website", about.homepage.as_ref()),
             ("Code", about.repository.as_ref()),
         ]);
