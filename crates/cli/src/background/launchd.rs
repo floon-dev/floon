@@ -1,10 +1,17 @@
 //! The service as a launch agent of the user, on macOS.
 
-use std::{fmt::Write, path::PathBuf};
+use std::{
+    fmt::Write,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 use miette::{IntoDiagnostic, miette};
 
 use super::{Job, Starts, home, name, tell};
+
+/// How long launchd may take to let go of the service, and to take it anew.
+const LAUNCHD: Duration = Duration::from_secs(10);
 
 fn label() -> String {
     format!("dev.{}.service", name())
@@ -54,16 +61,32 @@ pub fn remove() -> miette::Result<()> {
 }
 
 fn unload() -> miette::Result<()> {
-    if is_loaded()? {
-        tell("launchctl", &["bootout", &target()?])?;
+    if !is_loaded()? {
+        return Ok(());
     }
-    Ok(())
+    // It may answer before it is done, or that it is still at it.
+    let asked = tell("launchctl", &["bootout", &target()?]);
+    patiently(|| if is_loaded()? { Err(miette!("launchd keeps {}", label())) } else { Ok(()) })
+        .map_err(|kept| asked.err().unwrap_or(kept))
+}
+
+/// Tries `step` until it works, for as long as launchd may take.
+fn patiently(step: impl Fn() -> miette::Result<()>) -> miette::Result<()> {
+    let end = Instant::now() + LAUNCHD;
+    loop {
+        match step() {
+            Err(_) if Instant::now() < end => std::thread::sleep(Duration::from_millis(100)),
+            done => return done,
+        }
+    }
 }
 
 pub fn start() -> miette::Result<()> {
     // Loaded anew, as its file may have changed; that starts it.
     unload()?;
-    tell("launchctl", &["bootstrap", &domain()?, &path()?.to_string_lossy()]).map(drop)
+    let (domain, path) = (domain()?, path()?);
+    // Refused for a moment after it was unloaded.
+    patiently(|| tell("launchctl", &["bootstrap", &domain, &path.to_string_lossy()]).map(drop))
 }
 
 /// Asked to stop, it ends well, and launchd leaves it so.

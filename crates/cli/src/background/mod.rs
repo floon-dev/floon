@@ -302,20 +302,17 @@ async fn started(paths: &meta::Paths) -> miette::Result<()> {
     Ok(())
 }
 
-/// Waits until no service answers.
+/// Waits until the service ended. It stops answering before it has saved:
+/// until then its projects are not free for the next floon.
 async fn stopped(paths: &meta::Paths) -> miette::Result<()> {
-    wait(paths, |state| (!matches!(state, State::Service(_))).then_some(())).await.ok_or_else(
-        || {
-            miette!(
-                help = format!(
-                    "Stop it with Ctrl+C if you started it with `{} serve`.",
-                    meta::APP_NAME
-                ),
-                "The {} service still runs",
-                meta::APP_DISPLAY_NAME
-            )
-        },
-    )
+    wait(paths, |state| matches!(state, State::Nothing).then_some(())).await.ok_or_else(|| {
+        miette!(
+            help =
+                format!("Stop it with Ctrl+C if you started it with `{} serve`.", meta::APP_NAME),
+            "The {} service still runs",
+            meta::APP_DISPLAY_NAME
+        )
+    })
 }
 
 async fn wait<T>(paths: &meta::Paths, wanted: impl Fn(State) -> Option<T>) -> Option<T> {
