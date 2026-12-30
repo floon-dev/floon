@@ -18,6 +18,7 @@ pub(crate) enum Made {
 
 /// Applies a command to the model; says what it opened. Commands for
 /// terminals and the like are not model changes and do nothing here.
+#[expect(clippy::too_many_lines, reason = "an arm for each command, most of them for elsewhere")]
 pub(crate) fn apply(
     workspace: &mut Workspace,
     view: &mut View,
@@ -81,6 +82,7 @@ pub(crate) fn apply(
         | Command::ReadEarlier { .. }
         | Command::ReadImage { .. }
         | Command::ReadWork { .. }
+        | Command::PriceTokens { .. }
         | Command::Models { .. }
         | Command::SetModel { .. }
         | Command::ShowPrompt { .. }

@@ -112,8 +112,9 @@ subscription. Each call names all it watches from then on:
   what changed. What came before is read a page at a time
   (`agent.read_earlier`), an image as it shows (`agent.read_image`).
 - **`agent.read_work`** says when the agent of a saved session worked, with
-  which tokens, and which commits that led to ([how](../design/work.md)).
-  Ask again once the session's `updated` changed.
+  which tokens, what they cost at list prices, and which commits that led to
+  ([how](../design/work.md)). Ask again once the session's `updated`
+  changed. `agent.price_tokens` prices tokens kept from before.
 - **`agent.models`** has the models and efforts the agent in a pane offers,
   and the one it goes on with; `agent.set_model` switches them. Where the
   agent would read the whole conversation again, it fails with

@@ -94,7 +94,8 @@ Good to start from:
 | Which agents work or wait, right now | event `workspace.overview` | `workspace.read` |
 | What an agent asks | event `workspace.activity` | `workspace.read` |
 | Which terminal the user looks at, in each project | event `workspace.focus` | `workspace.read` |
-| When an agent worked in a session, with which tokens, which files it changed and what was committed | `agent.read_work` for one of event `agent.sessions` | `agents.read`; `git.read` for commits |
+| When an agent worked in a session, with which tokens and what they cost, which files it changed and what was committed | `agent.read_work` for one of event `agent.sessions` | `agents.read`; `git.read` for commits |
+| What tokens kept from before cost | `agent.price_tokens` | `agents.read` |
 | What was said | `agent.watch`, then event `agent.conversation` | `agents.read` |
 | Projects, tabs and panes | event `workspace.changed` | `workspace.read` |
 | What git says about a folder | `files.watch`, then event `git.status` | `files.read`, `git.read` |

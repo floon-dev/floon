@@ -1,5 +1,6 @@
 //! Reads what agents did in saved sessions, for clients that ask
-//! (`agent.read_work`), and matches it with the commits made meanwhile.
+//! (`agent.read_work`), prices the tokens they took, and matches it with
+//! the commits made meanwhile.
 //!
 //! Sessions can be hundreds of megabytes: they are read off the engine's
 //! task, one at a time, and those read last are kept open, so that asking
@@ -12,7 +13,9 @@ use std::{
 };
 
 use model::ProjectId;
-use protocol::{AgentKind, Answer, ErrorCode, Failure, Right, SessionWork, WorkCommit};
+use protocol::{
+    AgentKind, Answer, ErrorCode, Failure, Right, SessionWork, TokenCosts, WorkCommit, WorkTokens,
+};
 
 use crate::{
     Engine,
@@ -45,7 +48,17 @@ struct Shelf {
 
 /// Hands sessions to be read to the background.
 #[derive(Clone, Default)]
-pub(crate) struct WorkBooks(Arc<Mutex<Shelf>>);
+pub(crate) struct WorkBooks {
+    shelf: Arc<Mutex<Shelf>>,
+    /// What tokens cost; without, none is priced.
+    prices: Option<prices::Prices>,
+}
+
+impl WorkBooks {
+    pub(crate) fn new(prices: Option<prices::Prices>) -> Self {
+        Self { shelf: Arc::default(), prices }
+    }
+}
 
 impl Engine {
     /// Answers what the agent did in `session` of `project`.
@@ -67,11 +80,23 @@ impl Engine {
         let started = self.monitor.started(session).map(|seconds| seconds * 1000);
         let books = self.work_books.clone();
         tokio::task::spawn_blocking(move || {
-            let mut open = books.0.lock().unwrap_or_else(PoisonError::into_inner);
-            let read = open.read(agent, &found.id, &found.cwd, reads_git, started);
+            let mut open = books.shelf.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut read = open.read(agent, &found.id, &found.cwd, reads_git, started);
             drop(open);
+            if let (Ok(work), Some(prices)) = (&mut read, &books.prices) {
+                price(work, agent, prices);
+            }
             due.settle(read.map(|work| Answer::Work(Arc::new(work))));
         });
+    }
+}
+
+impl Engine {
+    /// Answers what `tokens` of `agent` cost at list prices.
+    pub(crate) fn price_tokens(&self, due: Due, agent: AgentKind, tokens: &[WorkTokens]) {
+        let prices = self.work_books.prices.as_ref();
+        let costs = tokens.iter().map(|tokens| prices?.cost(agent, tokens)).collect();
+        due.settle(Ok(Answer::Costs(TokenCosts { costs })));
     }
 }
 
@@ -114,6 +139,13 @@ impl Shelf {
             self.open.remove(0);
         }
         Ok(work)
+    }
+}
+
+/// Gives the tokens of each stretch of `work` by `agent` what they cost.
+fn price(work: &mut SessionWork, agent: AgentKind, prices: &prices::Prices) {
+    for tokens in work.stretches.iter_mut().flat_map(|stretch| &mut stretch.tokens) {
+        tokens.cost = prices.cost(agent, tokens);
     }
 }
 

@@ -466,6 +466,33 @@ async fn clients_in_other_processes_speak_the_wire_protocol() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn tokens_are_priced_as_the_list_kept_says() {
+    let dir = tempfile::tempdir().unwrap();
+    let list = json!({ "fetched": 0, "table": { "openai": { "gpt-6": { "input": 1.0, "output": 8.0 } } } });
+    std::fs::write(dir.path().join("prices.json"), list.to_string()).unwrap();
+    let options = engine::Options {
+        prices: Some(prices::Prices::load(dir.path())),
+        ..engine::Options::default()
+    };
+    let started = engine::start_with(Saved::default(), None, dir.path(), options);
+    let mut owner =
+        engine::WireClient::new(started.handle.clone(), started.screens.clone(), Grant::Owner, "1");
+    initialize(&mut owner, PROTOCOL_VERSION);
+    let tokens = |model: &str| json!({ "model": model, "requests": 1, "input": 1000, "cache_read": 0, "cache_write": 0, "cache_write_hour": 0, "output": 500 });
+    let asked = json!({ "agent": "codex", "tokens": [tokens("gpt-6"), tokens("gpt-0")] });
+    call(&mut owner, 7, "agent.price_tokens", &asked);
+    let costs = next_message(&mut owner, |message| match message {
+        ServerMessage::Answer { id: Id::Number(7), answer: Answer::Costs(costs) } => {
+            Some(costs.costs)
+        }
+        _ => None,
+    });
+    // 1000 × $1 and 500 × $8 a million; the other model has no price.
+    assert_eq!(costs.await, vec![Some(5_000), None]);
+    started.client.connection.send(Command::Shutdown);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn clients_of_another_protocol_are_refused() {
     let dir = tempfile::tempdir().unwrap();
     let started = engine::start(Saved::default(), None, dir.path());

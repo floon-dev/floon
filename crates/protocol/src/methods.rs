@@ -7,7 +7,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator};
 use crate::{
     AgentModels, Answer, Branches, Described, Earlier, ErrorCode, Fetched, FileData, FileDiff,
     Found, History, ImageData, Invited, Opened, PluginAdded, PluginAnswered, PluginLog, PluginRan,
-    PluginsFound, SessionWork, Subscribed,
+    PluginsFound, SessionWork, Subscribed, TokenCosts,
     database::{
         DatabaseColumns, DatabaseConnections, DatabaseConsole, DatabaseCount, DatabaseEdited,
         DatabaseEdits, DatabaseRan, DatabaseRows, DatabaseSaved, DatabaseSettings,
@@ -175,6 +175,9 @@ methods! {
 
     SessionWork => |work| Answer::Work(work.into());
     "agent.read_work" [NotFound],
+
+    TokenCosts => Answer::Costs;
+    "agent.price_tokens",
 
     AgentModels => Answer::Models;
     "agent.models" [NoAgent, CannotStart],

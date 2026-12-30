@@ -874,6 +874,14 @@ export interface Methods {
     session: string;
   }; result: SessionWork };
   /**
+   * What `tokens` of `agent` cost at list prices, as `agent.read_work` prices them now: for tokens read before, or before floon knew the prices.
+   * Needs the right `agents.read`.
+   */
+  "agent.price_tokens": { params: {
+    agent: AgentKind;
+    tokens: Array<WorkTokens>;
+  }; result: TokenCosts };
+  /**
    * The models the agent in a pane offers, with their efforts, and the one its session uses. The agent may take a few seconds to tell.
    * Needs the right `agents.read`.
    * Fails with `no_agent`, `cannot_start`.
@@ -2138,6 +2146,12 @@ export type Command = {
     agent: AgentKind;
     project: ProjectId;
     session: string;
+  };
+} | {
+  method: "agent.price_tokens";
+  params: {
+    agent: AgentKind;
+    tokens: Array<WorkTokens>;
   };
 } | {
   method: "files.find";
@@ -5247,6 +5261,15 @@ export type Target = {
   pane: PaneId;
 };
 
+/** What tokens cost: what `agent.price_tokens` answers. */
+export type TokenCosts = {
+  /**
+   * Those of the tokens asked about, in their order, as each `cost` of
+   * `WorkTokens`: none where floon knows no price for the model.
+   */
+  costs: Array<number | null>;
+};
+
 /** How a tool call went. */
 export type ToolState = "done" | "failed" | "running" | "denied";
 
@@ -5696,6 +5719,12 @@ export type WorkTokens = {
   cache_write: number;
   /** Those of `cache_write` kept for an hour, which costs more. */
   cache_write_hour: number;
+  /**
+   * What they cost at the model's list price, as its provider's API
+   * charges, in millionths of a dollar; none where floon knows no price
+   * for the model. A subscription costs its fixed price instead.
+   */
+  cost?: number | null;
   /** Sent, and not from a cache. */
   input: number;
   /** As the agent names it, e.g. `claude-opus-5-5`. */

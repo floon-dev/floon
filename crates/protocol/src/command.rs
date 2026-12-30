@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     AccountRequest, AgentKind, AskId, DatabaseRequest, DeviceRequest, DiskRequest, ErrorCode,
     Failure, FileOp, GitRequest, InviteId, Launch, PluginRequest, PluginViewIn, SyncMode, Topic,
-    UiRequest, UpdateRequest, VisitRequest, WindowUse, wire::PushAddress,
+    UiRequest, UpdateRequest, VisitRequest, WindowUse, WorkTokens, wire::PushAddress,
 };
 
 /// Names a request of one client: the answers to it repeat it. Clients
@@ -162,6 +162,11 @@ pub enum Command {
     /// ask again once the session's `updated` changed.
     #[serde(rename = "agent.read_work")]
     ReadWork { project: ProjectId, agent: AgentKind, session: String },
+    /// What `tokens` of `agent` cost at list prices, as `agent.read_work`
+    /// prices them now: for tokens read before, or before floon knew the
+    /// prices.
+    #[serde(rename = "agent.price_tokens")]
+    PriceTokens { agent: AgentKind, tokens: Vec<WorkTokens> },
     /// Finds files and folders in `roots` (and below) whose path matches
     /// `query`. Only the latest query is answered.
     #[serde(rename = "files.find")]
@@ -630,6 +635,7 @@ impl Command {
             | Self::ReadEarlier { .. }
             | Self::ReadImage { .. }
             | Self::ReadWork { .. }
+            | Self::PriceTokens { .. }
             | Self::File(_)
             | Self::FindFiles { .. }
             | Self::ReadAttachment { .. }

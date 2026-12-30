@@ -3,6 +3,7 @@
 //! run floon starts it here, whatever shows it.
 
 mod claim;
+mod prices;
 mod settings;
 mod signals;
 mod socket;
@@ -66,6 +67,7 @@ pub fn start(paths: &meta::Paths, claim: &Claim, options: Options) -> Service {
                 computer_name: remote::host_name(),
             }),
             databases: Some(folder.databases),
+            prices: Some(prices::serve(paths.data_dir())),
         },
     );
     signals::shut_down_on_signals(engine.clone());

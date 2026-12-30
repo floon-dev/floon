@@ -1,6 +1,6 @@
 # Protocol reference
 
-Every method and event of version 3, revision 9. [protocol.md](protocol.md) says how they are used. Generated from the code: do not edit.
+Every method and event of version 3, revision 10. [protocol.md](protocol.md) says how they are used. Generated from the code: do not edit.
 
 The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrpc.json), which also describes all of this for programs ([OpenRPC](https://open-rpc.org)).
 
@@ -101,6 +101,7 @@ The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrp
 | [`agent.read_earlier`](#agentread_earlier) | Reads the entries of the conversation in `pane` that came before the entry `before`, as many as floon sends at once. |
 | [`agent.read_image`](#agentread_image) | Reads image `index` of what the tool call `tool` returned, as the agent saw it (a screenshot it took, a picture it opened). |
 | [`agent.read_work`](#agentread_work) | Reads what the agent did in a saved session of `project`, one of `agent.sessions`: when it worked, with which tokens, and what was committed meanwhile. |
+| [`agent.price_tokens`](#agentprice_tokens) | What `tokens` of `agent` cost at list prices, as `agent.read_work` prices them now: for tokens read before, or before floon knew the prices. |
 | [`agent.models`](#agentmodels) | The models the agent in a pane offers, with their efforts, and the one its session uses. |
 | [`agent.read_attachment`](#agentread_attachment) | Reads a file that came with a prompt, a `PromptFile.id`. |
 | [`notifications.set`](#notificationsset) | How floon reaches a paired device while its app is not open: said on connecting and whenever the app goes to the background or comes back. |
@@ -1264,6 +1265,17 @@ Reads what the agent did in a saved session of `project`, one of `agent.sessions
 | `session` | string | |
 
 Result: SessionWork · Right: `agents.read` · Errors: `not_found`
+
+### `agent.price_tokens`
+
+What `tokens` of `agent` cost at list prices, as `agent.read_work` prices them now: for tokens read before, or before floon knew the prices.
+
+| Parameter | Type | |
+|---|---|---|
+| `agent` | AgentKind | |
+| `tokens` | WorkTokens[] | |
+
+Result: TokenCosts · Right: `agents.read`
 
 ### `agent.models`
 

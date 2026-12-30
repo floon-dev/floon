@@ -222,6 +222,7 @@ fn tokens(model: &str, usage: &Usage) -> WorkTokens {
         cache_write: usage.cache_creation_input_tokens.unwrap_or(0),
         cache_write_hour: kept.unwrap_or(0),
         output: usage.output_tokens.unwrap_or(0),
+        cost: None,
     }
 }
 

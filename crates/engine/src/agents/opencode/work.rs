@@ -110,6 +110,7 @@ fn answer(created: u64, data: &Value, parts: &[Value], ledger: &mut Ledger) {
                 cache_write_hour: 0,
                 // It counts the thinking apart.
                 output: count(&took["output"]) + count(&took["reasoning"]),
+                cost: None,
             },
         );
     }

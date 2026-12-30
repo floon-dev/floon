@@ -37,6 +37,7 @@ scrolled to.
 | `guest` | Others' sessions, joined; pairing with another computer |
 | `plugins` | The user's [plugins](../design/plugins.md): their manifests, running them in a sandbox, TypeScript's types for them, telling agents of them |
 | `update` | Finds, checks and installs new versions |
+| `prices` | What agents' tokens cost at list prices: the list from models.dev, kept and fetched again weekly |
 
 **What an interface builds on**
 

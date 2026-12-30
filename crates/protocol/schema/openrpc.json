@@ -1908,6 +1908,38 @@
             "type": "object"
           },
           {
+            "description": "What `tokens` of `agent` cost at list prices, as `agent.read_work`\nprices them now: for tokens read before, or before floon knew the\nprices.",
+            "properties": {
+              "method": {
+                "const": "agent.price_tokens",
+                "type": "string"
+              },
+              "params": {
+                "properties": {
+                  "agent": {
+                    "$ref": "#/components/schemas/AgentKind"
+                  },
+                  "tokens": {
+                    "items": {
+                      "$ref": "#/components/schemas/WorkTokens"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "agent",
+                  "tokens"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "method",
+              "params"
+            ],
+            "type": "object"
+          },
+          {
             "description": "Finds files and folders in `roots` (and below) whose path matches\n`query`. Only the latest query is answered.",
             "properties": {
               "method": {
@@ -12543,6 +12575,27 @@
           }
         ]
       },
+      "TokenCosts": {
+        "description": "What tokens cost: what `agent.price_tokens` answers.",
+        "properties": {
+          "costs": {
+            "description": "Those of the tokens asked about, in their order, as each `cost` of\n`WorkTokens`: none where floon knows no price for the model.",
+            "items": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "costs"
+        ],
+        "type": "object"
+      },
       "ToolState": {
         "description": "How a tool call went.",
         "oneOf": [
@@ -14260,6 +14313,15 @@
             "minimum": 0,
             "type": "integer"
           },
+          "cost": {
+            "description": "What they cost at the model's list price, as its provider's API\ncharges, in millionths of a dollar; none where floon knows no price\nfor the model. A subscription costs its fixed price instead.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "input": {
             "description": "Sent, and not from a cache.",
             "format": "uint64",
@@ -14330,7 +14392,7 @@
       "name": "MIT"
     },
     "title": "floon",
-    "version": "3.9.0"
+    "version": "3.10.0"
   },
   "methods": [
     {
@@ -17735,6 +17797,38 @@
         }
       },
       "summary": "Reads what the agent did in a saved session of `project`, one of `agent.sessions`: when it worked, with which tokens, and what was committed meanwhile.",
+      "x-right": "agents.read"
+    },
+    {
+      "errors": [],
+      "name": "agent.price_tokens",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "agent",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/AgentKind"
+          }
+        },
+        {
+          "name": "tokens",
+          "required": true,
+          "schema": {
+            "items": {
+              "$ref": "#/components/schemas/WorkTokens"
+            },
+            "type": "array"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/TokenCosts"
+        }
+      },
+      "summary": "What `tokens` of `agent` cost at list prices, as `agent.read_work` prices them now: for tokens read before, or before floon knew the prices.",
       "x-right": "agents.read"
     },
     {

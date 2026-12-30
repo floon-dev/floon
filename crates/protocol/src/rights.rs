@@ -369,6 +369,7 @@ impl Command {
             | Self::ReadEarlier { .. }
             | Self::ReadImage { .. }
             | Self::ReadWork { .. }
+            | Self::PriceTokens { .. }
             | Self::Models { .. }
             | Self::ShowPrompt { .. }
             | Self::StopSeeking { .. }

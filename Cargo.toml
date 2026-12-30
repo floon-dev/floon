@@ -23,6 +23,7 @@ meta = { path = "crates/meta" }
 model = { path = "crates/model" }
 plugins = { path = "crates/plugins" }
 preview = { path = "crates/preview" }
+prices = { path = "crates/prices" }
 protocol = { path = "crates/protocol" }
 relay = { path = "crates/relay" }
 remote = { path = "crates/remote" }

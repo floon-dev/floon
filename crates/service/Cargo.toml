@@ -15,6 +15,7 @@ engine.workspace = true
 guest.workspace = true
 meta.workspace = true
 plugins.workspace = true
+prices.workspace = true
 protocol.workspace = true
 remote.workspace = true
 store.workspace = true

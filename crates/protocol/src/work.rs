@@ -1,10 +1,18 @@
 //! What an agent did in a session, and when: the stretches it worked, the
-//! tokens each took and the commits made meanwhile. Facts only: what they
-//! cost, and which task they were for, is for others to say.
+//! tokens each took and what they cost at list prices, and the commits made
+//! meanwhile. Facts only: which task they were for is for others to say.
 
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+
+/// What tokens cost: what `agent.price_tokens` answers.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct TokenCosts {
+    /// Those of the tokens asked about, in their order, as each `cost` of
+    /// `WorkTokens`: none where floon knows no price for the model.
+    pub costs: Vec<Option<u64>>,
+}
 
 /// The work in a session, from its first prompt on.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -84,6 +92,11 @@ pub struct WorkTokens {
     pub cache_write_hour: u64,
     /// Written, its thinking included.
     pub output: u64,
+    /// What they cost at the model's list price, as its provider's API
+    /// charges, in millionths of a dollar; none where floon knows no price
+    /// for the model. A subscription costs its fixed price instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<u64>,
 }
 
 /// A commit made while a session went on.

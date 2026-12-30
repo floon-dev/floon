@@ -119,4 +119,4 @@ pub use updates::{Managed, UpdateProgress, UpdateRequest, Updates};
 pub use visits::{
     FloonId, Joining, Notice, Pairing, VisitRequest, VisitedFloon, Visits, WebAppHere,
 };
-pub use work::{SessionWork, WorkBegun, WorkCommit, WorkStretch, WorkTokens};
+pub use work::{SessionWork, TokenCosts, WorkBegun, WorkCommit, WorkStretch, WorkTokens};

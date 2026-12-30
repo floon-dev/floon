@@ -1,21 +1,47 @@
 # What agents did
 
 `agent.read_work` says of a saved session when its agent worked, what the
-models read and wrote, which files it changed, which headings its answers
-have, and which commits were made meanwhile. It is what time tracking, costs
+models read and wrote and what that costs at list prices, which files it
+changed, which headings its answers have, and which commits were made
+meanwhile. It is what time tracking, costs
 and statistics are made of, and it works for sessions from before floon knew
 of it too: all of it is in what the agents record.
 
 ## Facts here, meaning in plugins
 
 The engine tells only what it can know: times, tokens, files, headings,
-commits. What a task is, what a token costs, and how long the user themselves
-worked depends on how someone works, on prices that change and on taste: a
-plugin decides that, and another may decide it otherwise.
+commits, and what the tokens cost at list prices. What a task is, and how
+long the user themselves worked, depends on how someone works and on taste:
+a plugin decides that, and another may decide it otherwise.
 
-Phones and guests have no right to it. It is of the same right as sessions
+Guests have no right to it. It is of the same right as sessions
 (`agents.read`); the commits in it also need `git.read`, and are left out
 without.
+
+## What it costs
+
+Each `WorkTokens` has its `cost`: what its provider's API charges for the
+model, in millionths of a dollar, so that the phone, plugins and anything
+else say the same. A subscription costs its fixed price instead; the figure
+says what the same work costs by the token. The `prices` crate works it out:
+
+- **The list is [models.dev](https://models.dev)'s**, of what each
+  provider's models cost for a million tokens of each kind. floon keeps it in
+  its data folder as `prices.json`, and fetches it again once it is a week
+  old, an hour after a failed try at the soonest. Nothing is sent there but
+  the request for it.
+- **Each agent's provider**, unless its tokens name one as OpenCode's do:
+  Claude Code's models are Anthropic's, Codex's OpenAI's, Antigravity's
+  Google's. Antigravity's effort in a model's id is left out.
+- **Requests that send more cost more** with some models: a tier applies by
+  what each request sent on average.
+- **Read from a cache** and **written to it** have their own rates, the
+  input's where none is listed; kept for an hour, writing costs twice the
+  input's.
+- **A model without a price** has none: `cost` is left out, and a sum says
+  that it is incomplete.
+- **Tokens kept from before**, of sessions the agent has deleted since or
+  read before floon had the list, are priced with `agent.price_tokens`.
 
 ## When an agent works
 

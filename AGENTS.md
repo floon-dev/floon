@@ -59,8 +59,8 @@ plugin.
 
 - **Split it where both columns fit.** The core offers the fact to every
   interface and plugin; a plugin makes something of it. Agent statistics:
-  how long an agent worked and the tokens it used are core, costs and
-  charts a plugin.
+  how long an agent worked, the tokens it used and what they cost at list
+  prices are core, reports by task and charts a plugin.
 - **When a plugin cannot do it yet,** extend what plugins can do, in a way
   others can use too, instead of building that one feature into the core.
 - **In doubt, a plugin.** Moving it into the core later is easy, taking it

@@ -95,6 +95,7 @@ agent.watch                              yes            | yes   yes   -
 agent.read_earlier                       yes            | yes   yes   -
 agent.read_image                         yes            | yes   yes   -
 agent.read_work                          yes            | -     -     -
+agent.price_tokens                       yes            | -     -     -
 agent.models                             yes            | -     -     -
 agent.read_attachment                    yes            | -     -     -
 notifications.set                        yes            | yes   yes   yes

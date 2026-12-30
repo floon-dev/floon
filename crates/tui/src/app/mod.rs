@@ -886,6 +886,7 @@ impl App {
             | Answer::Earlier(_)
             | Answer::Image(_)
             | Answer::Work(_)
+            | Answer::Costs(_)
             | Answer::Models(_)
             | Answer::File(_)
             | Answer::Invited(_)

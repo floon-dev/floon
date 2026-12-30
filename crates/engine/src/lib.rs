@@ -151,6 +151,8 @@ pub struct Options {
     /// The file that keeps the database connections saved for projects;
     /// without, they are kept until floon quits.
     pub databases: Option<PathBuf>,
+    /// What tokens cost, for `agent.read_work`; without, none is priced.
+    pub prices: Option<prices::Prices>,
 }
 
 /// Starts the engine on the current Tokio runtime, with nothing beyond
@@ -210,7 +212,7 @@ pub fn start_with(
         monitor: Monitor::default(),
         observer,
         scanner,
-        work_books: work::WorkBooks::default(),
+        work_books: work::WorkBooks::new(options.prices),
         models: models::Models::default(),
         writer,
         folders,
@@ -640,6 +642,7 @@ impl Engine {
             Command::ReadWork { project, agent, session } => {
                 self.read_work(due, project, agent, &session);
             }
+            Command::PriceTokens { agent, tokens } => self.price_tokens(due, agent, &tokens),
             Command::Models { pane } => self.models(due, pane),
             Command::SetModel { pane, model, effort, confirmed } => {
                 self.set_model(due, pane, model, effort, confirmed);

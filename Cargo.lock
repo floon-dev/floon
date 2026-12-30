@@ -1347,6 +1347,7 @@ dependencies = [
  "model",
  "notify",
  "nucleo-matcher",
+ "prices",
  "protocol",
  "rusqlite",
  "rustix 1.1.6",
@@ -3594,6 +3595,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "prices"
+version = "0.6.2"
+dependencies = [
+ "protocol",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "ureq",
+]
+
+[[package]]
 name = "primefield"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4506,6 +4519,7 @@ dependencies = [
  "meta",
  "model",
  "plugins",
+ "prices",
  "protocol",
  "remote",
  "serde_json",
