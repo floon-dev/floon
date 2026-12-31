@@ -62,10 +62,6 @@ pub fn render(
     }
     match (&dialog.page, plugin) {
         (Page::Add(_), _) => add_card(dialog, screen, buf, ctx, hits),
-        (Page::Agents, _) => {
-            agents_card(dialog, screen, buf, ctx, hits);
-            None
-        }
         (Page::Remove, Some(plugin)) => {
             remove_card(dialog, plugin, screen, buf, ctx, hits);
             None
@@ -322,34 +318,6 @@ fn add_card(
     text_box(typed, (true, false), Some("github.com/someone/their-plugin"), field, buf, ctx)
 }
 
-/// Asks whether the user's agents may use the plugins, and says what that is.
-fn agents_card(
-    dialog: &PluginsDialog,
-    screen: Rect,
-    buf: &mut Buffer,
-    ctx: &ViewContext<'_>,
-    hits: &mut HitMap,
-) {
-    let app = meta::APP_DISPLAY_NAME;
-    let room = card_room(screen);
-    let asks = wrap("Let your agents use your plugins?", room);
-    let about = "When you ask an agent for something that one of your plugins can do, it uses the \
-                 plugin by itself.";
-    let mut about = wrap(about, room);
-    about.push(String::new());
-    let how = format!(
-        "{app} saves a short guide for this in your home folder, where agents find it. Your \
-         projects stay as they are. Agents that run already need a restart. You can turn this \
-         off again at any time."
-    );
-    about.extend(wrap(&how, room));
-    let rows = asks.len() + about.len() + 1;
-    let area = open_card(dialog, ("Plugins", rows), screen, buf, ctx, hits);
-    put_lines(buf, area, &asks, bold());
-    let after = u16::try_from(asks.len() + 1).unwrap_or(u16::MAX);
-    put_lines(buf, below(area, after), &about, ctx.theme.secondary);
-}
-
 /// Asks whether to remove `plugin`.
 fn remove_card(
     dialog: &PluginsDialog,
@@ -433,7 +401,7 @@ fn render_plugins(
         }
         (Side::Installed, None) => {}
     }
-    if matches!(dialog.page, Page::Add(_) | Page::Remove | Page::Agents) {
+    if matches!(dialog.page, Page::Add(_) | Page::Remove) {
         // It stands back behind the card over it, which has the buttons.
         for at in area.positions() {
             ctx.theme.fade(&mut buf[at]);
@@ -627,7 +595,7 @@ fn render_agents(
             fill_rounded(buf, Rect { y, height: 1, ..area }, fill, ctx.theme.surface_color());
         }
     }
-    let on = ctx.plugins.agents == Some(true);
+    let on = ctx.plugins.agents;
     let (icon, right) = (Style::new().fg(ctx.theme.accent), area.right().saturating_sub(1));
     put(buf, area.x + 2, area.y, ctx.theme.icons.terminal, icon, right);
     put(buf, area.x + 1 + TILE, area.y, "Agents use plugins", ctx.theme.secondary, right);

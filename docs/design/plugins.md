@@ -406,8 +406,10 @@ agents, and there is one way for all of them.
   looks for skills. Claude Code reads `~/.claude/skills`, the others
   `~/.agents/skills` (`Agent::skills`). An agent has only its description before it in
   every session, so it costs next to nothing until it is of use.
-- **It is the user's choice,** asked once in the Plugins dialog when there is
-  something to tell, with a switch from then on. Projects' `AGENTS.md` and
+- **It is on without asking,** as an agent that does not know of the plugins
+  cannot say what is missing. Who installs a plugin chose it, floon says then
+  that agents can use it, and without a plugin of use to them there is no skill.
+  A switch in the Plugins dialog turns it off. Projects' `AGENTS.md` and
   `CLAUDE.md` are left alone: they are the user's, and shared with others.
 - **The service keeps it up to date** with the plugins that are on, and removes
   it when it is turned off. A file of that name without floon's mark is the

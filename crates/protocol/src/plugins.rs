@@ -373,10 +373,10 @@ pub struct Plugins {
     /// What plugins ask the user, the oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub questions: Vec<PluginAsks>,
-    /// Whether the user's coding agents are told how to use the plugins;
-    /// nothing before the user decided it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agents: Option<bool>,
+    /// Whether the user's coding agents are told how to use the plugins:
+    /// they are, unless the user turned it off.
+    #[serde(default)]
+    pub agents: bool,
 }
 
 impl Plugin {

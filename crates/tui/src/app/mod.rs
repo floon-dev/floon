@@ -882,7 +882,7 @@ impl App {
             Answer::Database(reply) => return self.on_database_reply(request, reply),
             Answer::Disk(reply) => return self.on_disk_answer(request, Ok(reply)),
             Answer::Found(found) => return self.tools.files.search.answered_by(request, found),
-            Answer::PluginAdded(added) => return self.on_plugin_added(request, added),
+            Answer::PluginAdded(added) => return self.on_plugin_added(request, &added),
             Answer::PluginsFound(found) => return self.on_plugins_found(request, found),
             Answer::PluginLog(log) => return self.on_plugin_log(request, log),
             Answer::PluginRan(ran) => {

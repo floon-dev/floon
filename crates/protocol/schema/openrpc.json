@@ -10069,11 +10069,9 @@
         "description": "The user's plugins, and how they are.",
         "properties": {
           "agents": {
-            "description": "Whether the user's coding agents are told how to use the plugins;\nnothing before the user decided it.",
-            "type": [
-              "boolean",
-              "null"
-            ]
+            "default": false,
+            "description": "Whether the user's coding agents are told how to use the plugins:\nthey are, unless the user turned it off.",
+            "type": "boolean"
           },
           "cannot_limit": {
             "description": "Why this computer cannot limit what a plugin's program does.",

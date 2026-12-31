@@ -181,8 +181,9 @@ pub enum Action {
     },
     /// Print how your coding agents use your plugins, from their terminal.
     Guide {
-        /// Let your agents use your plugins when you ask for it, on or off:
-        /// saves a short guide where each agent looks for its skills.
+        /// Whether your agents use your plugins when you ask for it, on or
+        /// off: a short guide where each agent looks for its skills. It is on
+        /// unless you turn it off.
         #[arg(long, value_name = "ON|OFF", value_parser = on_or_off)]
         agents: Option<bool>,
     },
@@ -424,10 +425,9 @@ async fn add(floon: &mut Running, source: PluginSource, yes: bool) -> miette::Re
     } else {
         settled(floon, &added.plugin).await?;
     }
-    // Said while it is not decided, as the dialog asks.
-    if floon.plugins.agents.is_none() && find(floon, &added.plugin.0)?.is_for_agents() {
+    if floon.plugins.agents && find(floon, &added.plugin.0)?.is_for_agents() {
         ui::note(&format!(
-            "`{} plugin guide --agents on` lets your agents use it.",
+            "Your agents can use it too. `{} plugin guide --agents off` turns that off.",
             meta::APP_NAME
         ));
     }

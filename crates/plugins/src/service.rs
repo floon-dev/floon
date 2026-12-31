@@ -175,7 +175,8 @@ struct Service {
     host: Host,
     server: PluginServer,
     plugins: Vec<Entry>,
-    /// Whether the user's agents are told of them, once the user decided.
+    /// Whether the user's agents are told of them, where the user chose it:
+    /// they are without.
     agents: Option<bool>,
     skill: Skill,
     settings: Settings,
@@ -839,7 +840,7 @@ impl Service {
             plugins,
             list: self.list.as_ref().map(|list| list.commit.clone()),
             questions: self.showing.questions(),
-            agents: self.agents,
+            agents: self.agents.unwrap_or(true),
         });
     }
 

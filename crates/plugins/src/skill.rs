@@ -23,8 +23,9 @@ const DESCRIPTION: usize = 1000;
 /// What is to be of the skill.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Wanted {
-    /// The user did not decide it: nothing is touched.
-    Undecided,
+    /// Nothing was told yet, and there is nothing to tell: what is there may
+    /// be of another floon of the user's.
+    Untouched,
     Text(String),
     Gone,
 }
@@ -37,7 +38,7 @@ impl Skill {
     /// Called within a runtime. `folders` says where skills are; it may
     /// block.
     pub(crate) fn new(folders: fn() -> SkillFolders) -> Self {
-        let (sender, mut wanted) = watch::channel(Wanted::Undecided);
+        let (sender, mut wanted) = watch::channel(Wanted::Untouched);
         tokio::spawn(async move {
             while wanted.changed().await.is_ok() {
                 let wanted = wanted.borrow_and_update().clone();
@@ -47,18 +48,24 @@ impl Skill {
         Self(sender)
     }
 
-    /// Takes whether agents are told, and of which plugins.
+    /// Takes whether agents are told, where the user chose it, and of which
+    /// plugins.
     pub(crate) fn follow(&self, tell: Option<bool>, plugins: &[Plugin]) {
-        let now = match tell {
-            None => Wanted::Undecided,
-            Some(false) => Wanted::Gone,
-            Some(true) => text(plugins).map_or(Wanted::Gone, Wanted::Text),
-        };
         self.0.send_if_modified(|wanted| {
+            let now = next(wanted, tell, plugins);
             let changed = *wanted != now;
             *wanted = now;
             changed
         });
+    }
+}
+
+/// What is to be of the skill after `before`.
+fn next(before: &Wanted, tell: Option<bool>, plugins: &[Plugin]) -> Wanted {
+    match text(plugins).filter(|_| tell != Some(false)) {
+        Some(text) => Wanted::Text(text),
+        None if tell.is_none() && *before == Wanted::Untouched => Wanted::Untouched,
+        None => Wanted::Gone,
     }
 }
 
@@ -121,7 +128,7 @@ fn apply(folders: &SkillFolders, wanted: &Wanted) {
         }
     };
     match wanted {
-        Wanted::Undecided => {}
+        Wanted::Untouched => {}
         Wanted::Text(text) => {
             used.for_each(|folder| done(folder, write(folder, text)));
             others.for_each(|folder| done(folder, remove(folder)));
@@ -220,6 +227,22 @@ mod tests {
     }
 
     #[test]
+    fn agents_are_told_unless_the_user_turned_it_off() {
+        let some = [plugin("Mine", PluginSource::Folder("/a".into()))];
+        let told = Wanted::Text(text(&some).unwrap());
+        let new = Wanted::Untouched;
+        assert_eq!(
+            [None, Some(true)].map(|tell| next(&new, tell, &some)),
+            [told.clone(), told.clone()]
+        );
+        assert_eq!(next(&told, Some(false), &some), Wanted::Gone);
+        // Without plugins, another floon's stays; its own goes with the last.
+        assert_eq!(next(&new, None, &[]), Wanted::Untouched);
+        assert_eq!(next(&told, None, &[]), Wanted::Gone);
+        assert_eq!(next(&Wanted::Gone, None, &[]), Wanted::Gone);
+    }
+
+    #[test]
     fn it_is_written_where_agents_are_and_never_over_the_users_own() {
         let home = tempfile::tempdir().unwrap();
         let [used, own, gone] = ["used", "own", "gone"].map(|name| home.path().join(name));
@@ -231,7 +254,7 @@ mod tests {
             used: [used.clone(), own.clone()].into(),
             others: [gone.clone()].into(),
         };
-        apply(&folders, &Wanted::Undecided);
+        apply(&folders, &Wanted::Untouched);
         assert!(!used.exists() && file(&gone).exists());
         let text = format!("one {MADE}");
         apply(&folders, &Wanted::Text(text.clone()));

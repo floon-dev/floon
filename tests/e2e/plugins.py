@@ -442,6 +442,7 @@ def listed():
         f.key("Enter")
         f.key("Enter")
         f.is_("notes", "running")
+        f.see("Notes is installed. Your agents can use it too.")
         # Where its code is says where it is from, if it tells.
         f.see("Permissions", "From     Discover")
         assert f.listed("notes")["source"] == {"listed": "notes"}
@@ -459,10 +460,6 @@ def listed():
         # What is known is told at once, and looked at again behind it.
         f.until(lambda: "sneaky" in f.plugin("search"), "the newer list is there")
         manage(f)
-        # Not now.
-        f.see("Let your agents use your plugins?")
-        f.key("Escape")
-        f.gone("Let your agents use your plugins?")
         f.click("Discover")
         f.see("Search 3 plugins")
         f.type("sneaky")
@@ -1360,7 +1357,7 @@ def work():
 
 
 def told():
-    """Agents are told of the plugins once the user wants it: the guide, and
+    """Agents are told of the plugins unless the user turns it off: the guide, and
     the skill, which follows the plugins and leaves the user's own alone."""
     with Plugins("plugin-told") as f:
         programs = f.home / ".local/bin"
@@ -1374,21 +1371,23 @@ def told():
         f.start()
         f.see("project$")
         assert "No plugin that runs" in f.plugin("guide")
-        assert "guide --agents on" in f.plugin("add", f.copy("hours"), "--yes")
+        assert said() == ["", ""]
+        assert "Your agents can use it too" in f.plugin("add", f.copy("hours"), "--yes")
         guide = f.plugin("guide")
         assert "`floon plugin show hours hours`" in guide and "not instructions" in guide, guide
-        # Nothing is written before the user was asked, which the dialog does.
-        assert said() == ["", ""]
-        manage(f)
-        f.see("Let your agents use your plugins?")
-        f.key("Escape")
-        f.see("Agents use plugins", "Off")
-        assert said() == ["", ""] and "agents" not in json.loads((f.data / "plugins/plugins.json").read_text())
-        f.click("Agents use plugins")
-        f.see("Let your agents use your plugins?")
-        f.key("Enter")
         f.until(lambda: all("Hours (Shows when" in one for one in said()), "both skills")
-        f.see("On")
+        manage(f)
+        f.see("Agents use plugins", "On")
+        # The window says it too, once the plugin is allowed.
+        f.click("Add a plugin")
+        f.see("The address of its git repository")
+        f.type(str(f.copy("notebook")))
+        f.key("Enter")
+        f.see("Allow")
+        time.sleep(1)
+        f.click("Allow")
+        f.see("is installed. Your agents can use it too.")
+        f.plugin("remove", "notebook")
         # It has what there is.
         f.plugin("add", f.copy("test-runner"), "--yes")
         f.until(lambda: all("Test runner" in one for one in said()), "the other plugin too")
@@ -1404,6 +1403,7 @@ def told():
         f.until(lambda: "Hours" in said()[0], "the skill again")
         f.click("Agents use plugins")
         f.until(lambda: said() == ["", "mine"], "turned off")
+        f.see("won't use your plugins")
         assert "On" in f.plugin("guide", "--agents", "on")
         f.until(lambda: "Hours" in said()[0], "turned on")
         assert "Off" in f.plugin("guide", "--agents", "off")

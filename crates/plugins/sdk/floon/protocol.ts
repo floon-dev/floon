@@ -4535,10 +4535,10 @@ export type PluginViewInfo = {
 /** The user's plugins, and how they are. */
 export type Plugins = {
   /**
-   * Whether the user's coding agents are told how to use the plugins;
-   * nothing before the user decided it.
+   * Whether the user's coding agents are told how to use the plugins:
+   * they are, unless the user turned it off.
    */
-  agents?: boolean | null;
+  agents?: boolean;
   /** Why this computer cannot limit what a plugin's program does. */
   cannot_limit?: string | null;
   /**

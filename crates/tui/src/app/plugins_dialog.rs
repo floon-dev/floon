@@ -26,6 +26,10 @@ pub(super) enum DialogAsk {
     Search(String),
     /// The plugin's newer version, which the dialog waits for.
     Update(PluginId),
+    /// Allows a plugin what it asks for.
+    Allow(PluginId),
+    /// Whether agents are told of the plugins.
+    TellAgents(bool),
     /// Something to do, which shows in how the plugins are.
     Done,
 }
@@ -102,6 +106,8 @@ impl App {
             PluginRequest::ReadLog { plugin } => DialogAsk::Log(plugin.clone()),
             PluginRequest::Search { text } => DialogAsk::Search(text.clone()),
             PluginRequest::Update { plugin } => DialogAsk::Update(plugin.clone()),
+            PluginRequest::Allow { plugin, .. } => DialogAsk::Allow(plugin.clone()),
+            PluginRequest::TellAgents { tell } => DialogAsk::TellAgents(*tell),
             _ => DialogAsk::Done,
         };
         let id = self.engine.send(Command::Plugin(request));
@@ -125,11 +131,31 @@ impl App {
     }
 
     pub(super) fn on_plugins_done(&mut self, request: RequestId) {
-        if let Some(DialogAsk::Update(_)) = self.plugins_asks.remove(&request)
-            && let Some(dialog) = &mut self.plugins_dialog
-        {
-            dialog.done();
+        match (self.plugins_asks.remove(&request), &mut self.plugins_dialog) {
+            (Some(DialogAsk::Update(_)), Some(dialog)) => dialog.done(),
+            (Some(DialogAsk::Allow(plugin)), Some(dialog)) => {
+                if dialog.allowed(&plugin) {
+                    self.say_installed(&plugin);
+                }
+            }
+            (Some(DialogAsk::TellAgents(true)), _) => {
+                self.toast("Agents you start from now on can use your plugins", ToastKind::Info);
+            }
+            (Some(DialogAsk::TellAgents(false)), _) => {
+                self.toast("Agents you start from now on won't use your plugins", ToastKind::Info);
+            }
+            _ => {}
         }
+    }
+
+    /// Says that `plugin` is there, and who can use it.
+    fn say_installed(&mut self, plugin: &PluginId) {
+        let Some(plugin) = self.plugins.plugins.iter().find(|one| one.id == *plugin) else {
+            return;
+        };
+        let agents = self.plugins.agents && plugin.has_something_for_agents();
+        let too = if agents { ". Your agents can use it too." } else { "" };
+        self.toast(format!("{} is installed{too}", plugin.about.name), ToastKind::Info);
     }
 
     pub(super) fn on_plugins_found(&mut self, request: RequestId, found: PluginsFound) -> bool {
@@ -142,10 +168,12 @@ impl App {
     }
 
     /// Shows the plugin that was just added, which its answer comes after.
-    pub(super) fn on_plugin_added(&mut self, request: RequestId, added: PluginAdded) -> bool {
+    pub(super) fn on_plugin_added(&mut self, request: RequestId, added: &PluginAdded) -> bool {
         self.plugins_asks.remove(&request);
         let Some(dialog) = &mut self.plugins_dialog else { return false };
-        dialog.added(added.plugin, &self.plugins);
+        if dialog.added(added.plugin.clone(), &self.plugins) {
+            self.say_installed(&added.plugin);
+        }
         true
     }
 

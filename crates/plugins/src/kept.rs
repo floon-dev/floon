@@ -23,7 +23,7 @@ pub(crate) struct Kept {
 #[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct List {
     pub(crate) plugins: Vec<Kept>,
-    /// Whether the user's agents are told of them, once the user decided.
+    /// Whether the user's agents are told of them, where the user chose it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) agents: Option<bool>,
 }

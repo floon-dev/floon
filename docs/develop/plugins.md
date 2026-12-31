@@ -167,8 +167,9 @@ view shows, or a command, an action or a question is not done, it runs on.
 
 Coding agents use plugins from their terminal, as you do. floon tells them
 how: `floon plugin guide` prints all plugins with their commands and views, made
-from the manifests, and a user can have each agent know about it
-(**Agents use plugins** in the Plugins dialog, or `floon plugin guide --agents on`).
+from the manifests, and each agent knows about it by a small skill, unless the
+user turned that off (**Agents use plugins** in the Plugins dialog, or
+`floon plugin guide --agents off`).
 Views work without anything from you. Commands make it easy, so **give a
 plugin with a view one to three commands**:
 
@@ -877,7 +878,7 @@ floon plugin update                # all that have a newer version; or name one
 floon plugin list
 floon plugin run ci-status         # its commands; with one, runs it
 floon plugin show ci-status        # its views; with one, prints what it shows
-floon plugin guide                 # how agents use them; --agents on tells yours
+floon plugin guide                 # how agents use them; --agents off keeps it from yours
 floon plugin set ci-status         # its settings
 floon plugin disable ci-status     # and enable, restart
 floon plugin remove ci-status      # forgets it and its data; your folder stays
