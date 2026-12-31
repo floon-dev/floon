@@ -573,4 +573,36 @@ def startup():
         assert len(kept) == 1, kept
 
 
-ALL = [workspace, startup, files, git, database, edits, json_values, screenshots, updates, sharing, devices]
+def colors():
+    """The terminal turns light and dark again; what is typed meanwhile
+    arrives, and nothing else."""
+    dark, light = "fg=#dddddd,bg=#111111", "fg=#222222,bg=#ffffff"
+    with Floon("colors") as f:
+        f.shell(SEED)
+        f.start(colors=dark)
+        f.see("No agent needs you", "project$")
+        # What is chosen has the accent, the rest is a gray near the ground.
+        f.until(lambda: f.backgrounds() and all(max(c) < 128 for c in f.backgrounds()), "dark colors")
+        first = f.backgrounds()
+        for turn, (colors, fits) in enumerate([(light, lambda c: min(c) > 128),
+                                               (dark, lambda c: max(c) < 128)] * 2):
+            f.type("echo be")
+            f.turn(colors)
+            if turn < 2:
+                # Already while the terminal's menu is open.
+                f.until(lambda: all(map(fits, f.backgrounds())), "turned with the menu open", timeout=1)
+            f.back()
+            f.type(f"fore-{turn}-$((1+1))\r")
+            f.see(f"before-{turn}-2")
+            f.until(lambda: f.backgrounds() and all(map(fits, f.backgrounds())), f"the colors of {colors}")
+            # In a dialog too, and Esc closes it at once.
+            f.key("M-n")
+            f.see("New terminal")
+            f.until(lambda: all(fits(c) for c in f.backgrounds() if max(c) - min(c) < 40), "the dialog's")
+            f.key("Escape")
+            f.gone("New terminal")
+        assert f.backgrounds() == first, "as it started"
+        assert "rgb:" not in f.screen() and "]11" not in f.screen(), f.screen()
+
+
+ALL = [workspace, startup, colors, files, git, database, edits, json_values, screenshots, updates, sharing, devices]

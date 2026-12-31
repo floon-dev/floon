@@ -94,16 +94,28 @@ class Floon:
         command = ["tmux", "-L", self.socket, "-f", "/dev/null", *map(str, args)]
         return subprocess.run(command, env=self.env, check=check, capture_output=True, text=True).stdout
 
-    def start(self, *args, window=None):
-        """Starts floon; `window` names a further one beside the first."""
+    def start(self, *args, window=None, colors=None):
+        """Starts floon; `window` names a further one beside the first, and
+        `colors` are those of the terminal, as `turn` takes them."""
+        first = ("set", "-g", "window-style", colors, ";") if colors else ()
         run = shlex.join([str(BINARY), *args])
         cols, rows = self.size
         target = window or "main"
-        self.tmux("new-session", "-d", "-s", target, "-x", cols, "-y", rows, "-c", self.project, run,
+        self.tmux("start-server", ";", *first, "new-session", "-d", "-s", target, "-x", cols, "-y", rows, "-c", self.project, run,
                   ";", "set", "-g", "mouse", "on", ";", "set", "-g", "extended-keys", "on",
                   ";", "set", "-g", "status", "off", ";", "set", "-s", "escape-time", "0",
                   ";", "set", "-s", "set-clipboard", "on")
         return self
+
+    def turn(self, colors):
+        """Gives the terminal other colors, e.g. `fg=#dddddd,bg=#111111`, as
+        in its menu: the keys go there, and stay until `back`."""
+        self.type("\x1b[O")
+        self.tmux("set", "-g", "window-style", colors)
+
+    def back(self):
+        """The keys come back to floon from the terminal's menu."""
+        self.type("\x1b[I")
 
     def serve(self):
         """Starts `floon serve`, apart from any window; ended with the test."""
@@ -174,6 +186,11 @@ class Floon:
 
     def screen(self, window="main"):
         return self.tmux("capture-pane", "-p", "-t", window, check=False)
+
+    def backgrounds(self, window="main"):
+        """The background colors on screen, as (red, green, blue)."""
+        painted = self.tmux("capture-pane", "-e", "-p", "-t", window, check=False)
+        return {tuple(map(int, color)) for color in re.findall(r"48;2;(\d+);(\d+);(\d+)", painted)}
 
     def key(self, *keys, window="main"):
         self.tmux("send-keys", "-t", window, *keys)

@@ -6,7 +6,7 @@ under `target/e2e`: a floon in use on the computer is never touched.
 
 | Command | What it does | Needs |
 |---|---|---|
-| `run.py [name…]` | Projects, tabs, splits, files, git, a database, screenshots, sharing, devices | tmux, `floon-relay` |
+| `run.py [name…]` | Projects, tabs, splits, light and dark, files, git, a database, screenshots, sharing, devices | tmux, `floon-relay` |
 | `databases.py` | MySQL, MariaDB, PostgreSQL and SQLite read and changed, and MySQL through SSH | Docker, `seed.sh up`, sshd |
 | `agents.py [--background] [name…]` | Claude, Codex, OpenCode and Antigravity prompted, answered, interrupted and continued; or in a floon that systemd runs | the agents, signed in |
 | `notifications.py` | A phone told what Claude asks once the user left the window, not before | Claude, signed in |

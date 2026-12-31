@@ -5689,6 +5689,7 @@ dependencies = [
  "tracing",
  "ttf-parser",
  "unicode-width 0.2.3",
+ "xterm-color",
  "zbus",
 ]
 

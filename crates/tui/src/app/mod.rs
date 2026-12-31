@@ -52,6 +52,7 @@ use crate::{
     geometry::{Divider, ScreenLayout},
     hit::{CommitsList, DiffPane, Hit, HitMap, Movable, PluginSpot},
     keys::KeyBinding,
+    outer_colors::{Due, OuterColors},
     panels::{AreaId, Tool, place::PlacedSidebar},
     plugin_keys::PluginKeys,
     pointer::Pointer,
@@ -120,6 +121,16 @@ enum OnQuit {
     LeaveFloon,
 }
 
+/// What came of input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Handled {
+    /// Nothing changed on screen.
+    Nothing,
+    Redraw,
+    /// The user asked to quit.
+    Quit,
+}
+
 /// How the user interface ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ended {
@@ -140,11 +151,11 @@ pub async fn run(floon: Interface, mut options: Options) -> Result<Ended> {
     .ok();
 
     // Asked before the UI takes over the terminal's input.
-    let theme = Theme::new(Palette::query()).with_icons(Icons::of(options.config.ui.icons));
+    let palette = Palette::query();
     let picker = crate::thumbnails::query_picker();
     let mut guard = ScreenGuard::enter()?;
     let notice = options.notice.take();
-    let mut app = App::new(connection, (screens, visited), options, (&theme, picker));
+    let mut app = App::new(connection, (screens, visited), options, (palette, picker));
     // Whoever starts it looks at it: terminals tell only of changes.
     app.engine.tell(Command::WindowUse { change: WindowUse::Focused });
     if floon_stays {
@@ -344,6 +355,7 @@ struct App {
     /// The screenshots to paste with a click.
     shelf: Shelf,
     theme: Theme,
+    outer_colors: OuterColors,
     clipboard: Clipboard,
     animations: Animations,
     /// Overlays drawn in the last frame, to animate only newly opened ones.
@@ -448,7 +460,7 @@ impl App {
         engine: Connection,
         (screens, visited_screens): (Arc<dyn ScreenSource>, Arc<dyn ScreenSource>),
         options: Options,
-        (theme, picker): (&Theme, ratatui_image::picker::Picker),
+        (palette, picker): (Option<Palette>, ratatui_image::picker::Picker),
     ) -> Self {
         let quit_key = parse_binding(&options.config.keys.quit);
         let switch_key = parse_binding(&options.config.keys.switch_tab);
@@ -465,6 +477,7 @@ impl App {
         };
         let hide_key = parse_binding(&options.config.keys.hide_projects);
         let animations = Animations::new(options.config.ui.animations);
+        let icons = Icons::of(options.config.ui.icons);
         Self {
             engine: requests::Requests::new(engine),
             screens,
@@ -493,7 +506,8 @@ impl App {
             answered: HashSet::new(),
             hide_key,
             shelf: Shelf::new(picker),
-            theme: *theme,
+            theme: Theme::new(palette).with_icons(icons),
+            outer_colors: OuterColors::new(palette),
             clipboard: Clipboard::new(),
             animations,
             shown: Shown::default(),
@@ -560,36 +574,25 @@ impl App {
         // anew on each pass, which events arriving often would postpone
         // for good.
         let mut drawn_at = Instant::now();
-        // What the engine sent on connecting, the model first, shows in
-        // the first frame.
-        while let Ok(event) = events.try_recv() {
-            self.on_engine_event(event);
-        }
-        self.update_title();
-        self.refresh_tools();
+        self.take_first_events(&mut events);
         // Input handled since the last frame without drawing it.
         let mut deferred = 0;
         let quit = loop {
             if needs_draw {
                 // Input already waiting, e.g. the rest of a burst of wheel
                 // steps, is applied before the frame: a frame per event
-                // would fall behind a fast wheel. Polled in this task, so
-                // that the stream wakes it when input comes later.
-                if deferred < MAX_INPUT_BATCH && self.engine.settled() {
-                    let waiting = tokio::select! {
-                        biased;
-                        Some(event) = input.next() => Some(event?),
-                        () = std::future::ready(()) => None,
-                    };
-                    if let Some(event) = waiting {
-                        // What follows a click refers to what it changed
-                        // on screen; it is drawn first.
-                        deferred = if is_click(&event) { MAX_INPUT_BATCH } else { deferred + 1 };
-                        if self.on_input(event) {
-                            break true;
-                        }
-                        continue;
+                // would fall behind a fast wheel.
+                if deferred < MAX_INPUT_BATCH
+                    && self.engine.settled()
+                    && let Some(event) = waiting_input(&mut input).await?
+                {
+                    // What follows a click refers to what it changed
+                    // on screen; it is drawn first.
+                    deferred = if is_click(&event) { MAX_INPUT_BATCH } else { deferred + 1 };
+                    if self.on_input(event) == Handled::Quit {
+                        break true;
                     }
+                    continue;
                 }
                 self.follow_questions();
                 self.draw(guard)?;
@@ -604,10 +607,10 @@ impl App {
                 Some(event) = input.next(), if self.engine.settled() => {
                     let event = event?;
                     deferred = if is_click(&event) { MAX_INPUT_BATCH } else { 0 };
-                    if self.on_input(event) {
-                        break true;
+                    match self.on_input(event) {
+                        Handled::Quit => break true,
+                        handled => needs_draw |= handled == Handled::Redraw,
                     }
-                    needs_draw = true;
                 }
                 event = events.recv() => {
                     let Some(event) = event else { break false };
@@ -644,6 +647,10 @@ impl App {
                 () = tokio::time::sleep_until((drawn_at + SPINNER_FRAME).into()), if self.spins() => {
                     needs_draw = true;
                 }
+                due = self.outer_colors.due() => match self.on_outer_colors(due) {
+                    Handled::Quit => break true,
+                    handled => needs_draw |= handled == Handled::Redraw,
+                },
                 () = sleep_until(tooltip_due), if tooltip_due.is_some() => {
                     needs_draw = true;
                 }
@@ -656,8 +663,7 @@ impl App {
                     needs_draw = true;
                 }
                 () = sleep_until(next_toast_expiry), if next_toast_expiry.is_some() => {
-                    let now = Instant::now();
-                    self.toasts.retain(|toast| toast.until > now);
+                    self.drop_old_toasts();
                     needs_draw = true;
                 }
             }
@@ -667,6 +673,21 @@ impl App {
             return Ok(Ended::Quit);
         }
         Ok(Ended::Stopped)
+    }
+
+    /// What the engine sent on connecting, the model first, shows in the
+    /// first frame.
+    fn take_first_events(&mut self, events: &mut UnboundedReceiver<Event>) {
+        while let Ok(event) = events.try_recv() {
+            self.on_engine_event(event);
+        }
+        self.update_title();
+        self.refresh_tools();
+    }
+
+    fn drop_old_toasts(&mut self) {
+        let now = Instant::now();
+        self.toasts.retain(|toast| toast.until > now);
     }
 
     /// Whether something on screen needs frames for its spinner.
@@ -1076,8 +1097,42 @@ impl App {
         self.engine.tell(Command::WindowUse { change });
     }
 
+    /// Handles what came from the terminal: what the user did, and between
+    /// it the terminal's colors.
+    fn on_input(&mut self, event: InputEvent) -> Handled {
+        let (events, palette) = self.outer_colors.sift(event);
+        if let Some(palette) = palette {
+            self.theme = self.theme.on(palette);
+            return Handled::Redraw;
+        }
+        self.on_user_inputs(events)
+    }
+
+    fn on_outer_colors(&mut self, due: Due) -> Handled {
+        match due {
+            Due::Ask(question) => {
+                ask_outer(question);
+                Handled::Nothing
+            }
+            Due::Typed(events) => self.on_user_inputs(events),
+        }
+    }
+
+    fn on_user_inputs(&mut self, events: Vec<InputEvent>) -> Handled {
+        if events.is_empty() {
+            Handled::Nothing
+        } else if events.into_iter().any(|event| self.on_user_input(event)) {
+            Handled::Quit
+        } else {
+            Handled::Redraw
+        }
+    }
+
     /// Handles user input; returns whether the user asked to quit.
-    fn on_input(&mut self, event: InputEvent) -> bool {
+    fn on_user_input(&mut self, event: InputEvent) -> bool {
+        if let Some(question) = self.outer_colors.question(&event) {
+            ask_outer(question);
+        }
         self.say_window_use(&event);
         if is_press(&event) {
             self.forget_awaited_menu();
@@ -1148,6 +1203,21 @@ impl App {
         } else {
             self.send_to_focused(PaneInput::Paste(text));
         }
+    }
+}
+
+/// Asks the outer terminal. Best effort: without an answer the colors stay.
+fn ask_outer(question: &str) {
+    let _ = crate::desktop::write_outer(question);
+}
+
+/// Input that is there already. Polled in the task of the event loop, so that
+/// the stream wakes it when input comes later.
+async fn waiting_input(input: &mut EventStream) -> std::io::Result<Option<InputEvent>> {
+    tokio::select! {
+        biased;
+        Some(event) = input.next() => event.map(Some),
+        () = std::future::ready(()) => Ok(None),
     }
 }
 

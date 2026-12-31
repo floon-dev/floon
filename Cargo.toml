@@ -106,6 +106,8 @@ url = "2"
 # A screen rebuilt from runs of text: its characters, and their widths.
 unicode-segmentation = "1.13"
 unicode-width = "0.2"
+# Colors as terminals tell them; terminal-colorsaurus reads them with it too.
+xterm-color = "1.0"
 x25519-dalek = { version = "3", features = ["static_secrets"] }
 zeroize = "1.9"
 zstd = "0.13"

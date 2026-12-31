@@ -25,7 +25,6 @@ use crate::{
     geometry::ScreenLayout,
     hit::{Hit, HitMap},
     panels::AreaId,
-    theme::Theme,
     views,
 };
 
@@ -69,14 +68,16 @@ impl TestApp {
     pub fn new((width, height): (u16, u16), plugins: &[&str]) -> Self {
         let asked = Asked::default();
         let screens: Arc<dyn ScreenSource> = Arc::new(NoScreens);
-        let options =
-            Options { config: Config::default(), config_path: "/none".into(), notice: None };
+        let mut config = Config::default();
+        // Whatever fonts the computer has.
+        config.ui.icons = config::IconSet::Unicode;
+        let options = Options { config, config_path: "/none".into(), notice: None };
         let images = ratatui_image::picker::Picker::halfblocks();
         let app = App::new(
             Connection::new(asked.clone()),
             (Arc::clone(&screens), screens),
             options,
-            (&Theme::default(), images),
+            (None, images),
         );
         let screen = Rect::new(0, 0, width, height);
         let (done, disk, sent) = (Vec::new(), Vec::new(), Vec::new());

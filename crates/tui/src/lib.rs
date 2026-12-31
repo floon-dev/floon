@@ -11,6 +11,7 @@ mod hit;
 mod input;
 mod json;
 mod keys;
+mod outer_colors;
 mod panels;
 mod plugin_keys;
 mod plugin_uses;

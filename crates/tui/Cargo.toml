@@ -32,6 +32,7 @@ meta.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 unicode-width = "0.2"
+xterm-color.workspace = true
 
 # Notifications on Linux, over one connection for the whole run; the same
 # zbus that notify-rust uses.

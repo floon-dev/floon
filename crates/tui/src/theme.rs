@@ -5,7 +5,8 @@
 //! are blended from the terminal's foreground and background when the
 //! terminal reports them. Hues are defined in OKLCH with one lightness and
 //! chroma per mode, so every hue looks equally bright and none shouts; dark
-//! and light terminals get their own lightness. Colored labels are tinted:
+//! and light terminals get their own lightness, also when the terminal turns
+//! from one to the other while floon runs. Colored labels are tinted:
 //! the color as text on a faint wash of itself, rather than a solid block.
 
 use model::ProjectColor;
@@ -14,9 +15,10 @@ use ratatui::{
     style::{Color, Modifier, Style},
 };
 
-type Rgb = (u8, u8, u8);
+pub type Rgb = (u8, u8, u8);
 
-/// Foreground and background color of the outer terminal.
+/// Foreground and background color of the outer terminal; `outer_colors`
+/// follows them while floon runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Palette {
     pub foreground: Rgb,
@@ -249,6 +251,12 @@ impl Theme {
     #[must_use]
     pub fn background(&self) -> Option<Color> {
         self.palette.map(|palette| rgb(palette.background))
+    }
+
+    /// The same theme for a terminal with other colors.
+    #[must_use]
+    pub fn on(self, palette: Palette) -> Self {
+        Self::new(Some(palette)).with_icons(self.icons)
     }
 
     #[must_use]
