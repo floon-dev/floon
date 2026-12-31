@@ -459,6 +459,7 @@ impl App {
                 shown.see_panels(&layout);
                 animate_new(&mut animations, &shown, &previous, &layout, ctx.theme.frame_color());
                 animations.apply(buf, screen);
+                ctx.theme.paint(buf);
                 if let Some(position) = cursor {
                     frame.set_cursor_position(position);
                 }

@@ -59,6 +59,10 @@ pub struct ScreenshotConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct UiConfig {
+    /// The colors of floon: `"terminal"` takes the text and the background
+    /// of your terminal, dark or light; other themes bring colors of their
+    /// own.
+    pub theme: String,
     /// Short animations for menus, dialogs, panels and tabs.
     /// Always off over SSH.
     pub animations: bool,
@@ -77,6 +81,7 @@ pub struct UiConfig {
 impl Default for UiConfig {
     fn default() -> Self {
         Self {
+            theme: TERMINAL_THEME.into(),
             animations: true,
             icons: IconSet::default(),
             notifications: true,
@@ -84,6 +89,9 @@ impl Default for UiConfig {
         }
     }
 }
+
+/// The theme that takes the terminal's colors.
+pub const TERMINAL_THEME: &str = "terminal";
 
 /// Which glyphs buttons use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
@@ -272,6 +280,12 @@ mod tests {
         assert!(!config.updates.auto_install);
         assert!(config.updates.check);
         assert_eq!(config.keys.quit, "ctrl+q");
+    }
+
+    #[test]
+    fn a_theme_can_be_chosen() {
+        assert_eq!(parse("").unwrap().ui.theme, TERMINAL_THEME);
+        assert_eq!(parse("[ui]\ntheme = \"nord\"\n").unwrap().ui.theme, "nord");
     }
 
     #[test]

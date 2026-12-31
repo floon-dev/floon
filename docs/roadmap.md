@@ -15,6 +15,13 @@ Next ([design](design/plugins.md#to-come)):
 - Markdown and a board with columns in what plugins show, web pages, themes,
   and asking plugins before something happens, as plugins need them.
 
+## Themes
+
+floon follows the terminal's colours, so it has every theme the terminal has.
+Themes of its own can be [added](design/themes.md#adding-a-theme); it comes
+with none. Should it get some, a list to choose from in the window comes with
+them.
+
 ## Several interfaces at once
 
 - **Terminal sizes:** a terminal has one size and one scroll position for

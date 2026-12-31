@@ -37,6 +37,8 @@ What floon is and how to install it is in the [README](../README.md).
 - [Sharing](design/sharing.md): a live agent session with a colleague
 - [Panels](design/panels.md): what stands in the sidebars, and how the user
   arranges it
+- [Themes](design/themes.md): where floon's colours come from, and how to add
+  a theme
 - [Plugins](design/plugins.md): how floon runs and limits them, and why
 - [Sync](design/sync.md): an agent session continued on another of your
   computers

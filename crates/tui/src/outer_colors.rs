@@ -79,6 +79,11 @@ impl OuterColors {
         }
     }
 
+    /// What the terminal told last.
+    pub fn known(&self) -> Option<Palette> {
+        self.known
+    }
+
     /// What to write to the terminal after the user did `event`, if its
     /// colors may have changed since it was asked.
     pub fn question(&mut self, event: &Event) -> Option<&'static str> {

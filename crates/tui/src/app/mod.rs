@@ -24,6 +24,8 @@ mod share;
 mod sync;
 #[cfg(test)]
 mod testing;
+#[cfg(test)]
+mod theme_tests;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -58,7 +60,7 @@ use crate::{
     pointer::Pointer,
     screen_guard::ScreenGuard,
     selection::Selection,
-    theme::{Icons, Palette, Theme},
+    theme::{self, Icons, Palette, Scheme, Theme},
     views::{
         changes::Part,
         commits_dialog::CommitsDialog,
@@ -156,6 +158,7 @@ pub async fn run(floon: Interface, mut options: Options) -> Result<Ended> {
     let mut guard = ScreenGuard::enter()?;
     let notice = options.notice.take();
     let mut app = App::new(connection, (screens, visited), options, (palette, picker));
+    app.choose_theme();
     // Whoever starts it looks at it: terminals tell only of changes.
     app.engine.tell(Command::WindowUse { change: WindowUse::Focused });
     if floon_stays {
@@ -355,6 +358,8 @@ struct App {
     /// The screenshots to paste with a click.
     shelf: Shelf,
     theme: Theme,
+    /// The theme the user chose; none for the terminal's colors.
+    scheme: Option<Scheme>,
     outer_colors: OuterColors,
     clipboard: Clipboard,
     animations: Animations,
@@ -507,6 +512,7 @@ impl App {
             hide_key,
             shelf: Shelf::new(picker),
             theme: Theme::new(palette).with_icons(icons),
+            scheme: None,
             outer_colors: OuterColors::new(palette),
             clipboard: Clipboard::new(),
             animations,
@@ -1067,9 +1073,9 @@ impl App {
                     PluginKeys::of(&config.keys.plugins, &config.keys.plugin_commands);
                 self.hide_key = parse_binding(&config.keys.hide_projects);
                 self.animations.set_enabled(config.ui.animations);
-                self.theme = self.theme.with_icons(Icons::of(config.ui.icons));
                 self.options.config = config;
                 self.toast("Configuration reloaded", ToastKind::Info);
+                self.choose_theme();
             }
             Ok(_) => {}
             Err(err) => {
@@ -1077,6 +1083,28 @@ impl App {
                 self.toast("Configuration has errors; kept the previous one", ToastKind::Error);
             }
         }
+    }
+
+    /// Takes the theme the configuration names.
+    fn choose_theme(&mut self) {
+        let id = &self.options.config.ui.theme;
+        self.scheme = theme::find(id);
+        if self.scheme.is_none() && id != config::TERMINAL_THEME {
+            let problem = format!("There is no theme “{id}”; floon uses your terminal's colors");
+            self.toast(problem, ToastKind::Error);
+        }
+        self.dress();
+    }
+
+    /// Puts on the theme chosen, as it fits the terminal now.
+    fn dress(&mut self) {
+        let terminal = self.outer_colors.known();
+        let theme = match &self.scheme {
+            Some(scheme) => Theme::of(scheme, terminal),
+            None => Theme::new(terminal),
+        };
+        self.theme = theme.with_icons(Icons::of(self.options.config.ui.icons));
+        crate::desktop::color_cursor(self.theme.cursor());
     }
 
     /// Says that the user is at this window, or left it: while they are
@@ -1101,8 +1129,8 @@ impl App {
     /// it the terminal's colors.
     fn on_input(&mut self, event: InputEvent) -> Handled {
         let (events, palette) = self.outer_colors.sift(event);
-        if let Some(palette) = palette {
-            self.theme = self.theme.on(palette);
+        if palette.is_some() {
+            self.dress();
             return Handled::Redraw;
         }
         self.on_user_inputs(events)

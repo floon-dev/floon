@@ -5,7 +5,10 @@
 //! that do not know a sequence ignore it. Inside tmux, notifications are
 //! wrapped so tmux passes them on to the terminal around it.
 
-use std::io::{Write, stdout};
+use std::{
+    io::{Write, stdout},
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 /// Whether the interface runs over SSH, where the outer terminal is on
 /// another machine: its clipboard is not this one's, and every byte drawn
@@ -59,6 +62,22 @@ fn passthrough(sequence: &str) -> String {
         return sequence.to_owned();
     }
     format!("\x1bPtmux;{}\x1b\\", sequence.replace('\x1b', "\x1b\x1b"))
+}
+
+/// Whether the cursor has a color of floon's.
+static CURSOR_COLORED: AtomicBool = AtomicBool::new(false);
+
+/// Gives the cursor `color`, or back the one the terminal has for it.
+pub fn color_cursor(color: Option<(u8, u8, u8)>) {
+    match color {
+        Some((red, green, blue)) => {
+            CURSOR_COLORED.store(true, Ordering::Relaxed);
+            write(&format!("\x1b]12;#{red:02x}{green:02x}{blue:02x}\x07"));
+        }
+        // The user's own color for it stays unless floon changed it.
+        None if CURSOR_COLORED.swap(false, Ordering::Relaxed) => write("\x1b]112\x07"),
+        None => {}
+    }
 }
 
 /// Writes an escape sequence for the outer terminal, past the frame.

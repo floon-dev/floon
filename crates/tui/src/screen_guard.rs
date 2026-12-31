@@ -102,6 +102,7 @@ fn restore() {
     );
     let _ = crate::pointer::Pointer::Default.apply();
     crate::desktop::restore_title();
+    crate::desktop::color_cursor(None);
     ratatui::restore();
 }
 
