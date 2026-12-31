@@ -38,6 +38,9 @@ class Plugins(Floon):
         TOOLS.mkdir(parents=True, exist_ok=True)
         (self.data / "plugins").mkdir(parents=True)
         (self.data / "plugins/tools").symlink_to(TOOLS)
+        if options.get("real_home"):
+            # The user's agents are not told of a test's plugins.
+            (self.data / "plugins/plugins.json").write_text('{"plugins": [], "agents": false}')
 
     def plugin(self, *args, **options):
         return self.cli("plugin", *args, **options)
@@ -1408,6 +1411,20 @@ def told():
         f.until(lambda: "Hours" in said()[0], "turned on")
         assert "Off" in f.plugin("guide", "--agents", "off")
         f.until(lambda: said() == ["", "mine"], "turned off again")
+        # Another floon's stays where this one tells nothing, until it is turned off here.
+        f.key("Escape")
+        f.gone("Add a plugin")
+        f.quit()
+        skills[0].parent.mkdir(parents=True)
+        skills[0].write_text("Written by floon")
+        f.start()
+        f.see("project$")
+        f.is_("hours", "waiting")
+        time.sleep(1)
+        assert said() == ["Written by floon", "mine"]
+        f.plugin("guide", "--agents", "off")
+        f.until(lambda: said() == ["", "mine"], "the other one's too")
+        manage(f)
         f.key("Escape")
         f.gone("Add a plugin")
         f.quit()

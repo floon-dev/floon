@@ -314,6 +314,9 @@ impl Service {
             }
             PluginRequest::TellAgents { tell } => {
                 self.agents = Some(tell);
+                if !tell {
+                    self.skill.turn_off();
+                }
                 self.save().map(|()| Answer::Done)
             }
         };

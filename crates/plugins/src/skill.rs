@@ -58,13 +58,19 @@ impl Skill {
             changed
         });
     }
+
+    /// Takes the skill away, also one that this floon did not write: the user
+    /// wants none.
+    pub(crate) fn turn_off(&self) {
+        self.0.send_replace(Wanted::Gone);
+    }
 }
 
 /// What is to be of the skill after `before`.
 fn next(before: &Wanted, tell: Option<bool>, plugins: &[Plugin]) -> Wanted {
     match text(plugins).filter(|_| tell != Some(false)) {
         Some(text) => Wanted::Text(text),
-        None if tell.is_none() && *before == Wanted::Untouched => Wanted::Untouched,
+        None if *before == Wanted::Untouched => Wanted::Untouched,
         None => Wanted::Gone,
     }
 }
@@ -236,8 +242,10 @@ mod tests {
             [told.clone(), told.clone()]
         );
         assert_eq!(next(&told, Some(false), &some), Wanted::Gone);
-        // Without plugins, another floon's stays; its own goes with the last.
+        // One that tells nothing leaves another floon's; its own goes with the
+        // last plugin.
         assert_eq!(next(&new, None, &[]), Wanted::Untouched);
+        assert_eq!(next(&new, Some(false), &some), Wanted::Untouched);
         assert_eq!(next(&told, None, &[]), Wanted::Gone);
         assert_eq!(next(&Wanted::Gone, None, &[]), Wanted::Gone);
     }
