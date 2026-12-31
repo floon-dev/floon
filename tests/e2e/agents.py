@@ -76,6 +76,10 @@ def start_agent(floon, name):
              "antigravity": "? for shortcuts"}[name]
     floon.until(lambda: ready in floon.screen() or "trust" in floon.screen(), f"{name} started", 40)
     if "trust" in floon.screen() and ready not in floon.screen():
+        time.sleep(0.5)
+        if "❯ No" in floon.screen():
+            floon.key("Down")
+            floon.see("❯ Yes")
         floon.key("Enter")
         floon.see(ready, timeout=30)
     time.sleep(1)
