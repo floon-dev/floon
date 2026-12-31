@@ -153,6 +153,72 @@ pub enum PluginBlock {
     },
     /// Things to do that belong to no row, such as showing more.
     Buttons { buttons: Vec<PluginAction> },
+    /// A text the user writes, such as a note. It has the room that is left,
+    /// so a view has one at most, and only `keys` after it.
+    Editor(PluginEditor),
+    /// What can be done wherever the user is in the view, each with its key.
+    /// It stays at the bottom and comes last.
+    Keys { keys: Vec<PluginKey> },
+}
+
+/// A text of any number of lines the user writes. What they type shows at
+/// once; the plugin is told right after, one change at a time.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PluginEditor {
+    /// Names the text, such as a note: with another one, the cursor and what
+    /// can be undone start anew.
+    pub id: String,
+    /// What it says. Changed by the plugin while the user types, both changes
+    /// stay.
+    pub text: String,
+    /// What it is for, while empty, e.g. `Write something`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+    /// It is Markdown: titles, links and tasks are shown as such, and a task
+    /// is ticked off with a click.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub markdown: bool,
+    /// The lines the user has not seen yet, from 0: they stand out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub new: Vec<usize>,
+    /// The plugin's name for a change of the text, which it is told with the
+    /// new text and with the one `before`.
+    pub action: String,
+    /// What leaving the text does, by the plugin's name for it, such as going
+    /// back to a list: on Esc.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leave: Option<String>,
+}
+
+/// Something the user can do with a key of its own.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PluginKey {
+    /// `{lines}` in it stands for the lines of the view's text that are
+    /// chosen, e.g. `Send {lines} to an agent`: an interface says which
+    /// those are, and the plugin is told their text.
+    pub title: String,
+    /// With Ctrl or Alt, e.g. `alt+enter`. Those of the interface come first.
+    pub key: String,
+    /// What it does, by the plugin's name for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+    /// What there is to choose from first, in place of an action.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<PluginKeyChoice>,
+}
+
+/// One of the things a key lets the user choose from.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PluginKeyChoice {
+    pub title: String,
+    /// More about it, less visible.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// Whether a line sets it and those after it apart from those before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub divided: bool,
+    /// The plugin's name for it.
+    pub action: String,
 }
 
 /// A field the user types into, to find something.
@@ -243,6 +309,8 @@ pub enum PluginTone {
     Bad,
     /// It is under way.
     Busy,
+    /// The user has not seen it yet.
+    New,
 }
 
 /// A row of a list.
@@ -257,7 +325,8 @@ pub struct PluginRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
     /// How the detail is meant, where it says how the row stands: `busy`
-    /// for one that is under way. Less loud than a `status`.
+    /// for one that is under way, `new` for one with something the user has
+    /// not seen, a dot before it. Less loud than a `status`.
     #[serde(default, skip_serializing_if = "is_plain")]
     pub detail_tone: PluginTone,
     /// How much it is, to compare with the other rows.
@@ -361,6 +430,12 @@ pub enum PluginMarkAt {
     Pane(PaneId),
     /// A commit of any repository, by its full hash.
     Commit(String),
+    /// One of the plugin's own panels, by its id, in a project: a dot beside
+    /// the panel's name, also while another tab is in front of it.
+    Panel {
+        view: String,
+        project: ProjectId,
+    },
 }
 
 impl From<Target> for PluginMarkAt {

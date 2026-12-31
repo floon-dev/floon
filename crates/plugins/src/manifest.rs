@@ -9,7 +9,7 @@ use std::{
 
 use protocol::{
     ListedPlugin, PluginAbout, PluginAccess, PluginCategory, PluginCommand, PluginId, PluginMenu,
-    PluginPlace, PluginSetting, PluginSettingKind, PluginValue, PluginViewInfo, Right,
+    PluginPlace, PluginSetting, PluginSettingKind, PluginText, PluginValue, PluginViewInfo, Right,
     wire::PROTOCOL_VERSION,
 };
 use serde::Deserialize;
@@ -23,6 +23,8 @@ pub const MANIFEST: &str = "plugin.toml";
 const MOST_IMAGES: usize = 8;
 /// The most commands, settings and views.
 const MOST_ENTRIES: usize = 30;
+/// The most texts a command takes.
+const MOST_TEXTS: usize = 8;
 const ICON_BYTES: u64 = 512 * 1024;
 pub(crate) const IMAGE_BYTES: u64 = 5 * 1024 * 1024;
 
@@ -124,6 +126,10 @@ struct WrittenCommand {
     #[serde(default)]
     menus: Vec<PluginMenu>,
     agents: Option<bool>,
+    /// The names of the texts it takes; `?` at the end of one that may be
+    /// left out.
+    #[serde(default)]
+    takes: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -295,11 +301,24 @@ impl Wrong {
 
     fn commands(&mut self, written: Vec<WrittenCommand>) -> Vec<PluginCommand> {
         self.ids("commands", written.iter().map(|command| &command.id));
-        let command = |WrittenCommand { id, title, menus, agents }| {
+        let command = |WrittenCommand { id, title, menus, agents, takes }| {
             self.line("commands", Some(&title), 40);
-            PluginCommand { id, title, menus, agents: agents.unwrap_or(true) }
+            let takes: Vec<_> = takes.iter().map(|text| self.taken(text)).collect();
+            if !menus.is_empty() && takes.iter().any(|text| !text.optional) {
+                self.add("commands", format!("{id}: in a menu nobody gives it the text it takes"));
+            }
+            if takes.len() > MOST_TEXTS {
+                self.add("commands", format!("{id}: takes at most {MOST_TEXTS} texts"));
+            }
+            PluginCommand { id, title, menus, agents: agents.unwrap_or(true), takes }
         };
         written.into_iter().map(command).collect()
+    }
+
+    fn taken(&mut self, text: &str) -> PluginText {
+        let name = text.strip_suffix('?').unwrap_or(text);
+        self.line("commands", Some(&name.to_owned()), 24);
+        PluginText { name: name.to_owned(), optional: name.len() < text.len() }
     }
 
     fn views(&mut self, written: Vec<WrittenView>) -> Vec<PluginViewInfo> {
@@ -646,6 +665,15 @@ default = "x"
         {
             assert!(wrong.contains(why), "{why} in {wrong}");
         }
+        let takes = |more: &str| {
+            let text = format!("{SMALL}[[commands]]\nid = \"add\"\ntitle = \"Add\"\n{more}");
+            read(&folder(), &text)
+        };
+        let command = takes("takes = [\"note?\", \"text\"]").unwrap().commands.remove(0);
+        assert_eq!((command.takes_from_to(), command.is_for_menus()), ((1, 2), false));
+        assert_eq!((command.takes[0].name.as_str(), command.takes[0].optional), ("note", true));
+        let wrong = takes("takes = [\"text\"]\nmenus = [\"project\"]").unwrap_err();
+        assert!(wrong.contains("in a menu nobody gives it"), "{wrong}");
         let unknown = format!("{SMALL}[[commands]]\nid = \"run\"\ntitle = \"Run\"\nkey = \"x\"");
         assert!(read(&folder(), &unknown).unwrap_err().contains("unknown field `key`"));
     }

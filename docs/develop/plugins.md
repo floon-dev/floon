@@ -144,6 +144,11 @@ floon.command("run", async ({ project, pane, file }) => {
 - To take the user somewhere, such as to a tab you made for them, return
   `{ show: { tab } }`, or `{ pane }` or `{ project }` in it; `message` may
   stand beside `show`. Nothing else moves what the user looks at.
+- **Texts** are for scripts and agents, on the command line. `takes` names
+  them in the manifest, `?` ends one that may be left out, and they come as
+  `texts`, as many as were given: `takes = ["title?", "text"]` for
+  `floon plugin run notes add "Shop" "- [ ] Milk"`. A command that needs one is
+  in no menu and no list.
 - **A key is the user's choice.** Say in the `README.md` which would fit; it
   goes to `config.toml` (`floon config path`):
 
@@ -175,7 +180,8 @@ plugin with a view one to three commands**:
 - **The `title` says what one gets,** as it is all an agent knows of the command:
   "Why the checks failed".
 - **Find out by yourself what it is about:** `project` is the one the agent is in.
-  Take its current branch, or the latest, as a command is given no text.
+  Take its current branch, or the latest. Only what you cannot know, such as
+  what to write down, is a [text the command takes](#commands).
 - **Answer with how things are now.** An agent asks right after it changed
   something: fetch first, if what you know is older than that.
 - **Ask before what cannot be undone,** with [`floon.ask`](#questions), as for the
@@ -282,6 +288,8 @@ and `false` or `undefined` is left out, for `failed && "…"`:
 | `list` | Rows to go through, also as a [tree](#a-tree) | `rows` of `title`, `tone`, `detail`, `detail_tone`, `amount`, `status`, `action`, `actions`, `level`, `expanded`, `fold`, `card`, `text`, `output`; `empty`, said without rows; `follow`, [as in a chat](#a-long-list) |
 | `table` | Rows in columns. Where it is narrow, texts are cut, numbers never, and the last columns are left out | `columns`, each a title or `{ title, number: true }`; `rows` of `cells`, `action`, `actions` |
 | `filters` | A field to search in, and choices | [see below](#search-and-filters) |
+| `editor` | A text the user writes, such as a note | [see below](#a-text-to-write) |
+| `keys` | What a key does anywhere in the view, at its bottom | [see below](#a-text-to-write) |
 | `figures` | A few numbers that matter most, beside each other | `figures` of `title`, `value`, `detail` |
 | `chart` | Amounts to compare | [see below](#a-chart) |
 | `progress` | How far something is | `title`, `done` from 0 to 1; without `done`, nobody knows |
@@ -289,7 +297,8 @@ and `false` or `undefined` is left out, for `failed && "…"`:
 
 A row's `action` is what Enter or a click does, `actions` its menu, by
 title. `status` and `tone` say what is meant, never a colour: `plain`,
-`quiet`, `good`, `warning`, `bad` or `busy`. As a `status`, `plain` is for what
+`quiet`, `good`, `warning`, `bad`, `busy`, or `new` for what the user has not
+seen yet. As a `status`, `plain` is for what
 has not begun, `quiet` for what was left out or stopped. Put ` · ` between
 the parts of a `detail`, what matters most first: where there is no room for
 all, the last ones go.
@@ -466,6 +475,72 @@ floon.view("tasks", () => {
   for 8 choices of 50 options.
 - `floon plugin show … --choose "/login"` types into the field.
 
+#### A text to write
+
+`editor` is a text of any number of lines, as in an editor: with a selection,
+undo, the mouse and the clipboard. It has the room that is left in the view,
+so there is one at most, after all other blocks but `keys`:
+
+```ts
+import { floon } from "floon";
+import { join } from "node:path";
+
+const file = Bun.file(join(floon.data, "note.md"));
+let note = (await file.exists()) ? await file.text() : "";
+
+floon.view("note", () => [
+  {
+    type: "editor",
+    id: "note",
+    get text() {
+      return note;
+    },
+    hint: "Write something",
+    markdown: true,
+    async changed(text) {
+      note = text;
+      await Bun.write(file, note);
+    },
+  },
+  {
+    type: "keys",
+    keys: [{ title: "Copy {lines}", key: "alt+enter", action: (lines) => ({ message: "Copied", copy: lines }) }],
+  },
+]);
+```
+
+- `changed` is called as the user types, with all of the text: keep it, there
+  is no button to save. What they type shows at once, and the plugin is told
+  the latest only, one change at a time.
+- **You may change the text too,** such as for a command: show the view anew.
+  Changes of both stay, also of the same moment. For that, `text` has to be
+  what you keep: neither trimmed nor tidied up.
+- **Keep it in a variable, and let the file follow,** as above. With `get text()`,
+  floon compares with what it says at that moment. Change it without an
+  `await` between reading and setting it: what somebody else wrote meanwhile
+  would be lost.
+- `id` names the text. With another one, the cursor and what can be undone
+  start anew.
+- With `markdown`, titles are bold, links open with Ctrl+click, and
+  `- [ ] Milk` is a box to tick off, with a click or Ctrl+T. A new one has its
+  text as far from the box as the one above, and one more space without any.
+- `new` are the lines the user has not seen, from 0: they stand out until the
+  user writes. `leave` is what Esc does, such as going back to a list; without
+  it, the keys go back to the terminal.
+- It has room for 200,000 characters. One that is longer is refused, not cut.
+
+`keys` stand at the bottom of the view, each with its `title`, and work from
+anywhere in it, also without an `editor`. There is room for 4.
+
+- A `key` has Ctrl or Alt in it: `"alt+enter"`, `"ctrl+n"`. floon's own come
+  first, as does what the user set.
+- With `{lines}` in the `title`, it is about lines of the text: those selected,
+  else the one the cursor is in. It reads "this line", "2 lines" or "all of
+  it", and the `action` gets them.
+- In place of an `action`, `choices` open a menu: each has a `title`, a `detail`
+  and an `action`. Put the likely one first, as Enter takes that. `divided` puts
+  a line before one that is of another sort than those above.
+
 A view has room for 200 blocks and 2000 rows. Show the first ones, and a
 button for more: nobody reads 2000 rows, and each time all are sent.
 
@@ -499,6 +574,9 @@ is room for 500.
 - A **commit** is named by its whole hash. In the history it has room for the
   sign of its `tone` alone, and says the text when pointed at; the Git panel
   says both for the commit that is checked out.
+- `at: { panel: { view, project } }` is one of the plugin's own panels: a dot
+  beside its name says that something in it is new. Take it away once the user
+  saw that.
 - **`panel`** names a panel of the plugin that a click on the mark opens.
 - **`sign: true`** shows only the sign of the `tone`, and the text when pointed
   at. Take it for projects and tabs, where names need the room, and mark only
@@ -687,6 +765,7 @@ id = "run"
 title = "Check now"
 menus = ["project"]            # or "terminal", "file"; may be left out
 agents = true                  # false: agents are not told of it; may be left out
+takes = ["branch?"]            # texts it is given on the command line; may be left out
 
 [[views]]
 id = "checks"

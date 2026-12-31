@@ -12,6 +12,8 @@ use protocol::{
     Command, EntryKind, PluginId, PluginTarget, PluginViewIn, PromptSought, SyncMode, ViewCommand,
 };
 
+use crate::{hit::PluginSpot, views::plugin_view::Chosen};
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     /// Send a command to the engine.
@@ -101,8 +103,15 @@ pub enum Action {
     /// Do something offered in a view of a plugin's.
     ActInPlugin {
         at: PluginViewIn,
-        action: String,
+        chosen: Chosen,
     },
+    /// Do what stands at the bottom of a plugin's view with a key.
+    PressPluginKey {
+        spot: PluginSpot,
+        index: usize,
+    },
+    /// Open an address in the browser.
+    OpenAddress(String),
     /// List what the plugins do, to do it for this.
     ListPlugins(PluginTarget),
     /// Open a panel in a sidebar, at `place` or where it is.
@@ -146,6 +155,8 @@ impl Action {
             Self::ActInPlugin { at, .. } => Some(Target::Project(at.project)),
             Self::CloseTab(tab) | Self::Sheet { tab, .. } => Some(Target::Tab(*tab)),
             Self::NewProject
+            | Self::PressPluginKey { .. }
+            | Self::OpenAddress(_)
             | Self::Pair(_)
             | Self::CopySelection
             | Self::Edit { .. }

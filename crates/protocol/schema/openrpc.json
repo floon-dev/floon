@@ -8302,6 +8302,40 @@
               "buttons"
             ],
             "type": "object"
+          },
+          {
+            "$ref": "#/components/schemas/PluginEditor",
+            "description": "A text the user writes, such as a note. It has the room that is left,\nso a view has one at most, and only `keys` after it.",
+            "properties": {
+              "type": {
+                "const": "editor",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "What can be done wherever the user is in the view, each with its key.\nIt stays at the bottom and comes last.",
+            "properties": {
+              "keys": {
+                "items": {
+                  "$ref": "#/components/schemas/PluginKey"
+                },
+                "type": "array"
+              },
+              "type": {
+                "const": "keys",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "keys"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -8414,6 +8448,13 @@
             },
             "type": "array"
           },
+          "takes": {
+            "description": "The texts it takes, in this order: for scripts and coding agents, on\nthe command line. An interface does not list it if it needs one.",
+            "items": {
+              "$ref": "#/components/schemas/PluginText"
+            },
+            "type": "array"
+          },
           "title": {
             "description": "As the user reads it, e.g. `Run the tests`.",
             "type": "string"
@@ -8458,6 +8499,56 @@
             "type": "object"
           }
         ]
+      },
+      "PluginEditor": {
+        "description": "A text of any number of lines the user writes. What they type shows at\nonce; the plugin is told right after, one change at a time.",
+        "properties": {
+          "action": {
+            "description": "The plugin's name for a change of the text, which it is told with the\nnew text and with the one `before`.",
+            "type": "string"
+          },
+          "hint": {
+            "description": "What it is for, while empty, e.g. `Write something`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "Names the text, such as a note: with another one, the cursor and what\ncan be undone start anew.",
+            "type": "string"
+          },
+          "leave": {
+            "description": "What leaving the text does, by the plugin's name for it, such as going\nback to a list: on Esc.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "markdown": {
+            "description": "It is Markdown: titles, links and tasks are shown as such, and a task\nis ticked off with a click.",
+            "type": "boolean"
+          },
+          "new": {
+            "description": "The lines the user has not seen yet, from 0: they stand out.",
+            "items": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "text": {
+            "description": "What it says. Changed by the plugin while the user types, both changes\nstay.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text",
+          "action"
+        ],
+        "type": "object"
       },
       "PluginField": {
         "description": "Something the user fills in.",
@@ -8568,6 +8659,66 @@
         "description": "Names a plugin, as its manifest does, e.g. `ci-status`.",
         "type": "string"
       },
+      "PluginKey": {
+        "description": "Something the user can do with a key of its own.",
+        "properties": {
+          "action": {
+            "description": "What it does, by the plugin's name for it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "choices": {
+            "description": "What there is to choose from first, in place of an action.",
+            "items": {
+              "$ref": "#/components/schemas/PluginKeyChoice"
+            },
+            "type": "array"
+          },
+          "key": {
+            "description": "With Ctrl or Alt, e.g. `alt+enter`. Those of the interface come first.",
+            "type": "string"
+          },
+          "title": {
+            "description": "`{lines}` in it stands for the lines of the view's text that are\nchosen, e.g. `Send {lines} to an agent`: an interface says which\nthose are, and the plugin is told their text.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "key"
+        ],
+        "type": "object"
+      },
+      "PluginKeyChoice": {
+        "description": "One of the things a key lets the user choose from.",
+        "properties": {
+          "action": {
+            "description": "The plugin's name for it.",
+            "type": "string"
+          },
+          "detail": {
+            "description": "More about it, less visible.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "divided": {
+            "description": "Whether a line sets it and those after it apart from those before.",
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "action"
+        ],
+        "type": "object"
+      },
       "PluginLog": {
         "description": "The end of a plugin's log.",
         "properties": {
@@ -8669,6 +8820,31 @@
             },
             "required": [
               "commit"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "One of the plugin's own panels, by its id, in a project: a dot beside\nthe panel's name, also while another tab is in front of it.",
+            "properties": {
+              "panel": {
+                "properties": {
+                  "project": {
+                    "$ref": "#/components/schemas/ProjectId"
+                  },
+                  "view": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "view",
+                  "project"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "panel"
             ],
             "type": "object"
           }
@@ -8842,6 +9018,10 @@
               }
             ],
             "description": "Where the user goes on, such as a tab made for them: the interface\nthey chose it in shows that."
+          },
+          "stale": {
+            "description": "Nothing was done, as the text that was changed says something else by\nnow: what the view shows next is that, for the interface to bring both\ntogether and to tell it again.",
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -9121,6 +9301,13 @@
                       }
                     ],
                     "description": "The project it was chosen in."
+                  },
+                  "texts": {
+                    "description": "The texts it takes, in the order of its `takes`.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
                   }
                 },
                 "required": [
@@ -9222,6 +9409,13 @@
                       "null"
                     ]
                   },
+                  "before": {
+                    "description": "For a change of an `editor`'s text, the one that was changed. The\nplugin does nothing if it has another by now, and says so with\n`stale`.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "plugin": {
                     "$ref": "#/components/schemas/PluginId"
                   },
@@ -9229,7 +9423,7 @@
                     "$ref": "#/components/schemas/ProjectId"
                   },
                   "text": {
-                    "description": "What the user typed, for a field.",
+                    "description": "What the user typed, for a field; the lines that are chosen, for\na key that is about them.",
                     "type": [
                       "string",
                       "null"
@@ -9360,7 +9554,7 @@
           },
           "detail_tone": {
             "$ref": "#/components/schemas/PluginTone",
-            "description": "How the detail is meant, where it says how the row stands: `busy`\nfor one that is under way. Less loud than a `status`."
+            "description": "How the detail is meant, where it says how the row stands: `busy`\nfor one that is under way, `new` for one with something the user has\nnot seen, a dot before it. Less loud than a `status`."
           },
           "expanded": {
             "description": "Whether the rows that belong to it are there; none for one that has\nnone. Choosing it is to show or hide them.",
@@ -9688,6 +9882,23 @@
           }
         ]
       },
+      "PluginText": {
+        "description": "A text a command takes.",
+        "properties": {
+          "name": {
+            "description": "What it is, in a word or two, e.g. `note`.",
+            "type": "string"
+          },
+          "optional": {
+            "description": "It may be left out, also where others follow.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "PluginTone": {
         "description": "How something is meant; each interface has its look for it.",
         "oneOf": [
@@ -9720,6 +9931,11 @@
           {
             "const": "busy",
             "description": "It is under way.",
+            "type": "string"
+          },
+          {
+            "const": "new",
+            "description": "The user has not seen it yet.",
             "type": "string"
           }
         ]
@@ -14392,7 +14608,7 @@
       "name": "MIT"
     },
     "title": "floon",
-    "version": "3.10.0"
+    "version": "3.11.0"
   },
   "methods": [
     {
@@ -16598,6 +16814,17 @@
               }
             ]
           }
+        },
+        {
+          "description": "The texts it takes, in the order of its `takes`.",
+          "name": "texts",
+          "required": false,
+          "schema": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
         }
       ],
       "result": {
@@ -16667,7 +16894,18 @@
           }
         },
         {
-          "description": "What the user typed, for a field.",
+          "description": "For a change of an `editor`'s text, the one that was changed. The\nplugin does nothing if it has another by now, and says so with\n`stale`.",
+          "name": "before",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "What the user typed, for a field; the lines that are chosen, for\na key that is about them.",
           "name": "text",
           "required": false,
           "schema": {
@@ -20451,6 +20689,17 @@
               }
             ]
           }
+        },
+        {
+          "description": "The texts it takes, in the order of its `takes`.",
+          "name": "texts",
+          "required": false,
+          "schema": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
         }
       ],
       "result": {
@@ -20499,7 +20748,18 @@
           }
         },
         {
-          "description": "What the user typed, for a field.",
+          "description": "For a change of an `editor`'s text, the one that was changed. If\nthat is no longer what it says, nothing is to be done but to\nanswer `stale`.",
+          "name": "before",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "What the user typed, for a field; the lines that are chosen, for\na key that is about them.",
           "name": "text",
           "required": false,
           "schema": {

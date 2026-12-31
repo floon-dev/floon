@@ -93,15 +93,15 @@ pub use model::{PluginId, PluginPage, PluginView, SyncMode};
 pub use overview::{Overview, Summary};
 pub use plugin_ui::{
     PluginAction, PluginAmount, PluginAnswered, PluginAsks, PluginBlock, PluginCells, PluginChoice,
-    PluginColumn, PluginContent, PluginField, PluginFigure, PluginIcon, PluginMark, PluginMarkAt,
-    PluginPoint, PluginQuestion, PluginRow, PluginSearch, PluginTone, PluginViewIn, ShownView,
-    UiRequest,
+    PluginColumn, PluginContent, PluginEditor, PluginField, PluginFigure, PluginIcon, PluginKey,
+    PluginKeyChoice, PluginMark, PluginMarkAt, PluginPoint, PluginQuestion, PluginRow,
+    PluginSearch, PluginTone, PluginViewIn, ShownView, UiRequest,
 };
 pub use plugins::{
     ListedPlugin, Plugin, PluginAbout, PluginAccess, PluginAdded, PluginCall, PluginCategory,
     PluginCommand, PluginFound, PluginLog, PluginMenu, PluginPlace, PluginRan, PluginRepository,
     PluginRequest, PluginSetting, PluginSettingKind, PluginSource, PluginState, PluginTarget,
-    PluginValue, PluginViewInfo, Plugins, PluginsFound,
+    PluginText, PluginValue, PluginViewInfo, Plugins, PluginsFound,
 };
 pub use results::NotAllowedData;
 pub use rights::{Permit, Right, Rights};

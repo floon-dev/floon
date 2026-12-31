@@ -3,6 +3,7 @@
 mod guide;
 mod publish;
 mod show;
+pub mod text;
 
 use std::{
     io::{IsTerminal, Read, Seek, SeekFrom, Write},
@@ -15,8 +16,8 @@ use config::Config;
 use miette::{IntoDiagnostic, miette};
 use plugins::{CheckError, Folders, Manifest, lookup, similar};
 use protocol::{
-    Answer, Command, Plugin, PluginId, PluginRan, PluginRequest, PluginSetting, PluginSettingKind,
-    PluginSource, PluginState, PluginTarget, PluginValue,
+    Answer, Command, Plugin, PluginCommand, PluginId, PluginRan, PluginRequest, PluginSetting,
+    PluginSettingKind, PluginSource, PluginState, PluginTarget, PluginValue,
 };
 
 use crate::{
@@ -99,6 +100,9 @@ pub enum Action {
         plugin: String,
         /// The command's id.
         command: Option<String>,
+        /// The texts the command takes, each in quotes.
+        #[arg(value_parser = text::given)]
+        texts: Vec<String>,
         /// The project it is for, by name or id; else the one you are in.
         #[arg(long)]
         project: Option<String>,
@@ -273,14 +277,16 @@ async fn ask_floon(paths: &meta::Paths, folders: &Folders, action: Action) -> mi
             ui::step("Removed", &about.name);
             Ok(())
         }
-        Action::Run { plugin, command, project, file, answer } => {
+        Action::Run { plugin, command, texts, project, file, answer } => {
             let plugin = find(&floon, &plugin)?.clone();
             let Some(command) = command else {
                 commands(&plugin);
                 return Ok(());
             };
             let at = target(&floon, project.as_deref(), file.as_deref())?;
-            run_command(&mut floon, plugin.id, command, at, answer.into_iter()).await
+            check_texts(&plugin, &command, texts.len())?;
+            let run = PluginRequest::Run { plugin: plugin.id, command, at, texts };
+            run_command(&mut floon, run, answer.into_iter()).await
         }
         Action::Show { plugin, view, project, choose, answer, json } => {
             let plugin = find(&floon, &plugin)?.clone();
@@ -547,8 +553,31 @@ fn commands(plugin: &Plugin) {
         ui::skip(&plugin.about.name, "has no commands");
     }
     for command in &plugin.commands {
-        ui::entry(plugin.state.is_usable(), &command.id, &command.title);
+        ui::entry(plugin.state.is_usable(), &usage(command), &command.title);
     }
+}
+
+/// How a command is written, with the texts it takes: those that may be left
+/// out in brackets.
+fn usage(command: &PluginCommand) -> String {
+    command.takes.iter().fold(command.id.clone(), |usage, text| {
+        let name = &text.name;
+        usage + &if text.optional { format!(" [\"{name}\"]") } else { format!(" \"{name}\"") }
+    })
+}
+
+/// Says how `command` is written where `given` is not how many texts it
+/// takes. That there is no such command is for floon to say.
+fn check_texts(plugin: &Plugin, command: &str, given: usize) -> miette::Result<()> {
+    let Some(known) = plugin.commands.iter().find(|known| known.id == command) else {
+        return Ok(());
+    };
+    let (least, most) = known.takes_from_to();
+    if (least..=most).contains(&given) {
+        return Ok(());
+    }
+    let written = format!("`{} plugin run {} {}`", meta::APP_NAME, plugin.id, usage(known));
+    Err(miette!(help = written, "It takes other texts than the {given} given"))
 }
 
 /// What a command run from here is for.
@@ -581,13 +610,12 @@ fn shown_for(floon: &Running, named: Option<&str>) -> miette::Result<model::Proj
 
 async fn run_command(
     floon: &mut Running,
-    plugin: PluginId,
-    command: String,
-    at: PluginTarget,
+    run: PluginRequest,
     mut answers: Answers,
 ) -> miette::Result<()> {
-    let run = request(PluginRequest::Run { plugin, command: command.clone(), at });
-    match floon.ask_plugin(run, &mut answers).await? {
+    let PluginRequest::Run { command, .. } = &run else { return Ok(()) };
+    let command = command.clone();
+    match floon.ask_plugin(request(run), &mut answers).await? {
         Answer::PluginRan(ran) => {
             done(&ran, &command);
             Ok(())

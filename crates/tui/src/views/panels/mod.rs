@@ -26,6 +26,9 @@ use crate::{
 /// The fewest columns of a name before the panel's own buttons give way.
 const NAME_KEPT: u16 = 10;
 
+/// Columns of the dot after a name, with the space before it.
+const DOT: u16 = 2;
+
 /// From one button to the next where the names need the room: an icon and a
 /// space.
 const CLOSE: u16 = 2;
@@ -193,6 +196,8 @@ fn render_area(
 /// What the tabs of an area are called.
 struct TabNames<'a> {
     titles: Vec<&'a str>,
+    /// Which have something the user has not seen: a dot says so.
+    news: Vec<bool>,
     /// The columns of each.
     widths: Vec<u16>,
     /// The one that shows.
@@ -202,9 +207,12 @@ struct TabNames<'a> {
 impl<'a> TabNames<'a> {
     fn of(area: &'a PlacedArea, ctx: &ViewContext<'a>) -> Self {
         let titles: Vec<_> = area.tabs.iter().map(|tab| ctx.panels().title(tab)).collect();
-        let widths = titles.iter().map(|title| text_width(title)).collect();
+        let news: Vec<_> = area.tabs.iter().map(|tab| ctx.has_news(tab)).collect();
+        let dot = |has: &bool| if *has { DOT } else { 0 };
+        let widths = titles.iter().zip(&news);
+        let widths = widths.map(|(title, has)| text_width(title) + dot(has)).collect();
         let active = area.tabs.iter().position(|tab| *tab == area.panel).unwrap_or(0);
-        Self { titles, widths, active }
+        Self { titles, news, widths, active }
     }
 
     fn fit(&self, room: u16) -> TabLine {
@@ -236,9 +244,14 @@ impl<'a> TabNames<'a> {
         for index in line.shown {
             let x = if last.width == 0 { row.x } else { last.right() + 1 };
             let room = usize::from(end.saturating_sub(x + AROUND - 1));
-            let label = format!(" {} ", truncate(self.titles[index], room));
+            let dot = usize::from(if self.news[index] { DOT } else { 0 });
+            let name = truncate(self.titles[index], room.saturating_sub(dot));
             let style = if index == self.active { panel_title(ctx) } else { ctx.theme.tab };
-            last = put(buf, x, row.y, &label, style, end);
+            last = put(buf, x, row.y, &format!(" {name} {}", " ".repeat(dot)), style, end);
+            if dot > 0 {
+                let accent = Style::new().fg(ctx.theme.accent);
+                put(buf, last.right().saturating_sub(DOT), row.y, "•", accent, end);
+            }
             hits.add(last, Hit::PanelTab(area.id, index));
             if ctx.hovered(Hit::PanelTab(area.id, index)) {
                 fill_row(buf, last, ctx.theme.hover);

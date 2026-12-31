@@ -1,6 +1,6 @@
 # Protocol reference
 
-Every method and event of version 3, revision 10. [protocol.md](protocol.md) says how they are used. Generated from the code: do not edit.
+Every method and event of version 3, revision 11. [protocol.md](protocol.md) says how they are used. Generated from the code: do not edit.
 
 The types named here are in [`openrpc.json`](../../crates/protocol/schema/openrpc.json), which also describes all of this for programs ([OpenRPC](https://open-rpc.org)).
 
@@ -878,6 +878,7 @@ Runs a command of a plugin's; one that starts when it is used starts for it. Ans
 | `file` (optional) | string or null | The file or folder. |
 | `pane` (optional) | PaneId or null | The terminal. |
 | `project` (optional) | ProjectId or null | The project it was chosen in. |
+| `texts` (optional) | string[] | The texts it takes, in the order of its `takes`. |
 
 Result: PluginRan · Right: `plugins` · Errors: `not_found`, `plugin_refused`, `plugin_failed`
 
@@ -892,7 +893,8 @@ Does something the user chose in one of a plugin's views. Answered once the plug
 | `project` | ProjectId | |
 | `view` | string | Its id within the plugin. |
 | `apart` (optional) | string or null | Names one of the client's own, beside the one that all others show: what is chosen in it changes nothing there. For a look from a script, say. |
-| `text` (optional) | string or null | What the user typed, for a field. |
+| `before` (optional) | string or null | For a change of an `editor`'s text, the one that was changed. The plugin does nothing if it has another by now, and says so with `stale`. |
+| `text` (optional) | string or null | What the user typed, for a field; the lines that are chosen, for a key that is about them. |
 
 Result: PluginRan · Right: `plugins` · Errors: `not_found`, `plugin_refused`, `plugin_failed`
 
@@ -2253,6 +2255,7 @@ Run a command of the plugin's, which the user chose.
 | `file` (optional) | string or null | The file or folder. |
 | `pane` (optional) | PaneId or null | The terminal. |
 | `project` (optional) | ProjectId or null | The project it was chosen in. |
+| `texts` (optional) | string[] | The texts it takes, in the order of its `takes`. |
 
 Result: PluginRan
 
@@ -2266,6 +2269,7 @@ Do what the user chose in one of the plugin's views.
 | `project` | ProjectId | |
 | `view` | string | Its id. |
 | `apart` (optional) | string or null | As `ui.shown` told it. |
-| `text` (optional) | string or null | What the user typed, for a field. |
+| `before` (optional) | string or null | For a change of an `editor`'s text, the one that was changed. If that is no longer what it says, nothing is to be done but to answer `stale`. |
+| `text` (optional) | string or null | What the user typed, for a field; the lines that are chosen, for a key that is about them. |
 
 Result: PluginRan

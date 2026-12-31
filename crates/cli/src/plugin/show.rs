@@ -7,7 +7,8 @@ use miette::miette;
 use model::PluginView;
 use protocol::{
     Answer, Command, Plugin, PluginAction, PluginBlock, PluginCells, PluginChoice, PluginColumn,
-    PluginContent, PluginPoint, PluginRequest, PluginRow, PluginSearch, PluginTone, PluginViewIn,
+    PluginContent, PluginEditor, PluginKey, PluginPoint, PluginRequest, PluginRow, PluginSearch,
+    PluginTone, PluginViewIn,
 };
 use tokio::time::Instant;
 
@@ -26,6 +27,10 @@ const FOLLOWS: Duration = Duration::from_millis(500);
 const OF: &str = " > ";
 /// Before what is typed into a view's field, in what the user names.
 const TYPED: char = '/';
+/// What leaves a view's text.
+const LEAVE: &str = "Back";
+/// Stands for the lines a key is about.
+const LINES: &str = "{lines}";
 
 /// Lists the views of `plugin`.
 pub fn list(plugin: &Plugin) {
@@ -96,7 +101,7 @@ pub async fn show(
         let content = floon.shown.clone().unwrap_or_else(nothing);
         let (action, text) = find(&content, title)?;
         let (action, text) = (action.to_owned(), text.map(ToOwned::to_owned));
-        let act = PluginRequest::Act { at: at.clone(), action, text };
+        let act = PluginRequest::Act { at: at.clone(), action, text, before: None };
         let Answer::PluginRan(ran) = floon.ask_plugin(request(act), &mut chosen.answers).await?
         else {
             return Err(miette!("Nothing was done"));
@@ -155,6 +160,15 @@ fn choices(content: &PluginContent) -> Vec<(String, &str)> {
             PluginBlock::Heading { text, action, .. } => {
                 all.extend(action.as_deref().map(|action| (text.clone(), action)));
             }
+            PluginBlock::Editor(PluginEditor { leave, .. }) => {
+                all.extend(leave.as_deref().map(|leave| (LEAVE.to_owned(), leave)));
+            }
+            PluginBlock::Keys { keys } => {
+                for key in keys {
+                    all.extend(key.action.as_deref().map(|action| (key_title(key), action)));
+                    all.extend(key.choices.iter().map(|one| (one.title.clone(), &*one.action)));
+                }
+            }
             PluginBlock::Text { .. }
             | PluginBlock::Figures { .. }
             | PluginBlock::Chart { .. }
@@ -174,14 +188,30 @@ fn of_row<'a>(
     all.extend(menu.iter().map(|one| (format!("{title}{OF}{}", one.title), &*one.action)));
 }
 
+/// What a view's text says, for `action` if that is about lines of it.
+fn lines_for<'a>(content: &'a PluginContent, action: &str) -> Option<&'a str> {
+    let PluginContent::Blocks(blocks) = content else { return None };
+    let of = |key: &PluginKey| {
+        let mut actions = key.choices.iter().map(|one| &one.action).chain(&key.action);
+        key.title.contains(LINES) && actions.any(|one| one == action)
+    };
+    blocks
+        .iter()
+        .find(|block| matches!(block, PluginBlock::Keys { keys } if keys.iter().any(of)))?;
+    blocks.iter().find_map(|block| match block {
+        PluginBlock::Editor(editor) => Some(editor.text.as_str()),
+        _ => None,
+    })
+}
+
 /// The plugin's name for what `chosen` names, and what is typed there.
-fn find<'a, 'b>(
+fn find<'a>(
     content: &'a PluginContent,
-    chosen: &'b str,
-) -> miette::Result<(&'a str, Option<&'b str>)> {
+    chosen: &'a str,
+) -> miette::Result<(&'a str, Option<&'a str>)> {
     let all = choices(content);
     if let Some((_, action)) = all.iter().find(|(title, _)| title == chosen) {
-        return Ok((action, None));
+        return Ok((action, lines_for(content, action)));
     }
     if let (Some(typed), PluginContent::Blocks(blocks)) = (chosen.strip_prefix(TYPED), content) {
         let field = blocks.iter().find_map(|block| match block {
@@ -245,6 +275,11 @@ fn text(blocks: &[PluginBlock]) -> String {
             PluginBlock::Buttons { buttons } => {
                 lines.push(menu(buttons).trim_start().to_owned());
             }
+            PluginBlock::Editor(PluginEditor { text, hint, .. }) => {
+                let hint = hint.as_ref().filter(|_| text.is_empty());
+                lines.push(hint.unwrap_or(text).clone());
+            }
+            PluginBlock::Keys { keys } => lines.extend(keys.iter().map(key)),
         }
     }
     lines.join("\n")
@@ -272,6 +307,18 @@ fn row(row: &PluginRow) -> Vec<String> {
     let line = format!("{indent}- {arrow}{sign}{title}{detail}{}", menu(&row.actions));
     let output = row.text.iter().chain(&row.output).flat_map(|output| output.lines());
     [line].into_iter().chain(output.map(|line| format!("{indent}  | {line}"))).collect()
+}
+
+/// What a key does. One about lines that are chosen is about all of them
+/// here.
+fn key(key: &PluginKey) -> String {
+    let title = key_title(key);
+    let choices = key.choices.iter().fold(String::new(), |all, one| all + "  [" + &one.title + "]");
+    if key.choices.is_empty() { format!("[{title}]") } else { format!("{title}:{choices}") }
+}
+
+fn key_title(key: &PluginKey) -> String {
+    key.title.replace(LINES, "all of it")
 }
 
 fn menu(actions: &[PluginAction]) -> String {
@@ -340,6 +387,7 @@ fn sign(tone: PluginTone) -> &'static str {
         PluginTone::Warning => "! ",
         PluginTone::Bad => "✗ ",
         PluginTone::Busy => "… ",
+        PluginTone::New => "* ",
     }
 }
 

@@ -1020,6 +1020,90 @@ def panel():
         f.quit()
 
 
+def notebook():
+    """A text the user writes in a panel: tasks, keys for its lines, the
+    mouse, a paste, and a script that writes into it at the same time."""
+    with Plugins("plugin-notebook") as f:
+        git(f.project, "init", "-q", "-b", "main")
+        f.start()
+        f.see("project$")
+        f.plugin("add", f.copy("notebook"), "--yes")
+        show(f, "Notebook")
+        f.see("0 characters", "Write something", "Turn into a task")
+        kept = lambda: "".join(file.read_text() for file in (f.data / "plugins/data/notebook").glob("*.md"))
+        said = lambda text: f.until(lambda: kept() == text, f"{text!r} kept")
+        f.type("Shop")
+        f.key("Enter")
+        # A dash, brackets and a space make a box.
+        for key in "-", "Space", "[", "]", "Space":
+            f.key(key)
+        f.type("Milk")
+        f.key("Enter")
+        f.type("Bread")
+        f.see("☐  Milk", "☐  Bread", "Check")
+        said("Shop\n- [ ]  Milk\n- [ ]  Bread")
+        f.key("C-t")
+        f.see("☑  Bread", "Uncheck")
+        f.click("☐  Milk")
+        f.see("☑  Milk")
+        said("Shop\n- [x]  Milk\n- [x]  Bread")
+        # Keys for the line the cursor is in, and for more.
+        f.key("M-Enter")
+        f.see("Said: - [x]  Bread")
+        f.key("S-Up", "C-g")
+        f.see("Shout 2 lines to…", "Ada", "now", "Bob")
+        # What it is about stays in sight, right above.
+        rows = f.screen().split("\n")
+        bread, title = (next(row for row, line in enumerate(rows) if what in line) for what in ("☑  Bread", "Shout 2 lines to…"))
+        bob = next(row for row, line in enumerate(rows) if "Bob" in line)
+        assert "───" in rows[bob - 1] and bob == title + 3, "a line sets Bob apart"
+        assert title == bread + 2 and any("☑  Milk" in line for line in rows), f.screen()
+        f.key("Down", "Enter")
+        f.see("Bob: - [X]  MILK")
+        # A script writes: the user's text and theirs both stay, whoever is first.
+        f.key("End", "Enter", "Enter")
+        added = [subprocess.Popen([f.binary, "plugin", "run", "notebook", "add", f"- new {count}"], env=f.env,
+                                  cwd=f.project, stdout=subprocess.DEVNULL) for count in range(4)]
+        words = [f"word{count}" for count in range(12)]
+        for word in words:
+            f.type(f"{word} ")
+        assert all(one.wait(20) == 0 for one in added)
+        f.until(lambda: all(word in kept() for word in words) and all(f"- new {count}" in kept() for count in range(4)),
+                "all that both wrote")
+        assert " ".join(words) in kept(), kept()
+        f.see("new 0", "new 3")
+        # Two texts, as the command takes; what begins with a dash is one.
+        assert "Now" in f.plugin("run", "notebook", "add", "Later", "- [ ] Eggs", "--project", "project")
+        f.see("Later", "☐ Eggs", "Notebook • ▾")
+        assert "texts than the 3 given" in f.plugin("run", "notebook", "add", "a", "b", "c", code=1)
+        assert 'add ["title"] "text"' in f.plugin("run", "notebook")
+        f.key("C-End")
+        f.paste("\nfrom a paste\nhttps://example.com/a")
+        f.see("from a paste", "https://example.com/a")
+        f.gone("Notebook • ▾")
+        f.click("example.com", button=2)
+        f.see("Open link", "Copy link", "Shout")
+        f.key("Down", "Down", "Enter")
+        f.until(lambda: f.copied() == "https://example.com/a", "the link copied")
+        # Undone as it was written, and what the script wrote stays.
+        f.key("C-z")
+        f.gone("from a paste")
+        assert "- [ ] Eggs" in kept()
+        # Without a window, as an agent has it.
+        page = f.plugin("show", "notebook", "page")
+        assert "- [ ] Eggs" in page and "[Say all of it]" in page, page
+        said_all = f.plugin("show", "notebook", "page", "--choose", "Say all of it")
+        assert "Said: Shop / - [x]  Milk" in said_all, said_all
+        # Esc leaves, as the plugin says, and what was written last is kept.
+        f.type("the end")
+        f.key("Escape")
+        f.see("Open the page")
+        f.until(lambda: "the end" in kept(), "the last words kept")
+        f.key("Down", "Enter")
+        f.see("the end")
+        f.quit()
+
+
 class Account(HTTPServer):
     """A host that knows the user by a token, and what it was asked."""
 
@@ -1804,7 +1888,7 @@ def agent(name):
             delete(f, made)
 
 
-SCENARIOS = [life, limits, projects, installs, listed, published, trouble, crashes, ends, commands, settings, used, panel, account, page, work, told, other, many, panels, dialog, service]
+SCENARIOS = [life, limits, projects, installs, listed, published, trouble, crashes, ends, commands, settings, used, panel, notebook, account, page, work, told, other, many, panels, dialog, service]
 AGENTS = ["claude", "codex", "opencode", "antigravity"]
 
 

@@ -310,6 +310,14 @@ pub enum PluginHit {
     Fold(usize),
     /// A point of a chart: the block it is in, and its place there.
     Point(usize, usize),
+    /// The text the user writes.
+    Text,
+    /// The box of a task in it, by its line.
+    Box(usize),
+    /// A link in it: its line, and which of that.
+    Link(usize, usize),
+    /// What is done with a key, at the bottom.
+    Key(usize),
     /// Its scrollbar.
     Scrollbar,
 }
@@ -740,6 +748,7 @@ impl Hit {
             Self::ManagePlugins => "Settings, updates, and new plugins",
             Self::Plugin(_, PluginHit::More(_)) => "More · Space",
             Self::Plugin(_, PluginHit::Fold(_)) => "Details · →",
+            Self::Plugin(_, PluginHit::Link(..)) => "Open · Ctrl+Click",
             Self::Database(DatabaseHit::Refresh) | Self::Sheet(SheetHit::Reload) => "Read again",
             Self::Sheet(SheetHit::Count) => "Count exactly",
             Self::Sheet(SheetHit::Header(_)) => "Sort by this column",
@@ -875,7 +884,15 @@ impl Hit {
             )
             // Labelled where they are.
             | Self::Connection(_)
-            | Self::Plugin(_, PluginHit::Area | PluginHit::Stop(_) | PluginHit::Point(..))
+            | Self::Plugin(
+                _,
+                PluginHit::Area
+                | PluginHit::Stop(_)
+                | PluginHit::Point(..)
+                | PluginHit::Text
+                | PluginHit::Box(_)
+                | PluginHit::Key(_),
+            )
             | Self::PluginMark(_)
             | Self::Question(_)
             | Self::PluginsDialog(_)

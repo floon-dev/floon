@@ -239,6 +239,9 @@ impl App {
         let mut hits = HitMap::default();
         let mut cursor = None;
         let tooltip = self.tooltip();
+        if self.menu.is_none() {
+            self.tools.plugins.unmark();
+        }
         // Moved out while drawing, as the view context borrows the whole app.
         let mut animations = std::mem::take(&mut self.animations);
         let mut tab_strip = self.tab_strip;

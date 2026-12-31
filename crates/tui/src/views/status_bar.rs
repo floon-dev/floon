@@ -136,9 +136,10 @@ pub fn by_weight(tone: PluginTone) -> u8 {
         PluginTone::Bad => 0,
         PluginTone::Warning => 1,
         PluginTone::Busy => 2,
-        PluginTone::Good => 3,
-        PluginTone::Plain => 4,
-        PluginTone::Quiet => 5,
+        PluginTone::New => 3,
+        PluginTone::Good => 4,
+        PluginTone::Plain => 5,
+        PluginTone::Quiet => 6,
     }
 }
 

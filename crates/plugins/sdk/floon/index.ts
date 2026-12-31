@@ -33,8 +33,8 @@ type Params<M extends keyof Methods> = Methods[M]["params"];
 /** Methods without parameters are called with the name alone. */
 type Given<P> = {} extends P ? [params?: P] : [params: P];
 type Handler<E extends keyof Events> = (event: Events[E]) => unknown;
-/** What a command was chosen for. */
-export type CommandTarget = Omit<Calls["command.run"]["params"], "command">;
+/** What a command was chosen for, and in `texts` what it was given on the command line: as many as it `takes`. */
+export type CommandTarget = Omit<Calls["command.run"]["params"], "command" | "texts"> & { texts: string[] };
 /** What came of it: said to the user in one line, and where to take them, such as a tab opened for them, or a page on the web. `copy` goes on their clipboard. */
 export type Outcome = string | { message?: string; show?: Target; open?: string; copy?: string } | void;
 /** What a command does. */
@@ -155,9 +155,41 @@ export interface Point {
   /** What a click on it does. Offer another way to the same: keys do not get there. */
   action?: Action;
 }
+/** A text of any number of lines that the user writes, such as a note. It has the room that is left: a view has one at most, and only `keys` after it. */
+export interface Editor {
+  type: "editor";
+  /** Names the text: with another one, the cursor and what can be undone start anew. */
+  id: string;
+  /** What it says now: what `changed` was last called with, unless the plugin changed it since. */
+  text: string;
+  /** What it is for, while empty: "Write something". */
+  hint?: string;
+  /** Shows Markdown's titles, links and tasks as such: a task is ticked off with a click. */
+  markdown?: boolean;
+  /** The lines the user has not seen yet, from 0: they stand out until the user writes. */
+  new?: number[];
+  /** Called with all of the text, as the user types. Keep it as it is. Never called with a change of what the text no longer says: floon brings both changes together first. */
+  changed: (text: string) => unknown;
+  /** What Esc does, such as going back to a list. */
+  leave?: Action;
+}
+/** Does something with the lines of the view's text that the user chose. */
+export type LinesAction = (lines: string) => Outcome | Promise<Outcome>;
+/** Something the user can do with a key, wherever they are in the view. */
+export interface Key {
+  /** With `{lines}` in it, it is about lines of the view's text: "Send {lines} to an agent" reads "Send 2 lines to an agent", and the action gets them. */
+  title: string;
+  /** With Ctrl or Alt: "alt+enter". floon's own come first. */
+  key: string;
+  action?: LinesAction;
+  /** In place of an action, what the user chooses from first, the likely one first. */
+  choices?: { title: string; detail?: string; divided?: boolean; action: LinesAction }[];
+}
 /** A part of what a view shows. */
 export type Block =
-  | Exclude<PluginBlock, { type: "heading" | "list" | "table" | "buttons" | "filters" | "chart" }>
+  | Exclude<PluginBlock, { type: "heading" | "list" | "table" | "buttons" | "filters" | "chart" | "editor" | "keys" }>
+  | Editor
+  | { type: "keys"; keys: Key[] }
   | Heading
   | List
   | { type: "table"; columns: (string | { title: string; number?: boolean })[]; rows: Cells[] }
@@ -169,6 +201,8 @@ export type Shown = string | Block | false | null | undefined | Shown[];
 /** Where a view shows. */
 export interface ViewAt {
   project: ProjectId;
+  /** Whether it is for one who looks on their own, such as an agent, and not what the user sees. */
+  apart: boolean;
   /**
    * What the user chose in the view, such as what they search for: made by
    * `make` the first time, and the same from then on, to be changed by
@@ -373,12 +407,18 @@ export const floon = {
   },
 };
 
-/** What an action does, with what was typed for one of a field. */
-type Does = (text: string) => Outcome | Promise<Outcome>;
+/** What floon is told: that a change is of a text that says something else by now. */
+type Done = Outcome | { stale: true };
+/** What an action does, with what was typed for one of a field, and what a text said before. */
+type Does = (text: string, before?: string | null) => Done | Promise<Done>;
 /** Its actions by the name they have in it. */
 type Named = [name: string, action: Does][];
 /** The name of a field's action: always the same, as typing goes on while what is found changes. */
 const SEARCH = "search";
+/** Begins the name of the action for a text's changes: that is always the same too. */
+const WRITE = "write:";
+/** Changes of texts, one after the other: each is of what the one before made of it. */
+let writing: Promise<unknown> = Promise.resolve();
 
 /** A view that shows now. */
 interface Open extends ShownView {
@@ -443,7 +483,7 @@ async function draw(at: Open): Promise<void> {
 }
 
 /** What a view is to show, and what its actions do. */
-async function contentOf(at: Open): Promise<{ content: PluginContent; actions: Named }> {
+async function contentOf(at: ShownView): Promise<{ content: PluginContent; actions: Named }> {
   const actions: Named = [];
   try {
     const key = place(at);
@@ -452,7 +492,7 @@ async function contentOf(at: Open): Promise<{ content: PluginContent; actions: N
       kept.set(key, chosen);
       return chosen;
     };
-    const blocks = await renders.get(at.view)!({ project: at.project, keep });
+    const blocks = await renders.get(at.view)!({ project: at.project, apart: at.apart != null, keep });
     return { content: { blocks: flat(blocks).map((block) => plain(block, actions)) }, actions };
   } catch (error) {
     console.error(`${at.view}:`, error);
@@ -469,13 +509,14 @@ async function tell(at: Open, { content, actions }: { content: PluginContent; ac
   const told = JSON.stringify(content);
   const same = told === at.told;
   if (!same) at.shows = ++shows;
-  const nameIn = (name: string) => (name === SEARCH ? name : `${nameOf(at)}.${name}`);
+  const nameIn = (name: string) => (name === SEARCH || name.startsWith(WRITE) ? name : `${nameOf(at)}.${name}`);
   const named = new Map(actions.map(([name, action]) => [nameIn(name), action]));
   if (!same) at.before = at.actions;
   at.actions = named;
   if (same) return;
   at.told = told;
-  const prefixed = JSON.parse(told, (key, value) => (key === "action" || key === "fold" ? nameIn(value) : value)) as PluginContent;
+  const names = ["action", "fold", "leave"];
+  const prefixed = JSON.parse(told, (key, value) => (names.includes(key) ? nameIn(value) : value)) as PluginContent;
   const { view, project, apart } = at;
   await floon.call("ui.show", { view, project, apart, content: prefixed });
 }
@@ -532,13 +573,45 @@ function plain(block: Block, actions: Named): PluginBlock {
         }),
       };
     }
+    case "editor": {
+      const { changed, leave, ...rest } = block;
+      const write: Does = async (text, before) => {
+        if (before != null && before !== block.text) return { stale: true };
+        await changed(text);
+      };
+      return { ...rest, action: name(write, `${WRITE}${block.id}`), ...(leave && { leave: name(leave) }) };
+    }
+    case "keys": {
+      const plainly = ({ action, choices, ...key }: Key) => ({
+        ...key,
+        ...(action && { action: name(action) }),
+        ...(choices && { choices: choices.map((choice) => ({ ...choice, action: name(choice.action) })) }),
+      });
+      return { type: "keys", keys: block.keys.map(plainly) };
+    }
     default:
       return block;
   }
 }
 
+/** Has the plugin take what the user wrote, unless its text says something else by now than what that is a change of. */
+async function write(at: ShownView, { action, text, before }: Calls["ui.act"]["params"]): Promise<Done> {
+  // As it is now: it may have changed since it was last shown.
+  const now = new Map((await contentOf(at)).actions);
+  const key = place(at);
+  const does = now.get(action) ?? open.get(key)?.actions.get(action) ?? open.get(key)?.before.get(action) ?? closed.get(key)?.get(action);
+  if (!does) throw new Error("The text you wrote in is gone");
+  return does(text ?? "", before);
+}
+
 /** Does what the user chose in a view, and shows it anew. */
-async function act({ view, project, apart, action, text }: Calls["ui.act"]["params"]): Promise<Outcome> {
+async function act(params: Calls["ui.act"]["params"]): Promise<Done> {
+  const { view, project, apart, action, text } = params;
+  if (action.startsWith(WRITE)) {
+    const written = writing.then(() => write({ view, project, apart }, params));
+    writing = written.catch(() => {});
+    return written.finally(() => floon.refresh(view));
+  }
   const at = open.get(place({ view, project, apart }));
   const does = at?.actions.get(action) ?? at?.before.get(action);
   if (!does) throw new Error("That has changed: choose again");
@@ -582,10 +655,10 @@ async function handle(event: string, handler: Handler<never>, params: unknown): 
 /** Does what floon asks, and answers it. */
 async function answer(id: number, method: string, params: unknown): Promise<void> {
   try {
-    let outcome: Outcome;
+    let outcome: Done;
     if (method === "command.run") {
-      const { command, ...at } = params as Calls["command.run"]["params"];
-      outcome = await (await handlerOf(command))(at);
+      const { command, texts = [], ...at } = params as Calls["command.run"]["params"];
+      outcome = await (await handlerOf(command))({ ...at, texts });
     } else if (method === "ui.act") {
       outcome = await act(params as Calls["ui.act"]["params"]);
     } else {

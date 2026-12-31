@@ -3,7 +3,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use client::ScreenSource;
-use model::Target;
+use model::{Panel, Target};
 use protocol::{PluginMark, PluginTone, Snapshot, Status};
 use ratatui::{
     buffer::Buffer,
@@ -113,6 +113,16 @@ impl ViewContext<'_> {
                 hits.add(area, Hit::PluginMark(index));
             }
         }
+    }
+
+    /// Whether the plugin whose panel it is says there that something is new.
+    #[must_use]
+    pub fn has_news(&self, panel: &Panel) -> bool {
+        let project = self.state.active_project().map(|project| project.id);
+        panel
+            .plugin()
+            .zip(project)
+            .is_some_and(|(view, project)| self.plugins.panel_marks(view, project).next().is_some())
     }
 
     /// Whether the pointer is on a mark of `at`, which is part of its row.

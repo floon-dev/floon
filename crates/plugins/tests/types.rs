@@ -109,7 +109,12 @@ fn params(of: &Value, depth: usize) -> String {
 /// The type `schema` describes.
 fn of(schema: &Value, depth: usize) -> String {
     if let Some(name) = schema["$ref"].as_str() {
-        return name.rsplit('/').next().unwrap().to_owned();
+        let name = name.rsplit('/').next().unwrap();
+        // What it has beside that, such as the tag of a variant.
+        return match schema["properties"].as_object() {
+            Some(_) => format!("{} & {name}", typed("object", schema, depth)),
+            None => name.to_owned(),
+        };
     }
     if let Some(value) = schema.get("const") {
         return value.to_string();

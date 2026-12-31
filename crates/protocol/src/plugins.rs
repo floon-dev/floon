@@ -63,6 +63,9 @@ pub enum PluginRequest {
         command: String,
         #[serde(flatten)]
         at: PluginTarget,
+        /// The texts it takes, in the order of its `takes`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        texts: Vec<String>,
     },
     /// Sets one of a plugin's settings; without a value, back to its
     /// default.
@@ -86,9 +89,15 @@ pub enum PluginRequest {
         at: PluginViewIn,
         /// As the plugin named it.
         action: String,
-        /// What the user typed, for a field.
+        /// What the user typed, for a field; the lines that are chosen, for
+        /// a key that is about them.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<String>,
+        /// For a change of an `editor`'s text, the one that was changed. The
+        /// plugin does nothing if it has another by now, and says so with
+        /// `stale`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<String>,
     },
     /// Answers what a plugin asks the user; without `values`, they
     /// cancelled. The first answer counts.
@@ -132,6 +141,9 @@ pub enum PluginCall {
         command: String,
         #[serde(flatten)]
         at: PluginTarget,
+        /// The texts it takes, in the order of its `takes`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        texts: Vec<String>,
     },
     /// Do what the user chose in one of the plugin's views.
     #[serde(rename = "ui.act")]
@@ -144,9 +156,15 @@ pub enum PluginCall {
         apart: Option<String>,
         /// As the plugin named it.
         action: String,
-        /// What the user typed, for a field.
+        /// What the user typed, for a field; the lines that are chosen, for
+        /// a key that is about them.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<String>,
+        /// For a change of an `editor`'s text, the one that was changed. If
+        /// that is no longer what it says, nothing is to be done but to
+        /// answer `stale`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<String>,
     },
 }
 
@@ -168,6 +186,11 @@ pub struct PluginRan {
     /// their clipboard.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copy: Option<String>,
+    /// Nothing was done, as the text that was changed says something else by
+    /// now: what the view shows next is that, for the interface to bring both
+    /// together and to tell it again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stale: bool,
 }
 
 /// Where a plugin comes from.
@@ -380,7 +403,10 @@ impl Plugins {
     /// start when they are used.
     pub fn commands(&self) -> impl Iterator<Item = (&Plugin, &PluginCommand)> {
         let usable = self.plugins.iter().filter(|plugin| plugin.state.is_usable());
-        usable.flat_map(|plugin| plugin.commands.iter().map(move |command| (plugin, command)))
+        usable.flat_map(|plugin| {
+            let listed = plugin.commands.iter().filter(|command| command.is_for_menus());
+            listed.map(move |command| (plugin, command))
+        })
     }
 
     /// The views there are to show in `place`: also those of a plugin that
@@ -415,6 +441,22 @@ impl Plugins {
         self.numbered_marks().filter(
             move |(_, mark)| matches!(&mark.at, Some(PluginMarkAt::Commit(of)) if of == commit),
         )
+    }
+
+    /// Those of a plugin's panel in `project`.
+    pub fn panel_marks<'a>(
+        &'a self,
+        panel: &'a PluginView,
+        project: ProjectId,
+    ) -> impl Iterator<Item = (usize, &'a PluginMark)> {
+        self.every_mark().enumerate().filter_map(move |(index, (plugin, mark))| {
+            let is_it = matches!(
+                &mark.at,
+                Some(PluginMarkAt::Panel { view, project: of })
+                    if *view == panel.view && *of == project && plugin.id == panel.plugin
+            );
+            is_it.then_some((index, mark))
+        })
     }
 
     fn numbered_marks(&self) -> impl Iterator<Item = (usize, &PluginMark)> {
@@ -485,6 +527,35 @@ pub struct PluginCommand {
     /// the user has use for, such as a game.
     #[serde(default = "yes", skip_serializing_if = "Clone::clone")]
     pub agents: bool,
+    /// The texts it takes, in this order: for scripts and coding agents, on
+    /// the command line. An interface does not list it if it needs one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub takes: Vec<PluginText>,
+}
+
+impl PluginCommand {
+    /// Whether it can be run without giving it a text.
+    #[must_use]
+    pub fn is_for_menus(&self) -> bool {
+        self.takes.iter().all(|text| text.optional)
+    }
+
+    /// The least and the most texts it takes.
+    #[must_use]
+    pub fn takes_from_to(&self) -> (usize, usize) {
+        let needed = self.takes.iter().filter(|text| !text.optional).count();
+        (needed, self.takes.len())
+    }
+}
+
+/// A text a command takes.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PluginText {
+    /// What it is, in a word or two, e.g. `note`.
+    pub name: String,
+    /// It may be left out, also where others follow.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub optional: bool,
 }
 
 fn yes() -> bool {
@@ -743,6 +814,7 @@ fn requests_travel_as_json_inside_a_command() {
             plugin: plugin.clone(),
             command: "run".into(),
             at: PluginTarget { file: Some("/tmp/a".into()), ..PluginTarget::default() },
+            texts: vec!["one".into()],
         },
         PluginRequest::Set {
             plugin: plugin.clone(),
@@ -758,6 +830,7 @@ fn requests_travel_as_json_inside_a_command() {
             },
             action: "3".into(),
             text: Some("login".into()),
+            before: Some("log".into()),
         },
         PluginRequest::Answer { question: 7, values: None },
         PluginRequest::TellAgents { tell: true },

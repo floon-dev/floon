@@ -109,8 +109,10 @@ impl App {
             Action::RunPlugin { .. }
             | Action::OpenPluginView { .. }
             | Action::ActInPlugin { .. }
+            | Action::PressPluginKey { .. }
             | Action::ManagePlugins
             | Action::ListPlugins(_) => self.perform_for_plugins(action),
+            Action::OpenAddress(address) => self.open_address(&address),
             Action::OpenPanel { panel, place } => self.choose_panel(panel, place),
             Action::UsePanelsEverywhere => self.use_panels_everywhere(),
             Action::AskToSync(pane) => self.ask_to_sync(pane),

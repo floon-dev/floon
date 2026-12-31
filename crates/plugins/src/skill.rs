@@ -173,8 +173,13 @@ mod tests {
             description: "Says \"no\":\nto all".into(),
             ..PluginAbout::default()
         };
-        let command =
-            PluginCommand { id: "a".into(), title: "A".into(), menus: Vec::new(), agents: true };
+        let command = PluginCommand {
+            id: "a".into(),
+            title: "A".into(),
+            menus: Vec::new(),
+            agents: true,
+            takes: Vec::new(),
+        };
         Plugin {
             id: PluginId(name.to_lowercase()),
             about,

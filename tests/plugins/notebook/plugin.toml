@@ -1,0 +1,20 @@
+id = "notebook"
+name = "Notebook"
+description = "A page of text for each project, which scripts add to"
+version = "1.0.0"
+protocol = 3
+main = "main.ts"
+
+author = "floon"
+license = "MIT"
+categories = ["productivity"]
+
+[[views]]
+id = "page"
+title = "Notebook"
+place = "panel"
+
+[[commands]]
+id = "add"
+title = "Add to the page"
+takes = ["title?", "text"]

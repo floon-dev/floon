@@ -118,7 +118,8 @@ fn parse() -> Cli {
         .before_help(ui::logo())
         .help_template(HELP)
         .mut_subcommands(|sub| sub.styles(ui::help_styles()));
-    match Cli::from_arg_matches(&command.get_matches()) {
+    let args = plugin::text::marked(std::env::args_os());
+    match Cli::from_arg_matches(&command.get_matches_from(args)) {
         Ok(cli) => cli,
         Err(err) => err.exit(),
     }

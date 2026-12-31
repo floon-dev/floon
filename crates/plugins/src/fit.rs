@@ -5,8 +5,8 @@
 use std::collections::BTreeSet;
 
 use protocol::{
-    PluginAction, PluginBlock, PluginContent, PluginMark, PluginMarkAt, PluginQuestion,
-    PluginSettingKind,
+    PluginAction, PluginBlock, PluginChoice, PluginContent, PluginKey, PluginMark, PluginMarkAt,
+    PluginQuestion, PluginSettingKind,
 };
 
 use crate::settings;
@@ -33,6 +33,10 @@ const MARK: usize = 40;
 const LEVELS: u8 = 6;
 /// Characters of what was printed below a row.
 const OUTPUT: usize = 2000;
+/// Characters of a text the user writes: that is never cut.
+const WRITTEN: usize = 200_000;
+/// What can be done with keys of their own, at the bottom of a view.
+const MOST_KEYS: usize = 4;
 
 /// `text` in one line of at most `most` characters.
 fn line(text: &mut String, most: usize) {
@@ -84,10 +88,80 @@ pub(crate) fn message(mut said: String) -> String {
     said.trim().to_owned()
 }
 
-/// What the user typed into a field of a plugin's.
-pub(crate) fn typed(mut said: String) -> String {
-    line(&mut said, LINE);
-    said
+/// `text` without control characters but for new lines and tabs, and all of
+/// it: one that is too long is refused.
+fn written(text: &mut String) -> Result<(), String> {
+    if text.contains(|c: char| c.is_control() && !matches!(c, '\n' | '\t')) {
+        text.retain(|c| !c.is_control() || matches!(c, '\n' | '\t'));
+    }
+    if text.len() > WRITTEN && text.chars().count() > WRITTEN {
+        return Err(format!("A text has room for {WRITTEN} characters"));
+    }
+    Ok(())
+}
+
+/// What the user typed into a field of a plugin's, or wrote.
+pub(crate) fn typed(mut said: String) -> Result<String, String> {
+    written(&mut said)?;
+    Ok(said)
+}
+
+/// The texts given to a command that takes from `least` to `most`.
+pub(crate) fn texts(
+    texts: Vec<String>,
+    (least, most): (usize, usize),
+) -> Result<Vec<String>, String> {
+    if !(least..=most).contains(&texts.len()) {
+        let takes = match (least, most) {
+            (_, 0) => "no text".to_owned(),
+            (1, 1) => "one text".to_owned(),
+            (least, most) if least == most => format!("{least} texts"),
+            (least, most) => format!("{least} to {most} texts"),
+        };
+        return Err(format!("The command takes {takes}, not {}", texts.len()));
+    }
+    texts.into_iter().map(typed).collect()
+}
+
+fn fit_keys(keys: &mut [PluginKey]) -> Result<(), String> {
+    at_most("keys", keys.len(), MOST_KEYS)?;
+    for key in keys {
+        line(&mut key.title, LINE);
+        at_most("choices of a key", key.choices.len(), MOST_OPTIONS)?;
+        for choice in &mut key.choices {
+            line(&mut choice.title, LINE);
+            choice.detail.iter_mut().for_each(|detail| line(detail, LINE));
+        }
+    }
+    Ok(())
+}
+
+fn fit_choices(choices: &mut [PluginChoice]) -> Result<(), String> {
+    at_most("choices", choices.len(), MOST_CHOICES)?;
+    for choice in choices {
+        line(&mut choice.title, LINE);
+        at_most("options of a choice", choice.options.len(), MOST_OPTIONS)?;
+        for option in &mut choice.options {
+            line(&mut option.title, LINE);
+        }
+        choice.chosen = choice.chosen.filter(|chosen| *chosen < choice.options.len());
+    }
+    Ok(())
+}
+
+/// A text the user writes and keys come after all else, so that they have a
+/// place of their own.
+fn in_order(blocks: &[PluginBlock]) -> Result<(), String> {
+    let place = |block: &PluginBlock| match block {
+        PluginBlock::Editor(_) => 1,
+        PluginBlock::Keys { .. } => 2,
+        _ => 0,
+    };
+    let places: Vec<u8> = blocks.iter().map(place).collect();
+    if places.windows(2).all(|two| two[0] < two[1] || two == [0, 0]) {
+        return Ok(());
+    }
+    Err("A view ends with its `editor`, if it has one, and then its `keys`: one of each".to_owned())
 }
 
 pub(crate) fn content(mut content: PluginContent) -> Result<PluginContent, String> {
@@ -99,6 +173,7 @@ pub(crate) fn content(mut content: PluginContent) -> Result<PluginContent, Strin
         PluginContent::Blocks(blocks) => blocks,
     };
     at_most("blocks", blocks.len(), MOST_BLOCKS)?;
+    in_order(blocks)?;
     let mut all_rows = 0;
     let mut fields = 0;
     for block in blocks {
@@ -145,6 +220,11 @@ pub(crate) fn content(mut content: PluginContent) -> Result<PluginContent, Strin
                 *done = done.map(|done| if done.is_nan() { 0.0 } else { done.clamp(0.0, 1.0) });
             }
             PluginBlock::Buttons { buttons } => actions(buttons)?,
+            PluginBlock::Editor(editor) => {
+                written(&mut editor.text)?;
+                editor.hint.iter_mut().for_each(|hint| line(hint, LINE));
+            }
+            PluginBlock::Keys { keys } => fit_keys(keys)?,
             PluginBlock::Filters { search, choices } => {
                 if let Some(search) = search {
                     fields += 1;
@@ -153,15 +233,7 @@ pub(crate) fn content(mut content: PluginContent) -> Result<PluginContent, Strin
                     search.hint.iter_mut().for_each(|hint| line(hint, LINE));
                     search.found.iter_mut().for_each(|found| line(found, MARK));
                 }
-                at_most("choices", choices.len(), MOST_CHOICES)?;
-                for choice in choices {
-                    line(&mut choice.title, LINE);
-                    at_most("options of a choice", choice.options.len(), MOST_OPTIONS)?;
-                    for option in &mut choice.options {
-                        line(&mut option.title, LINE);
-                    }
-                    choice.chosen = choice.chosen.filter(|chosen| *chosen < choice.options.len());
-                }
+                fit_choices(choices)?;
             }
             PluginBlock::Figures { figures } => {
                 at_most("figures", figures.len(), MOST_FIGURES)?;
@@ -283,6 +355,38 @@ mod tests {
             content(PluginContent::Blocks(vec![list(), list()])),
             Err("At most 2000 rows, not 2002".to_owned())
         );
+    }
+
+    #[test]
+    fn a_text_the_user_writes_is_kept_as_it_is_or_refused() {
+        let editor = |text: &str| {
+            let editor = protocol::PluginEditor { text: text.into(), ..Default::default() };
+            PluginBlock::Editor(editor)
+        };
+        let of = |blocks| content(PluginContent::Blocks(blocks));
+        let long = "ä\n\t".repeat(TEXT);
+        assert!(long.chars().count() > TEXT && long.chars().count() <= WRITTEN);
+        assert_eq!(of(vec![editor(&long)]), Ok(PluginContent::Blocks(vec![editor(&long)])));
+        assert_eq!(of(vec![editor("a\x1b[2J")]), of(vec![editor("a[2J")]));
+        assert!(of(vec![editor(&"a".repeat(WRITTEN + 1))]).is_err());
+        assert!(typed("a".repeat(WRITTEN + 1)).is_err());
+        // It has the room that is left, above the keys.
+        let keys = || PluginBlock::Keys { keys: Vec::new() };
+        assert!(of(vec![editor(""), keys()]).is_ok());
+        for wrong in [vec![keys(), editor("")], vec![editor(""), editor("")], vec![keys(), keys()]]
+        {
+            assert!(of(wrong).is_err());
+        }
+    }
+
+    #[test]
+    fn a_command_gets_as_many_texts_as_it_takes() {
+        let given = |count: usize| vec!["a".to_owned(); count];
+        assert_eq!(texts(given(2), (1, 2)), Ok(given(2)));
+        let refused = |count, takes| texts(given(count), takes).unwrap_err();
+        assert_eq!(refused(1, (0, 0)), "The command takes no text, not 1");
+        assert_eq!(refused(0, (1, 1)), "The command takes one text, not 0");
+        assert_eq!(refused(3, (1, 2)), "The command takes 1 to 2 texts, not 3");
     }
 
     #[test]

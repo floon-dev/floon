@@ -96,6 +96,13 @@ impl ListScroll {
         self.layout(rows, track, total, selected.map(|lines| lines.start))
     }
 
+    /// Brings these rows of `total` into view, in the frame last laid out.
+    pub fn bring(&mut self, rows: Range<usize>, total: usize) {
+        self.reveal();
+        let page = u16::try_from(self.page).unwrap_or(u16::MAX);
+        self.layout_lines(page, self.track, total, Some(rows));
+    }
+
     /// Lays the list out for a frame of `rows` rows with its scrollbar in
     /// `track`: keeps `selected` in view where it moved, and the offset in
     /// range. Returns the first row to draw.

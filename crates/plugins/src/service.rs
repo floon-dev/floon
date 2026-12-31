@@ -15,8 +15,9 @@ use engine::{Due, EngineHandle, ForPlugins, PluginServer, ScreenSource};
 use notify::RecommendedWatcher;
 use protocol::{
     AccountFetch, AccountRequest, Answer, ErrorCode, Failure, Plugin, PluginAbout, PluginAccess,
-    PluginAdded, PluginCall, PluginContent, PluginId, PluginLog, PluginMark, PluginRequest,
-    PluginSource, PluginState, PluginValue, PluginView, PluginViewIn, ShownView, UiRequest,
+    PluginAdded, PluginCall, PluginCommand, PluginContent, PluginId, PluginLog, PluginMark,
+    PluginRequest, PluginSource, PluginState, PluginValue, PluginView, PluginViewIn, ShownView,
+    UiRequest,
 };
 use tokio::{
     sync::{
@@ -276,18 +277,25 @@ impl Service {
                 Answer::PluginLog(PluginLog { text })
             }),
             // Answered once the plugin did it.
-            PluginRequest::Run { plugin, command, at } => {
+            PluginRequest::Run { plugin, command, at, texts } => {
                 let known = |m: &Manifest| m.commands.iter().any(|known| known.id == command);
                 let giver = self.giver(&plugin, known, &format!("command {command}"));
-                return give(giver, PluginCall::RunCommand { command, at }, due);
+                let texts = fit::texts(texts, self.takes(&plugin, &command));
+                let call = texts.map(|texts| PluginCall::RunCommand { command, at, texts });
+                return give(giver, call, due);
             }
-            PluginRequest::Act { at: PluginViewIn { view, project, apart }, action, text } => {
+            PluginRequest::Act { at, action, text, before } => {
+                let PluginViewIn { view, project, apart } = at;
                 let PluginView { plugin, view } = view;
                 let known = |m: &Manifest| m.views.iter().any(|known| known.id == view);
                 let giver = self.giver(&plugin, known, &format!("view {view}"));
                 let apart = apart.filter(|_| self.tells_apart(&plugin));
-                let text = text.map(fit::typed);
-                return give(giver, PluginCall::Act { view, project, apart, action, text }, due);
+                let typed = |text: Option<String>| text.map(fit::typed).transpose();
+                let call = typed(text).and_then(|text| {
+                    let before = typed(before)?;
+                    Ok(PluginCall::Act { view, project, apart, action, text, before })
+                });
+                return give(giver, call, due);
             }
             PluginRequest::Answer { question, values } => {
                 self.showing.answer(question, values).map(|(waits, answered)| {
@@ -657,6 +665,15 @@ impl Service {
         Ok(Answer::Done)
     }
 
+    /// How many texts a command takes; none that is not known, which is said
+    /// elsewhere.
+    fn takes(&self, plugin: &PluginId, command: &str) -> (usize, usize) {
+        let entry = self.plugins.iter().find(|entry| entry.kept.id == *plugin);
+        let manifest = entry.and_then(|entry| entry.manifest.as_ref().ok());
+        let known = manifest.and_then(|m| m.commands.iter().find(|known| known.id == command));
+        known.map_or((0, usize::MAX), PluginCommand::takes_from_to)
+    }
+
     fn find(&self, id: &PluginId) -> Result<usize, Failure> {
         let at = self.plugins.iter().position(|entry| entry.kept.id == *id);
         at.ok_or_else(|| Failure::new(ErrorCode::NotFound, format!("There is no plugin {id}")))
@@ -859,9 +876,9 @@ impl Service {
 }
 
 /// Has a plugin do `call` where it can, else says why not.
-fn give(giver: Result<Giver, Failure>, call: PluginCall, due: Due) {
-    match giver {
-        Ok(giver) => giver.give(Job { call, due }),
+fn give(giver: Result<Giver, Failure>, call: Result<PluginCall, String>, due: Due) {
+    match giver.and_then(|giver| Ok((giver, call.map_err(refused)?))) {
+        Ok((giver, call)) => giver.give(Job { call, due }),
         Err(failure) => due.settle(Err(failure)),
     }
 }

@@ -112,6 +112,11 @@ impl PluginViews {
         }
     }
 
+    /// No menu is open any more for lines of a text.
+    pub fn unmark(&mut self) {
+        self.viewers.values_mut().for_each(|(_, viewer)| viewer.unmark());
+    }
+
     /// Whether one that shows needs frames for its spinners.
     #[must_use]
     pub fn is_busy(&self) -> bool {

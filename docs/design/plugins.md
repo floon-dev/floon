@@ -223,7 +223,8 @@ No fixed set of building blocks is enough for every idea. So there are
 three ways, and a plugin takes the one that fits:
 
 1. **Blocks.** The plugin sends data: lists with a status and actions,
-   tables, text, figures, charts, filters, progress, buttons. floon draws
+   tables, text to read and to write, figures, charts, filters, progress,
+   buttons. floon draws
    them in its own look, in every interface. Right for most plugins.
 2. **A terminal program.** A tab runs any program for terminals, one like
    `lazygit` too. Free to draw anything; needs an interface with terminals,
@@ -248,6 +249,14 @@ How blocks go to and fro:
   user's window. The module keeps what was chosen (`keep`), and forgets it when
   such a view closes. A program in another language is not told of it, and
   shows the same to all.
+- **What the user writes is theirs at once** (`editor`). The window has the
+  text and draws each key without the plugin; the plugin is told after that,
+  the latest text, one change at a time. Each change says what the text said
+  `before`: if the plugin's says something else by now, as an agent wrote into
+  it, it does nothing and answers `stale`. The window then merges both
+  changes, line by line, and tells it again. So nobody's text is lost, and no
+  plugin has to merge anything. What the user does with the text, such as
+  sending it to an agent, waits until the plugin has all of it.
 - **An action is a name to floon** (`ui.act`) and a function in the module.
   It is named by the content it stood in, so that a click on a row that just
   moved does what the row said, or nothing.
@@ -464,6 +473,7 @@ with the end-to-end tests and are never listed:
 | **Test runner** | Commands and settings; runs a project's tests after a turn and sends the failure to the agent, without going round in circles; full access | 2 |
 | **Pull requests** | Data from GitHub's API in a panel; actions, marks, long lists, no network, a limit reached | 3 |
 | **Task board** | A whole tab, forms and questions, storage that lasts, a window closed and opened on a service; and a terminal program in a tab | 3 |
+| **Notebook** | A text the user writes while scripts write into it, keys for its lines, texts given to a command, a dot at a panel's name | After step 7 |
 | **Checks** | Asking a host as the user, and the user before a change; marks on commits, a tree, addresses opened | After step 7 |
 
 1. **The base.** Built: manifest, Bun, the sandbox, rights with `.read`,

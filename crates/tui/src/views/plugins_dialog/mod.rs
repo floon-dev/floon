@@ -1330,6 +1330,7 @@ mod tests {
             title: id.into(),
             menus,
             agents: true,
+            takes: Vec::new(),
         };
         let view = |id: &str, place| PluginViewInfo { id: id.into(), title: id.into(), place };
         let mut one = plugin("a", PluginState::Waiting);
@@ -1372,6 +1373,7 @@ mod tests {
             title: "X".into(),
             menus: vec![],
             agents: true,
+            takes: Vec::new(),
         };
         all.plugins[0].commands = vec![command];
         let tell = |tell| PluginRequest::TellAgents { tell };

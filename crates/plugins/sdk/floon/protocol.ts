@@ -543,6 +543,8 @@ export interface Methods {
     plugin: PluginId;
     /** The project it was chosen in. */
     project?: ProjectId | null;
+    /** The texts it takes, in the order of its `takes`. */
+    texts?: Array<string>;
   }; result: PluginRan };
   /**
    * Does something the user chose in one of a plugin's views. Answered once the plugin is done with it.
@@ -558,9 +560,18 @@ export interface Methods {
      * say.
      */
     apart?: string | null;
+    /**
+     * For a change of an `editor`'s text, the one that was changed. The
+     * plugin does nothing if it has another by now, and says so with
+     * `stale`.
+     */
+    before?: string | null;
     plugin: PluginId;
     project: ProjectId;
-    /** What the user typed, for a field. */
+    /**
+     * What the user typed, for a field; the lines that are chosen, for
+     * a key that is about them.
+     */
     text?: string | null;
     /** Its id within the plugin. */
     view: string;
@@ -1645,6 +1656,8 @@ export interface Calls {
     pane?: PaneId | null;
     /** The project it was chosen in. */
     project?: ProjectId | null;
+    /** The texts it takes, in the order of its `takes`. */
+    texts?: Array<string>;
   }; result: PluginRan };
   /** Do what the user chose in one of the plugin's views. */
   "ui.act": { params: {
@@ -1652,8 +1665,17 @@ export interface Calls {
     action: string;
     /** As `ui.shown` told it. */
     apart?: string | null;
+    /**
+     * For a change of an `editor`'s text, the one that was changed. If
+     * that is no longer what it says, nothing is to be done but to
+     * answer `stale`.
+     */
+    before?: string | null;
     project: ProjectId;
-    /** What the user typed, for a field. */
+    /**
+     * What the user typed, for a field; the lines that are chosen, for
+     * a key that is about them.
+     */
     text?: string | null;
     /** Its id. */
     view: string;
@@ -3901,6 +3923,11 @@ export type PluginBlock = {
 } | {
   buttons: Array<PluginAction>;
   type: "buttons";
+} | {
+  type: "editor";
+} & PluginEditor | {
+  keys: Array<PluginKey>;
+  type: "keys";
 };
 
 /** What a plugin is for, to find it by. */
@@ -3943,6 +3970,11 @@ export type PluginCommand = {
   id: string;
   /** The menus it is in, beside the list of all commands. */
   menus?: Array<PluginMenu>;
+  /**
+   * The texts it takes, in this order: for scripts and coding agents, on
+   * the command line. An interface does not list it if it needs one.
+   */
+  takes?: Array<PluginText>;
   /** As the user reads it, e.g. `Run the tests`. */
   title: string;
 };
@@ -3952,6 +3984,42 @@ export type PluginContent = {
   blocks: Array<PluginBlock>;
 } | {
   failed: string;
+};
+
+/**
+ * A text of any number of lines the user writes. What they type shows at
+ * once; the plugin is told right after, one change at a time.
+ */
+export type PluginEditor = {
+  /**
+   * The plugin's name for a change of the text, which it is told with the
+   * new text and with the one `before`.
+   */
+  action: string;
+  /** What it is for, while empty, e.g. `Write something`. */
+  hint?: string | null;
+  /**
+   * Names the text, such as a note: with another one, the cursor and what
+   * can be undone start anew.
+   */
+  id: string;
+  /**
+   * What leaving the text does, by the plugin's name for it, such as going
+   * back to a list: on Esc.
+   */
+  leave?: string | null;
+  /**
+   * It is Markdown: titles, links and tasks are shown as such, and a task
+   * is ticked off with a click.
+   */
+  markdown?: boolean;
+  /** The lines the user has not seen yet, from 0: they stand out. */
+  new?: Array<number>;
+  /**
+   * What it says. Changed by the plugin while the user types, both changes
+   * stay.
+   */
+  text: string;
 };
 
 /** Something the user fills in. */
@@ -3994,6 +4062,33 @@ export type PluginIcon = "branch";
 /** Names a plugin, as its manifest does, e.g. `ci-status`. */
 export type PluginId = string;
 
+/** Something the user can do with a key of its own. */
+export type PluginKey = {
+  /** What it does, by the plugin's name for it. */
+  action?: string | null;
+  /** What there is to choose from first, in place of an action. */
+  choices?: Array<PluginKeyChoice>;
+  /** With Ctrl or Alt, e.g. `alt+enter`. Those of the interface come first. */
+  key: string;
+  /**
+   * `{lines}` in it stands for the lines of the view's text that are
+   * chosen, e.g. `Send {lines} to an agent`: an interface says which
+   * those are, and the plugin is told their text.
+   */
+  title: string;
+};
+
+/** One of the things a key lets the user choose from. */
+export type PluginKeyChoice = {
+  /** The plugin's name for it. */
+  action: string;
+  /** More about it, less visible. */
+  detail?: string | null;
+  /** Whether a line sets it and those after it apart from those before. */
+  divided?: boolean;
+  title: string;
+};
+
 /** The end of a plugin's log. */
 export type PluginLog = {
   /** Its last lines, the newest last; without control characters. */
@@ -4034,6 +4129,11 @@ export type PluginMarkAt = {
   pane: PaneId;
 } | {
   commit: string;
+} | {
+  panel: {
+    project: ProjectId;
+    view: string;
+  };
 };
 
 /** A menu a plugin's command may be in. */
@@ -4105,6 +4205,12 @@ export type PluginRan = {
    * they chose it in shows that.
    */
   show?: Target | null;
+  /**
+   * Nothing was done, as the text that was changed says something else by
+   * now: what the view shows next is that, for the interface to bring both
+   * together and to tell it again.
+   */
+  stale?: boolean;
 };
 
 /** Where a plugin's code is for others. */
@@ -4179,6 +4285,8 @@ export type PluginRequest = {
     plugin: PluginId;
     /** The project it was chosen in. */
     project?: ProjectId | null;
+    /** The texts it takes, in the order of its `takes`. */
+    texts?: Array<string>;
   };
 } | {
   method: "plugin.set";
@@ -4205,9 +4313,18 @@ export type PluginRequest = {
      * say.
      */
     apart?: string | null;
+    /**
+     * For a change of an `editor`'s text, the one that was changed. The
+     * plugin does nothing if it has another by now, and says so with
+     * `stale`.
+     */
+    before?: string | null;
     plugin: PluginId;
     project: ProjectId;
-    /** What the user typed, for a field. */
+    /**
+     * What the user typed, for a field; the lines that are chosen, for
+     * a key that is about them.
+     */
     text?: string | null;
     /** Its id within the plugin. */
     view: string;
@@ -4246,7 +4363,8 @@ export type PluginRow = {
   detail?: string | null;
   /**
    * How the detail is meant, where it says how the row stands: `busy`
-   * for one that is under way. Less loud than a `status`.
+   * for one that is under way, `new` for one with something the user has
+   * not seen, a dot before it. Less loud than a `status`.
    */
   detail_tone?: PluginTone;
   /**
@@ -4359,8 +4477,16 @@ export type PluginState = {
   message: string;
 };
 
+/** A text a command takes. */
+export type PluginText = {
+  /** What it is, in a word or two, e.g. `note`. */
+  name: string;
+  /** It may be left out, also where others follow. */
+  optional?: boolean;
+};
+
 /** How something is meant; each interface has its look for it. */
-export type PluginTone = "plain" | "quiet" | "good" | "warning" | "bad" | "busy";
+export type PluginTone = "plain" | "quiet" | "good" | "warning" | "bad" | "busy" | "new";
 
 /** Something of a plugin the user opened or ran. */
 export type PluginUse = {

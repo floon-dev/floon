@@ -6,7 +6,9 @@ use std::{path::Path, sync::Arc, time::Duration};
 
 use crossterm::event::KeyEvent;
 use model::{PaneId, PluginUse, ProjectId};
-use protocol::{Command, PluginId, PluginRequest, PluginTarget, Plugins, RequestId, ViewCommand};
+use protocol::{
+    Command, PluginId, PluginRan, PluginRequest, PluginTarget, Plugins, RequestId, ViewCommand,
+};
 
 use super::{
     App,
@@ -17,6 +19,7 @@ use crate::{
     views::{
         picker::Picker,
         plugin_list,
+        plugin_text::Told,
         toast::{Toast, ToastKind},
     },
 };
@@ -88,7 +91,8 @@ impl App {
                 self.remember_use(PluginUse::View(view.clone()));
                 self.open_plugin_view(view, project);
             }
-            Action::ActInPlugin { at, action } => self.act_in_plugin(at, action),
+            Action::ActInPlugin { at, chosen } => self.act_in_plugin(at, chosen),
+            Action::PressPluginKey { spot, index } => self.press_plugin_key(spot, index, None),
             Action::ManagePlugins => self.open_plugins(),
             Action::ListPlugins(at) => self.list_plugins(at),
             _ => {}
@@ -131,7 +135,7 @@ impl App {
     pub(super) fn run_plugin(&mut self, plugin: PluginId, command: String, at: PluginTarget) {
         self.remember_use(PluginUse::Command { plugin: plugin.clone(), command: command.clone() });
         let name = self.plugin_name(&plugin);
-        let run = PluginRequest::Run { plugin, command, at };
+        let run = PluginRequest::Run { plugin, command, at, texts: Vec::new() };
         let request = self.engine.send(Command::Plugin(run));
         self.plugin_runs.insert(request, PluginRun { name, from: RunFrom::Command });
     }
@@ -141,8 +145,7 @@ impl App {
     pub(super) fn on_plugin_ran(
         &mut self,
         request: RequestId,
-        said: Option<&str>,
-        kind: ToastKind,
+        ran: Result<&PluginRan, &str>,
     ) -> bool {
         let Some(PluginRun { name, from }) = self.plugin_runs.remove(&request) else {
             return false;
@@ -157,7 +160,19 @@ impl App {
                 // The user typed on meanwhile.
                 self.search_in_plugin(view);
             }
+            RunFrom::Text(view, id) => {
+                let told = match ran {
+                    Ok(ran) if ran.stale => Told::Stale,
+                    Ok(_) => Told::Taken,
+                    Err(_) => Told::Failed,
+                };
+                self.on_text_told(view, &id, told);
+            }
         }
+        let (said, kind) = match ran {
+            Ok(ran) => (ran.message.as_deref(), ToastKind::Info),
+            Err(why) => (Some(why), ToastKind::Error),
+        };
         if let Some(said) = said {
             self.toasts.push(Toast::new(format!("{name}: {said}"), kind).lasting(SAID_FOR));
         }

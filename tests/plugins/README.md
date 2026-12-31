@@ -12,4 +12,5 @@ published. The guide for plugins is `docs/develop/plugins.md`.
 | `checks` | Asks a host with git's sign-in, and the user before a change; marks a commit; a tree with what was printed, and addresses it opens |
 | `task-board` | A page of its own: forms, tasks kept in a file, a terminal program and an agent in a tab; runs only while it shows |
 | `hours` | When agents worked, with their tokens and commits; figures, charts, a search with choices, and text it copies |
+| `notebook` | A text the user writes while scripts add to it, with tasks and keys for its lines, a command that takes texts, and a dot at a panel's name |
 | `troublemaker` | Tries what it was not allowed, and goes wrong in every way |

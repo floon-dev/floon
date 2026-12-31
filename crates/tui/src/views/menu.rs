@@ -17,6 +17,11 @@ use crate::{
 pub struct Menu {
     /// Where it was opened (top-left corner if space allows).
     pub at: Position,
+    /// What it is about and does not cover: it opens below that, else above,
+    /// else beside.
+    pub about: Option<Rect>,
+    /// What it is for, above its entries, if that is not clear.
+    pub title: Option<String>,
     pub entries: Vec<MenuEntry>,
     /// Item highlighted by the keyboard.
     pub selected: Option<usize>,
@@ -25,7 +30,22 @@ pub struct Menu {
 impl Menu {
     #[must_use]
     pub fn new(at: Position, entries: Vec<MenuEntry>) -> Self {
-        Self { at, entries, selected: None }
+        Self { at, about: None, title: None, entries, selected: None }
+    }
+
+    /// One about what is in `about`, opened at `at` in there, with its first
+    /// entry selected.
+    #[must_use]
+    pub fn about(about: Rect, at: Position, title: String, entries: Vec<MenuEntry>) -> Self {
+        let (about, title, selected) = (Some(about), Some(title), Some(0));
+        Self { about, title, selected, ..Self::new(at, entries) }
+    }
+
+    /// How high it is, with its frame.
+    fn rows(&self) -> u16 {
+        let dividers = self.entries.iter().skip(1).filter(|entry| entry.divided).count();
+        let rows = self.entries.len() + dividers + usize::from(self.title.is_some()) + 2;
+        u16::try_from(rows).unwrap_or(u16::MAX)
     }
 
     /// Whether every project, tab and pane the menu acts on still exists.
@@ -63,13 +83,26 @@ impl Menu {
     #[must_use]
     pub fn area(&self, screen: Rect) -> Rect {
         let entries = &self.entries;
-        let width = entries.iter().map(entry_width).max().unwrap_or(0);
-        let dividers = entries.iter().skip(1).filter(|entry| entry.divided).count();
-        let (width, height) = (usize::from(width) + 4, entries.len() + dividers + 2);
-        let width = u16::try_from(width).unwrap_or(u16::MAX).min(screen.width);
-        let height = u16::try_from(height).unwrap_or(u16::MAX).min(screen.height);
-        let x = self.at.x.min(screen.right().saturating_sub(width));
-        let y = self.at.y.min(screen.bottom().saturating_sub(height));
+        let title = self.title.as_deref().map_or(0, text_width);
+        let width = entries.iter().map(entry_width).max().unwrap_or(0).max(title);
+        let width = width.saturating_add(4).min(screen.width);
+        let height = self.rows().min(screen.height);
+        let (mut x, mut y) = (self.at.x, self.at.y);
+        if let Some(about) = self.about {
+            // Within its columns, where it fits.
+            x = x.min(about.right().saturating_sub(width)).max(about.x);
+            if about.bottom() + height <= screen.bottom() {
+                y = about.bottom();
+            } else if screen.y + height <= about.y {
+                y = about.y - height;
+            } else if screen.x + width <= about.x {
+                x = about.x - width;
+            } else if about.right() + width <= screen.right() {
+                x = about.right();
+            }
+        }
+        let x = x.min(screen.right().saturating_sub(width));
+        let y = y.min(screen.bottom().saturating_sub(height));
         Rect::new(x, y, width, height)
     }
 
@@ -121,6 +154,10 @@ fn render_entries(
     hits: &mut HitMap,
 ) {
     let mut y = inner.y;
+    if let Some(title) = &menu.title {
+        put(buf, inner.x + 1, y, title, ctx.theme.muted, inner.right());
+        y += 1;
+    }
     for (index, entry) in entries.iter().enumerate() {
         if entry.divided && index > 0 {
             let line = "─".repeat(usize::from(inner.width.saturating_sub(2)));
@@ -164,6 +201,22 @@ mod tests {
         let screen = Rect::new(0, 0, 40, 10);
         let area = menu(Position::new(39, 9)).area(screen);
         assert_eq!(area, Rect::new(29, 6, 11, 4));
+    }
+
+    #[test]
+    fn does_not_cover_what_it_is_about() {
+        let screen = Rect::new(0, 0, 60, 20);
+        let place = |about: Rect, at: (u16, u16)| {
+            let entries = menu(Position::ORIGIN).entries;
+            let area = Menu::about(about, at.into(), "To".into(), entries).area(screen);
+            assert!(!area.intersects(about), "{area} over {about}");
+            (area.x, area.y)
+        };
+        assert_eq!(place(Rect::new(30, 4, 30, 3), (35, 5)), (35, 7), "below");
+        assert_eq!(place(Rect::new(20, 4, 30, 3), (48, 5)), (39, 7), "within its columns");
+        assert_eq!(place(Rect::new(30, 15, 30, 1), (35, 15)), (35, 16 - 6), "above");
+        assert_eq!(place(Rect::new(30, 1, 30, 18), (35, 9)), (19, 9), "to its left");
+        assert_eq!(place(Rect::new(0, 1, 30, 18), (5, 19)), (30, 15), "to its right");
     }
 
     #[test]

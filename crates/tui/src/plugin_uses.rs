@@ -84,7 +84,8 @@ pub fn starts<'a>(plugin: &'a Plugin, at: &PluginTarget) -> Vec<PluginStart<'a>>
         there.map(|view| PluginStart::View(plugin, view))
     });
     let views = views.filter(|_| at.file.is_none());
-    let commands = plugin.commands.iter().filter(|command| fits(command, at));
+    let commands =
+        plugin.commands.iter().filter(|command| command.is_for_menus() && fits(command, at));
     views.chain(commands.map(|command| PluginStart::Command(plugin, command))).collect()
 }
 
@@ -101,6 +102,7 @@ mod tests {
             title: "C".into(),
             menus: menus.to_vec(),
             agents: true,
+            takes: Vec::new(),
         };
         let project = PluginTarget { project: Some(model::ProjectId::new()), ..Default::default() };
         let pane = PluginTarget { pane: Some(model::PaneId::new()), ..project.clone() };

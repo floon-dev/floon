@@ -45,10 +45,10 @@ impl Calls {
                 let why = "It wants to open what is no address on the web";
                 Err(Failure::new(ErrorCode::PluginFailed, why))
             }
-            Ok(PluginRan { message, show, open, copy }) => {
+            Ok(PluginRan { message, show, open, copy, stale }) => {
                 let message = message.map(|said| one_line(&said)).filter(|said| !said.is_empty());
                 let copy = copy.map(|text| pasted(&text)).filter(|text| !text.is_empty());
-                Ok(Answer::PluginRan(PluginRan { message, show, open, copy }))
+                Ok(Answer::PluginRan(PluginRan { message, show, open, copy, stale }))
             }
             Err(why) => Err(Failure::new(ErrorCode::PluginFailed, one_line(&why))),
         });

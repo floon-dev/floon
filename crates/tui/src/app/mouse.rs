@@ -29,7 +29,7 @@ use crate::{
     sheets::SheetDrag,
     views::{
         changes::Part, commits_dialog::CommitsDialog, empty::Starters, menu::Menu,
-        placement::Offset,
+        placement::Offset, plugin_view::PluginViewer,
     },
     widgets::scrollbar,
 };
@@ -569,8 +569,7 @@ impl App {
                 return false;
             }
             Hit::Plugin(spot, part) => {
-                let at = Position::new(mouse.column, mouse.row);
-                self.on_plugin_view_press(spot, part, at);
+                self.on_plugin_view_press(spot, part, mouse, double);
                 return false;
             }
             Hit::ResetFolders => Action::Command(ViewCommand::ResetFolders.into()),
@@ -836,6 +835,11 @@ impl App {
             Some(Drag::InboxScrollbar { grab }) => {
                 let inbox = &mut self.tools.inbox;
                 inbox.scroll.drag(mouse.row, grab, inbox.total);
+            }
+            Some(Drag::PluginText(spot)) => {
+                if let Some(text) = self.tools.plugins.viewer(spot).and_then(PluginViewer::editor) {
+                    text.drag(mouse.column, mouse.row);
+                }
             }
             Some(Drag::PluginScrollbar { spot, grab }) => {
                 if let Some(viewer) = self.tools.plugins.viewer(spot) {
@@ -1103,8 +1107,14 @@ impl App {
             (Some(Drag::Divider { divider, .. }), _) => axis(divider.axis),
             (Some(Drag::DiffSplit | Drag::SidebarEdge(_)), _)
             | (None, Some(Hit::DiffSplit | Hit::SidebarEdge(_))) => Pointer::ResizeColumns,
-            (Some(Drag::Select | Drag::Sheet(SheetDrag::Text)), _)
-            | (None, Some(Hit::Sheet(SheetHit::Editor))) => Pointer::Text,
+            (Some(Drag::Select | Drag::Sheet(SheetDrag::Text) | Drag::PluginText(_)), _)
+            | (
+                None,
+                Some(
+                    Hit::Sheet(SheetHit::Editor)
+                    | Hit::Plugin(_, PluginHit::Text | PluginHit::Link(..)),
+                ),
+            ) => Pointer::Text,
             (Some(Drag::Sheet(SheetDrag::Split) | Drag::AreaEdge { .. }), _)
             | (None, Some(Hit::Sheet(SheetHit::Split) | Hit::AreaEdge(_))) => Pointer::ResizeRows,
             (
@@ -1286,13 +1296,7 @@ impl App {
                 let Some(entries) = self.database_menu(index) else { return };
                 entries
             }
-            Hit::Plugin(
-                spot,
-                PluginHit::Stop(stop) | PluginHit::More(stop) | PluginHit::Fold(stop),
-            ) => {
-                self.focus_plugin_at(spot);
-                self.plugin_row_menu(spot, stop)
-            }
+            Hit::Plugin(spot, part) => self.plugin_menu(spot, part),
             // Below the entries: new ones go into the first folder.
             Hit::FileTree => {
                 self.tools.focus(Some(Tool::Files));

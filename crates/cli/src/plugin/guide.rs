@@ -3,6 +3,8 @@
 
 use protocol::{Plugin, Plugins};
 
+use super::usage;
+
 /// How to use the plugins there are.
 pub fn text(plugins: &Plugins) -> String {
     let app = meta::APP_NAME;
@@ -19,6 +21,8 @@ pub fn text(plugins: &Plugins) -> String {
          {each}\n\
          ## How to use them\n\n\
          - `run` does something, or answers in a few lines. Prefer it where it fits.\n\
+         - \"Texts\" a command takes are yours to give, in quotes; what is in [brackets] may be left\n  \
+         out.\n\
          - `show` prints a page or panel, as you alone see it: the user's stays as it is. Each call\n  \
          starts anew.\n\
          - `--choose \"<title>\"` chooses something in it first: what is in [brackets], or a row by its\n  \
@@ -34,9 +38,9 @@ pub fn text(plugins: &Plugins) -> String {
 fn about(plugin: &Plugin) -> String {
     let (app, id) = (meta::APP_NAME, &plugin.id);
     let head = format!("\n## {}\n\n{}\n\n", plugin.about.name, plugin.about.description);
-    let commands = plugin
-        .commands_for_agents()
-        .map(|command| format!("- `{app} plugin run {id} {}`: {}\n", command.id, command.title));
+    let commands = plugin.commands_for_agents().map(|command| {
+        format!("- `{app} plugin run {id} {}`: {}\n", usage(command), command.title)
+    });
     let views = plugin
         .views
         .iter()
@@ -70,6 +74,7 @@ mod tests {
                 title: "What today took".into(),
                 menus: Vec::new(),
                 agents: true,
+                takes: Vec::new(),
             }],
             settings: Vec::new(),
             views: Vec::new(),

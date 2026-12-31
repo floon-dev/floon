@@ -34,15 +34,19 @@
 //! Rows and buttons are what the user can choose: with a click, or with the
 //! arrows and Enter; Right and Left open and close a row. What else a row can
 //! do is its menu: a right click, or Space. Where there is a field to search
-//! in, other keys type into it, and `/` goes there.
+//! in, other keys type into it, and `/` goes there. A text the user writes
+//! has all keys, but for those named at the bottom: see [`plugin_text`] and
+//! [`plugin_keys`].
+//!
+//! [`plugin_text`]: super::plugin_text
 
 use std::{borrow::Cow, ops::Range, sync::Arc};
 
 use crossterm::event::{KeyCode, KeyEvent};
 use model::ProjectColor;
 use protocol::{
-    PluginAction, PluginBlock, PluginColumn, PluginContent, PluginIcon, PluginId, PluginPoint,
-    PluginRow, PluginSearch, PluginTone,
+    PluginAction, PluginBlock, PluginColumn, PluginContent, PluginEditor, PluginIcon, PluginId,
+    PluginKeyChoice, PluginPoint, PluginRow, PluginSearch, PluginTone,
 };
 use ratatui::{
     buffer::Buffer,
@@ -58,13 +62,17 @@ use super::{
     plugin_card::{self, Card},
     plugin_chart,
     plugin_filters::{self, Place, Search, Typed},
-    plugin_section, put,
+    plugin_keys::{self, Does, ViewKeys},
+    plugin_section,
+    plugin_text::{TextChange, Told, ViewText},
+    put,
     sheet::tab_sheet,
     text_width, truncate, wrap,
 };
 use crate::{
     hit::{Hit, HitMap, PluginHit, PluginSpot},
-    widgets::ListScroll,
+    theme::symbols,
+    widgets::{EditorOutcome, ListScroll, ProseEditor},
 };
 
 /// Columns before a line's text: a gap where a running action shows, the
@@ -236,6 +244,12 @@ pub enum PluginOutcome {
     Menu(usize),
     /// To ask the plugin for what the field says now.
     Search,
+    /// To tell the plugin what the user wrote.
+    Wrote,
+    /// To copy this.
+    Copy(String),
+    /// What this line at the bottom does.
+    Key(usize),
     /// Not a key for a view.
     Leave,
 }
@@ -280,6 +294,40 @@ pub struct PluginViewer {
     /// did in the last frame: a low view has no room for that.
     head: usize,
     pinned: usize,
+    /// What the user writes in it.
+    text: Option<ViewText>,
+    /// The text it showed before, while the plugin does not have all of it.
+    late: Option<ViewText>,
+    keys: ViewKeys,
+    /// Lines of the text something is about to be done with.
+    marked: Option<Range<usize>>,
+    /// What waits for the plugin to have all the user wrote.
+    waits: Option<Chosen>,
+}
+
+/// Something the user chose: the plugin's name for it, and the lines of
+/// their text it is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Chosen {
+    pub action: String,
+    pub text: Option<String>,
+}
+
+/// What a key at the bottom does.
+#[derive(Debug, Clone, PartialEq)]
+pub enum KeyDoes {
+    Nothing,
+    Act(Chosen),
+    /// To choose from these first, each with more about it; they are below
+    /// this title.
+    Choose {
+        title: String,
+        choices: Vec<(PluginKeyChoice, Chosen)>,
+        /// The lines of the text it is about, and the cursor there.
+        about: Option<(Rect, Position)>,
+    },
+    /// The lines say nothing.
+    Empty,
 }
 
 /// What selected something, and so whether that shows.
@@ -316,12 +364,133 @@ impl PluginViewer {
     /// is called the same.
     pub fn show(&mut self, content: Arc<PluginContent>) {
         self.moves = moves(&content);
+        self.keys = ViewKeys::of(&content);
+        self.show_text(text_of(&content));
         self.content = Some(content);
         let typing = self.typing();
         if let Some(search) = field_of(self.content.as_deref()) {
             self.search.show(search, typing);
         }
         self.width = None;
+    }
+
+    fn show_text(&mut self, of: Option<&PluginEditor>) {
+        if let (Some(text), Some(of)) = (&mut self.text, of)
+            && text.id() == of.id
+        {
+            text.show(of);
+            return;
+        }
+        self.marked = None;
+        let before = std::mem::replace(&mut self.text, of.map(ViewText::new));
+        if let Some(before) = before.filter(|before| !before.is_settled()) {
+            self.late = Some(before);
+        }
+    }
+
+    /// The next change of the text to tell the plugin, if there is one now.
+    pub fn change(&mut self) -> Option<TextChange> {
+        let texts = self.late.iter_mut().chain(&mut self.text);
+        texts.into_iter().find_map(ViewText::change)
+    }
+
+    /// The plugin was told a change of the text `id`; what the user chose
+    /// since, if it can be done now.
+    pub fn told(&mut self, id: &str, told: Told) -> Option<Chosen> {
+        if let Some(late) = self.late.as_mut().filter(|late| late.id() == id) {
+            late.told(told);
+            if late.is_settled() || told == Told::Failed {
+                self.late = None;
+            }
+        } else if let Some(text) = self.text.as_mut().filter(|text| text.id() == id) {
+            text.told(told);
+        }
+        // What could not be told is said; the user still gets on.
+        if told == Told::Failed || self.is_settled() { self.waits.take() } else { None }
+    }
+
+    fn is_settled(&self) -> bool {
+        self.late.iter().chain(&self.text).all(ViewText::is_settled)
+    }
+
+    /// `chosen`, unless the plugin does not have all the user wrote yet:
+    /// then it comes with the answer to that.
+    pub fn when_told(&mut self, chosen: Chosen) -> Option<Chosen> {
+        if self.is_settled() {
+            return Some(chosen);
+        }
+        self.waits = Some(chosen);
+        None
+    }
+
+    /// What the line `index` at the bottom does.
+    pub fn press_key(&mut self, index: usize) -> KeyDoes {
+        let key = match self.keys.get(index) {
+            Some(Does::Key(key)) => key.clone(),
+            Some(Does::Task) => {
+                if let Some(text) = &mut self.text {
+                    text.editor.step_task();
+                }
+                return KeyDoes::Nothing;
+            }
+            None => return KeyDoes::Nothing,
+        };
+        let editor = self.text.as_ref().map(|text| &text.editor);
+        let lines = editor.filter(|_| plugin_keys::is_of_lines(&key)).map(ProseEditor::chosen);
+        let text = match (editor, &lines) {
+            (Some(editor), Some(lines)) => match editor.lines_text(lines.clone()) {
+                Some(text) => Some(text),
+                None => return KeyDoes::Empty,
+            },
+            _ => None,
+        };
+        let chosen = |action: String| Chosen { action, text: text.clone() };
+        if let Some(action) = key.action {
+            return KeyDoes::Act(chosen(action));
+        }
+        let title = plugin_keys::titled(&key.title, editor);
+        let of = |choice: PluginKeyChoice| (choice.clone(), chosen(choice.action));
+        let choices = key.choices.into_iter().map(of).collect();
+        let text = self.text.as_mut().zip(lines.as_ref());
+        let about = text.map(|(text, lines)| text.editor.show_lines(lines));
+        self.marked = lines;
+        KeyDoes::Choose { title, choices, about }
+    }
+
+    /// Nothing is about to be done with lines of the text any more.
+    pub fn unmark(&mut self) {
+        self.marked = None;
+    }
+
+    /// What the lines at the bottom say, each with its key.
+    #[must_use]
+    pub fn key_titles(&self) -> Vec<(String, String)> {
+        self.keys.titles(self.text.as_ref().map(|text| &text.editor))
+    }
+
+    /// The text the user writes, for the mouse.
+    pub fn editor(&mut self) -> Option<&mut ProseEditor> {
+        self.text.as_mut().map(|text| &mut text.editor)
+    }
+
+    /// Whether `key` is for it, though it is one with Ctrl or Alt.
+    #[must_use]
+    pub fn takes(&self, key: &KeyEvent) -> bool {
+        self.text.is_some() || self.keys.pressed(key).is_some()
+    }
+
+    fn write_key(&mut self, key: KeyEvent) -> PluginOutcome {
+        let Some(text) = &mut self.text else { return PluginOutcome::Leave };
+        if key.code == KeyCode::Esc {
+            let leave = text.leave().map(ToOwned::to_owned);
+            return leave.map_or(PluginOutcome::Leave, PluginOutcome::Act);
+        }
+        let before = text.editor.version();
+        match text.editor.key(key) {
+            EditorOutcome::Copy(copied) => PluginOutcome::Copy(copied),
+            _ if text.editor.version() != before => PluginOutcome::Wrote,
+            _ => PluginOutcome::None,
+        }
     }
 
     /// Whether it needs frames for its spinners.
@@ -333,6 +502,10 @@ impl PluginViewer {
     /// The list, for the wheel and its scrollbar, with how many lines of it
     /// scroll.
     pub fn list(&mut self) -> (&mut ListScroll, usize) {
+        if let Some(text) = &mut self.text {
+            let total = text.editor.total();
+            return (&mut text.editor.scroll, total);
+        }
         let total = self.lines.len() - self.pinned.min(self.lines.len());
         (&mut self.scroll, total)
     }
@@ -353,9 +526,9 @@ impl PluginViewer {
         if arrow { self.fold(stop) } else { self.choose(stop) }
     }
 
-    /// Whether `stop` shows as selected.
+    /// Whether `stop` shows as selected: not beside a text, which has the keys.
     fn is_chosen(&self, stop: usize) -> bool {
-        self.selected == Some(stop) && self.chosen_by != ChosenBy::MouseDone
+        self.text.is_none() && self.selected == Some(stop) && self.chosen_by != ChosenBy::MouseDone
     }
 
     /// Chooses `stop`; what it does, if it does something.
@@ -426,12 +599,16 @@ impl PluginViewer {
         self.search.answered();
     }
 
-    /// Pastes into the field; whether there is one.
-    pub fn paste(&mut self, text: &str) -> bool {
-        let Some(field) = self.field else { return false };
+    /// Pastes into the text or the field, if there is one.
+    pub fn paste(&mut self, text: &str) -> PluginOutcome {
+        if let Some(editor) = self.editor() {
+            editor.insert(text);
+            return PluginOutcome::Wrote;
+        }
+        let Some(field) = self.field else { return PluginOutcome::None };
         self.select(field);
         self.search.insert(text);
-        true
+        PluginOutcome::Search
     }
 
     /// The place of what is chosen in the menu of `stop`, if it is that of a
@@ -470,6 +647,12 @@ impl PluginViewer {
     }
 
     pub fn key(&mut self, key: KeyEvent) -> PluginOutcome {
+        if let Some(pressed) = self.keys.pressed(&key) {
+            return PluginOutcome::Key(pressed);
+        }
+        if self.text.is_some() {
+            return self.write_key(key);
+        }
         self.chosen_by = ChosenBy::Keys;
         if self.typing() {
             return self.type_key(key);
@@ -845,6 +1028,15 @@ fn field_of(content: Option<&PluginContent>) -> Option<&PluginSearch> {
     })
 }
 
+/// The text the user writes in it.
+fn text_of(content: &PluginContent) -> Option<&PluginEditor> {
+    let PluginContent::Blocks(blocks) = content else { return None };
+    blocks.iter().find_map(|block| match block {
+        PluginBlock::Editor(text) => Some(text),
+        _ => None,
+    })
+}
+
 fn moves(content: &PluginContent) -> bool {
     let PluginContent::Blocks(blocks) = content else { return false };
     blocks.iter().any(|block| match block {
@@ -971,6 +1163,11 @@ impl<'a> Layout<'a> {
         let amounts = amounts.max().unwrap_or(0);
         let mut layout = Self { width, amounts, whole, ..Self::default() };
         for (index, block) in blocks.iter().enumerate() {
+            // These have a place of their own, below the lines.
+            if matches!(block, PluginBlock::Editor(_) | PluginBlock::Keys { .. }) {
+                layout.columns.push(Vec::new());
+                continue;
+            }
             let level = |block: &PluginBlock| match block {
                 PluginBlock::Heading { level, .. } => Some(*level),
                 _ => None,
@@ -1007,6 +1204,7 @@ impl<'a> Layout<'a> {
 
     fn add(&mut self, index: usize, block: &PluginBlock) {
         match block {
+            PluginBlock::Editor(_) | PluginBlock::Keys { .. } => {}
             PluginBlock::Heading { text, expanded, level, action, detail, status, .. } => {
                 if let (Some(_), 0, Some(detail)) = (expanded, *level, detail) {
                     let name = SIGN + LEVEL + heading_name(text, status.is_some());
@@ -1327,7 +1525,7 @@ const LIVE: &str = "• ";
 fn detail_text(row: &PluginRow) -> Option<Cow<'_, str>> {
     let detail = row.detail.as_deref()?;
     Some(match row.detail_tone {
-        PluginTone::Busy => format!("{LIVE}{detail}").into(),
+        PluginTone::Busy | PluginTone::New => format!("{LIVE}{detail}").into(),
         _ => detail.into(),
     })
 }
@@ -1340,15 +1538,20 @@ fn is_busy(row: &PluginRow) -> bool {
 /// The style of a row's detail: one without a tone stays behind its title.
 fn detail_style(row: &PluginRow, ctx: &ViewContext<'_>) -> Style {
     let tone = row.detail_tone;
-    tone_style(if tone == PluginTone::Plain { PluginTone::Quiet } else { tone }, ctx)
+    let quiet = matches!(tone, PluginTone::Plain | PluginTone::New);
+    tone_style(if quiet { PluginTone::Quiet } else { tone }, ctx)
 }
 
-/// Lets the dot before the detail of `row`, drawn at `(x, y)`, breathe.
+/// Lets the dot before the detail of `row`, drawn at `(x, y)`, breathe; that
+/// of something new only stands out.
 fn breathe(row: &PluginRow, x: u16, y: u16, buf: &mut Buffer, ctx: &ViewContext<'_>) {
-    if is_busy(row)
-        && let Some(dot) = buf.cell_mut((x, y)).filter(|cell| LIVE.starts_with(cell.symbol()))
-    {
-        dot.set_style(ctx.theme.glow(ctx.glow));
+    let style = match row.detail_tone {
+        PluginTone::New => Style::new().fg(ctx.theme.accent),
+        _ if is_busy(row) => ctx.theme.glow(ctx.glow),
+        _ => return,
+    };
+    if let Some(dot) = buf.cell_mut((x, y)).filter(|cell| LIVE.starts_with(cell.symbol())) {
+        dot.set_style(style);
     }
 }
 
@@ -1469,7 +1672,7 @@ pub fn tone_style(tone: PluginTone, ctx: &ViewContext<'_>) -> Style {
         PluginTone::Good => Style::new().fg(ctx.theme.busy),
         PluginTone::Warning => Style::new().fg(ctx.theme.attention),
         PluginTone::Bad => Style::new().fg(ctx.theme.danger),
-        PluginTone::Busy => Style::new().fg(ctx.theme.accent),
+        PluginTone::Busy | PluginTone::New => Style::new().fg(ctx.theme.accent),
     }
 }
 
@@ -1499,6 +1702,7 @@ pub fn sign(tone: PluginTone, ctx: &ViewContext<'_>) -> &'static str {
         PluginTone::Warning => "!",
         PluginTone::Bad => "✗",
         PluginTone::Busy => ctx.spinner,
+        PluginTone::New => symbols::DOT,
     }
 }
 
@@ -1562,7 +1766,7 @@ pub fn render(
     ctx: &ViewContext<'_>,
     hits: &mut HitMap,
 ) {
-    let PluginArea { spot, area, track, .. } = at;
+    let PluginArea { spot, area, track, focused } = at;
     hits.add(area, Hit::Plugin(spot, PluginHit::Area));
     viewer.lay_out(area.width);
     viewer.cursor = None;
@@ -1579,6 +1783,17 @@ pub fn render(
         }
         return;
     }
+    let area = {
+        let editor = viewer.text.as_ref().map(|text| &text.editor);
+        viewer.keys.render(editor, at, buf, ctx, hits)
+    };
+    let track = Rect { height: area.bottom().saturating_sub(track.y), ..track };
+    // A text has the room that is left, below a blank line.
+    let lines = u16::try_from(viewer.lines.len()).unwrap_or(u16::MAX);
+    let above = lines.min(area.height / 2);
+    let below = above + u16::from(above > 0);
+    let text = Rect { y: area.y + below, height: area.height.saturating_sub(below), ..area };
+    let area = if viewer.text.is_some() { Rect { height: above, ..area } } else { area };
     let (scrolls, first) = viewer.scroll_in(area, track);
     let rows = |area: Rect| (area.y..area.bottom()).map(move |y| Rect { y, height: 1, ..area });
     let named = viewer.named_by(first);
@@ -1615,6 +1830,13 @@ pub fn render(
         cursor = draw_line(viewer, line, inner, at, buf, ctx, hits).or(cursor);
     }
     viewer.cursor = cursor;
+    if let Some(written) = &mut viewer.text {
+        let marked = viewer.marked.clone();
+        let track = Rect { y: text.y, height: text.height, ..track };
+        let drawn = written.render(text, track, marked, at, buf, ctx, hits);
+        viewer.cursor = drawn.cursor.filter(|_| focused);
+        return;
+    }
     let scrollbar = Hit::Plugin(spot, PluginHit::Scrollbar);
     let total = viewer.lines.len() - viewer.pinned;
     list_scrollbar(&viewer.scroll, total, scrollbar, buf, ctx, hits);
@@ -2510,6 +2732,19 @@ mod tests {
     }
 
     #[test]
+    fn nothing_is_chosen_beside_a_text() {
+        let back = || list(vec![row("Back", None)]);
+        let mut viewer = viewer(vec![back()], 40);
+        viewer.key(key(KeyCode::Down));
+        assert!(viewer.is_chosen(0));
+        let text = PluginEditor { id: "1".into(), ..PluginEditor::default() };
+        show(&mut viewer, vec![back(), PluginBlock::Editor(text)]);
+        assert!(!viewer.is_chosen(0), "the keys are the text's");
+        show(&mut viewer, vec![back()]);
+        assert!(viewer.is_chosen(0));
+    }
+
+    #[test]
     fn a_card_that_opens_by_itself_is_chosen_and_comes_into_view() {
         let rows = |open: Option<usize>| {
             let row = |n| PluginRow { expanded: Some(open == Some(n)), ..card(&n.to_string(), "") };
@@ -2770,7 +3005,7 @@ mod tests {
         viewer.key(key(KeyCode::Right));
         assert_eq!(viewer.key(key(KeyCode::Enter)), PluginOutcome::Menu(2));
         assert_eq!((viewer.chosen(2), viewer.chosen(3)), (Some(2), None));
-        assert!(viewer.paste("x"));
+        assert_eq!(viewer.paste("x"), PluginOutcome::Search);
     }
 
     #[test]

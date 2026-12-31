@@ -229,6 +229,8 @@ enum Drag {
         pane: DiffPane,
         grab: u16,
     },
+    /// Selecting in the text of a plugin's view.
+    PluginText(PluginSpot),
     /// Moving the scrollbar thumb of a plugin's view.
     PluginScrollbar {
         spot: PluginSpot,
@@ -884,7 +886,7 @@ impl App {
             Answer::PluginsFound(found) => return self.on_plugins_found(request, found),
             Answer::PluginLog(log) => return self.on_plugin_log(request, log),
             Answer::PluginRan(ran) => {
-                let known = self.on_plugin_ran(request, ran.message.as_deref(), ToastKind::Info);
+                let known = self.on_plugin_ran(request, Ok(&ran));
                 if let Some(target) = ran.show.filter(|_| known) {
                     self.engine.send(ViewCommand::to(target).into());
                 }
@@ -934,7 +936,7 @@ impl App {
             let reply = DatabaseReply::Failed { message: failure.message };
             return self.on_database_reply(request, reply);
         }
-        if self.on_plugin_ran(request, Some(&failure.message), ToastKind::Error) {
+        if self.on_plugin_ran(request, Err(&failure.message)) {
             return true;
         }
         if self.on_plugins_failure(request, &failure) {
@@ -1199,6 +1201,11 @@ impl App {
         } else if let Some(dialog) = &mut self.plugins_dialog {
             let outcomes = dialog.paste(&text);
             self.do_in_plugins(outcomes);
+        } else if self.tools.plugins.focused.is_some()
+            && !self.modal()
+            && self.paste_into_plugin(&text)
+        {
+            // The panel has the keys, whatever tab shows beside it.
         } else if let Some(tab) = self.shown_sheet() {
             tab.view.paste(&text);
             self.keep_console_text(false);
