@@ -427,10 +427,17 @@ interface Open extends ShownView {
   /** Which of all that was shown it is: an action is named by it too, so that a click on what showed before does what it said. */
   shows: number;
   actions: Map<string, Does>;
-  /** Those of what it showed before. */
-  before: Map<string, Does>;
+  /** Those of what it showed before, the last one first, and when that was replaced. */
+  before: { actions: Map<string, Does>; at: number }[];
   drawing: boolean;
   again: boolean;
+}
+
+/** Milliseconds for which what a view showed before still counts: while the user types, it is another one with each letter. */
+const RECENT = 2_000;
+/** What `action` does in what the view shows, or showed a moment ago. */
+function doesOf(at: Open | undefined, action: string): Does | undefined {
+  return at?.actions.get(action) ?? at?.before.find(({ actions }) => actions.has(action))?.actions.get(action);
 }
 
 const renders = new Map<string, Render>();
@@ -459,7 +466,7 @@ function shown({ views }: { views: ShownView[] }): void {
     if (open.has(key)) continue;
     const actions = closed.get(key) ?? new Map<string, Does>();
     closed.delete(key);
-    const opened = { view, project, apart, shows, actions, before: new Map(), drawing: false, again: false };
+    const opened = { view, project, apart, shows, actions, before: [], drawing: false, again: false };
     open.set(key, opened);
     void draw(opened);
   }
@@ -511,7 +518,11 @@ async function tell(at: Open, { content, actions }: { content: PluginContent; ac
   if (!same) at.shows = ++shows;
   const nameIn = (name: string) => (name === SEARCH || name.startsWith(WRITE) ? name : `${nameOf(at)}.${name}`);
   const named = new Map(actions.map(([name, action]) => [nameIn(name), action]));
-  if (!same) at.before = at.actions;
+  if (!same) {
+    const now = Date.now();
+    // The one before counts as long as this one shows.
+    at.before = [{ actions: at.actions, at: now }, ...at.before.filter((one) => now - one.at < RECENT)];
+  }
   at.actions = named;
   if (same) return;
   at.told = told;
@@ -599,7 +610,7 @@ async function write(at: ShownView, { action, text, before }: Calls["ui.act"]["p
   // As it is now: it may have changed since it was last shown.
   const now = new Map((await contentOf(at)).actions);
   const key = place(at);
-  const does = now.get(action) ?? open.get(key)?.actions.get(action) ?? open.get(key)?.before.get(action) ?? closed.get(key)?.get(action);
+  const does = now.get(action) ?? doesOf(open.get(key), action) ?? closed.get(key)?.get(action);
   if (!does) throw new Error("The text you wrote in is gone");
   return does(text ?? "", before);
 }
@@ -613,7 +624,7 @@ async function act(params: Calls["ui.act"]["params"]): Promise<Done> {
     return written.finally(() => floon.refresh(view));
   }
   const at = open.get(place({ view, project, apart }));
-  const does = at?.actions.get(action) ?? at?.before.get(action);
+  const does = doesOf(at, action);
   if (!does) throw new Error("That has changed: choose again");
   try {
     return await does(text ?? "");
