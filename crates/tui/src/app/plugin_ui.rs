@@ -357,14 +357,20 @@ impl App {
             Some(viewer) => viewer.when_told(chosen),
             None => Some(chosen),
         };
-        if let Some(chosen) = chosen {
-            self.tools.plugins.acts(&at);
-            self.ask_plugin(at, chosen);
+        match chosen {
+            Some(chosen) => self.act_now(at, chosen),
+            None => self.tell_plugin_text(&at),
         }
     }
 
+    fn act_now(&mut self, at: PluginViewIn, chosen: Chosen) {
+        self.tools.plugins.acts(&at);
+        self.ask_plugin(at, chosen);
+    }
+
     /// Tells a plugin what the user wrote in its view, unless it is still at
-    /// what it was told before: then once it is done.
+    /// what it was told before: then once it is done. With all told, it does
+    /// what waited for that.
     fn tell_plugin_text(&mut self, at: &PluginViewIn) {
         while let Some(change) = self.tools.plugins.of(at).and_then(PluginViewer::change) {
             let name = self.plugin_name(&at.view.plugin);
@@ -378,6 +384,9 @@ impl App {
             let from = RunFrom::Text(at.clone(), change.id);
             self.plugin_runs.insert(request, PluginRun { name, from });
         }
+        if let Some(chosen) = self.tools.plugins.of(at).and_then(PluginViewer::ready) {
+            self.act_now(at.clone(), chosen);
+        }
     }
 
     /// The plugin was told what the user wrote in the text `id` of a view.
@@ -386,7 +395,7 @@ impl App {
         // The user typed on meanwhile.
         self.tell_plugin_text(&at);
         if let Some(chosen) = chosen {
-            self.act_in_plugin(at, chosen);
+            self.act_now(at, chosen);
         }
     }
 

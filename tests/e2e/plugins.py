@@ -1101,6 +1101,18 @@ def notebook():
         f.until(lambda: "the end" in kept(), "the last words kept")
         f.key("Down", "Enter")
         f.see("the end")
+        # A text with signs that floon does not show is written in all the same.
+        f.plugin("disable", "notebook")
+        page = next((f.data / "plugins/data/notebook").glob("*.md"))
+        page.write_bytes(b"one\r\ntwo\x0c")
+        f.plugin("enable", "notebook")
+        f.see("9 characters", "two")
+        f.click("two")
+        f.key("C-End")
+        f.type(" more")
+        said("one\ntwo more")
+        f.key("Escape")
+        f.see("Open the page")
         f.quit()
 
 

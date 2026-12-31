@@ -139,6 +139,11 @@ impl ViewText {
         Some(TextChange { id, action, before: self.agreed.clone(), text })
     }
 
+    /// Has what could not be told be told again.
+    pub(super) fn retry(&mut self) {
+        self.stuck = None;
+    }
+
     /// The plugin was told.
     pub(super) fn told(&mut self, told: Told) {
         let Some(asked) = self.asked.take() else { return };
@@ -160,9 +165,9 @@ impl ViewText {
         }
     }
 
-    #[expect(clippy::too_many_arguments, reason = "where it is, how it is and what draws it")]
     /// Draws the text in `area`; returns where the cursor and what can be
     /// clicked are.
+    #[expect(clippy::too_many_arguments, reason = "where it is, how it is and what draws it")]
     pub(super) fn render(
         &mut self,
         area: Rect,

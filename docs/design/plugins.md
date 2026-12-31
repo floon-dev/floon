@@ -256,7 +256,8 @@ How blocks go to and fro:
   it, it does nothing and answers `stale`. The window then merges both
   changes, line by line, and tells it again. So nobody's text is lost, and no
   plugin has to merge anything. What the user does with the text, such as
-  sending it to an agent, waits until the plugin has all of it.
+  sending it to an agent, waits until the plugin has all of it. A change it
+  fails to take is told once more then; if that fails too, the user gets on.
 - **An action is a name to floon** (`ui.act`) and a function in the module.
   It is named by the content it stood in, so that a click on a row that just
   moved does what the row said, or nothing.

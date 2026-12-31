@@ -538,6 +538,9 @@ function flat(shown: Shown): Block[] {
   return shown ? [shown] : [];
 }
 
+/** `text` as floon shows it, and has it in `before`: without control characters but for new lines and tabs. */
+const readable = (text: string): string => text.replace(/(?![\n\t])\p{Cc}/gu, "");
+
 /** `block` as floon takes it, its actions named by their place in `actions`. */
 function plain(block: Block, actions: Named): PluginBlock {
   const name = (action: Does, as = String(actions.length)): string => {
@@ -587,7 +590,7 @@ function plain(block: Block, actions: Named): PluginBlock {
     case "editor": {
       const { changed, leave, ...rest } = block;
       const write: Does = async (text, before) => {
-        if (before != null && before !== block.text) return { stale: true };
+        if (before != null && before !== readable(block.text)) return { stale: true };
         await changed(text);
       };
       return { ...rest, action: name(write, `${WRITE}${block.id}`), ...(leave && { leave: name(leave) }) };

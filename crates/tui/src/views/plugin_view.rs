@@ -383,7 +383,8 @@ impl PluginViewer {
         }
         self.marked = None;
         let before = std::mem::replace(&mut self.text, of.map(ViewText::new));
-        if let Some(before) = before.filter(|before| !before.is_settled()) {
+        if let Some(mut before) = before.filter(|before| !before.is_settled()) {
+            before.retry();
             self.late = Some(before);
         }
     }
@@ -395,18 +396,23 @@ impl PluginViewer {
     }
 
     /// The plugin was told a change of the text `id`; what the user chose
-    /// since, if it can be done now.
+    /// since, if that failed: they still get on, as why is said.
     pub fn told(&mut self, id: &str, told: Told) -> Option<Chosen> {
         if let Some(late) = self.late.as_mut().filter(|late| late.id() == id) {
             late.told(told);
-            if late.is_settled() || told == Told::Failed {
+            // Nothing more is heard of a text that does not show.
+            if late.is_settled() || told != Told::Taken {
                 self.late = None;
             }
         } else if let Some(text) = self.text.as_mut().filter(|text| text.id() == id) {
             text.told(told);
         }
-        // What could not be told is said; the user still gets on.
-        if told == Told::Failed || self.is_settled() { self.waits.take() } else { None }
+        if told == Told::Failed { self.waits.take() } else { None }
+    }
+
+    /// What the user chose, once the plugin has all they wrote before.
+    pub fn ready(&mut self) -> Option<Chosen> {
+        if self.is_settled() { self.waits.take() } else { None }
     }
 
     fn is_settled(&self) -> bool {
@@ -414,11 +420,13 @@ impl PluginViewer {
     }
 
     /// `chosen`, unless the plugin does not have all the user wrote yet:
-    /// then it comes with the answer to that.
+    /// then it is [`PluginViewer::ready`] after that. What could not be told
+    /// is to be told again.
     pub fn when_told(&mut self, chosen: Chosen) -> Option<Chosen> {
         if self.is_settled() {
             return Some(chosen);
         }
+        self.late.iter_mut().chain(&mut self.text).for_each(ViewText::retry);
         self.waits = Some(chosen);
         None
     }
@@ -2729,6 +2737,45 @@ mod tests {
         // Keys go on from there.
         viewer.key(key(KeyCode::Down));
         assert!(viewer.is_chosen(2));
+    }
+
+    #[test]
+    fn what_the_user_chose_waits_for_what_they_wrote_but_not_for_ever() {
+        let note = |text: &str| {
+            let (id, action) = ("1".to_owned(), "write".to_owned());
+            PluginBlock::Editor(PluginEditor {
+                id,
+                action,
+                text: text.into(),
+                ..Default::default()
+            })
+        };
+        let leave = || Chosen { action: "leave".into(), text: None };
+        let mut viewer = viewer(vec![note("a")], 40);
+        assert_eq!(viewer.when_told(leave()), Some(leave()));
+        viewer.key(key(KeyCode::Char('b')));
+        assert!(viewer.change().is_some());
+        assert_eq!((viewer.when_told(leave()), viewer.ready()), (None, None));
+        assert_eq!((viewer.told("1", Told::Taken), viewer.ready()), (None, Some(leave())));
+        // It failed: they get on, and with the next choice it is told again.
+        viewer.key(key(KeyCode::Char('c')));
+        assert!(viewer.change().is_some());
+        assert_eq!(viewer.told("1", Told::Failed), None);
+        assert_eq!((viewer.change(), viewer.when_told(leave())), (None, None));
+        assert!(viewer.change().is_some());
+        assert_eq!(viewer.told("1", Told::Failed), Some(leave()));
+        // Another one shows: it is tried once more, and holds up nothing then.
+        show(&mut viewer, vec![list(vec![row("Back", None)])]);
+        assert!(viewer.change().is_some());
+        viewer.told("1", Told::Stale);
+        assert_eq!(viewer.when_told(leave()), Some(leave()));
+        // The plugin has it by itself: there is nothing left to tell.
+        show(&mut viewer, vec![note("a")]);
+        viewer.key(key(KeyCode::Char('b')));
+        assert!(viewer.change().is_some());
+        assert_eq!((viewer.told("1", Told::Stale), viewer.when_told(leave())), (None, None));
+        show(&mut viewer, vec![note("ab")]);
+        assert_eq!((viewer.change(), viewer.ready()), (None, Some(leave())));
     }
 
     #[test]
