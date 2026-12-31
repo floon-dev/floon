@@ -75,7 +75,8 @@ def expand(text, images, seen=()):
 
 def framed(content, layout, images, facts):
     """`content`, which is finished, in the layout. `facts` has its title, description and path,
-    and may have a picture for links to it with its size, `index`, which says
+    and may have a shorter description for links to it (`shared`: a phone shows
+    about 125 characters), a picture for links to it with its size, `index`, which says
     whether search engines are to list it, lines for its head (`head`) and
     the menu's entry it is under (`on`)."""
     path = facts["path"]
@@ -86,6 +87,7 @@ def framed(content, layout, images, facts):
         "content": content.rstrip("\n"),
         "title": html.escape(facts["title"]),
         "description": html.escape(facts["description"]),
+        "shared": html.escape(facts.get("shared", facts["description"])),
         "url": SITE + path,
         # The start page's sections, from any page.
         "start": "" if path == "" else "/",

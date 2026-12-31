@@ -281,6 +281,7 @@ def write(expand, framed):
                 ],
             }
             facts = {
+                "shared": says or "Have everything you work with right beside your agents. Find a plugin, or let your agent build one.",
                 "title": heads[0] + more, "description": heads[1], "path": here.strip("/") + "/", "on": "plugins",
                 "head": data(trail(*steps)) + (data(items) if shown else ""),
                 # A category of one or two says nothing its plugins do not.
@@ -351,6 +352,8 @@ def write(expand, framed):
             # What is cut off in a result is what floon is.
             "title": f"{plugin['name']} plugin for floon · Terminal for coding agents",
             "description": for_results(plugin),
+            # The title beside it says what floon is.
+            "shared": plugin["description"] + ".",
             "path": path.strip("/") + "/", "on": "plugins",
             "head": data(trail(("floon", "/"), ("Plugins", "/plugins/"), (plugin["name"], path))) + data(software),
             **({"image": f"{path}{link['file']}", "image_size": listed.LINK_SIZE,
