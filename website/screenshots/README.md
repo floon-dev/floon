@@ -106,7 +106,7 @@ and has no script: its page, an invented sales page, was not kept.
 
 | Script | Draws | Again when |
 |---|---|---|
-| `og.sh` | `website/img/og.jpg`, for links to floon.dev | the headline or `hero.webp` changes |
+| `og.sh` | `website/img/og.jpg`, for links to floon.dev | the headline, `hero.webp` or `phone-conversation.webp` changes |
 | `readme.sh` | `assets/readme/floon.webp` | `hero.webp` changes |
 | `readme.sh <floon-mobile>` | that README's picture, and `social.jpg` for links to its repository | the phone's pictures change |
 | `plugin-og.py` | a plugin's `og-image.png` | its name, description, icon or pictures change; `keep-plugin.sh` runs it |

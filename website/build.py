@@ -37,7 +37,7 @@ SRC = ROOT / "src"
 SITE = "https://floon.dev/"
 PICTURE = "/img/og.jpg"
 PICTURE_SIZE = (2400, 1260)
-PICTURE_ALT = "The floon logo and the words: The terminal workspace for coding agents. Beside them, floon in a terminal window."
+PICTURE_ALT = "The floon logo and the words: The terminal workspace for coding agents. Beside them, floon in a terminal window and its app on a phone."
 DEMO = os.environ.get("PLUGINS") == "demo"
 # Nobody takes what is invented for real, a search engine neither.
 SAYS_DEMO = '<p class="fixed bottom-4 left-4 z-[70] rounded-full bg-ink px-4 py-2 text-[14px] font-medium text-white shadow-lg">Sample plugins, not real ones</p>'
