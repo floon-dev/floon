@@ -20,5 +20,5 @@ changes. Read the guide before you change anything: `floon plugin docs`.
   the user allowed it. Tell them to run `floon plugin allow {id}`; do not
   allow it yourself.
 - To share it, see "Publishing it" in the guide. `floon plugin check` says what is
-  missing; make its icon and pictures by the rules there. Before you publish, ask the
-  user: it is public, and in their name.
+  missing; make its icon and pictures by the rules there, one of them from close by
+  for phones. Before you publish, ask the user: it is public, and in their name.

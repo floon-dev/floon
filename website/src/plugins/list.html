@@ -54,7 +54,7 @@
           </div>
         </div>
         <div class="self-end pt-16 pr-0 max-[800px]:pt-0 max-[800px]:pl-14 max-[600px]:pl-6">
-          <!-- The whole window; where there is no room for it, a second picture, which is mostly of the panel. -->
+          <!-- The whole window; where there is no room for it, the plugin from close by. -->
           <div class="window relative rounded-tl-[20px] max-[800px]:max-h-[400px]"><picture>[[?closer]]<source media="(max-width: 800px)" srcset="[[closer]]">[[/closer]]<img class="block h-auto w-full" src="[[picture]]" width="[[width]]" height="[[height]]" alt="[[name]] in floon" loading="lazy" decoding="async"></picture></div>
         </div>
       </article>
@@ -69,8 +69,8 @@
           </div>
           <a class="button button-ink relative z-10 mb-1 h-11 shrink-0 px-6 text-[16px]" href="/plugins/[[id]]/#install" data-install="[[id]]" aria-label="Install [[name]]">Install</a>
         </div>
-        <div class="mt-8 h-[230px] overflow-hidden pl-[46px] max-[600px]:h-[180px] max-[600px]:pl-6">
-          <div class="window relative w-[620px] rounded-tl-[18px] transition-transform duration-700 ease-out-soft group-hover/card:-translate-y-1.5 max-[600px]:w-[480px]"><img class="block h-auto w-full" src="[[picture]]" width="[[width]]" height="[[height]]" alt="[[name]] in floon" loading="lazy" decoding="async"></div>
+        <div class="mt-8 h-[230px] overflow-hidden pl-[46px] max-[800px]:h-auto max-[800px]:max-h-[400px] max-[600px]:pl-6">
+          <div class="window relative rounded-tl-[18px] transition-transform duration-700 ease-out-soft min-[801px]:group-hover/card:-translate-y-1.5"><picture>[[?closer]]<source media="(max-width: 800px)" srcset="[[closer]]">[[/closer]]<img class="block h-auto w-full" src="[[picture]]" width="[[width]]" height="[[height]]" alt="[[name]] in floon" loading="lazy" decoding="async"></picture></div>
         </div>
       </article>
       [[/small]]

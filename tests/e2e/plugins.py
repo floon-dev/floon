@@ -364,9 +364,10 @@ def for_its_page(folder, **more):
     drawing = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"/>'
     (folder / "icon.svg").write_text(drawing)
     (folder / "one.png").write_bytes(png(1600, 900))
+    (folder / "close.png").write_bytes(png(768, 1116))
     (folder / "og-image.png").write_bytes(png(1200, 630))
     (folder / "README.md").write_text("# It\n\n" + "What it does, and how to use it. " * 12)
-    with_keys(folder / "plugin.toml", **{"author": "Ada", "license": "MIT", "icon": "icon.svg", "images": ["one.png"],
+    with_keys(folder / "plugin.toml", **{"author": "Ada", "license": "MIT", "icon": "icon.svg", "images": ["one.png", "close.png"],
                                          "description": "Tells you when a check fails, and why it did", **more})
 
 

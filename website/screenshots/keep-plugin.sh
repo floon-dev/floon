@@ -18,6 +18,7 @@ for name; do
     ./plugin-og.py "$to" --part 580,72 --width 1440 ;;
   prompt-history)
     whole window step search
+    ./cut.py "$raw/window.png" "$to/images/panel.png" 108 2 155 28
     ./plugin-og.py "$to" --picture images/step.png --part 1712,36 --width 1783 ;;
   high-floon)
     whole window needs-you levels tokio friday title

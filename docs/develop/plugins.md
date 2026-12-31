@@ -704,8 +704,9 @@ default = "main"
 
 - **`icon`:** an SVG or PNG, square, up to 512 KB:
   [how to draw it](#its-icon-and-pictures).
-- **`images`:** up to 8, as PNG, JPEG, WebP or GIF, up to 5 MB each; the
-  first stands for the plugin.
+- **`images`:** up to 8, as PNG, JPEG, WebP or GIF, up to 5 MB each. The
+  first stands for the plugin, and one shows it
+  [from close by](#its-icon-and-pictures), for phones.
 - **`categories`:** up to 3 of `agents`, `appearance`, `databases`, `files`,
   `git`, `notifications`, `productivity`, `services`, `testing`, `other`.
 - A `README.md` beside it says more, and `og-image.png` is what
@@ -834,7 +835,7 @@ for each plugin, which floon writes.
    | `name` | The page's title and heading, with "plugin for floon" added |
    | `description`, 40 to 160 characters | Search results and links. One sentence on what it does for the user, with the words they would search for |
    | `author`, `license` | The page's details |
-   | `icon` and at least one of `images` | [How to make them](#its-icon-and-pictures) |
+   | `icon`, and `images`: the whole window, and the plugin from close by | [How to make them](#its-icon-and-pictures) |
    | `og-image.png` | [The picture that links to it show](#its-picture-for-links) |
    | `README.md`, 300 characters or more | The page's text: what it does, how to use it, what it may do and why |
 
@@ -894,8 +895,18 @@ violet `#7C5CFF` `#A893FF`, green `#1FA971` `#8FDDB9`, coral `#FF7A5C`
 **Pictures** show the plugin at work, in floon:
 
 - **The first one stands for the plugin:** the whole window, wider than high
-  (about 16:9), at least 1600 pixels wide. A second one can show its panel
-  from close by.
+  (about 16:9), at least 1600 pixels wide.
+- **One shows the plugin from close by, for phones,** where the whole window is
+  too small to read. It is a picture of its own in `images`, best the second:
+  you choose what it shows, as only you know which part matters. The website
+  takes the first one that is higher than wide, or nearly.
+  - **What to show:** for a panel, the panel from its title down. For a page,
+    one thing opened, or its upper part. For marks, notices and commands, the
+    place in the window where one sees them.
+  - **How:** cut that part out of a picture of the window, at least 700 pixels
+    wide, higher than wide, and without half letters at its edges.
+  - **Look at it 340 pixels wide,** as a phone shows it: what the plugin does
+    has to be seen, and its text read.
 - **Real use, with invented content:** some rows, one of them selected. No
   empty lists, no errors but those the plugin is about, and no names, paths or
   tokens of anyone.

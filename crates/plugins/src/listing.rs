@@ -12,6 +12,11 @@ use crate::manifest::IMAGE_BYTES;
 const LINK_IMAGE: &str = "og-image.png";
 /// Its size, or twice that.
 const LINK_IMAGE_SIZE: (u32, u32) = (1200, 630);
+/// The most a picture is wider than high, in tenths, to be one from close by:
+/// the website shows it on phones, where a whole window is too small to read.
+const CLOSE: u32 = 12;
+/// The fewest pixels it is wide, to be sharp on a phone.
+const CLOSE_WIDTH: u32 = 700;
 const README: &str = "README.md";
 /// The fewest characters that say something to a search engine.
 const SHORTEST_DESCRIPTION: usize = 40;
@@ -36,6 +41,12 @@ pub fn missing(folder: &Path, about: &PluginAbout) -> Vec<String> {
     );
     need(about.icon.is_some(), "`icon`: its symbol, an SVG or PNG");
     need(!about.images.is_empty(), "`images`: at least one picture of it at work in floon");
+    need(
+        about.images.is_empty() || about.images.iter().any(|image| is_close(&folder.join(image))),
+        &format!(
+            "`images`: one of the plugin from close by, for phones: only its panel, or the part that matters most, higher than wide and at least {CLOSE_WIDTH} pixels wide"
+        ),
+    );
     let readme = fs::read_to_string(folder.join(README)).unwrap_or_default();
     need(
         readme.trim().chars().count() >= SHORTEST_README,
@@ -47,6 +58,17 @@ pub fn missing(folder: &Path, about: &PluginAbout) -> Vec<String> {
         missing.push(format!("{LINK_IMAGE}: {why}"));
     }
     missing
+}
+
+/// Whether `file` has the shape and size of a picture from close by.
+fn is_close(file: &Path) -> bool {
+    let size = png_size(file).or_else(|| {
+        let picture = image::ImageReader::open(file).ok()?.with_guessed_format().ok()?;
+        picture.into_dimensions().ok()
+    });
+    size.is_some_and(|(width, height)| {
+        width >= CLOSE_WIDTH && u64::from(width) * 10 <= u64::from(height) * u64::from(CLOSE)
+    })
 }
 
 /// Checks the picture for links in `file`.
@@ -102,10 +124,33 @@ mod tests {
         about.license = Some("MIT".into());
         about.description = "Tells you when a check fails, and why it did".into();
         about.icon = Some("icon.svg".into());
-        about.images = vec!["one.png".into()];
+        about.images = vec!["window.png".into(), "panel.png".into()];
+        fs::write(folder.path().join("window.png"), png(2560, 1440)).unwrap();
+        fs::write(folder.path().join("panel.png"), png(768, 1116)).unwrap();
         fs::write(folder.path().join(README), "It tells you. ".repeat(30)).unwrap();
         fs::write(folder.path().join(LINK_IMAGE), png(1200, 630)).unwrap();
         assert_eq!(missing(folder.path(), &about), Vec::<String>::new());
+
+        about.images.pop();
+        let said = missing(folder.path(), &about);
+        assert!(matches!(&said[..], [only] if only.contains("close by")), "{said:?}");
+    }
+
+    #[test]
+    fn a_picture_from_close_by_is_known_by_its_shape() {
+        let folder = tempfile::tempdir().unwrap();
+        for (name, width, height, right) in [
+            ("panel.jpg", 768, 1116, true),
+            ("panel.webp", 768, 1116, true),
+            ("square.png", 1376, 1368, true),
+            ("window.jpg", 2560, 1440, false),
+            ("small.png", 380, 560, false),
+        ] {
+            let file = folder.path().join(name);
+            image::RgbImage::new(width, height).save(&file).unwrap();
+            assert_eq!(is_close(&file), right, "{name}");
+        }
+        assert!(!is_close(&folder.path().join("none.png")));
     }
 
     #[test]

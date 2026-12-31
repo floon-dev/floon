@@ -428,10 +428,11 @@ nothing in a plugin changes when it is listed.
 - **An entry holds nothing the plugin does not say itself.** `floon plugin check
   <file>` compares the two, so nobody lists a plugin as asking for less than it
   does. floon compares again when it installs.
-- **Only what makes a good page is listed:** an icon, a picture, a picture for
-  links, a description and a README that say something. `floon plugin check` says
-  what is missing and is content all the same, as a plugin of one's own needs
-  none of it; `publish` and the check of an entry insist. The picture for links
+- **Only what makes a good page is listed:** an icon, a picture, one from
+  close by for phones, a picture for links, a description and a README that say
+  something. `floon plugin check` says what is missing and is content all the
+  same, as a plugin of one's own needs none of it; `publish` and the check of an
+  entry insist. The picture for links
   is a file with a fixed name, `og-image.png`, as the README is: a new key in
   the manifest would keep the plugin from every older floon.
 - **Another list,** a company's own for example, is one line in `config.toml`:

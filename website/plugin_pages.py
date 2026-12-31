@@ -30,6 +30,9 @@ SITE = "https://floon.dev"
 PER_PAGE = 12
 # As many are named in llms.txt.
 MOST_IN_LLMS = 50
+# The most a picture is wider than high to be one from close by, as `floon
+# plugin check` has it too.
+CLOSE = 1.2
 # Fewer need no search.
 SEARCHED_FROM = 5
 
@@ -68,6 +71,14 @@ def fill(text, values):
         return value if raw else html.escape(value)
 
     return TOKEN.sub(one, text)
+
+
+def closer(plugin):
+    """Its picture for phones: the first one that is about as high as wide or
+    higher, as one of its panel from close by is. A whole window is too wide
+    to read there."""
+    close = (image for image in plugin["images"] if image["width"] <= CLOSE * image["height"])
+    return next((image["file"] for image in close), "")
 
 
 def for_card(plugin):
@@ -244,7 +255,7 @@ def write(expand, framed):
                 "starting": "Available now" if all_large else "Good to start with",
                 "picked": [
                     {**for_card(plugin), "picture": f"/plugins/{plugin['id']}/{plugin['images'][0]['file']}", "width": plugin["images"][0]["width"],
-                     "closer": f"/plugins/{plugin['id']}/{plugin['images'][1]['file']}" if len(plugin["images"]) > 1 else "",
+                     "closer": closer(plugin) and f"/plugins/{plugin['id']}/{closer(plugin)}",
                      "height": plugin["images"][0]["height"], "large": at < large, "small": at >= large}
                     for at, plugin in enumerate(picked if first else [])
                 ],
@@ -291,7 +302,7 @@ def write(expand, framed):
         key = plugin["categories"][0] if plugin["categories"][0] in CATEGORIES else "other"
         close = [other for other in plugins if other is not plugin and set(other["categories"]) & set(plugin["categories"])]
         close.sort(key=lambda other: -len(set(other["categories"]) & set(plugin["categories"])))
-        images = [{**image, "src": path + image["file"], "number": at, "called": f"{plugin['name']} in floon: {plugin['description']}" if at == 1 else f"{plugin['name']} in floon, picture {at}"} for at, image in enumerate(plugin["images"], 1)]
+        images = [{**image, "src": path + image["file"], "number": at, "close": image["file"] == closer(plugin), "called": f"{plugin['name']} in floon: {plugin['description']}" if at == 1 else f"{plugin['name']} in floon, picture {at}"} for at, image in enumerate(plugin["images"], 1)]
         values = {
             **card,
             "key": key,

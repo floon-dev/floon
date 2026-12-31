@@ -11,6 +11,7 @@ beside this repository, or from the folder PLUGINS names.
 import os
 import shutil
 import sys
+import tomllib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -31,6 +32,9 @@ def from_folder(entry, files_of):
     place = plugins.CACHE / f"preview-{entry['id']}"
     shutil.rmtree(place, ignore_errors=True)
     place.mkdir(parents=True)
+    # The list still names the pictures of the version released last.
+    manifest = tomllib.loads((folder / "plugin.toml").read_text())
+    entry = {**entry, "about": {**entry["about"], "images": manifest.get("images", [])}}
     plugins.collect(plugins.Folder(folder), entry, place)
     return place
 
