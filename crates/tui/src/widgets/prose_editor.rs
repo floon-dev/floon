@@ -817,6 +817,10 @@ mod tests {
         let mut editor = note("");
         typed(&mut editor, "-   a\nb");
         assert_eq!(editor.text(), "-   a\n-   b");
+        // Without the space it is no list.
+        let mut editor = note("");
+        typed(&mut editor, "-a\nb");
+        assert_eq!(editor.text(), "-a\nb");
         // Its next row stands below its text.
         let mut editor = note("- [ ]  one two\n-  one two");
         assert_eq!(drawn(&mut editor, 9, 4).0, ["☐  one", "   two", "-  one", "   two"]);
