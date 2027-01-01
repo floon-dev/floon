@@ -59,9 +59,6 @@ def said_notes(body, tag):
     from markdown_it import MarkdownIt
 
     notes = {"new": [], "fixed": [], "developers": []}
-    # As scripts/release-notes.sh writes them: commits, until someone writes better ones.
-    if body.lstrip().startswith("## Changes"):
-        return notes
     read = MarkdownIt("commonmark", {"html": False})
     inside = 0
     for token in read.parse(body):

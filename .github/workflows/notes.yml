@@ -1,6 +1,7 @@
-# Publishes the website again when a release comes out or its notes are
-# changed: floon.dev/changelog shows them. Only a run on main may publish, and
-# this one belongs to the release's tag, so it asks for one.
+# Publishes the website again when the notes of a release are changed:
+# floon.dev/changelog shows them. A new release asks for it in release.yml.
+# Only a run on main may publish, and this one belongs to the release's tag,
+# so it asks for one.
 name: Notes
 
 on:

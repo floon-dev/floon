@@ -11,19 +11,16 @@ use floon, not for those who build it.
    `git log <last tag>..HEAD`. Read the changes, not only their subjects.
 2. Show them to the user together with the version, and release once they
    agree.
-3. floon: GitHub makes the release with a list of its commits. Replace that as
-   soon as it is there:
-
-   ```sh
-   gh release edit vX.Y.Z --notes-file notes.md
-   ```
+3. floon: put them into `docs/release-notes/X.Y.Z.md`, in the commit that
+   raises the version. `scripts/release-notes.sh vX.Y.Z` checks them and shows
+   what GitHub will. Without them the release stops before it builds.
 
    The app: give them to `gh release create` with `--notes-file notes.md`.
 
-Every release gets notes, also the smallest: one line is enough. With the list
-of commits alone, the changelog shows a version and nothing below it.
+Every release gets notes, also the smallest: one line is enough.
 
-Notes can be changed at any time, in the same way. The website follows within
+Notes can be changed at any time, on GitHub, with
+`gh release edit vX.Y.Z --notes-file notes.md`. The website follows within
 minutes for floon (`.github/workflows/notes.yml`). For the app, and for releases
 older than that workflow, it follows when it next looks, which can take hours:
 `gh workflow run pages.yml --ref main` does it at once.
@@ -44,10 +41,20 @@ older than that workflow, it follows when it next looks, which can take hours:
   with the real names of buttons and keys. Not how it was built.
 - **Short:** one or two sentences. Six lines are many, except for a large
   release.
+- **One fix in each line,** as a whole sentence: what went wrong, and when.
 - **Say what somebody has to do** or will miss after the update, if anything.
+- **The exact version, where another one is needed:** "Needs floon 0.6.0", not
+  "a floon newer than 0.5.2".
 - **Each platform and agent** it works with, where not all of them do.
 - No headings, no lists in lists, no pictures, no "various improvements", no
   names of files, types or commits.
+
+What stands at the end is for GitHub alone:
+
+- floon: a link to all commits, "Full changelog". The script adds it. Keep it
+  when you change notes on GitHub.
+- The app: how to install it, after an empty line:
+  ``Install `floon-X.Y.Z.apk` over an earlier version: it is signed with the same key.``
 
 These beginnings mean something to the changelog:
 

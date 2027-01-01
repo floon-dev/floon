@@ -175,4 +175,5 @@ how, `.claude/skills/update-pictures/SKILL.md` in which order.
   publishes it.
 - Every release gets written notes, never only the list of commits: they are
   what floon.dev/changelog shows. `docs/develop/release-notes.md` says how.
-  Show them to the user before the tag.
+  They are `docs/release-notes/X.Y.Z.md`, committed with the version; without
+  them the release fails. Show them to the user before the tag.
