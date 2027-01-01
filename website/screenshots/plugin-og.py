@@ -8,6 +8,7 @@ from its plugin.toml, icon and a picture:
     --picture   which of its pictures, else the first
     --part      from where in the picture on, in its pixels: what matters
     --width     how wide the whole picture is drawn, in pixels of 1200
+    --card      a small picture that lies on the first, such as an agent's answer
 
 Needs google-chrome and Pillow. Not deployed."""
 
@@ -50,12 +51,15 @@ PAGE = """<!doctype html>
   .window {{ position: absolute; top: 84px; left: 640px; width: 640px; height: 640px; overflow: hidden; border-radius: 22px; background: #15181D;
     box-shadow: 0 0 0 1px #0C0D13, inset 0 1px 0 rgb(255 255 255 / 0.2), 0 34px 70px -20px rgb(92 34 16 / 0.6); }}
   .window img {{ position: absolute; display: block; height: auto; }}
+  .card {{ position: absolute; right: 26px; bottom: 28px; width: 620px; padding: 2px 16px; border-radius: 16px; background: #111217;
+    box-shadow: 0 0 0 1px rgb(255 255 255 / 0.16), 0 24px 50px -12px rgb(0 0 0 / 0.75); }}
 </style></head><body>
   <img class="cloud" style="width: 420px; top: -4px; left: 300px; opacity: 0.85" src="{website}/img/cloud-2.webp" alt="">
   <img class="cloud" style="width: 1500px; top: 400px; left: -420px" src="{website}/img/cloud-bank.webp" alt="">
   <span class="thread"></span><span class="tile"><img src="{icon}" alt=""></span>
   <div class="text"><h1>{name}</h1><div class="for">Plugin for floon</div><p>{description}</p></div>
   <div class="window"><img src="{picture}" style="width: {width}px; left: -{left}px; top: -{top}px" alt=""></div>
+  {card}
 </body></html>
 """
 
@@ -66,6 +70,7 @@ def main():
     read.add_argument("--picture")
     read.add_argument("--part", default="0,0")
     read.add_argument("--width", type=int, default=1280)
+    read.add_argument("--card", type=Path)
     given = read.parse_args()
     folder = given.folder.resolve()
     about = tomllib.loads((folder / "plugin.toml").read_text())
@@ -79,6 +84,7 @@ def main():
         website=WEBSITE.as_uri(), icon=(folder / about["icon"]).as_uri(), picture=picture.as_uri(),
         name=html.escape(about["name"]), description=html.escape(about["description"].rstrip(".")),
         name_size=84 if len(about["name"]) <= 16 and longest <= 10 else 62,
+        card=f'<img class="card" src="{given.card.resolve().as_uri()}" alt="">' if given.card else "",
         width=given.width, left=left, top=top, high=high, middle=middle, low=low,
     )
     with tempfile.TemporaryDirectory() as work:

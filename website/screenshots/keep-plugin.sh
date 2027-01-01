@@ -1,7 +1,7 @@
 #!/bin/bash
 # Puts the pictures a plugin's set took into the plugin's folder, cut as its
 # page shows them, and draws the picture that links to it show:
-#   ./keep-plugin.sh github-actions|logbook|prompt-history|high-floon ...
+#   ./keep-plugin.sh github-actions|logbook|prompt-history|notes|high-floon ...
 # Look at the pictures in stage/sets/<name>/raw first.
 source "$(dirname "$0")/env.sh"; cd "$SHOTS" || exit 1
 for name; do
@@ -20,6 +20,13 @@ for name; do
     whole window step search
     ./cut.py "$raw/window.png" "$to/images/panel.png" 108 2 155 28
     ./plugin-og.py "$to" --picture images/step.png --part 1712,36 --width 1783 ;;
+  notes)
+    whole window send
+    ./cut.py "$raw/send.png" "$to/images/panel.png" 100 2 149 37
+    ./cut.py "$raw/list.png" "$to/images/list.png" 100 2 149 37
+    ./cut.py "$raw/window.png" "$raw/note.png" 100 2 149 37
+    ./cut.py "$raw/window.png" "$raw/answer.png" 32 22 97 30
+    ./plugin-og.py "$to" --picture "$raw/note.png" --width 560 --card "$raw/answer.png" ;;
   high-floon)
     whole window needs-you levels tokio friday title
     ./plugin-og.py "$to" --picture "$raw/square.png" --part "${PART:-0,290}" --width "${WIDTH:-560}" ;;

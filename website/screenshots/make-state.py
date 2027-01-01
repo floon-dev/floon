@@ -100,6 +100,12 @@ def layout():
             project("api", "sky", [single("webhooks", "api")]),
             project("docs", "emerald", [single("handbook", "docs")]),
         ], 28, 48, [area("files", "git", plugin("prompt-history", "prompts"), shown=2)]
+    if SET == "notes":
+        return [
+            shop(single("checkout", "shop"), single("server", "shop")),
+            project("api", "sky", [single("webhooks", "api")]),
+            project("docs", "emerald", [single("handbook", "docs")]),
+        ], 28, 50, [area(plugin("notes", "notes"))]
     if SET == "high-floon":
         return [
             shop(single("discount codes", "shop"), single("cart tests", "shop")),

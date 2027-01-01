@@ -14,6 +14,7 @@ github-actions) SHOTS_STAGE="$SHOTS/stage/sets/$SET"; SHOTS_DISPLAY=:89 STAND_IN
 logbook) SHOTS_STAGE="$SHOTS/stage/sets/$SET"; SHOTS_DISPLAY=:90 STAND_IN=18790 ;;
 prompt-history) SHOTS_STAGE="$SHOTS/stage/sets/$SET"; SHOTS_DISPLAY=:91 STAND_IN=18791 ;;
 high-floon) SHOTS_STAGE="$SHOTS/stage/sets/$SET"; SHOTS_DISPLAY=:92 STAND_IN=18792 ;;
+notes) SHOTS_STAGE="$SHOTS/stage/sets/$SET"; SHOTS_DISPLAY=:93 STAND_IN=18793 ;;
 *) echo "no set of pictures is called $SET" >&2; exit 2 ;;
 esac
 STAGE="$SHOTS_STAGE"
