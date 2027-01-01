@@ -232,6 +232,34 @@
     transition: opacity 0.35s, visibility 0s 0.35s;
   }
   [data-open] .menu-veil { visibility: visible; opacity: 1; transition-delay: 0s; }
+  /* The edge at the top: a blur, so it works over every color, with a light
+     veil. It ends with the header, or with a second bar below it. One step
+     only: three look no better, and stutter without a graphics card. */
+  :root { --head: 68px; --bar-top: 78px; --bar: 50px; --edge: var(--head); }
+  @media (max-width: 600px) { :root { --head: 62px; --bar-top: 70px; --bar: 46px; } }
+  :root:has([data-stuck]) { --edge: calc(var(--bar-top) + var(--bar)); }
+  @media (max-width: 860px) { :root:has(.docs-bar) { --edge: calc(var(--bar-top) + var(--bar)); } }
+  .edge {
+    position: fixed; z-index: 19; inset: 0 0 auto; height: var(--edge); opacity: 0; pointer-events: none;
+    background: rgb(251 248 245 / 0.72);
+    -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+    -webkit-mask: linear-gradient(#000 calc(100% - 18px), transparent); mask: linear-gradient(#000 calc(100% - 18px), transparent);
+    transition: opacity 0.3s;
+  }
+  [data-scrolled] ~ .edge { opacity: 1; }
+  /* A night sky lies above that edge, whose light veil would be grey there,
+     and has one inside, without the veil. The filter does nothing but keep what is
+     around the sky out of that blur, so its outline stays sharp. A clip-path
+     would too, but Firefox then drops the blur. Firefox lets some light in
+     all the same, so the blur keeps away from the corners. */
+  .sky-night { z-index: 20; filter: brightness(1); }
+  .edge-night { position: absolute; z-index: 10; inset: calc(-1 * var(--edge)) 40px; pointer-events: none; }
+  @media (max-width: 600px) { .edge-night { inset-inline: 22px; } }
+  .edge-night i {
+    position: sticky; top: 0; display: block; height: var(--edge);
+    -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+    -webkit-mask: linear-gradient(#000 calc(100% - 18px), transparent); mask: linear-gradient(#000 calc(100% - 18px), transparent);
+  }
   /* Two lines that turn into a cross. */
   .menu-lines { position: relative; width: 18px; height: 18px; }
   .menu-lines span { position: absolute; top: 8px; left: 0; width: 18px; height: 2px; border-radius: 1px; background: currentColor; transform: translateY(-3.5px); transition: transform 0.35s var(--ease-out-soft); }
@@ -417,11 +445,9 @@
 
   /* Stays below the menu while the list goes on under it. It stands at the
      end of the title's section, which leaves it the room. */
-  .log-stick { --bar: 50px; --below: 96px; position: sticky; z-index: 20; top: 78px; height: var(--bar); margin: calc(0px - var(--bar) - var(--below)) 0 var(--below); pointer-events: none; }
-  .log-stick::before { content: ''; position: absolute; z-index: -1; inset: -78px 0 -34px; background: linear-gradient(var(--color-ground) 74%, transparent); opacity: 0; transition: opacity 0.25s; }
-  .log-stick[data-stuck]::before { opacity: 1; }
+  .log-stick { --below: 96px; position: sticky; z-index: 20; top: var(--bar-top); height: var(--bar); margin: calc(0px - var(--bar) - var(--below)) 0 var(--below); pointer-events: none; }
   .log-stick .log-filter { pointer-events: auto; }
-  @media (max-width: 600px) { .log-stick { --bar: 46px; --below: 56px; top: 70px; } }
+  @media (max-width: 600px) { .log-stick { --below: 56px; } }
   html:not(.js) .log-stick { display: none; }
 
   .log-filter { display: flex; gap: 2px; padding: 5px; border-radius: 999px; }
@@ -566,7 +592,7 @@
 
 @media (prefers-reduced-motion: no-preference) {
   @view-transition { navigation: auto; }
-  header { view-transition-name: header; }
+  /* No name for the header: it would cut its glass off from the page below. */
   [data-hero-icon] { view-transition-name: plugin-icon; }
   ::view-transition-old(root), ::view-transition-new(root) { animation-duration: 0.24s; }
   ::view-transition-group(plugin-icon) { animation-duration: 0.46s; animation-timing-function: var(--ease-out-soft); }

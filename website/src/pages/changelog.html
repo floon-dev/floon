@@ -5,7 +5,7 @@ on: changelog
 -->
   <!-- The balloon's string runs down the whole page, and each release hangs
        from it: what is new at the top, what came before further down. -->
-  <div class="log relative isolate" data-log>
+  <div class="log relative" data-log>
   <section class="relative -mt-[76px] overflow-x-clip pt-[76px]" aria-labelledby="changelog-title">
     <div class="sky-amber pointer-events-none absolute inset-0 -z-20 overflow-hidden" aria-hidden="true">
       <div class="pass absolute top-[120px] right-[-60px] w-[440px] opacity-95 max-[1000px]:w-[300px] max-[600px]:top-[92px] max-[600px]:right-[-70px] max-[600px]:w-[220px]"><img class="w-full motion-safe:animate-drift" src="/img/cloud-2.webp" fetchpriority="low" width="1000" height="380" alt="" decoding="async"></div>
@@ -96,7 +96,8 @@ filter.addEventListener('click', ({ target }) => {
 });
 const asked = new URLSearchParams(location.search).get('show');
 if (buttons.some((button) => button.dataset.show === asked)) show(asked);
-// It lies over the list only where it has stopped at the menu.
+// It lies over the list only where it has stopped at the menu. Below the
+// window it counts as seen, so that only the menu can cut it.
 const top = parseFloat(getComputedStyle(stick).top) + 1;
-new IntersectionObserver(([{ boundingClientRect: at }]) => stick.toggleAttribute('data-stuck', at.top < top), { rootMargin: `-${top}px 0px 0px`, threshold: 1 }).observe(stick);
+new IntersectionObserver(([{ boundingClientRect: at }]) => stick.toggleAttribute('data-stuck', at.top < top), { rootMargin: `-${top}px 0px 100000px`, threshold: 1 }).observe(stick);
 </script>
