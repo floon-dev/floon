@@ -415,16 +415,24 @@
   /* The string ends here, however many lines are beside it. */
   .log-end::after { content: ''; position: absolute; z-index: -1; top: 100%; left: -2px; width: 18px; height: 200px; background: var(--color-ground); }
 
+  /* Stays below the menu while the list goes on under it. It stands at the
+     end of the title's section, which leaves it the room. */
+  .log-stick { --bar: 50px; --below: 96px; position: sticky; z-index: 20; top: 78px; height: var(--bar); margin: calc(0px - var(--bar) - var(--below)) 0 var(--below); pointer-events: none; }
+  .log-stick::before { content: ''; position: absolute; z-index: -1; inset: -78px 0 -34px; background: linear-gradient(var(--color-ground) 74%, transparent); opacity: 0; transition: opacity 0.25s; }
+  .log-stick[data-stuck]::before { opacity: 1; }
+  .log-stick .log-filter { pointer-events: auto; }
+  @media (max-width: 600px) { .log-stick { --bar: 46px; --below: 56px; top: 70px; } }
+  html:not(.js) .log-stick { display: none; }
+
   .log-filter { display: flex; gap: 2px; padding: 5px; border-radius: 999px; }
-  html:not(.js) .log-filter { display: none; }
   .log-filter button { height: 40px; padding: 0 18px; border-radius: 999px; font-size: 16px; font-weight: 500; color: var(--color-body); cursor: pointer; transition: color 0.2s, background-color 0.2s; }
   .log-filter button:hover { color: var(--color-ink); }
   .log-filter button[aria-pressed="true"] { color: #FFF; background: var(--color-ink); }
-  @media (max-width: 430px) { .log-filter { gap: 0; padding: 4px; } .log-filter button { height: 38px; padding: 0 clamp(7px, 2.9vw, 14px); font-size: clamp(13.5px, 4vw, 15px); } }
+  @media (max-width: 430px) { .log-filter { gap: 0; padding: 4px; } .log-filter button { height: 38px; padding: 0 clamp(7px, 8px + (100vw - 320px) * 0.055, 14px); font-size: clamp(13.5px, 4vw, 15px); } }
 
-  .log-day { padding-bottom: 76px; }
+  .log-day { padding-bottom: 76px; scroll-margin-top: 56px; }
   .log-day[hidden] { display: none; }
-  .log-date { position: sticky; top: 104px; z-index: 1; float: left; width: var(--date); padding-top: 11px; text-align: right; font-size: 17px; font-weight: 600; line-height: 1.3; }
+  .log-date { position: sticky; top: 70px; z-index: 21; float: left; width: var(--date); padding-top: 11px; text-align: right; font-size: 17px; font-weight: 600; line-height: 1.3; }
   .log-date span { display: block; font-weight: 400; color: var(--color-muted); }
   @media (max-width: 900px) {
     .log-day { padding-bottom: 52px; }
@@ -432,7 +440,7 @@
     .log-date time::after { content: ','; }
     .log-date span { display: inline; font-weight: inherit; }
   }
-  .log-entry { position: relative; min-width: 0; scroll-margin-top: 110px; }
+  .log-entry { position: relative; min-width: 0; scroll-margin-top: 56px; }
   .log-entry:not([hidden]) ~ .log-entry { margin-top: 56px; }
   .log-entry[hidden] { display: none; }
   .log-tile { position: absolute; top: -3px; left: calc(var(--line) - var(--text) - var(--tile) / 2); width: var(--tile); height: var(--tile); border-radius: 32%; }
