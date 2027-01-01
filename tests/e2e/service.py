@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from floon import REPO, Floon
 from scenarios import MIDDLE, RIGHT, SEED, open_floon, retype
-from services import Relay
+from services import Relay, Stats
 
 
 def pid(f, window="main"):
@@ -200,8 +200,49 @@ def devices():
         f.see("Not paired", window="stop")
 
 
+def counted():
+    """A service nobody opens a window on is counted too, ten minutes after
+    it said so; one that was used before is no new install."""
+    with Stats("served", []) as stats:
+        env = {"FLOON_NO_STATS": "", "CI": "", "DO_NOT_TRACK": "", "FLOON_STATS_URL": stats.url}
+        with Floon("served-counted", env=env) as f:
+            def serve(says):
+                service = f.serve()
+                said = f.said
+                assert ("counts installs and opens, anonymously" in said) == says, said
+                return service
+
+            def stop(service):
+                service.send_signal(signal.SIGINT)
+                assert service.wait(10) == 0
+
+            kept = f.data / "stats.json"
+            service = serve(says=True)
+            time.sleep(1)
+            assert stats.installs()["apps"] == {}
+            stop(service)
+            kept.write_text(json.dumps({**json.loads(kept.read_text()), "sends_from": 0}))
+            service = serve(says=False)
+            f.until(lambda: stats.installs()["apps"] == {"terminal": 1}, "it was counted")
+            page = stats.page()
+            assert "<td>Today</td><td>1</td>" in page, page
+            # A window on it is the same floon, open the same day.
+            f.start()
+            f.see("No agent needs you")
+            time.sleep(1)
+            assert not f.find("counts installs") and stats.page() == page
+            f.kill()
+            stop(service)
+            # As if floon had been used here before it counted.
+            kept.unlink()
+            service = serve(says=True)
+            stop(service)
+            assert json.loads(kept.read_text())["waiting"] == []
+
+
 if __name__ == "__main__":
-    names = {"window": window, "versions": versions, "odd_names": odd_names, "projects": projects, "devices": devices}
+    names = {"window": window, "versions": versions, "odd_names": odd_names, "projects": projects, "devices": devices,
+             "counted": counted}
     failed = 0
     for name in sys.argv[1:] or names:
         begun = time.monotonic()

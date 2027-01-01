@@ -24,7 +24,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 from floon import REPO, Floon
-from services import free_port
+from services import Stats, free_port
 
 PLUGINS = REPO / "tests/plugins"
 TOOLS = REPO / "target/e2e/tools"
@@ -1917,7 +1917,83 @@ def agent(name):
             delete(f, made)
 
 
-SCENARIOS = [life, limits, projects, installs, listed, published, trouble, crashes, ends, commands, settings, used, panel, notebook, account, page, work, told, other, many, panels, dialog, service]
+def counted():
+    """Installs and opens are counted, once the user was told, and nothing
+    when they turn it off: by floon itself and a server that takes them."""
+    with Stats("plugin-counted", ["notes"]) as stats:
+        env = {"FLOON_NO_STATS": "", "CI": "", "DO_NOT_TRACK": "", "FLOON_STATS_URL": stats.url}
+        with Plugins("plugin-counted", env=env) as f:
+            public = public_list(f)
+            f.start()
+            f.see("counts installs and opens, anonymously", "floon stats off")
+            f.see("project$")
+            for name in ("notes", "unheard-of"):
+                there = f.dir / name
+                f.plugin("new", there)
+                f.plugin("remove", name)
+                git(there, "init", "--quiet", "--initial-branch=main")
+                git(there, "remote", "add", "origin", f"file://{there}")
+                for_its_page(there, categories=["git"])
+                commit(there)
+                entry = f.plugin("publish", there, "--print")
+                (public / "plugins" / f"{name}.json").write_text(entry)
+            commit(public, "both")
+            for name in ("notes", "unheard-of"):
+                f.plugin("add", name, "--yes")
+                f.is_(name, "running")
+            # Time to say no: nothing was sent yet.
+            time.sleep(1)
+            assert stats.installs() == {"apps": {}, "plugins": {}}, stats.installs()
+            f.quit()
+
+            # Ten minutes later, and not said again.
+            kept = f.data / "stats.json"
+            said = json.loads(kept.read_text())
+            kept.write_text(json.dumps({**said, "sends_from": 0}))
+            f.start()
+            f.see("project$")
+            f.until(lambda: stats.installs()["apps"], "it was counted")
+            assert not f.find("counts installs")
+            # A plugin that the server does not find in the list has no number.
+            assert stats.installs() == {"apps": {"terminal": 1}, "plugins": {"notes": 1}}, stats.installs()
+            page = stats.page()
+            assert "<td>Today</td><td>1</td>" in page and "unheard-of" not in page, page
+            f.until(lambda: not json.loads(kept.read_text())["waiting"], "nothing waits")
+            # What was sent can be looked at.
+            said = f.cli("stats")
+            assert "Last sent" in said and '"value": "notes"' in said and "Sent next" not in said, said
+            f.quit()
+
+            # The same day again, and turned off.
+            f.start()
+            f.see("project$")
+            assert "Off" in f.cli("stats", "off") and "Off" in f.cli("stats")
+            f.plugin("remove", "notes")
+            f.plugin("add", "notes", "--yes")
+            time.sleep(1)
+            assert stats.installs()["plugins"] == {"notes": 1}
+            assert stats.page() == page
+            assert "On" in f.cli("stats", "on")
+
+
+def told_by_the_installer():
+    """Who installs with the command is told there, and counted from the
+    first time they open floon."""
+    with Stats("plugin-installer", []) as stats:
+        env = {"FLOON_NO_STATS": "", "CI": "", "DO_NOT_TRACK": "", "FLOON_STATS_URL": stats.url}
+        with Plugins("plugin-installer", env=env) as f:
+            assert "floon stats off" in f.cli("stats", "installed")
+            # An update runs the installer again.
+            assert f.cli("stats", "installed") == ""
+            assert stats.installs()["apps"] == {}
+            f.start()
+            f.see("project$")
+            assert not f.find("counts installs")
+            f.until(lambda: stats.installs()["apps"] == {"terminal": 1}, "it was counted")
+            assert "<td>install-command</td><td>1</td>" in stats.page()
+
+
+SCENARIOS = [life, limits, projects, installs, listed, published, trouble, crashes, ends, commands, settings, used, panel, notebook, account, page, work, told, other, many, panels, dialog, service, counted, told_by_the_installer]
 AGENTS = ["claude", "codex", "opencode", "antigravity"]
 
 

@@ -34,6 +34,9 @@ pub const WEBSITE: &str = "https://floon.dev";
 /// The relay floon's devices reach it through, unless configured otherwise.
 pub const RELAY: &str = "wss://relay.floon.dev";
 
+/// Where floon reports what it counted.
+pub const STATS: &str = "https://stats.floon.dev";
+
 /// Source repository, taken from the workspace manifest.
 pub const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 

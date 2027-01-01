@@ -1,15 +1,23 @@
 """What the tests need beside floon: a relay and an SSH server of their own,
 and the databases of `crates/database/tests/seed/seed.sh`, in Docker."""
 
+import base64
+import functools
 import getpass
+import http.server
+import json
 import os
+import shutil
 import socket
 import subprocess
+import threading
 import time
+import urllib.request
 from pathlib import Path
 
 from floon import REPO, RUNS
 
+STATS = Path(os.environ.get("FLOON_STATS_BIN", REPO / "target/release/floon-stats"))
 RELAY = Path(os.environ.get("FLOON_RELAY_BIN", REPO / "target/release/floon-relay"))
 MYSQL = "mysql://root:pw@127.0.0.1:53307/shop"
 MARIADB = "mysql://root:pw@127.0.0.1:53306/shop"
@@ -54,6 +62,48 @@ class Relay(Server):
         port = free_port()
         super().__init__(RELAY, "--listen", f"127.0.0.1:{port}", port=port, log=RUNS / f"{name}-relay.log")
         self.url = f"ws://127.0.0.1:{port}"
+
+
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+
+class Stats(Server):
+    """Takes what floon counts; `plugins` are those of the public list."""
+
+    PASSWORD = "only for the test"
+
+    def __init__(self, name, plugins):
+        folder = RUNS / f"{name}-stats"
+        shutil.rmtree(folder, ignore_errors=True)
+        folder.mkdir(parents=True)
+        (folder / "password").write_text(self.PASSWORD)
+        (folder / "plugins").write_text(json.dumps([{"name": f"{plugin}.json"} for plugin in plugins]))
+        files = functools.partial(Quiet, directory=folder)
+        self.list = http.server.ThreadingHTTPServer(("127.0.0.1", 0), files)
+        threading.Thread(target=self.list.serve_forever, daemon=True).start()
+        port = free_port()
+        super().__init__(STATS, "--listen", f"127.0.0.1:{port}", "--data", folder / "numbers.sqlite",
+                         "--password-file", folder / "password",
+                         "--plugins", f"http://127.0.0.1:{self.list.server_port}/plugins",
+                         port=port, log=folder / "log")
+        self.url = f"http://127.0.0.1:{port}"
+
+    def __exit__(self, *of):
+        super().__exit__(*of)
+        self.list.shutdown()
+
+    def installs(self):
+        with urllib.request.urlopen(f"{self.url}/v1/installs") as answer:
+            return json.load(answer)
+
+    def page(self):
+        """The page with all numbers, as text."""
+        known = base64.b64encode(f":{self.PASSWORD}".encode()).decode()
+        asked = urllib.request.Request(self.url, headers={"Authorization": f"Basic {known}"})
+        with urllib.request.urlopen(asked) as answer:
+            return answer.read().decode()
 
 
 class Ssh(Server):

@@ -257,11 +257,15 @@ impl Service {
             }
             (Err(_), Some((source, allow))) => {
                 self.look_whether_limited().await;
+                let listed = matches!(source, PluginSource::Listed(_)).then(|| id.clone());
                 self.put_copy(&copy, |service, commit| {
                     let commit = Some(commit);
                     service.take_in(Kept { id, source, commit, enabled: true, allowed: None });
                     service.agreed(service.plugins.len() - 1, allow.as_ref())
                 })?;
+                if let Some(listed) = listed {
+                    (self.on_listed_added.0)(&listed);
+                }
             }
             // Removed while it was fetched.
             (Err(gone), None) => return Err(gone),

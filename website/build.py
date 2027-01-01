@@ -107,6 +107,7 @@ def framed(content, layout, images, facts):
         "on docs": ' aria-current="page"' if facts.get("on") == "docs" else "",
         "on download": ' aria-current="page"' if facts.get("on") == "download" else "",
         "on plugins": ' aria-current="page"' if facts.get("on") == "plugins" else "",
+        "on privacy": ' aria-current="page"' if facts.get("on") == "privacy" else "",
     }
 
     def value(match):

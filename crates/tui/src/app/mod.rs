@@ -111,7 +111,7 @@ pub struct Options {
     /// Watched for changes; edits apply without restart.
     pub config_path: PathBuf,
     /// Said as it opens, e.g. that the service is of another version.
-    pub notice: Option<String>,
+    pub notices: Vec<String>,
 }
 
 /// What quitting does to floon.
@@ -156,7 +156,7 @@ pub async fn run(floon: Interface, mut options: Options) -> Result<Ended> {
     let palette = Palette::query();
     let picker = crate::thumbnails::query_picker();
     let mut guard = ScreenGuard::enter()?;
-    let notice = options.notice.take();
+    let notices = std::mem::take(&mut options.notices);
     let mut app = App::new(connection, (screens, visited), options, (palette, picker));
     app.choose_theme();
     // Whoever starts it looks at it: terminals tell only of changes.
@@ -164,7 +164,7 @@ pub async fn run(floon: Interface, mut options: Options) -> Result<Ended> {
     if floon_stays {
         app.on_quit = OnQuit::LeaveFloon;
     }
-    if let Some(notice) = notice {
+    for notice in notices {
         app.toasts.push(Toast::new(notice, ToastKind::Info).lasting(STARTUP_PROBLEM));
     }
     app.run(&mut guard, events, config_changes).await

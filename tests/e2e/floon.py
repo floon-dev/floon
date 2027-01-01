@@ -86,6 +86,8 @@ class Floon:
         self.env = {k: v for k, v in self.env.items() if not k.startswith(("CLAUDE", "ANTHROPIC"))}
         self.env.update({k: str(v) for k, v in folders.items()})
         self.env.update(HOME=str(self.home), SHELL="/bin/bash", TERM="xterm-256color")
+        # Tests are nobody's installs.
+        self.env["FLOON_NO_STATS"] = "1"
         self.env.update(env or {})
 
     # ---- running ---------------------------------------------------------
@@ -118,11 +120,14 @@ class Floon:
         self.type("\x1b[I")
 
     def serve(self):
-        """Starts `floon serve`, apart from any window; ended with the test."""
+        """Starts `floon serve`, apart from any window; ended with the test.
+        What it printed as it started is in `said`."""
+        self.said = ""
         self.service = subprocess.Popen([BINARY, "serve"], env=self.env, cwd=self.project, text=True,
                                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                         stderr=subprocess.STDOUT, start_new_session=True)
         for line in self.service.stdout:
+            self.said += line
             if "Ctrl+C" in line:
                 return self.service
         raise Failed(f"[{self.name}] floon serve ended: {self.service.wait()}")

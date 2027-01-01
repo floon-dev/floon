@@ -12,6 +12,7 @@ These are the connections floon makes itself:
 | GitHub | New versions of floon, and the list of plugins |
 | models.dev | The prices of the models, to show what a session costs. Nothing about you is sent |
 | relay.floon.dev | Only with a phone, a shared session or another computer: passes messages on between them |
+| stats.floon.dev | Installs and opens, [counted anonymously](https://floon.dev/privacy). `floon stats` shows what is sent, `floon stats off` ends it |
 | Your git remote | Only if you sync sessions: keeps them, encrypted |
 
 What goes through the relay is encrypted end to end, notifications too. The relay sees

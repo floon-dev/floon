@@ -30,6 +30,7 @@ remote = { path = "crates/remote" }
 screen = { path = "crates/screen" }
 service = { path = "crates/service" }
 sql = { path = "crates/sql" }
+stats = { path = "crates/stats" }
 store = { path = "crates/store" }
 sync = { path = "crates/sync" }
 term = { path = "crates/term" }

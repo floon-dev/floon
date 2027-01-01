@@ -11,7 +11,7 @@ mod updates;
 
 use std::path::{Path, PathBuf};
 
-pub use claim::{Claim, ClaimError, first_in_use, socket, socket_beside_window};
+pub use claim::{Claim, ClaimError, first_in_use, socket, socket_beside_window, used_before};
 use client::Interface;
 use config::Config;
 use engine::EngineHandle;
@@ -163,6 +163,7 @@ fn start_plugins(
     config: &config::Config,
     service: &Service,
 ) -> Result<Plugins, String> {
+    let counter = stats::Counter::new(paths.data_dir());
     let options = plugins::Options {
         folders: plugins::Folders::of(paths),
         hidden: [paths.config_dir(), paths.data_dir(), paths.state_dir()]
@@ -171,6 +172,7 @@ fn start_plugins(
         helper: update::executable().map_err(|err| format!("Plugins cannot run: {err}"))?,
         look_for_updates: config.updates.check,
         list: config.plugins.list.clone(),
+        on_listed_added: plugins::OnAdded::new(move |id| counter.plugin_installed(&id.0)),
     };
     plugins::start(options, &service.engine, service.interface.screens.clone())
         .map_err(|err| format!("Plugins cannot run: {err}"))

@@ -89,6 +89,12 @@ pub fn first_in_use(paths: &meta::Paths) -> Result<bool, StateError> {
     store_of(paths.state_dir(), 1).in_use()
 }
 
+/// Whether floon ran here before: it has a saved workspace.
+#[must_use]
+pub fn used_before(paths: &meta::Paths) -> bool {
+    store_of(paths.state_dir(), 1).path().exists()
+}
+
 /// Where a service that runs listens: it holds the first window's
 /// workspace.
 #[must_use]

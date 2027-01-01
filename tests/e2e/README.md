@@ -11,7 +11,7 @@ under `target/e2e`: a floon in use on the computer is never touched.
 | `agents.py [--background] [name…]` | Claude, Codex, OpenCode and Antigravity prompted, answered, interrupted and continued; or in a floon that systemd runs | the agents, signed in |
 | `notifications.py` | A phone told what Claude asks once the user left the window, not before | Claude, signed in |
 | `phone.py [--service] [name…]` | The app in the emulator: paired, prompts, answers, a web app, removed; or with floon running without a window | `emulator.sh up` |
-| `service.py [name…]` | `floon serve`: its window closed, killed and opened again, projects and devices from the command line | `floon-relay` |
+| `service.py [name…]` | `floon serve`: its window closed, killed and opened again, projects and devices from the command line, and what it counts | `floon-relay`, `floon-stats` |
 | `plugins.py [--agents] [name…]` | Plugins made, allowed, limited, changed, gone wrong and removed; or told what the four agents do | bubblewrap, PHP, the internet; the agents, signed in |
 | `guide.py [name…]` | The guide on making plugins: each agent makes one from it alone, which is then used | bubblewrap, the internet; the agents, signed in |
 | `background.py` | `floon service` with this user's systemd, under a name of its own: installed, killed, restarted, removed | systemd |

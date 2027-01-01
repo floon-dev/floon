@@ -18,6 +18,7 @@ plugins.workspace = true
 prices.workspace = true
 protocol.workspace = true
 remote.workspace = true
+stats.workspace = true
 store.workspace = true
 thiserror.workspace = true
 serde_json.workspace = true

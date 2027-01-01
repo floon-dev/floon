@@ -1,6 +1,7 @@
 # Builds release executables for all supported platforms and packages each as
 # `<app>-<target>.tar.gz` with a `.sha256` file; for Linux also the relay, as
-# `<relay>-<target>.tar.gz`, for floon's own server. Used by releases, and can be
+# `<relay>-<target>.tar.gz`, and what takes floon's numbers, `<stats>-<target>.tar.gz`,
+# for floon's own server. Used by releases, and can be
 # started by hand (Actions › Build › Run workflow) to try the builds.
 name: Build
 
@@ -10,6 +11,8 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # Only these builds count installs (crates/stats).
+  FLOON_COUNTS: 1
 
 jobs:
   build:
@@ -18,8 +21,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: x86_64-unknown-linux-musl, targets: x86_64-unknown-linux-musl, os: ubuntu-latest, cargo: zigbuild, relay: true }
-          - { name: aarch64-unknown-linux-musl, targets: aarch64-unknown-linux-musl, os: ubuntu-latest, cargo: zigbuild, relay: true }
+          - { name: x86_64-unknown-linux-musl, targets: x86_64-unknown-linux-musl, os: ubuntu-latest, cargo: zigbuild, server: true }
+          - { name: aarch64-unknown-linux-musl, targets: aarch64-unknown-linux-musl, os: ubuntu-latest, cargo: zigbuild, server: true }
           # Both Macs on one runner: macOS runners are scarce, and one that
           # never starts fails its whole job.
           - { name: apple-darwin, targets: aarch64-apple-darwin x86_64-apple-darwin, os: macos-15, cargo: build }
@@ -41,8 +44,8 @@ jobs:
         run: |
           for target in ${{ matrix.targets }}; do
             cargo ${{ matrix.cargo }} --release --locked --target "$target"
-            if [ "${{ matrix.relay }}" = true ]; then
-              cargo ${{ matrix.cargo }} --release --locked --target "$target" -p relay
+            if [ "${{ matrix.server }}" = true ]; then
+              cargo ${{ matrix.cargo }} --release --locked --target "$target" -p relay -p stats-server
             fi
           done
       - name: Package
@@ -54,8 +57,8 @@ jobs:
               | jq -r --arg crate "$1" '.packages[] | select(.name == $crate) | .targets[] | select(.kind[] == "bin") | .name'
           }
           apps=$(bin cli)
-          if [ "${{ matrix.relay }}" = true ]; then
-            apps="$apps $(bin relay)"
+          if [ "${{ matrix.server }}" = true ]; then
+            apps="$apps $(bin relay) $(bin stats-server)"
           fi
           mkdir dist
           for target in ${{ matrix.targets }}; do

@@ -68,6 +68,23 @@ pub struct Options {
     pub look_for_updates: bool,
     /// The address of the public list of plugins.
     pub list: String,
+    /// Hears of each plugin of that list the user adds.
+    pub on_listed_added: OnAdded,
+}
+
+/// What is told of a plugin that was added.
+pub struct OnAdded(Box<dyn Fn(&PluginId) + Send + Sync>);
+
+impl OnAdded {
+    pub fn new(hear: impl Fn(&PluginId) + Send + Sync + 'static) -> Self {
+        Self(Box::new(hear))
+    }
+}
+
+impl std::fmt::Debug for OnAdded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("OnAdded")
+    }
 }
 
 /// Runs the user's plugins until dropped.
@@ -104,6 +121,7 @@ pub fn start(
         host,
         list,
         list_from: options.list,
+        on_listed_added: options.on_listed_added,
         list_looked: None,
         waiting: Vec::new(),
         server: engine.serve_plugins(),
@@ -185,6 +203,7 @@ struct Service {
     /// The public list, once it was fetched, and where it is.
     list: Option<List>,
     list_from: String,
+    on_listed_added: OnAdded,
     /// When floon last began to look whether it is another one.
     list_looked: Option<Instant>,
     /// What waits for the list as it is now.

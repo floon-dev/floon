@@ -12,6 +12,7 @@ mod plugin;
 mod project;
 mod running;
 mod serve;
+mod stats;
 mod ui;
 mod window;
 
@@ -68,6 +69,11 @@ enum CliCommand {
         /// Only report whether a newer version exists.
         #[arg(long)]
         check: bool,
+    },
+    /// Show what floon counts and sends, anonymously, or turn it on or off.
+    Stats {
+        #[command(subcommand)]
+        action: Option<stats::Action>,
     },
     /// Add floon to your apps and dock, or remove it.
     Launcher {
@@ -149,6 +155,7 @@ fn main() -> miette::Result<()> {
             Ok(())
         }
         Some(CliCommand::Update { check }) => self_update(&paths, check),
+        Some(CliCommand::Stats { action }) => stats::run(&paths, action),
         Some(CliCommand::Launcher { action: LauncherAction::Install { pin } }) => {
             ui::title("launcher");
             let path = launcher::install(pin)?;

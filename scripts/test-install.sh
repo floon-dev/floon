@@ -6,7 +6,8 @@
 #   scripts/test-install.sh [install-dir]   (default: a temporary folder)
 #
 # The icon font and the launcher are skipped unless FLOON_INSTALL_FONT and
-# FLOON_ADD_LAUNCHER say otherwise; "ask" asks, as for users.
+# FLOON_ADD_LAUNCHER say otherwise; "ask" asks, as for users. Nothing is
+# counted, unless FLOON_NO_STATS is set to nothing.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -41,5 +42,5 @@ font_var="${prefix}_INSTALL_FONT"
 launcher_var="${prefix}_ADD_LAUNCHER"
 answer() { [ "${1:-no}" = ask ] && echo "" || echo "${1:-no}"; }
 cat install.sh | env "${prefix}_DOWNLOAD_URL=file://$release" "${prefix}_INSTALL_DIR=$install_dir" \
-    "$font_var=$(answer "${!font_var:-}")" "$launcher_var=$(answer "${!launcher_var:-}")" bash
+    "${prefix}_NO_STATS=${FLOON_NO_STATS-1}" "$font_var=$(answer "${!font_var:-}")" "$launcher_var=$(answer "${!launcher_var:-}")" bash
 rm -rf "$release"

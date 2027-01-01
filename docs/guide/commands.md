@@ -477,6 +477,26 @@ floon update
 |---|---|
 | `--check` | Only report whether a newer version exists |
 
+## floon stats
+
+Show what floon counts and sends, anonymously, or turn it on or off.
+
+### floon stats on
+
+Count installs and opens, anonymously.
+
+```sh
+floon stats on
+```
+
+### floon stats off
+
+Stop counting.
+
+```sh
+floon stats off
+```
+
 ## floon launcher
 
 Add floon to your apps and dock, or remove it.

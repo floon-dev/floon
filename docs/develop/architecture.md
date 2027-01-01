@@ -37,6 +37,7 @@ scrolled to.
 | `guest` | Others' sessions, joined; pairing with another computer |
 | `plugins` | The user's [plugins](../design/plugins.md): their manifests, running them in a sandbox, TypeScript's types for them, telling agents of them |
 | `update` | Finds, checks and installs new versions |
+| `stats` | What floon [counts of itself](../design/stats.md): the format, and reporting it |
 | `prices` | What agents' tokens cost at list prices: the list from models.dev, kept and fetched again weekly |
 
 **What an interface builds on**
@@ -67,6 +68,7 @@ scrolled to.
 |---|---|
 | `e2e` | The encryption between floon and a device: links, handshake, frames |
 | `relay` | The [relay](../design/connection.md), and what travels through it |
+| `stats-server` | The program `floon-stats`, which adds up what floon and the app count |
 
 `meta` holds the product's name, paths and addresses, in one place.
 
@@ -108,6 +110,9 @@ One window at a time shows a workspace
 (`cli/src/running.rs`), to the service or to the first window, which
 listens for them alone (`listen_beside_window`). A window or command whose protocol revision is not
 the service's says so and does not go on.
+
+`floon stats` says whether floon counts installs and opens, shows the last
+report and the next one, and turns it on or off.
 
 `floon service` has the system run `floon serve` in the background
 (`cli/src/background`): systemd on Linux, launchd on macOS.

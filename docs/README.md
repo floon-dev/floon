@@ -41,6 +41,8 @@ What floon is and how to install it is in the [README](../README.md).
 - [Themes](design/themes.md): where floon's colours come from, and how to add
   a theme
 - [Plugins](design/plugins.md): how floon runs and limits them, and why
+- [Counting](design/stats.md): what floon counts of itself, and how it keeps
+  that anonymous
 - [Sync](design/sync.md): an agent session continued on another of your
   computers
 

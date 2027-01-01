@@ -13,6 +13,8 @@
 #   FLOON_ADD_LAUNCHER  yes or no: whether to add floon to the desktop's apps
 #                       (app grid, Applications), instead of asking
 #   FLOON_PIN_DOCK      yes or no: whether to pin it to the GNOME dock too
+#   FLOON_NO_STATS      1: do not count this install, nor anything later
+#                       while it is set (https://floon.dev/privacy)
 #   NO_COLOR            plain output without colors
 #
 # Everything runs inside main(), so a partially downloaded script does nothing.
@@ -344,6 +346,14 @@ install_launcher() { # executable launcher-answer pin-answer
     fi
 }
 
+# Says that floon counts installs, anonymously; floon reports this one once
+# it is opened. Without a terminal nobody would read it, and nothing is noted.
+count_install() { # executable
+    can_ask || return 0
+    notice=$("$1" stats installed 2>/dev/null) || return 0
+    [ -z "$notice" ] || topic "Anonymous counting" "$notice" "More: https://floon.dev/privacy"
+}
+
 # ── Main ─────────────────────────────────────────────────────────────────
 
 main() {
@@ -394,6 +404,7 @@ main() {
     font_installed=0
     install_font "$install_dir/$APP" "$font"
     install_launcher "$install_dir/$APP" "$launcher" "$dock"
+    count_install "$install_dir/$APP"
 
     say ""
     run="${accent}${bold}$APP${reset}"

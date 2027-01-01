@@ -43,7 +43,7 @@ pub use manifest::{MANIFEST, Manifest};
 pub use publish::{Publishing, check_entry, prepare};
 pub use sandbox::run_helper;
 pub use scaffold::{CheckError, Made, ScaffoldError, check, scaffold};
-pub use service::{Options, Plugins, start};
+pub use service::{OnAdded, Options, Plugins, start};
 
 /// Where plugins and what they need are kept.
 #[derive(Debug, Clone)]

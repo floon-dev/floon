@@ -6,7 +6,7 @@ use config::Config;
 use miette::{IntoDiagnostic, WrapErr, miette};
 use service::{Claim, ClaimError};
 
-use crate::{running, ui, window};
+use crate::{running, stats, ui, window};
 
 pub fn run(paths: &meta::Paths, config_path: PathBuf) -> miette::Result<()> {
     let _log_guard = crate::start_log(paths)?;
@@ -22,6 +22,7 @@ fn serve(paths: &meta::Paths, config_path: PathBuf) -> miette::Result<()> {
         ClaimError::State(store::StateError::Locked { .. }) => running::open_already(paths),
         err => miette!("{err}"),
     })?;
+    let notice = stats::starts(paths);
     let cwd = std::env::current_dir().into_diagnostic()?;
     let options = service::Options { config, config_path, cwd };
     window::runtime()?.block_on(async {
@@ -41,6 +42,9 @@ fn serve(paths: &meta::Paths, config_path: PathBuf) -> miette::Result<()> {
         let name = meta::APP_NAME;
         ui::title("serve");
         ui::step("Running", &format!("version {}", meta::VERSION));
+        if let Some(notice) = notice {
+            ui::step("Counting", &notice);
+        }
         ui::done(&format!(
             "Run `{name}` to open its window, `{name} device add` to pair a phone. Ctrl+C stops it."
         ));

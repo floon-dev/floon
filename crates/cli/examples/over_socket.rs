@@ -48,7 +48,7 @@ fn main() -> miette::Result<()> {
         });
     }
 
-    let options = tui::Options { config, config_path, notice: None };
+    let options = tui::Options { config, config_path, notices: Vec::new() };
     let mut service = Command::new(std::env::current_exe().into_diagnostic()?)
         .arg(SERVE)
         .stdin(Stdio::null())

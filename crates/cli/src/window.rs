@@ -8,7 +8,7 @@ use config::Config;
 use miette::{IntoDiagnostic, WrapErr};
 use tui::Ended;
 
-use crate::{background, font, launcher, running, running::Found, ui};
+use crate::{background, font, launcher, running, running::Found, stats, ui};
 
 pub fn run(paths: &meta::Paths, config_path: PathBuf) -> miette::Result<()> {
     let _log_guard = crate::start_log(paths)?;
@@ -16,7 +16,8 @@ pub fn run(paths: &meta::Paths, config_path: PathBuf) -> miette::Result<()> {
     launcher::refresh();
     keep_icon(paths);
     let config = Config::load(&config_path).into_diagnostic()?;
-    let options = tui::Options { config, config_path, notice: None };
+    let options =
+        tui::Options { config, config_path, notices: stats::starts(paths).into_iter().collect() };
     let runtime = runtime()?;
     match runtime.block_on(running::window(paths))? {
         Found::Service(connected) => runtime.block_on(on_service(connected, options)),
@@ -66,7 +67,7 @@ fn on_its_own(
 /// closes.
 async fn on_service(connected: Connected, mut options: tui::Options) -> miette::Result<()> {
     if connected.floon.server.version != meta::VERSION {
-        options.notice = Some(format!(
+        options.notices.push(format!(
             "The service still runs {} {}. {}",
             meta::APP_DISPLAY_NAME,
             connected.floon.server.version,

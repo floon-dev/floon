@@ -1,0 +1,41 @@
+<!--
+title: Privacy · What floon counts
+description: floon counts installs and opens, anonymously. What is sent, what never is, and how to turn it off.
+on: privacy
+-->
+  <section class="sky-early relative -mt-[76px] overflow-x-clip pt-[76px]" aria-labelledby="privacy-title">
+    <div class="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
+      <div class="pass absolute top-[120px] right-[-60px] w-[440px] opacity-90 max-[1000px]:w-[300px] max-[600px]:top-[96px] max-[600px]:right-[-112px] max-[600px]:w-[190px]"><img class="w-full motion-safe:animate-drift" src="/img/cloud-2.webp" fetchpriority="low" width="1000" height="380" alt="" decoding="async"></div>
+      <div class="absolute inset-x-0 bottom-0 h-[160px] bg-linear-to-b from-transparent to-ground max-[600px]:h-[100px]"></div>
+    </div>
+    <div class="relative mx-auto flex max-w-[760px] flex-col gap-6 px-6 pt-16 pb-20 max-[600px]:gap-5 max-[600px]:px-4.5 max-[600px]:pt-9 max-[600px]:pb-14">
+      <h1 class="font-round text-[clamp(44px,7vw,92px)] leading-[0.97] font-[560] tracking-[-0.045em] motion-safe:animate-up" id="privacy-title">Your work <span class="block whitespace-nowrap">stays <em class="text-accent-deep not-italic">yours.</em></span></h1>
+      <p class="text-[22px] leading-[1.45] text-balance text-body motion-safe:animate-up motion-safe:[animation-delay:80ms] max-[600px]:text-[19px]">floon has no account and no ads. It counts how often it is installed and opened, without knowing by whom.</p>
+    </div>
+  </section>
+
+  <article class="readme mx-auto max-w-[760px] px-6 pb-24 max-[600px]:px-4.5 max-[600px]:pb-16">
+    <h2>What floon counts</h2>
+    <ul>
+      <li><strong>Installs</strong> of floon and its Android app, and where they came from, such as the install command.</li>
+      <li><strong>Opens:</strong> whether floon was opened, or ran in the background, for the first time in a day, a week and a month.</li>
+      <li><strong>Plugins</strong> installed from the public list, by their name.</li>
+    </ul>
+    <p>With it goes the version of floon and the system, such as Linux. That shows what people use, and which systems and plugins are worth the work.</p>
+
+    <h2>What is never in it</h2>
+    <p>Your prompts, files, project names, paths and keys. Nor an id of you or your computer: two reports of yours cannot be told from those of two people.</p>
+
+    <h2>Turn it off</h2>
+    <p>In the terminal:</p>
+    <pre><code>floon stats off</code></pre>
+    <p>In the app: <strong>Settings</strong>, then <strong>This phone</strong>, then <strong>Count installs and opens</strong>.</p>
+    <p>floon tells you that it counts before it sends anything, and leaves you time to turn it off. It also counts nothing wherever <code>FLOON_NO_STATS=1</code> or <code>DO_NOT_TRACK=1</code> is set, such as in the profile of your shell.</p>
+
+    <h2>Where it goes</h2>
+    <p>To floon’s own server, <code>stats.floon.dev</code>, and to no one else. It adds each report to the sums of the day and keeps only those. Like every server, it sees the address a report comes from. It keeps that in memory for an hour at most, so that no one can send made-up numbers without end, and never writes it down.</p>
+    <p>You can check all of it. <code>floon stats</code> shows the last report floon sent and the next one, word for word. <a href="https://github.com/floon-dev/floon/blob/main/docs/design/stats.md">How counting works</a> is public too, as is the source of floon and the server.</p>
+
+    <h2>Your phone and shared sessions</h2>
+    <p>What goes between floon and your phone, or a colleague you share a session with, is encrypted end to end. The relay in between sees their network addresses, as it has to, and cannot read what they send. <a href="https://github.com/floon-dev/floon/blob/main/docs/design/connection.md">How the connection works</a>.</p>
+  </article>

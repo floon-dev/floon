@@ -1,0 +1,283 @@
+//! What is asked over HTTP: to take a report, the installs for everyone,
+//! and the page with all numbers for who has the password.
+
+use std::{
+    convert::Infallible,
+    net::{IpAddr, SocketAddr},
+    sync::Arc,
+    time::Duration,
+};
+
+use base64::{Engine as _, prelude::BASE64_STANDARD};
+use bytes::Bytes;
+use http_body_util::{BodyExt, Full, Limited};
+use hyper::{
+    HeaderMap, Method, Request, Response, StatusCode, body::Body, header, server::conn::http1,
+    service::service_fn,
+};
+use hyper_util::rt::{TokioIo, TokioTimer};
+use sha2::{Digest, Sha256};
+use stats::{Day, Event, EventName, REPORT_PATH, Report};
+use tokio::net::TcpListener;
+
+use crate::{limits::Limits, listed::Listed, numbers::Numbers, page};
+
+/// The installs, for the website.
+const INSTALLS_PATH: &str = "/v1/installs";
+
+/// No report is larger.
+const MOST_BYTES: usize = 16 * 1024;
+
+/// How long a request may take to arrive.
+const ARRIVES_WITHIN: Duration = Duration::from_secs(10);
+
+type Answer = Response<Full<Bytes>>;
+
+#[derive(Debug)]
+pub struct Server {
+    pub numbers: Numbers,
+    pub listed: Listed,
+    pub limits: Limits,
+    pub behind_proxy: bool,
+    pub password: Option<String>,
+}
+
+/// Serves until the process ends.
+pub async fn serve(listener: TcpListener, server: Arc<Server>) {
+    loop {
+        let (stream, address) = match listener.accept().await {
+            Ok(accepted) => accepted,
+            Err(err) => {
+                // E.g. out of file descriptors: wait, rather than spin.
+                tracing::warn!(%err, "could not accept a connection");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            }
+        };
+        let server = Arc::clone(&server);
+        tokio::spawn(async move {
+            let answers = service_fn(move |request| {
+                let server = Arc::clone(&server);
+                async move { Ok::<_, Infallible>(answer(request, server, address).await) }
+            });
+            let ended = http1::Builder::new()
+                .timer(TokioTimer::new())
+                .header_read_timeout(ARRIVES_WITHIN)
+                .serve_connection(TokioIo::new(stream), answers)
+                .await;
+            if let Err(err) = ended {
+                tracing::debug!(%err, "connection ended");
+            }
+        });
+    }
+}
+
+async fn answer<B>(request: Request<B>, server: Arc<Server>, address: SocketAddr) -> Answer
+where
+    B: Body<Data = Bytes> + Send,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    let path = request.uri().path().to_owned();
+    match (request.method().clone(), path.as_str()) {
+        (Method::POST, REPORT_PATH) => {
+            let sender = sender(request.headers(), address, server.behind_proxy);
+            if !server.limits.take(sender) {
+                return plain(StatusCode::TOO_MANY_REQUESTS, "Too many reports");
+            }
+            let body = Limited::new(request.into_body(), MOST_BYTES).collect();
+            let Ok(Ok(body)) = tokio::time::timeout(ARRIVES_WITHIN, body).await else {
+                return plain(StatusCode::PAYLOAD_TOO_LARGE, "Too large or too slow");
+            };
+            let body = body.to_bytes();
+            blocking(move || take(&server, &body)).await
+        }
+        (Method::GET, INSTALLS_PATH) => blocking(move || installs(&server)).await,
+        (Method::GET, "/") => {
+            if !admits(server.password.as_deref(), request.headers()) {
+                let mut refusal = plain(StatusCode::UNAUTHORIZED, "A password is needed");
+                let how = header::HeaderValue::from_static("Basic realm=\"floon\"");
+                refusal.headers_mut().insert(header::WWW_AUTHENTICATE, how);
+                return refusal;
+            }
+            blocking(move || match page::all(&server.numbers, Day::today()) {
+                Ok(page) => with_type(page, "text/html; charset=utf-8", "no-store"),
+                Err(err) => broken(&err),
+            })
+            .await
+        }
+        _ => plain(StatusCode::NOT_FOUND, "Nothing here"),
+    }
+}
+
+async fn blocking(work: impl FnOnce() -> Answer + Send + 'static) -> Answer {
+    tokio::task::spawn_blocking(work)
+        .await
+        .unwrap_or_else(|_| plain(StatusCode::INTERNAL_SERVER_ERROR, "Something went wrong"))
+}
+
+/// Adds a report to the sums of today. What is unknown in it, from a newer
+/// app or made up, is left out.
+fn take(server: &Server, body: &[u8]) -> Answer {
+    let report = match serde_json::from_slice::<Report>(body) {
+        Ok(report) if report.is_right() => report,
+        _ => return plain(StatusCode::BAD_REQUEST, "Not a report"),
+    };
+    let mut events: Vec<Event> = Vec::new();
+    for event in report.events.iter().filter(|event| event.is_right()) {
+        if event.name == EventName::PluginInstalled {
+            match server.listed.has(event.value.as_deref().unwrap_or_default()) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                // The app sends the report again later.
+                Err(err) => {
+                    tracing::warn!(%err, "the plugin list cannot be read");
+                    return plain(StatusCode::SERVICE_UNAVAILABLE, "Try again later");
+                }
+            }
+        }
+        events.push(event.clone());
+    }
+    match server.numbers.add(Day::today(), &report, &events) {
+        Ok(()) => plain(StatusCode::NO_CONTENT, ""),
+        Err(err) => broken(&err),
+    }
+}
+
+fn installs(server: &Server) -> Answer {
+    let json = server.numbers.installs().map(|installs| serde_json::to_string(&installs));
+    match json {
+        Ok(Ok(json)) => {
+            let mut answer = with_type(json, "application/json", "public, max-age=600");
+            let all = header::HeaderValue::from_static("*");
+            answer.headers_mut().insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, all);
+            answer
+        }
+        Ok(Err(err)) => broken(&err),
+        Err(err) => broken(&err),
+    }
+}
+
+/// Who sent it, to limit how much one sends.
+fn sender(headers: &HeaderMap, address: SocketAddr, behind_proxy: bool) -> IpAddr {
+    let forwarded = || {
+        let value = headers.get("x-forwarded-for")?.to_str().ok()?;
+        value.rsplit(',').next()?.trim().parse().ok()
+    };
+    behind_proxy.then(forwarded).flatten().unwrap_or(address.ip())
+}
+
+/// Whether the password is there and right; any name goes with it.
+fn admits(password: Option<&str>, headers: &HeaderMap) -> bool {
+    let given = || {
+        let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+        let pair = BASE64_STANDARD.decode(value.strip_prefix("Basic ")?).ok()?;
+        String::from_utf8(pair).ok()?.split_once(':').map(|(_, given)| given.to_owned())
+    };
+    // Hashed, how long comparing takes says nothing about the password.
+    let same = |a: &str, b: &str| Sha256::digest(a) == Sha256::digest(b);
+    password.is_some_and(|password| given().is_some_and(|given| same(&given, password)))
+}
+
+fn plain(status: StatusCode, text: &'static str) -> Answer {
+    let mut answer = with_type(text.to_owned(), "text/plain; charset=utf-8", "no-store");
+    *answer.status_mut() = status;
+    answer
+}
+
+fn broken(err: &dyn std::error::Error) -> Answer {
+    tracing::error!(%err, "the numbers cannot be used");
+    plain(StatusCode::INTERNAL_SERVER_ERROR, "Something went wrong")
+}
+
+fn with_type(body: String, kind: &'static str, cache: &'static str) -> Answer {
+    let mut answer = Response::new(Full::new(Bytes::from(body)));
+    let headers = answer.headers_mut();
+    headers.insert(header::CONTENT_TYPE, header::HeaderValue::from_static(kind));
+    headers.insert(header::CACHE_CONTROL, header::HeaderValue::from_static(cache));
+    answer
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn server() -> Arc<Server> {
+        Arc::new(Server {
+            numbers: crate::numbers::empty(),
+            // Nothing listens there.
+            listed: Listed::new("http://127.0.0.1:1/".into()),
+            limits: Limits::default(),
+            behind_proxy: true,
+            password: Some("right".into()),
+        })
+    }
+
+    async fn ask(
+        server: &Arc<Server>,
+        method: Method,
+        path: &str,
+        head: (&'static str, &str),
+        body: &str,
+    ) -> (StatusCode, String) {
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(head.0, head.1)
+            .body(Full::new(Bytes::from(body.to_owned())))
+            .unwrap();
+        let from = "127.0.0.1:5000".parse().unwrap();
+        let answer = answer(request, Arc::clone(server), from).await;
+        let status = answer.status();
+        let body = answer.into_body().collect().await.unwrap().to_bytes();
+        (status, String::from_utf8(body.to_vec()).unwrap())
+    }
+
+    const HEAD: (&str, &str) = ("x-forwarded-for", "192.0.2.1");
+
+    #[tokio::test]
+    async fn a_report_counts_and_everyone_sees_the_installs_alone() {
+        let server = server();
+        let report = r#"{"app":"terminal","version":"0.7.0","os":"linux","events":[
+            {"name":"installed"},{"name":"opened","value":"day"},{"name":"made.up","value":"x"}]}"#;
+        let (status, _) = ask(&server, Method::POST, REPORT_PATH, HEAD, report).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (_, installs) = ask(&server, Method::GET, INSTALLS_PATH, HEAD, "").await;
+        assert_eq!(installs, r#"{"apps":{"terminal":1},"plugins":{}}"#);
+        let (status, _) = ask(&server, Method::GET, "/", HEAD, "").await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        let wrong = format!("Basic {}", BASE64_STANDARD.encode("me:wrong"));
+        let (status, _) = ask(&server, Method::GET, "/", ("authorization", &wrong), "").await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        let right = format!("Basic {}", BASE64_STANDARD.encode("me:right"));
+        let (status, page) = ask(&server, Method::GET, "/", ("authorization", &right), "").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(page.contains("<td>Today</td><td>1</td>"), "{page}");
+    }
+
+    #[tokio::test]
+    async fn what_is_no_report_is_refused_and_an_unknown_plugin_waits_for_the_list() {
+        let server = server();
+        for wrong in ["", "{}", r#"{"app":"x","version":"1.0.0","os":"linux","events":[]}"#] {
+            let (status, _) = ask(&server, Method::POST, REPORT_PATH, HEAD, wrong).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{wrong}");
+        }
+        let large = " ".repeat(MOST_BYTES + 1);
+        let (status, _) = ask(&server, Method::POST, REPORT_PATH, HEAD, &large).await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+        let plugin = r#"{"app":"terminal","version":"0.7.0","os":"linux","events":[
+            {"name":"plugin.installed","value":"notes"}]}"#;
+        let (status, _) = ask(&server, Method::POST, REPORT_PATH, HEAD, plugin).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn one_address_cannot_send_without_end() {
+        let server = server();
+        let report = r#"{"app":"terminal","version":"0.7.0","os":"linux","events":[]}"#;
+        let mut last = StatusCode::OK;
+        for _ in 0..100 {
+            last = ask(&server, Method::POST, REPORT_PATH, HEAD, report).await.0;
+        }
+        assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
+    }
+}
