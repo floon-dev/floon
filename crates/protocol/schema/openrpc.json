@@ -8346,6 +8346,7 @@
           "appearance",
           "databases",
           "files",
+          "games",
           "git",
           "notifications",
           "productivity",
@@ -14606,7 +14607,7 @@
       "name": "MIT"
     },
     "title": "floon",
-    "version": "3.11.0"
+    "version": "3.12.0"
   },
   "methods": [
     {

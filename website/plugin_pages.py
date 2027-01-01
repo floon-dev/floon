@@ -46,6 +46,7 @@ CATEGORIES = {
     "testing": ("Testing", "Plugins that run your tests, and do something with what fails."),
     "databases": ("Databases", "Plugins for what is in your databases, and how they do."),
     "files": ("Files", "Plugins that look through a project's files, so that you need not."),
+    "games": ("Games", "Games to play in floon while your agents work."),
     "appearance": ("Appearance", "Plugins for how things look, in floon and around it."),
     "other": ("Other", "Plugins that fit nowhere else."),
 }

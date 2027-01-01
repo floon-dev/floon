@@ -788,7 +788,8 @@ default = "main"
   first stands for the plugin, and one shows it
   [from close by](#its-icon-and-pictures), for phones.
 - **`categories`:** up to 3 of `agents`, `appearance`, `databases`, `files`,
-  `git`, `notifications`, `productivity`, `services`, `testing`, `other`.
+  `games`, `git`, `notifications`, `productivity`, `services`, `testing`,
+  `other`. The first is shown with the plugin.
 - A `README.md` beside it says more, and `og-image.png` is what
   [links to its page](#its-picture-for-links) show.
 

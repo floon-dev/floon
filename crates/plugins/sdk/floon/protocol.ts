@@ -3931,7 +3931,7 @@ export type PluginBlock = {
 };
 
 /** What a plugin is for, to find it by. */
-export type PluginCategory = "agents" | "appearance" | "databases" | "files" | "git" | "notifications" | "productivity" | "services" | "testing" | "other";
+export type PluginCategory = "agents" | "appearance" | "databases" | "files" | "games" | "git" | "notifications" | "productivity" | "services" | "testing" | "other";
 
 /** A row of a table. */
 export type PluginCells = {
