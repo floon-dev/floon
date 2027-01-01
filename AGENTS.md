@@ -13,6 +13,7 @@ Read before a larger change:
 | Commands, events, rights | `docs/develop/protocol.md` |
 | A feature with a page in `docs/design/` | that page: how it works, and why that way |
 | The end-to-end tests | `tests/e2e/README.md` |
+| A release and its notes | `docs/develop/release-notes.md` |
 
 The Android app is a repository of its own, `floon-mobile`, checked out
 next to this one.
@@ -172,3 +173,6 @@ how, `.claude/skills/update-pictures/SKILL.md` in which order.
 - A release is the version in `Cargo.toml`, committed to `main` with CI
   green on Linux and macOS, and then its tag `vX.Y.Z`: GitHub builds and
   publishes it.
+- Every release gets written notes, never only the list of commits: they are
+  what floon.dev/changelog shows. `docs/develop/release-notes.md` says how.
+  Show them to the user before the tag.

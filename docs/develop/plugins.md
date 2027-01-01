@@ -913,7 +913,7 @@ for each plugin, which floon writes.
    | Needed | For |
    |---|---|
    | `name` | The page's title and heading, with "plugin for floon" added |
-   | `description`, 40 to 160 characters | Search results and links. One sentence on what it does for the user, with the words they would search for |
+   | `description`, 40 to 160 characters | Search results and links. One sentence on what it does for the user, with the words they would search for. It also announces the plugin on floon.dev/changelog |
    | `author`, `license` | The page's details |
    | `icon`, and `images`: the whole window, and the plugin from close by | [How to make them](#its-icon-and-pictures) |
    | `og-image.png` | [The picture that links to it show](#its-picture-for-links) |

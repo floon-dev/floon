@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Prints the release notes of a version tag: the commits since the tag
 # before it. Used by the release workflow; needs the full history and tags.
+# They stand in until they are replaced by written ones, and the website's
+# changelog knows them by "## Changes": see docs/develop/release-notes.md.
 #
 #   scripts/release-notes.sh v0.2.0
 set -euo pipefail
