@@ -39,6 +39,8 @@
 
   [[?featured]]
   <section class="mx-auto max-w-[1200px] px-6 pt-10 [[?listed]]pb-8[[/listed]][[?all_large]]pb-20 max-[600px]:pb-14[[/all_large]] max-[600px]:px-3.5 max-[600px]:pt-6" aria-labelledby="featured-title" data-aside>
+    <!-- They choose among all, the large ones too. -->
+    [[?chosen_first]]<div class="mb-9 max-[600px]:mb-6">{{plugins chips}}</div>[[/chosen_first]]
     <h2 class="px-1 font-round text-[34px] leading-[1.1] font-[560] tracking-[-0.032em] max-[600px]:text-[28px]" id="featured-title">[[starting]]</h2>
     <div class="mt-6 grid grid-cols-2 gap-5 max-[800px]:grid-cols-1 max-[600px]:gap-4">
       [[*picked]]
@@ -96,9 +98,7 @@
   <section class="mx-auto max-w-[1200px] px-6 pt-10 pb-20 max-[600px]:px-3.5 max-[600px]:pt-7 max-[600px]:pb-14" aria-labelledby="all-title" id="all">
     <h2 class="px-1 font-round text-[34px] leading-[1.1] font-[560] tracking-[-0.032em] max-[600px]:text-[28px]" id="all-title" aria-live="polite" data-heading>[[heading]]</h2>
     [[?chosen]]
-    <nav class="scrollbar-none mt-5 -mb-2 flex flex-wrap gap-1.5 py-2 max-[800px]:-mx-3.5 max-[800px]:flex-nowrap max-[800px]:overflow-x-auto max-[800px]:px-3.5" aria-label="Categories" data-aside>
-      [[*chips]][[?here]]<span class="flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-ink px-4 text-[15.5px] font-medium text-white" aria-current="page">[[name]]<span class="text-[14px] text-white/60">[[count]]</span></span>[[/here]][[?away]]<a class="flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-card px-4 text-[15.5px] font-medium text-body shadow-[0_0_0_1px_rgba(60,30,16,0.08),0_1px_2px_rgba(60,30,16,0.05)] transition-[color,box-shadow] hover:text-ink hover:shadow-[0_0_0_1px_rgba(60,30,16,0.16),0_4px_10px_-4px_rgba(60,30,16,0.25)]" href="[[href]]">[[name]]<span class="text-[14px] text-muted">[[count]]</span></a>[[/away]][[/chips]]
-    </nav>
+    <div class="mt-5 -mb-2">{{plugins chips}}</div>
     [[/chosen]]
     <ul class="mt-7 grid grid-cols-3 gap-5 max-[1000px]:grid-cols-2 max-[640px]:grid-cols-1 max-[600px]:gap-4" data-cards>
 [[*cards]]{{plugins card}}[[/cards]]

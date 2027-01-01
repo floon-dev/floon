@@ -136,8 +136,8 @@
       radial-gradient(70% 70% at 0% 100%, rgb(255 150 116 / 0.5), transparent 70%),
       linear-gradient(180deg, var(--color-ground) 0%, #FDEBDD 34%, #FFD2BC 68%, #FFB99C 100%);
   }
-  /* The page of plugins opens under a clear sky, and each category has a
-     light of its own out of the same day. */
+  /* The page of plugins opens under a clear sky, and the plugins take
+     turns with lights out of the same day. */
   .sky-day {
     background:
       radial-gradient(56% 50% at 74% 44%, rgb(255 255 255 / 0.75), transparent 70%),

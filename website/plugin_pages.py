@@ -36,19 +36,23 @@ CLOSE = 1.2
 # Fewer need no search.
 SEARCHED_FROM = 5
 
-# By id as in a manifest: its name, its light, and what its page says.
+# By id as in a manifest: its name, and what its page says.
 CATEGORIES = {
-    "agents": ("Agents", "sky-amber", "Plugins that work with your coding agents: hand them tasks, check their work, see what they use."),
-    "git": ("Git", "sky-noon", "Plugins for git and what is around it: pull requests, checks, branches and commits."),
-    "notifications": ("Notifications", "sky-glow", "Plugins that tell you when an agent needs you or is done, wherever you are."),
-    "productivity": ("Productivity", "sky-mist", "Plugins for what is to be done, and for getting it done."),
-    "services": ("Services", "sky-dusk", "Plugins that bring the services you use into floon."),
-    "testing": ("Testing", "sky-mist", "Plugins that run your tests, and do something with what fails."),
-    "databases": ("Databases", "sky-noon", "Plugins for what is in your databases, and how they do."),
-    "files": ("Files", "sky-morning", "Plugins that look through a project's files, so that you need not."),
-    "appearance": ("Appearance", "sky-rose", "Plugins for how things look, in floon and around it."),
-    "other": ("Other", "sky-morning", "Plugins that fit nowhere else."),
+    "agents": ("Agents", "Plugins that work with your coding agents: hand them tasks, check their work, see what they use."),
+    "git": ("Git", "Plugins for git and what is around it: pull requests, checks, branches and commits."),
+    "notifications": ("Notifications", "Plugins that tell you when an agent needs you or is done, wherever you are."),
+    "productivity": ("Productivity", "Plugins for what is to be done, and for getting it done."),
+    "services": ("Services", "Plugins that bring the services you use into floon."),
+    "testing": ("Testing", "Plugins that run your tests, and do something with what fails."),
+    "databases": ("Databases", "Plugins for what is in your databases, and how they do."),
+    "files": ("Files", "Plugins that look through a project's files, so that you need not."),
+    "appearance": ("Appearance", "Plugins for how things look, in floon and around it."),
+    "other": ("Other", "Plugins that fit nowhere else."),
 }
+# The light behind a plugin, out of the same day. They take turns in the order
+# the plugins came to the list, so each keeps its own and a row is not all alike.
+SKIES = ("sky-noon", "sky-dusk", "sky-mist", "sky-rose", "sky-amber", "sky-morning")
+
 ADDS = {
     "panel": ("A panel", "Beside Files, Git and Database"),
     "page": ("A page", "In a tab of its own"),
@@ -83,14 +87,14 @@ def closer(plugin):
 
 def for_card(plugin):
     """What a card shows of `plugin`, and the search has."""
-    name, sky, _ = CATEGORIES.get(plugin["categories"][0], CATEGORIES["other"])
+    name, _ = CATEGORIES.get(plugin["categories"][0], CATEGORIES["other"])
     return {
         "id": plugin["id"],
         "name": plugin["name"],
         "description": plugin["description"],
         "author": plugin["author"],
         "category": name,
-        "sky": sky,
+        "sky": plugin["sky"],
         "official": plugin["official"],
         "icon": f"/plugins/{plugin['id']}/{plugin['icon']}" if plugin["icon"] else "",
         "letter": "" if plugin["icon"] else plugin["name"][0].upper(),
@@ -196,6 +200,8 @@ def write(expand, framed):
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(text)
 
+    for at, plugin in enumerate(sorted(plugins, key=lambda one: (one["added"], one["id"]))):
+        plugin["sky"] = SKIES[at % len(SKIES)]
     by_id = {plugin["id"]: plugin for plugin in plugins}
     in_category = {
         key: found for key in CATEGORIES if (found := [plugin for plugin in plugins if key in plugin["categories"]])
@@ -209,6 +215,9 @@ def write(expand, framed):
     all_large = few and all(plugin["images"] for plugin in plugins)
     if all_large:
         picked = plugins
+    # A single one would look like an advertisement.
+    shows_picked = len(picked) >= 2
+    beside = [plugin for plugin in plugins if not shows_picked or plugin not in picked]
     # Two in a row are small ones.
     large = {1: 1, 2: 2, 3: 1, 4: 2}.get(len(picked), 0)
     hanging = ([by_id[one] for one in featured if one in by_id] + [plugin for plugin in plugins if plugin["id"] not in featured])
@@ -223,9 +232,10 @@ def write(expand, framed):
 
     def lists(key, found, path):
         pages = max(1, -(-len(found) // PER_PAGE))
-        name, _, says = CATEGORIES.get(key, ("", "", ""))
+        name, says = CATEGORIES.get(key, ("", ""))
         for page in range(1, pages + 1):
             first = key is None and page == 1
+            starts = first and shows_picked
             here = path if page == 1 else f"{path}page/{page}/"
             title = f"{name} plugins" if key else "Plugins"
             chips = [{"name": "All", "href": "/plugins/", "count": len(plugins), "here": key is None, "away": key is not None}]
@@ -247,10 +257,11 @@ def write(expand, framed):
                 "none": not plugins,
                 "searched": len(plugins) >= SEARCHED_FROM,
                 "chips": chips,
-                "chosen": len(in_category) > 1 and not few,
-                "heading": f"Page {page} of {pages}" if page > 1 else ("All plugins" if key is None else f"{len(found)} {'plugin' if len(found) == 1 else 'plugins'}"),
+                "chosen": len(in_category) > 1 and not few and not starts,
+                "chosen_first": len(in_category) > 1 and not few and starts,
+                "heading": f"Page {page} of {pages}" if page > 1 else (("More plugins" if starts else "All plugins") if key is None else f"{len(found)} {'plugin' if len(found) == 1 else 'plugins'}"),
                 "cards": [{**for_card(plugin), "delay": at % 3 * 70} for at, plugin in enumerate(shown)],
-                "featured": first and (len(picked) == 3 or all_large),
+                "featured": starts or (first and all_large),
                 "all_large": all_large,
                 "starting": "Available now" if all_large else "Good to start with",
                 "picked": [
@@ -271,13 +282,14 @@ def write(expand, framed):
                 None: ("Plugins for floon · Make floon yours", "Have everything you work with right beside your coding agents. Find a plugin for floon, see what it may do, and add it with one command."),
             }.get(key, (f"{name} plugins for floon", f"{says} Each is added with one command, and does only what you allow."))
             more = f" · Page {page}" if page > 1 else ""
+            before = (page - 1) * PER_PAGE + (len(picked) if key is None and shows_picked and page > 1 else 0)
             steps = [("floon", "/"), ("Plugins", "/plugins/")] + ([(name, path)] if key else [])
             items = {
                 "@context": "https://schema.org",
                 "@type": "ItemList",
                 "itemListElement": [
-                    {"@type": "ListItem", "position": (page - 1) * PER_PAGE + at, "name": plugin["name"], "url": f"{SITE}/plugins/{plugin['id']}/"}
-                    for at, plugin in enumerate(shown, 1)
+                    {"@type": "ListItem", "position": before + at, "name": plugin["name"], "url": f"{SITE}/plugins/{plugin['id']}/"}
+                    for at, plugin in enumerate((picked if starts else []) + shown, 1)
                 ],
             }
             facts = {
@@ -291,7 +303,7 @@ def write(expand, framed):
             if page == 1 and facts["index"]:
                 known.append((facts["path"], max((plugin["updated"] for plugin in found), default=newest)))
 
-    lists(None, plugins, "/plugins/")
+    lists(None, beside, "/plugins/")
     for key, found in in_category.items():
         lists(key, found, f"/plugins/category/{key}/")
 
