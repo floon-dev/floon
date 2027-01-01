@@ -4,6 +4,7 @@
 
 <p align="center">
   <a href="https://floon.dev">Website</a> ·
+  <a href="https://floon.dev/docs/">Docs</a> ·
   <a href="https://github.com/floon-dev/floon/releases">Releases</a> ·
   Linux and macOS · MIT licensed
 </p>
@@ -37,8 +38,8 @@ Antigravity and OpenCode.
 curl -fsSL https://floon.dev/install | bash
 ```
 
-Then run `floon`. It keeps itself up to date, and `floon config schema`
-lists every option.
+Then run `floon`. It keeps itself up to date. What to do next is in
+[Get started](https://floon.dev/docs/get-started).
 
 ## Without a window
 
@@ -52,8 +53,8 @@ floon                   # open its window; closing it leaves everything running
 
 ## Documentation
 
-How floon works, its protocol for other interfaces, and what comes next:
-[docs](docs/README.md).
+How to use floon: [floon.dev/docs](https://floon.dev/docs/). How it works inside,
+its protocol for other interfaces, and what comes next: [docs](docs/README.md).
 
 ## Build from source
 

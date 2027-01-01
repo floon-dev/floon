@@ -7,6 +7,8 @@
     keys.py click 12 5 right        ... with the right button
     keys.py click 12 5 double       ... twice
     keys.py drag 30 10 40 10        presses at the first cell, lets go at the second
+    keys.py press 30 10 , pull 40 12 , release 40 12
+                                    a drag in steps, to be looked at between
     keys.py move 12 5               moves the pointer there
     keys.py wheel 12 5 down 3       turns the wheel over a cell
     keys.py wait 1.5                waits
@@ -31,7 +33,8 @@ KEYS = {
     "del": "\x1b[3~", "f2": "\x1bOQ", "f4": "\x1bOS", "f7": "\x1b[18~",
     "alt+enter": "\x1b\r", "ctrl+space": "\x00",
     "alt+up": "\x1b[1;3A", "alt+down": "\x1b[1;3B", "alt+right": "\x1b[1;3C", "alt+left": "\x1b[1;3D",
-    "ctrl+shift+up": "\x1b[1;6A", "ctrl+shift+right": "\x1b[1;6C", "ctrl+shift+left": "\x1b[1;6D",
+    "ctrl+shift+up": "\x1b[1;6A", "ctrl+shift+right": "\x1b[1;6C", "ctrl+shift+left": "\x1b[1;6D", "ctrl+shift+down": "\x1b[1;6B",
+    "ctrl+up": "\x1b[1;5A", "ctrl+down": "\x1b[1;5B",
 }
 
 
@@ -86,6 +89,12 @@ def run(command):
         for step in range(1, steps + 1):
             mouse(32, c1 + (c2 - c1) * step // steps, r1 + (r2 - r1) * step // steps)
         mouse(0, c2, r2, press=False)
+    elif verb == "press":
+        mouse(0, int(rest[0]), int(rest[1]))
+    elif verb == "pull":
+        mouse(32, int(rest[0]), int(rest[1]))
+    elif verb == "release":
+        mouse(0, int(rest[0]), int(rest[1]), press=False)
     elif verb == "move":
         mouse(35, int(rest[0]), int(rest[1]))
     elif verb == "wheel":

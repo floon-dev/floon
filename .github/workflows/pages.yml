@@ -7,7 +7,7 @@ name: Pages
 on:
   push:
     branches: [main]
-    paths: [install.sh, website/**, mise.toml, .github/workflows/pages.yml]
+    paths: [install.sh, website/**, docs/guide/**, mise.toml, .github/workflows/pages.yml]
   workflow_dispatch:
   schedule:
     - cron: "13,43 * * * *"
@@ -83,7 +83,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/python"
           "$RUNNER_TEMP/python/bin/pip" install --quiet pillow==12.1.1 markdown-it-py==3.0.0
           PLUGINS="$PWD/plugin-list" "$RUNNER_TEMP/python/bin/python" website/build.py
-          cp -r website/*.html website/plugins website/favicon.svg website/favicon.ico website/apple-touch-icon.png \
+          cp -r website/*.html website/plugins website/docs website/favicon.svg website/favicon.ico website/apple-touch-icon.png \
             website/robots.txt website/sitemap.xml website/llms.txt website/releases.txt website/fonts website/img site/
           tailwindcss -i website/src/site.css -o site/styles.css --minify
           cp install.sh site/install

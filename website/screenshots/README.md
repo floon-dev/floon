@@ -14,7 +14,7 @@ emulator, and `floon-mobile` beside this repository. The plugins lie in
 
     sets/website.sh                # and the other sets, see below
     ./crop.py --keep hero-now share git-history database-console \
-      workspace-small q-ctt devices picker5
+      workspace-small q-ctt devices splits picker5
     ./crop.py --sheet              # cuts website/img, and a sheet to check
     ./keep-plugin.sh github-actions logbook prompt-history notes high-floon
     ./og.sh; ./readme.sh; ./readme.sh ../../../floon-mobile
@@ -35,7 +35,7 @@ serve on port 3001.
 
 | Set | Shows | Window | Taken |
 |---|---|---|---|
-| `website` | shop, api, docs, dotfiles: two agents work, one asks | 160×45, 110×42, 95×45 | `hero-now`, `share`, `git-history`, `database-console`, `workspace-small`, `q-ctt`, `devices`, `picker5` |
+| `website` | shop, api, docs, dotfiles: two agents work, one asks | 160×45, 110×42, 76×28, 95×45 | `hero-now`, `share`, `git-history`, `database-console`, `workspace-small`, `q-ctt`, `devices`, `splits`, `picker5` |
 | `github-actions` | a commit whose tests failed, invented runs | 160×40 | `window` |
 | `logbook` | an invented month of ten tasks | 144×36, 110×53 | `window`, `search`, `task` |
 | `prompt-history` | a session of three days in the shop | 156×39 | `window`, `step`, `search` |

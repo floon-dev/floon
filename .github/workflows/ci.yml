@@ -37,6 +37,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: scripts/check-layers.sh
+      # The guide names only what is there: links, shortcuts, commands, settings, buttons.
+      - run: python3 website/docs_pages.py
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
       # What limits plugins on Linux; Ubuntu lets no program use it at first.

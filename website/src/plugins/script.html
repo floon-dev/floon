@@ -164,7 +164,10 @@ if (form) {
   field.addEventListener('input', () => { shown = step; draw(); });
   field.addEventListener('keydown', (event) => { if (event.key === 'Escape' && field.value) { event.preventDefault(); form.reset(); } });
   addEventListener('keydown', (event) => {
-    if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || sheet.open || event.target.closest?.('input, textarea')) return;
+    // The same keys as in the docs.
+    const control = event.ctrlKey || event.metaKey;
+    const slash = event.key === '/' && !control && !event.altKey && !event.target.closest?.('input, textarea');
+    if (sheet.open || !(slash || (control && event.key.toLowerCase() === 'k'))) return;
     event.preventDefault();
     field.focus();
   });

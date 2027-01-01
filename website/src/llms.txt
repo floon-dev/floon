@@ -10,6 +10,12 @@ Install:
 
 [floon.dev/download](https://floon.dev/download) has it all in one place: this command, the Android app, and the files of each release. The script downloads the build for your system, verifies its SHA-256 checksum and installs to `~/.local/bin`, without sudo. Then run `floon`. It keeps itself up to date; `floon update` does it by hand. What each release brought is at [floon.dev/changelog](https://floon.dev/changelog).
 
+## Docs
+
+Each page as plain text. Read the one you need:
+
+{{docs}}
+
 ## Agents
 
 - State: every agent is working, needs you or done. The state shows on its tab and in the projects panel; the top bar counts who works and who needs you. The agents report their state to floon themselves.
@@ -54,7 +60,8 @@ Install:
 
 - [Website](https://floon.dev/): what floon does, with screenshots
 - [Source code](https://github.com/floon-dev/floon): the repository on GitHub
-- [README](https://github.com/floon-dev/floon/blob/main/README.md): install, configuration and building from source
+- [README](https://github.com/floon-dev/floon/blob/main/README.md): install and building from source
+- [Docs](https://floon.dev/docs/): how to use floon, all shortcuts, settings and commands
 - [Plugins](https://floon.dev/plugins/): the published plugins, each with a page of its own
 - [Phone app](https://github.com/floon-dev/floon-mobile): the app's repository and its releases
 - [Install script](https://floon.dev/install.txt): the script the install command runs

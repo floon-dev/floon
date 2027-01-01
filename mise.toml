@@ -19,6 +19,10 @@ trap 'kill $!' EXIT
 python3 website/dev.py
 """
 
+[tasks.guide]
+description = "Writes the pages of the guide that list floon's shortcuts, settings and commands (docs/guide), after a change of them"
+run = "FLOON_WRITE_GUIDE=1 cargo test -p config -p tui -p cli the_guide_lists"
+
 [tasks.protocol-schema]
 description = "Writes the protocol's description (crates/protocol/schema/openrpc.json) and its reference in the docs, and the types plugins get, after a change of the protocol"
 run = "FLOON_WRITE_SCHEMA=1 cargo test -p protocol --test reference && FLOON_WRITE_SCHEMA=1 cargo test -p plugins --test types"

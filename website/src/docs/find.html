@@ -1,0 +1,143 @@
+<dialog class="docs-search" aria-label="Search the docs" data-search>
+  <form method="dialog" role="search">
+    <label><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg><input type="search" placeholder="Search the docs" aria-label="Search the docs" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" role="combobox" aria-expanded="true" aria-controls="docs-found" aria-autocomplete="list"><button type="submit" aria-label="Close the search">Esc</button></label>
+    <div id="docs-found" role="listbox" aria-label="Found" data-found></div>
+  </form>
+</dialog>
+<script>
+{
+const dialog = document.querySelector('[data-search]');
+const field = dialog.querySelector('input');
+const found = dialog.querySelector('[data-found]');
+
+let parts;
+const simple = (text) => text.toLowerCase().replaceAll('’', "'").replaceAll('+', ' ');
+// Words in a page's name count most, then those in a heading. Every word
+// has to be there; the last one may still be half typed.
+// Together as they were typed they count as well: "alt n".
+const rank = (part, words) => {
+  const all = words.join(' ');
+  let sum = words.length > 1 ? ['heading', 'text'].filter((where) => ` ${part.low[where]} `.includes(` ${all} `)).length * 12 : 0;
+  for (const word of words) {
+    // A single letter is a key, not the start of a word.
+    const at = (text) => { if (word.length === 1) return ` ${text} `.includes(` ${word} `) ? 2 : 0; const where = text.indexOf(word); return where < 0 ? 0 : where === 0 || !/[a-z0-9]/.test(text[where - 1]) ? 2 : 1; };
+    const points = at(part.low.page) * 6 + at(part.low.heading) * 9 + at(part.low.text);
+    if (!points) return 0;
+    sum += points;
+  }
+  return sum + (part.heading ? 0 : 1);
+};
+const marked = (text, words) => {
+  const box = document.createElement('span');
+  const pattern = words.length ? new RegExp(`(${words.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replaceAll("'", "['’]")).join('|')})`, 'gi') : null;
+  for (const [index, piece] of (pattern ? text.split(pattern) : [text]).entries()) {
+    if (index % 2) { const mark = document.createElement('mark'); mark.textContent = piece; box.append(mark); } else box.append(piece);
+  }
+  return box;
+};
+const around = (text, words) => {
+  const low = simple(text);
+  const until = (end) => text.length <= end ? text.length : Math.max(text.lastIndexOf(' ', end), 0);
+  const cut = (from, end) => `${text.slice(from, until(end))}${text.length > end ? '…' : ''}`;
+  const at = Math.max(0, Math.min(...words.map((word) => low.indexOf(word)).filter((where) => where >= 0), Infinity));
+  if (at === Infinity || at < 50) return cut(0, 150);
+  return `…${cut(text.indexOf(' ', at - 40) + 1, at + 110)}`;
+};
+const choose = (link) => {
+  for (const other of found.querySelectorAll('a')) other.setAttribute('aria-selected', other === link);
+  link?.scrollIntoView({ block: 'nearest' });
+  if (link) field.setAttribute('aria-activedescendant', link.id); else field.removeAttribute('aria-activedescendant');
+};
+const show = () => {
+  if (!parts) return;
+  const words = simple(field.value).split(/\s+/).filter(Boolean);
+  const hits = words.length
+    ? parts.map((part) => [rank(part, words), part]).filter(([points]) => points).sort((a, b) => b[0] - a[0]).slice(0, 12).map(([, part]) => part)
+    : parts.filter((part) => !part.heading);
+  found.replaceChildren(...hits.map((part, index) => {
+    const link = document.createElement('a');
+    link.href = part.url;
+    link.id = `found-${index}`;
+    link.setAttribute('role', 'option');
+    link.tabIndex = -1;
+    const title = document.createElement('b');
+    title.append(marked(part.heading || part.page, words));
+    if (part.heading) { const page = document.createElement('small'); page.textContent = part.page; title.append(page); }
+    const text = document.createElement('p');
+    text.append(marked(around(part.text, words), words));
+    link.append(title, text);
+    return link;
+  }));
+  if (!hits.length) { const none = document.createElement('p'); none.className = 'docs-none'; none.textContent = 'Nothing found. Try another word.'; found.append(none); }
+  found.scrollTop = 0;
+  choose(found.querySelector('a'));
+};
+const open = async () => {
+  if (dialog.open) return;
+  dialog.showModal();
+  field.select();
+  if (!parts) {
+    try {
+      parts = await (await fetch('/docs/search.json')).json();
+      for (const part of parts) part.low = { page: simple(part.page), heading: simple(part.heading), text: simple(part.text) };
+    } catch { return; }
+  }
+  show();
+};
+for (const button of document.querySelectorAll('[data-find]')) button.addEventListener('click', open);
+addEventListener('keydown', (event) => {
+  const typing = event.target.closest?.('input, textarea');
+  const control = event.ctrlKey || event.metaKey;
+  if ((event.key.toLowerCase() === 'k' && control) || (event.key === '/' && !control && !event.altKey && !typing)) { event.preventDefault(); open(); }
+});
+field.addEventListener('input', show);
+field.addEventListener('keydown', (event) => {
+  const links = [...found.querySelectorAll('a')];
+  const at = links.findIndex((link) => link.getAttribute('aria-selected') === 'true');
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); choose(links[(at + (event.key === 'ArrowDown' ? 1 : links.length - 1)) % links.length]); }
+  if (event.key === 'Enter') { event.preventDefault(); links[at]?.click(); }
+});
+found.addEventListener('pointermove', (event) => { const link = event.target.closest('a'); if (link && link.getAttribute('aria-selected') !== 'true') choose(link); });
+dialog.addEventListener('click', (event) => { if (event.target === dialog || event.target.closest('a')) dialog.close(); });
+
+// The list of pages on narrow screens.
+const pages = document.querySelector('[data-pages]');
+const docs = document.querySelector('[data-docs]');
+const fold = (folded) => { docs.toggleAttribute('data-open', !folded); pages.setAttribute('aria-expanded', !folded); };
+pages?.addEventListener('click', () => fold(docs.hasAttribute('data-open')));
+if (pages) addEventListener('click', (event) => { if (docs.hasAttribute('data-open') && !event.target.closest('.docs-side, .docs-bar')) fold(true); });
+if (pages) addEventListener('keydown', (event) => { if (event.key === 'Escape' && docs.hasAttribute('data-open')) { fold(true); pages.focus(); } });
+
+// The page as plain text, fetched early: a browser only copies right after
+// the click.
+for (const button of document.querySelectorAll('[data-copy-page]')) {
+  const label = button.querySelector('[data-label]');
+  const said = label.textContent;
+  const text = fetch(button.dataset.copyPage).then((answer) => answer.ok ? answer.text() : Promise.reject());
+  text.catch(() => {});
+  let timer;
+  button.addEventListener('click', async () => {
+    try { await copy(await text, label); label.textContent = 'Copied'; } catch { location.href = button.dataset.copyPage; return; }
+    clearTimeout(timer);
+    timer = setTimeout(() => { label.textContent = said; }, 2200);
+  });
+}
+
+// The bead goes to the heading read: the last one above the upper third,
+// and the first one before that. Its line runs from the first to the last.
+const here = document.querySelector('[data-here]');
+if (here) {
+  const links = [...here.querySelectorAll('a')];
+  const heads = links.map((link) => document.getElementById(decodeURIComponent(link.hash.slice(1))));
+  const mark = () => {
+    const at = Math.max(0, heads.findLastIndex((head) => head.getBoundingClientRect().top < innerHeight * 0.3));
+    links.forEach((link, index) => { if (index === at) link.setAttribute('aria-current', 'true'); else link.removeAttribute('aria-current'); });
+    for (const [name, link] of [['--from', links[0]], ['--at', links[at]], ['--to', links.at(-1)]]) here.style.setProperty(name, `${link.offsetTop + link.offsetHeight / 2}px`);
+  };
+  addEventListener('scroll', mark, { passive: true });
+  addEventListener('resize', mark, { passive: true });
+  document.fonts?.ready.then(mark);
+  mark();
+}
+}
+</script>

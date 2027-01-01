@@ -64,6 +64,11 @@
     "height": 342,
     "alt": "The same floon window in two color schemes: the left half dark, the right half light."
   },
+  "splits": {
+    "width": 568,
+    "height": 486,
+    "alt": "A tab in floon with three terminals: the results of the tests, the files of the shop, and below them the dev server. On the right, the panels Files, Database and Git. The Git panel is being dragged: its name floats over the marked place where it will go."
+  },
   "changelog-panels": {
     "width": 366,
     "height": 396,

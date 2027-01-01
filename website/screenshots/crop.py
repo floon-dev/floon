@@ -71,6 +71,9 @@ CUTS = {
     "git-history": ("git-history", 21, 5, 84, 16),
     "search": ("q-ctt", 72, 2, 110, 18),
     "database": ("database-console", 35, 3, 98, 19),
+
+    # The docs: three terminals in one tab, and a panel being dragged.
+    "splits": ("splits", 5, 1, 75, 27),
 }
 
 # name: the screenshots put into the capture before it is cut, the newest
@@ -109,6 +112,8 @@ PHONE = {
 
 # Pictures in website/img that website/art draws: not made here, and kept.
 ART = {"balloon", "lantern", "icon", "cloud-1", "cloud-2", "cloud-bank", "cloud-night"}
+# The changelog's show a release as it was: they are not taken again.
+DATED = "changelog-"
 
 
 def cell_box(column, row):
@@ -185,7 +190,7 @@ def main():
     os.makedirs(RAW, exist_ok=True)
     # A picture that is no longer in the lists must not stay behind.
     for file in os.listdir(OUT):
-        if file.endswith(".webp") and not any(file[:-5] in table for table in (CUTS, SMALL, PHONE, ART)):
+        if file.endswith(".webp") and not file.startswith(DATED) and not any(file[:-5] in table for table in (CUTS, SMALL, PHONE, ART)):
             os.remove(os.path.join(OUT, file))
     made = {}
     for name in CUTS:

@@ -1,0 +1,44 @@
+  <div class="docs" data-docs>
+    <div class="docs-sky" aria-hidden="true"></div>
+
+    <!-- Narrow screens: a bar that opens the list of pages. -->
+    <div class="docs-bar glass">
+      <button type="button" aria-expanded="false" aria-controls="docs-menu" data-pages><span>[[title]]</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+      <button type="button" aria-label="Search the docs" data-find><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg></button>
+    </div>
+
+    <aside class="docs-side" id="docs-menu">
+      <button class="docs-find" type="button" data-find><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg><span>Search</span><kbd aria-hidden="true">/</kbd></button>
+      <nav class="docs-menu" aria-label="Docs">[[!menu]]</nav>
+    </aside>
+
+    <article class="docs-page">
+      <header>
+        <p class="docs-group">[[group]]</p>
+        <h1>[[title]]</h1>
+        <p class="docs-about">[[about]]</p>
+        <!-- For agents: the same page as plain text. -->
+        <div class="docs-tools">
+          <button type="button" data-copy-page="/docs/[[name]].md"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 8.500V7A2.500 2.500 0 0 0 13 4.500H7A2.500 2.500 0 0 0 4.500 7v6A2.500 2.500 0 0 0 7 15.500h1.500"/></svg><span data-label>Copy for your agent</span></button>
+          <a href="/docs/[[name]].md">Markdown</a>
+        </div>
+      </header>
+      <div class="readme docs-text">
+[[!body]]
+      </div>
+      <footer class="docs-end">
+        <nav aria-label="More pages">
+          [[?before]]<a href="[[before_url]]"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6"/></svg><span>Previous<b>[[before_title]]</b></span></a>[[/before]]
+          [[?after]]<a class="is-next" href="[[after_url]]"><span>Next<b>[[after_title]]</b></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a>[[/after]]
+        </nav>
+        <p>Something wrong or missing? <a href="[[edit]]">Change this page on GitHub<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 16 17 7M9.5 7H17v7.5"/></svg></a></p>
+      </footer>
+    </article>
+
+    <!-- The headings along a string; the bead is where you are. -->
+    <aside class="docs-here" aria-label="On this page">
+      [[?on_page]]<h2>On this page</h2>
+      <nav data-here><i aria-hidden="true"></i>[[!on_page]]</nav>[[/on_page]]
+    </aside>
+  </div>
+{{docs find}}

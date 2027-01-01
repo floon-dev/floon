@@ -97,7 +97,47 @@ fn arrows(keys: &KeyConfig) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::{fmt::Write as _, path::Path};
+
     use super::*;
+
+    const PAGE: &str = "../../docs/guide/shortcuts.md";
+
+    const INTRO: &str = "# Shortcuts
+
+<!-- Made from crates/tui/src/views/shortcuts.rs by its test: do not edit. -->
+
+Everything in floon works with the mouse. These keys are faster for what you do
+all day. floon lists them too: click **Shortcuts** in the bar at the bottom.
+
+You can change nearly all of them, or turn them off, under
+[`[keys]` in the settings](settings.md#keys).
+";
+
+    /// The page of the guide. After a change of the list: `mise run guide`.
+    #[test]
+    fn the_guide_lists_them() {
+        let [linux, mac] = [false, true].map(|mac| lines(&KeyConfig::on(mac), &Plugins::default()));
+        let mut page = INTRO.to_owned();
+        for (line, on_mac) in linux.iter().zip(&mac).filter(|(line, _)| !line.is_empty()) {
+            let Some((key, what)) = line.split_once('\t') else {
+                writeln!(page, "\n## {line}\n\n| Shortcut | What it does |\n|---|---|").unwrap();
+                continue;
+            };
+            let mut keys = format!("<kbd>{key}</kbd>");
+            let (on_mac, _) = on_mac.split_once('\t').unwrap();
+            if on_mac != key {
+                write!(keys, " or, on a Mac, <kbd>{on_mac}</kbd>").unwrap();
+            }
+            writeln!(page, "| {keys} | {what} |").unwrap();
+        }
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(PAGE);
+        if std::env::var_os("FLOON_WRITE_GUIDE").is_some() {
+            std::fs::write(&path, &page).unwrap();
+        }
+        let there = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(there == page, "docs/guide/shortcuts.md is out of date: mise run guide");
+    }
 
     #[test]
     fn configured_keys_are_listed_and_turned_off_ones_left_out() {

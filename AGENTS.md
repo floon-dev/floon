@@ -13,6 +13,7 @@ Read before a larger change:
 | Commands, events, rights | `docs/develop/protocol.md` |
 | A feature with a page in `docs/design/` | that page: how it works, and why that way |
 | The end-to-end tests | `tests/e2e/README.md` |
+| What users read: floon.dev/docs | `docs/guide/` |
 | A release and its notes | `docs/develop/release-notes.md` |
 
 The Android app is a repository of its own, `floon-mobile`, checked out
@@ -85,6 +86,7 @@ Before a change is done, as CI runs it:
 ```sh
 cargo fmt --all --check
 scripts/check-layers.sh
+python3 website/docs_pages.py   # the guide
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
@@ -99,6 +101,7 @@ Never edit these by hand. Tests fail when they are out of date.
 | File | Written by |
 |---|---|
 | `crates/protocol/schema/openrpc.json`, `docs/develop/protocol-reference.md`, the types plugins get | `mise run protocol-schema` |
+| `docs/guide/shortcuts.md`, `settings.md` and `commands.md` | `mise run guide` |
 | `crates/protocol/tests/rights.txt` | `FLOON_WRITE_RIGHTS=1 cargo test -p protocol --test rights` |
 
 Read the diff of `rights.txt`: it says who may do what now.
@@ -145,8 +148,18 @@ only sessions your test made.
 
 ## Docs
 
-- `docs/develop/` is for building on floon, `docs/design/` says how a
-  feature works and why, `docs/roadmap.md` lists what is not built yet.
+- `docs/guide/` is for users, and becomes floon.dev/docs. `docs/develop/` is
+  for building on floon, `docs/design/` says how a feature works and why,
+  `docs/roadmap.md` lists what is not built yet.
+- The guide says what someone can do with floon and why, in words that stay
+  true when a dialog changes: no positions, colors, lists of buttons or
+  click-by-click steps, which floon shows itself. Numbers, defaults and
+  options stay in the generated pages. One picture a page at most, taken
+  along with the website's. A small change to the interface should need no
+  change here.
+- `docs/guide/README.md` lists the guide's pages: a new one goes in there, and
+  is then in the menu, the search and `llms.txt`. The shortcuts, commands,
+  settings and names in bold are checked against floon's.
 - A change to what a page describes changes the page, in the same commit.
   Pages describe what is, not how it came to be.
 - Comments say why, or what the code cannot: not what the next line does.

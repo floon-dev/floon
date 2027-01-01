@@ -3,6 +3,8 @@
 mod background;
 mod device;
 mod font;
+#[cfg(test)]
+mod guide;
 mod launcher;
 mod legacy;
 mod logging;

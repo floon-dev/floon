@@ -1,6 +1,6 @@
 #!/bin/bash
 # The website's pictures of floon: the first picture, and those in the cards.
-#   sets/website.sh [hero cards workspace sessions]    all of them without a name
+#   sets/website.sh [hero cards workspace splits sessions]    all of them without a name
 export SET=website; source "$(dirname "$0")/../env.sh"; cd "$SHOTS" || exit 1
 k() { ./keys.py "$@"; }
 session() { python3 -c "import json;print(json.load(open('$STAGE/run/sessions.json'))['$1'])"; }
@@ -50,6 +50,21 @@ workspace() {
   k key esc esc , wait .4 , click 57 42 , wait 1.2; ./shot.py devices --ruler
 }
 
+# Three terminals in one tab, beside three panels, of which one is being
+# dragged. The window is small, and the sidebar with the projects folded: the
+# picture shows most of it.
+splits() {
+  ./prepare.sh || exit 1
+  ./make-state.py splits
+  ./stage.sh start 76 28; sleep 5
+  k click 20 20 , wait .4 , text "npm run dev" , key enter , wait 1.2 \
+    , click 35 6 , wait .4 , text "clear; ls" , key enter , wait .4 \
+    , click 12 6 , wait .4 , text "clear; npm test 2>&1 | grep -v ms | tail -n 7" , key enter , wait 2.5
+  for path in / /cart / /cart /; do curl -s -o /dev/null "http://127.0.0.1:3001$path"; done
+  k press 48 18 , wait .2 , pull 50 17 , pull 54 14 , pull 59 13 , wait .6; ./shot.py splits --ruler
+  k key esc
+}
+
 # The list a new tab begins with.
 sessions() {
   ./prepare.sh 95 45 || exit 1
@@ -57,6 +72,6 @@ sessions() {
 }
 
 case "$1" in
-"") hero; cards; workspace; sessions ;;
+"") hero; cards; workspace; splits; sessions ;;
 *) for part in "$@"; do $part; done ;;
 esac

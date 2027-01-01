@@ -24,6 +24,8 @@ A page starts with a comment that holds its title and description, one
                              here, and takes a }} for part of the last one
     {{version}}              floon's version; in a page only
 
+The docs are made of the guide in docs/guide: see docs_pages.py.
+
 The changelog is filled as plugin_pages.py fills its templates, with what
 releases.py knows.
 """
@@ -49,7 +51,9 @@ SAYS_DEMO = '<p class="fixed bottom-4 left-4 z-[70] rounded-full bg-ink px-4 py-
 
 def sources():
     """Every file a page is built from, for dev.py to watch."""
-    return [SRC / "layout.html", SRC / "images.json", SRC / "llms.txt", *(file for folder in ("pages", "parts", "plugins") for file in sorted((SRC / folder).glob("*.html")))]
+    import docs_pages
+
+    return [*docs_pages.sources(), SRC / "layout.html", SRC / "images.json", SRC / "llms.txt", *(file for folder in ("pages", "parts", "plugins") for file in sorted((SRC / folder).glob("*.html")))]
 
 
 def picture(images, name, classes="", loading="lazy"):
@@ -100,6 +104,7 @@ def framed(content, layout, images, facts):
         "head": ('<meta name="robots" content="noindex">\n' if DEMO or not facts.get("index", True) else "") + facts.get("head", ""),
         "demo": SAYS_DEMO + "\n" if DEMO and facts.get("on") == "plugins" else "",
         "on changelog": ' aria-current="page"' if facts.get("on") == "changelog" else "",
+        "on docs": ' aria-current="page"' if facts.get("on") == "docs" else "",
         "on download": ' aria-current="page"' if facts.get("on") == "download" else "",
         "on plugins": ' aria-current="page"' if facts.get("on") == "plugins" else "",
     }
@@ -151,6 +156,7 @@ def build():
 
 
 def build_all():
+    import docs_pages
     import plugin_pages
     import releases
 
@@ -164,7 +170,9 @@ def build_all():
     (ROOT / "releases.txt").write_text(releases.online())
     listed, named = plugin_pages.write(lambda text: expand(text, images), lambda content, facts: framed(content, layout, images, facts))
     known += listed
-    (ROOT / "llms.txt").write_text((SRC / "llms.txt").read_text().replace("{{plugins}}", named))
+    listed, guide = docs_pages.write(lambda text: expand(text, images), lambda content, facts: framed(content, layout, images, facts), images)
+    known += listed
+    (ROOT / "llms.txt").write_text((SRC / "llms.txt").read_text().replace("{{plugins}}", named).replace("{{docs}}", guide))
     (ROOT / "sitemap.xml").write_text(sitemap(known))
     return known
 

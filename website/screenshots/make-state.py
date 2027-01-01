@@ -75,6 +75,10 @@ def shop(*tabs):
 
 def layout():
     small = "small" in sys.argv  # two shells, for the narrower window
+    if SET == "website" and "splits" in sys.argv:  # three terminals in a tab, beside three panels
+        left, right, below = pane("shop"), pane("shop"), pane("shop")
+        cart = tab("cart", split("vertical", 0.42, split("horizontal", 0.5, left, right), below), [left, right, below])
+        return [shop(cart, single("checkout", "shop"), single("tests", "shop"))], None, 31, [area("files", height=8), area("database", height=8), area("git", height=10)]
     if SET == "website":
         return [
             shop(stacked("discount codes", "shop", 0.5 if small else 0.755, None, None if small else "dev server"), single("checkout", "shop"), single("shell", "shop")),
@@ -129,7 +133,7 @@ def main():
         # Its web app: the app then offers to open it, with a globe.
         projects[0]["preview"] = {"address": "http://localhost:3001", "enabled": True}
     arrangement = {
-        "left": {"areas": [area("projects")], "open": True},
+        "left": {"areas": [area("projects")], "open": left is not None},
         "right": {"areas": areas, "open": right is not None},
     }
     state = {
@@ -141,7 +145,7 @@ def main():
             "focused": {},
             "collapsed": [one["id"] for one in projects if one["name"] == "dotfiles"],
             "sidebars": {
-                "left_width": left,
+                "left_width": left or 28,
                 "right_width": right or 38,
                 "by_project": {one["id"]: arrangement for one in projects},
                 "last": arrangement,

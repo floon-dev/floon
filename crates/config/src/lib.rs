@@ -30,7 +30,7 @@ pub struct Config {
     pub plugins: PluginsConfig,
 }
 
-/// Plugins.
+/// Where floon finds plugins.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct PluginsConfig {
@@ -131,12 +131,15 @@ pub struct KeyConfig {
     /// Splits the active terminal, the new one below, e.g. `"alt+d"`.
     /// Empty disables the shortcut.
     pub split_down: String,
-    /// Move to the split terminal on the left, right, above or below,
-    /// e.g. `"alt+left"`. Where there is none, the key goes to the
-    /// terminal, e.g. to jump between words. Empty disables the shortcut.
+    /// Moves to the split terminal on the left, e.g. `"alt+left"`. Where
+    /// there is none, the key goes to the terminal, e.g. to jump between
+    /// words. Empty disables the shortcut.
     pub focus_left: String,
+    /// The same to the right, e.g. `"alt+right"`.
     pub focus_right: String,
+    /// The same upwards, e.g. `"alt+up"`.
     pub focus_up: String,
+    /// The same downwards, e.g. `"alt+down"`.
     pub focus_down: String,
     /// Scrolls an agent's terminal to your last prompt, to read the answer
     /// from its beginning, e.g. `"ctrl+up"`; pressed again, to the prompt
@@ -155,8 +158,8 @@ pub struct KeyConfig {
     /// Hides both sidebars, or shows them if both are hidden, e.g.
     /// `"ctrl+shift+up"`. Empty disables the shortcut.
     pub toggle_sides: String,
-    /// Hides the projects marked "Hide with shortcut" in their settings, or
-    /// shows them again, e.g. `"ctrl+shift+down"`. Empty disables the
+    /// Hides the projects marked to hide in their settings, or shows them
+    /// again, e.g. `"ctrl+shift+down"`. Empty disables the
     /// shortcut.
     pub hide_projects: String,
     /// Shows or hides the screenshots taken since floon started, to paste
@@ -174,10 +177,16 @@ pub struct KeyConfig {
     pub plugins: BTreeMap<String, String>,
 }
 
-const MACOS: bool = cfg!(target_os = "macos");
-
 impl Default for KeyConfig {
     fn default() -> Self {
+        Self::on(cfg!(target_os = "macos"))
+    }
+}
+
+impl KeyConfig {
+    /// The shortcuts floon has on macOS, or elsewhere.
+    #[must_use]
+    pub fn on(macos: bool) -> Self {
         Self {
             quit: "ctrl+q".into(),
             switch_tab: "ctrl+space".into(),
@@ -190,8 +199,8 @@ impl Default for KeyConfig {
             focus_up: "alt+up".into(),
             focus_down: "alt+down".into(),
             // macOS keeps Ctrl+arrows for itself.
-            previous_prompt: if MACOS { "alt+shift+up" } else { "ctrl+up" }.into(),
-            next_prompt: if MACOS { "alt+shift+down" } else { "ctrl+down" }.into(),
+            previous_prompt: if macos { "alt+shift+up" } else { "ctrl+up" }.into(),
+            next_prompt: if macos { "alt+shift+down" } else { "ctrl+down" }.into(),
             toggle_left: "ctrl+shift+left".into(),
             toggle_right: "ctrl+shift+right".into(),
             toggle_sides: "ctrl+shift+up".into(),

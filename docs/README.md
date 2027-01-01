@@ -4,6 +4,7 @@ What floon is and how to install it is in the [README](../README.md).
 
 | Folder | What it answers | For |
 |---|---|---|
+| [`guide/`](guide/README.md) | How to use floon; the same as [floon.dev/docs](https://floon.dev/docs/) | Everyone who uses floon, and their agents |
 | [`develop/`](develop) | How to build on floon and work on it | Plugins, interfaces; people and agents changing floon |
 | [`design/`](design) | How a feature works, and why that way | Whoever changes it, or wants to check what floon does with their data |
 | [`roadmap.md`](roadmap.md) | What is not built yet | Everyone |
