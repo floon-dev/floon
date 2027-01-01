@@ -24,8 +24,6 @@ CACHE = ROOT / ".cache" / "releases"
 FRESH = 600
 REPOSITORIES = {"terminal": "floon-dev/floon", "android": "floon-dev/floon-mobile"}
 NAMES = {"terminal": "floon", "android": "Android app"}
-# Notes from before were lists of commits.
-FIRST = (0, 2, 0)
 # The releases with a picture: its name in images.json.
 PICTURES = {"v0.6.5": "changelog-colors", "v0.6.0": "changelog-panels", "app-0.2.4": "changelog-session"}
 DEVELOPERS = r"(For plugins|Making plugins|For apps)"
@@ -93,7 +91,7 @@ def said_notes(body, tag):
 def released(kind):
     for one in answered(REPOSITORIES[kind]):
         number = one["tag_name"].removeprefix("v")
-        if not re.fullmatch(r"\d+\.\d+\.\d+", number) or tuple(map(int, number.split("."))) < FIRST:
+        if not re.fullmatch(r"\d+\.\d+\.\d+", number):
             continue
         identity = f"v{number}" if kind == "terminal" else f"app-{number}"
         notes = said_notes(one["body"] or "", one["tag_name"] if kind == "terminal" else "main")
