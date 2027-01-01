@@ -8,7 +8,7 @@ Install:
 
     curl -fsSL https://floon.dev/install | bash
 
-The script downloads the build for your system, verifies its SHA-256 checksum and installs to `~/.local/bin`, without sudo. Then run `floon`. It keeps itself up to date; `floon update` does it by hand.
+[floon.dev/download](https://floon.dev/download) has it all in one place: this command, the Android app, and the files of each release. The script downloads the build for your system, verifies its SHA-256 checksum and installs to `~/.local/bin`, without sudo. Then run `floon`. It keeps itself up to date; `floon update` does it by hand.
 
 ## Agents
 

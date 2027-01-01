@@ -22,6 +22,7 @@ A page starts with a comment that holds its title and description, one
                              a third field `eager` loads it at once. The
                              spaces are needed: Tailwind reads the classes
                              here, and takes a }} for part of the last one
+    {{version}}              floon's version; in a page only
 """
 
 import fcntl
@@ -89,14 +90,13 @@ def framed(content, layout, images, facts):
         "description": html.escape(facts["description"]),
         "shared": html.escape(facts.get("shared", facts["description"])),
         "url": SITE + path,
-        # The start page's sections, from any page.
-        "start": "" if path == "" else "/",
         "image": SITE.rstrip("/") + facts.get("image", PICTURE),
         "image_width": (size := facts.get("image_size", PICTURE_SIZE))[0],
         "image_height": size[1],
         "image_alt": html.escape(facts.get("image_alt", PICTURE_ALT)),
         "head": ('<meta name="robots" content="noindex">\n' if DEMO or not facts.get("index", True) else "") + facts.get("head", ""),
         "demo": SAYS_DEMO + "\n" if DEMO and facts.get("on") == "plugins" else "",
+        "on download": ' aria-current="page"' if facts.get("on") == "download" else "",
         "on plugins": ' aria-current="page"' if facts.get("on") == "plugins" else "",
     }
 
@@ -109,13 +109,18 @@ def framed(content, layout, images, facts):
     return re.sub(r"\{\{([^}]*)\}\}", value, out)
 
 
+def version():
+    """floon's version, as its installer names it."""
+    return re.search(r'^version = "([^"]+)"', (ROOT.parent / "Cargo.toml").read_text(), re.M)[1]
+
+
 def page(file, layout, images):
     text = file.read_text()
     head = re.match(r"<!--\n(.*?)\n-->\n", text, re.S)
     if not head:
         sys.exit(f"build.py: {file.name} does not start with its title and description")
     facts = dict(line.split(": ", 1) for line in head.group(1).splitlines())
-    content = expand(text[head.end():], images)
+    content = expand(text[head.end():], images).replace("{{version}}", version())
     left = re.search(r"\{\{[^}]*\}\}", content)
     if left:
         sys.exit(f"build.py: {file.name}: {left[0]} was not filled in")

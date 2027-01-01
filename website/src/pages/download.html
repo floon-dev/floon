@@ -1,0 +1,89 @@
+<!--
+title: Download floon for Linux, macOS and Android
+description: Install floon on Linux and macOS with one command, and get the app for Android. Free and open source, no account.
+on: download
+-->
+  <!-- First light. The balloon brings a terminal in which floon is being
+       installed, in the words of its installer. -->
+  <section class="sky-early relative -mt-[76px] overflow-x-clip pt-[76px]" aria-labelledby="download-title">
+    <div class="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
+      <div class="pass absolute top-[112px] left-[40%] w-[320px] opacity-85 max-[1199px]:top-[104px] max-[1199px]:left-[67%] max-[1199px]:w-[250px] max-[600px]:top-[88px] max-[600px]:left-[67%] max-[600px]:w-[180px] max-[359px]:left-[78%]"><img class="w-full motion-safe:animate-drift" src="/img/cloud-2.webp" fetchpriority="low" width="1000" height="380" alt="" decoding="async"></div>
+      <div class="pass absolute top-[300px] right-[-210px] w-[600px] max-[1000px]:top-[560px] max-[1000px]:w-[420px]"><img class="w-full motion-safe:animate-drift motion-safe:[animation-delay:-30s]" src="/img/cloud-1.webp" fetchpriority="low" width="1200" height="520" alt="" decoding="async"></div>
+      <div class="absolute bottom-[-10px] left-[-250px] w-[600px] opacity-90 max-[900px]:w-[420px]"><img class="w-full -scale-x-100" src="/img/cloud-1.webp" fetchpriority="low" width="1200" height="520" alt="" decoding="async"></div>
+      <div class="absolute inset-x-0 bottom-0 h-[180px] bg-linear-to-b from-transparent to-ground max-[900px]:h-[100px]"></div>
+    </div>
+    <div class="relative mx-auto grid max-w-[1200px] grid-cols-[minmax(0,1fr)_520px] items-center gap-x-12 px-6 pb-20 max-[1199px]:grid-cols-1 max-[600px]:px-4.5 max-[600px]:pb-12">
+      <div class="flex min-w-0 flex-col gap-6 py-16 max-[1199px]:pt-14 max-[1199px]:pb-4 max-[600px]:gap-5 max-[600px]:pt-9">
+        <h1 class="font-round text-[clamp(50px,7vw,92px)] leading-[0.97] font-[560] tracking-[-0.045em] motion-safe:animate-up" id="download-title">Get <em class="block whitespace-nowrap text-accent-deep not-italic">floon.</em></h1>
+        <p class="text-[22px] leading-[1.45] text-balance text-body motion-safe:animate-up motion-safe:[animation-delay:80ms] max-[600px]:text-[19px]">Paste this command into your terminal, then run <code class="text-[0.9em]">floon</code>.</p>
+        <div class="glass mt-1 flex max-w-[584px] items-center gap-3 rounded-full py-2 pr-2 pl-7 motion-safe:animate-up motion-safe:[animation-delay:140ms] max-[600px]:gap-2 max-[600px]:py-1.5 max-[600px]:pr-1.5 max-[600px]:pl-4.5">
+          <code class="min-w-0 flex-1 overflow-x-auto text-[min(15.5px,calc((100vw-206px)/27.1))] whitespace-nowrap max-[600px]:text-[min(13px,calc((100vw-130px)/27))]"><span class="text-muted select-none">$ </span>curl -fsSL https://floon.dev/install | bash</code>
+          <span class="relative isolate shrink-0">
+            <button class="relative z-10 button button-coral group/copy h-12 w-full min-w-[96px] px-6 text-[16px] max-[600px]:size-10 max-[600px]:min-w-0 max-[600px]:px-0" type="button" data-copy="curl -fsSL https://floon.dev/install | bash"><span class="max-[600px]:sr-only" data-label>Copy</span>
+              <svg class="hidden size-[18px] max-[600px]:block max-[600px]:group-data-[done]/copy:hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5.5 15H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v.5"/></svg>
+              <svg class="hidden size-[18px] max-[600px]:group-data-[done]/copy:block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
+            </button>
+          </span>
+        </div>
+        <ul class="facts text-body motion-safe:animate-up motion-safe:[animation-delay:220ms] max-[600px]:flex-col max-[600px]:text-[14.5px]!">
+          <li><svg fill="currentColor" aria-hidden="true"><use href="#i-linux"/></svg>Linux, x86-64 and ARM</li>
+          <li><svg fill="currentColor" aria-hidden="true"><use href="#i-apple"/></svg>macOS, Apple silicon and Intel</li>
+        </ul>
+      </div>
+      <div class="flex flex-col items-center motion-safe:animate-up motion-safe:[animation-delay:160ms] max-[1199px]:pt-4">
+        <div class="relative z-10 origin-[50%_95%] motion-safe:animate-float"><span class="w-[196px] shrink-0 [&>img]:drop-shadow-[0_30px_34px_rgba(140,60,60,0.28)] max-[1199px]:w-[150px]" data-balloon><img src="/img/balloon.webp" width="648" height="744" alt="" fetchpriority="high"></span></div>
+        {{part string| h-[74px] w-7 max-[1199px]:h-[60px] }}
+        <div class="relative w-full max-w-[540px]">
+          <span class="absolute -top-[6px] left-1/2 z-20 size-3 -translate-x-1/2 rounded-full bg-[radial-gradient(circle_at_35%_30%,#FFF,#C9BFB8_45%,#6E645E)] shadow-[0_1px_3px_rgba(60,24,12,0.6)]" aria-hidden="true"></span>
+          <div class="window relative overflow-hidden rounded-[20px]" role="img" aria-label="The installer in a terminal: it downloads floon, verifies it and installs it, then says that floon is ready.">
+            <span class="flex items-center gap-2 border-b border-term-line bg-linear-to-b from-[#1E2128] to-term-bar px-4.5 py-3"><span class="size-3 rounded-full bg-term-dot"></span><span class="size-3 rounded-full bg-term-dot"></span><span class="size-3 rounded-full bg-term-dot"></span></span>
+            <pre class="installs"><span class="ran" style="--n: 0"><b class="text-accent">floon</b>  ·  installer</span>
+<span class="ran" style="--n: 0">Terminal workspace for coding agents</span>
+
+<span class="ran" style="--n: 1"><i>✓</i> <b>Platform   </b> Linux · x86_64</span>
+<span class="ran" style="--n: 2"><i>✓</i> <b>Downloaded </b> floon {{version}} · 16.4 MB</span>
+<span class="ran" style="--n: 3"><i>✓</i> <b>Verified   </b> SHA-256 checksum</span>
+<span class="ran" style="--n: 4"><i>✓</i> <b>Installed  </b> ~/.local/bin/floon</span>
+
+<span class="ran" style="--n: 6">╭───────────────────────────────────────╮
+│  <b>floon {{version}} is ready</b>                 │
+│  Run <b class="text-accent">floon</b> to start.                  │
+╰───────────────────────────────────────╯</span></pre>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="mx-auto grid max-w-[1200px] grid-cols-2 gap-6 px-6 max-[1199px]:grid-cols-1 max-[600px]:gap-4 max-[600px]:px-3.5" aria-label="Phone and server">
+    <div class="reveal sky-gold relative flex min-h-[470px] scroll-mt-24 flex-col items-start overflow-hidden rounded-[44px] p-11 max-[600px]:min-h-[560px] max-[600px]:rounded-[32px] max-[600px]:p-7" id="android">
+      <h2 class="font-round text-[clamp(34px,3.8vw,46px)] leading-[1.05] font-[560] tracking-[-0.035em]">On your phone</h2>
+      <p class="mt-3 max-w-[270px] text-[19px] leading-[1.45] text-balance text-ink/80 max-[600px]:max-w-none max-[600px]:text-[18px]">Your agents in your pocket. For Android 7 or later.</p>
+      <a class="button button-ink mt-7 h-[52px] gap-2.5 pr-7 pl-6 text-[17px]" href="https://github.com/floon-dev/floon-mobile/releases/latest"><svg class="size-5 shrink-0" fill="currentColor" aria-hidden="true"><use href="#i-android"/></svg>Download for Android</a>
+      <div class="mt-auto flex items-center gap-4 pt-8 max-[600px]:hidden">
+        <span class="rounded-[20px] bg-white p-3.5 text-ink shadow-[0_14px_26px_-14px_rgba(140,50,20,0.55)]">{{part qr-download|block size-[104px]}}</span>
+        <span class="max-w-[92px] text-[16px] leading-[1.4] text-ink/80">Scan it with your phone.</span>
+      </div>
+      <div class="phone absolute right-[38px] bottom-[-116px] min-[760px]:max-[1199px]:right-[13%] w-[212px] rotate-3 text-[8.9px] max-[600px]:right-auto max-[600px]:bottom-[-150px] max-[600px]:left-1/2 max-[600px]:-translate-x-1/2 max-[600px]:rotate-0" aria-hidden="true"><span><img class="block" src="/img/phone-agents.webp" width="270" height="600" alt="" loading="lazy" decoding="async"></span></div>
+    </div>
+    <div class="reveal sky-night relative isolate flex min-h-[470px] flex-col items-start overflow-hidden rounded-[44px] p-11 text-white max-[1199px]:min-h-0 max-[600px]:rounded-[32px] max-[600px]:p-7" style="--d: 90ms">
+      <div class="stars absolute inset-0 -z-10" aria-hidden="true"></div>
+      <h2 class="font-round text-[clamp(34px,3.8vw,46px)] leading-[1.05] font-[560] tracking-[-0.035em]">On your server</h2>
+      <p class="mt-3 max-w-[400px] text-[19px] leading-[1.45] text-balance text-white/70 max-[600px]:text-[18px]">Your agents keep working, even when your computer is off.</p>
+      <ul class="glass-night mt-auto w-full divide-y divide-white/8 rounded-[26px] max-[1199px]:mt-8">
+        <li class="flex flex-col gap-0.5 px-6 py-3.5 max-[600px]:px-5"><code class="text-[15px] whitespace-nowrap text-white max-[600px]:pl-[17px] max-[600px]:-indent-[17px] max-[600px]:text-[min(14px,calc((100vw-146px)/19.4))] max-[600px]:whitespace-normal"><span class="text-white/35 select-none">$ </span>curl -fsSL https://floon.dev/install | bash</code><span class="pl-[19px] text-[15px] text-white/55 max-[600px]:pl-[17px]">Installs floon</span></li>
+        <li class="flex flex-col gap-0.5 px-6 py-3.5 max-[600px]:px-5"><code class="text-[15px] whitespace-nowrap text-white max-[600px]:pl-[17px] max-[600px]:-indent-[17px] max-[600px]:text-[min(14px,calc((100vw-146px)/19.4))] max-[600px]:whitespace-normal"><span class="text-white/35 select-none">$ </span>floon service install</code><span class="pl-[19px] text-[15px] text-white/55 max-[600px]:pl-[17px]">Keeps floon running</span></li>
+        <li class="flex flex-col gap-0.5 px-6 py-3.5 max-[600px]:px-5"><code class="text-[15px] whitespace-nowrap text-white max-[600px]:pl-[17px] max-[600px]:-indent-[17px] max-[600px]:text-[min(14px,calc((100vw-146px)/19.4))] max-[600px]:whitespace-normal"><span class="text-white/35 select-none">$ </span>floon device add</code><span class="pl-[19px] text-[15px] text-white/55 max-[600px]:pl-[17px]">Pairs your phone</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="mx-auto max-w-[1200px] px-6 pt-20 pb-28 max-[600px]:px-4.5 max-[600px]:pt-14 max-[600px]:pb-20" aria-labelledby="more-title">
+    <h2 class="font-round text-[32px] leading-[1.1] font-[560] tracking-[-0.03em] max-[600px]:text-[28px]" id="more-title">More downloads</h2>
+    <ul class="mt-7 grid grid-cols-4 gap-x-8 gap-y-7 max-[900px]:grid-cols-2 max-[430px]:grid-cols-1">
+      <li><a class="group/more block border-t border-ink/12 pt-4" href="https://github.com/floon-dev/floon/releases"><span class="flex items-center gap-1.5 text-[18px] font-[600]">All releases<svg class="size-[15px] shrink-0 text-muted transition-[translate,color] duration-300 group-hover/more:translate-x-0.5 group-hover/more:-translate-y-0.5 group-hover/more:text-accent-deep" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></span><span class="mt-1 block text-[16px] text-body">Every version and its files.</span></a></li>
+      <li><a class="group/more block border-t border-ink/12 pt-4" href="https://github.com/floon-dev/floon/releases/latest/download/sha256sums.txt"><span class="flex items-center gap-1.5 text-[18px] font-[600]">Checksums<svg class="size-[15px] shrink-0 text-muted transition-[translate,color] duration-300 group-hover/more:translate-x-0.5 group-hover/more:-translate-y-0.5 group-hover/more:text-accent-deep" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></span><span class="mt-1 block text-[16px] text-body">SHA-256 of every file.</span></a></li>
+      <li><a class="group/more block border-t border-ink/12 pt-4" href="https://floon.dev/install.txt"><span class="flex items-center gap-1.5 text-[18px] font-[600]">Install script<svg class="size-[15px] shrink-0 text-muted transition-[translate,color] duration-300 group-hover/more:translate-x-0.5 group-hover/more:-translate-y-0.5 group-hover/more:text-accent-deep" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></span><span class="mt-1 block text-[16px] text-body">Read it before you run it.</span></a></li>
+      <li><a class="group/more block border-t border-ink/12 pt-4" href="https://github.com/floon-dev/floon#build-from-source"><span class="flex items-center gap-1.5 text-[18px] font-[600]">Source code<svg class="size-[15px] shrink-0 text-muted transition-[translate,color] duration-300 group-hover/more:translate-x-0.5 group-hover/more:-translate-y-0.5 group-hover/more:text-accent-deep" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></span><span class="mt-1 block text-[16px] text-body">Build floon yourself.</span></a></li>
+    </ul>
+  </section>
