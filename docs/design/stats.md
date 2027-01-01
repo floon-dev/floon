@@ -103,6 +103,9 @@ floon-stats --listen 127.0.0.1:8090 --behind-proxy \
 
 The database file is all there is to back up.
 
+The page is `crates/stats-server/src/page`: the server puts the counts of each
+day into it, and its script draws them. It loads nothing from elsewhere.
+
 ## Counting something new
 
 An event is a name, a value from a fixed list and a count. For a new one, add

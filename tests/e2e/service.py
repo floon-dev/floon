@@ -224,13 +224,13 @@ def counted():
             kept.write_text(json.dumps({**json.loads(kept.read_text()), "sends_from": 0}))
             service = serve(says=False)
             f.until(lambda: stats.installs()["apps"] == {"terminal": 1}, "it was counted")
-            page = stats.page()
-            assert "<td>Today</td><td>1</td>" in page, page
+            numbers = stats.numbers()
+            assert numbers["users"] == {"terminal": [1]}, numbers
             # A window on it is the same floon, open the same day.
             f.start()
             f.see("No agent needs you")
             time.sleep(1)
-            assert not f.find("counts installs") and stats.page() == page
+            assert not f.find("counts installs") and stats.numbers() == numbers
             f.kill()
             stop(service)
             # As if floon had been used here before it counted.

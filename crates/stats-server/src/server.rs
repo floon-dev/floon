@@ -20,7 +20,12 @@ use sha2::{Digest, Sha256};
 use stats::{Day, Event, EventName, REPORT_PATH, Report};
 use tokio::net::TcpListener;
 
-use crate::{limits::Limits, listed::Listed, numbers::Numbers, page};
+use crate::{
+    limits::Limits,
+    listed::Listed,
+    numbers::Numbers,
+    page::{self, Shown},
+};
 
 /// The installs, for the website.
 const INSTALLS_PATH: &str = "/v1/installs";
@@ -99,12 +104,12 @@ where
                 refusal.headers_mut().insert(header::WWW_AUTHENTICATE, how);
                 return refusal;
             }
-            blocking(move || match page::all(&server.numbers, Day::today()) {
-                Ok(page) => with_type(page, "text/html; charset=utf-8", "no-store"),
-                Err(err) => broken(&err),
-            })
-            .await
+            blocking(move || all(&server)).await
         }
+        (Method::GET, path) => match page::file(path) {
+            Some(file) => with_type(file.content, file.kind, "public, no-cache"),
+            None => plain(StatusCode::NOT_FOUND, "Nothing here"),
+        },
         _ => plain(StatusCode::NOT_FOUND, "Nothing here"),
     }
 }
@@ -157,6 +162,23 @@ fn installs(server: &Server) -> Answer {
     }
 }
 
+/// The page with all numbers. It loads nothing from anywhere else.
+fn all(server: &Server) -> Answer {
+    const LOADS: &str = "default-src 'none'; script-src 'self'; style-src 'self'; \
+                         img-src 'self'; font-src 'self'; frame-ancestors 'none'";
+    let page = Shown::of(&server.numbers, Day::today()).map(|shown| shown.page());
+    match page {
+        Ok(Ok(page)) => {
+            let mut answer = with_type(page, "text/html; charset=utf-8", "no-store");
+            let loads = header::HeaderValue::from_static(LOADS);
+            answer.headers_mut().insert(header::CONTENT_SECURITY_POLICY, loads);
+            answer
+        }
+        Ok(Err(err)) => broken(&err),
+        Err(err) => broken(&err),
+    }
+}
+
 /// Who sent it, to limit how much one sends.
 fn sender(headers: &HeaderMap, address: SocketAddr, behind_proxy: bool) -> IpAddr {
     let forwarded = || {
@@ -189,8 +211,8 @@ fn broken(err: &dyn std::error::Error) -> Answer {
     plain(StatusCode::INTERNAL_SERVER_ERROR, "Something went wrong")
 }
 
-fn with_type(body: String, kind: &'static str, cache: &'static str) -> Answer {
-    let mut answer = Response::new(Full::new(Bytes::from(body)));
+fn with_type(body: impl Into<Bytes>, kind: &'static str, cache: &'static str) -> Answer {
+    let mut answer = Response::new(Full::new(body.into()));
     let headers = answer.headers_mut();
     headers.insert(header::CONTENT_TYPE, header::HeaderValue::from_static(kind));
     headers.insert(header::CACHE_CONTROL, header::HeaderValue::from_static(cache));
@@ -251,7 +273,12 @@ mod tests {
         let right = format!("Basic {}", BASE64_STANDARD.encode("me:right"));
         let (status, page) = ask(&server, Method::GET, "/", ("authorization", &right), "").await;
         assert_eq!(status, StatusCode::OK);
-        assert!(page.contains("<td>Today</td><td>1</td>"), "{page}");
+        assert!(page.contains(r#""installs":{"terminal":[1]}"#), "{page}");
+        // What it is made of is no secret, and nothing else is there.
+        let (status, _) = ask(&server, Method::GET, "/page.js", HEAD, "").await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, _) = ask(&server, Method::GET, "/page.rs", HEAD, "").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]

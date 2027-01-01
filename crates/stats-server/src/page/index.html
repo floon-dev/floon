@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="light dark">
+<title>floon in numbers</title>
+<link rel="icon" href="/balloon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/page.css">
+<script type="application/json" id="numbers">{{numbers}}</script>
+<script type="module" src="/page.js"></script>
+
+<header>
+  <img src="/balloon.svg" width="44" height="44" alt="">
+  <h1>floon in numbers</h1>
+  <p id="until"></p>
+</header>
+
+<main>
+  <noscript><p class="card">This page draws its numbers with JavaScript.</p></noscript>
+
+  <section class="tiles" id="tiles" aria-label="Right now"></section>
+
+  <fieldset class="ranges" id="ranges">
+    <legend>Show</legend>
+    <label><input type="radio" name="range" value="30" checked><span>30 days</span></label>
+    <label><input type="radio" name="range" value="90"><span>90 days</span></label>
+    <label><input type="radio" name="range" value="all"><span>All</span></label>
+  </fieldset>
+
+  <div class="cards">
+    <section class="card whole" id="users"><h2>Users by day</h2></section>
+    <section class="card wide" id="installs"><h2>Installs by day</h2></section>
+    <section class="card" id="sources"><h2>Installed from</h2></section>
+    <section class="card" id="plugins"><h2>Plugins installed</h2></section>
+    <section class="card" id="systems"><h2>Systems</h2><p>Share of users on a day</p></section>
+    <section class="card" id="versions"><h2>Versions</h2><p>Share of users on a day</p></section>
+  </div>
+</main>
+
+<footer>
+  A user is a device on which floon was open at least once in that time. Who uses floon and the app counts
+  twice, who turned counting off not at all. Days are in UTC, weeks begin on Monday.
+</footer>
+
+<div id="tip" role="status" hidden></div>
+</html>

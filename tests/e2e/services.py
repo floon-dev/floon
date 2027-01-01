@@ -98,12 +98,13 @@ class Stats(Server):
         with urllib.request.urlopen(f"{self.url}/v1/installs") as answer:
             return json.load(answer)
 
-    def page(self):
-        """The page with all numbers, as text."""
+    def numbers(self):
+        """What the page with all numbers shows, for each day."""
         known = base64.b64encode(f":{self.PASSWORD}".encode()).decode()
         asked = urllib.request.Request(self.url, headers={"Authorization": f"Basic {known}"})
         with urllib.request.urlopen(asked) as answer:
-            return answer.read().decode()
+            page = answer.read().decode()
+        return json.loads(page.split('id="numbers">')[1].split("</script>")[0])
 
 
 class Ssh(Server):

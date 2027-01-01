@@ -7,7 +7,7 @@ use std::{
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
-use rusqlite::{Connection, Result, params};
+use rusqlite::{Connection, Result, Row, params};
 use serde::Serialize;
 use stats::{Day, Event, EventName, Period, Report};
 
@@ -23,8 +23,35 @@ pub struct Installs {
     pub plugins: BTreeMap<String, u64>,
 }
 
-/// A line of a table on the page with all numbers.
-pub type Line = (String, u64);
+/// For each name its count on every day, from a first to a last.
+pub type Series = BTreeMap<String, Vec<u64>>;
+
+/// What tells the names of a [`Series`] apart.
+#[derive(Debug, Clone, Copy)]
+pub enum By {
+    App,
+    /// These within their app, as `terminal/linux`.
+    Source,
+    System,
+    Value,
+    Version,
+}
+
+impl By {
+    /// The name, in SQL.
+    fn name(self) -> &'static str {
+        match self {
+            Self::App => "app",
+            Self::Source => "app || '/' || source",
+            Self::System => "app || '/' || os",
+            Self::Value => "app || '/' || value",
+            Self::Version => "app || '/' || version",
+        }
+    }
+}
+
+/// A day in SQL as [`Day`] counts them, since 1970.
+const DAY: &str = "CAST(julianday(day) - julianday('1970-01-01') AS INTEGER)";
 
 impl Numbers {
     pub fn open(path: &Path) -> Result<Self> {
@@ -77,49 +104,64 @@ impl Numbers {
     }
 
     pub fn installs(&self) -> Result<Installs> {
-        let all = Day(0);
         Ok(Installs {
-            apps: self.sums("app", EventName::Installed, "", all)?.into_iter().collect(),
-            plugins: self
-                .sums("value", EventName::PluginInstalled, "%", all)?
-                .into_iter()
-                .collect(),
+            apps: self.sums("app", EventName::Installed)?,
+            plugins: self.sums("value", EventName::PluginInstalled)?,
         })
     }
 
-    /// How many used each app in the `period` that `day` is in.
-    pub fn users(&self, period: Period, day: Day) -> Result<Vec<Line>> {
-        let since = match period {
-            Period::Day => day,
-            Period::Week => day.week(),
-            Period::Month => day.month(),
-        };
-        self.sums("app", EventName::Opened, period.name(), since)
-    }
-
-    /// The sums of `event` with a `value` like this since `since`, by
-    /// `column`, the largest first.
-    pub fn sums(
-        &self,
-        column: &'static str,
-        event: EventName,
-        value: &str,
-        since: Day,
-    ) -> Result<Vec<Line>> {
-        let sql = format!(
-            "SELECT {column}, SUM(count) FROM counts
-             WHERE event = ?1 AND value LIKE ?2 AND day >= ?3
-             GROUP BY 1 ORDER BY 2 DESC, 1"
-        );
+    /// How often `event` came in all, by `column`.
+    fn sums(&self, column: &'static str, event: EventName) -> Result<BTreeMap<String, u64>> {
+        let sql = format!("SELECT {column}, SUM(count) FROM counts WHERE event = ?1 GROUP BY 1");
         let connection = self.connection();
         let mut query = connection.prepare(&sql)?;
-        query
-            .query_map(params![event.name(), value, since.to_string()], |row| {
-                let count: i64 = row.get(1)?;
-                Ok((row.get(0)?, count.unsigned_abs()))
-            })?
-            .collect()
+        query.query_map([event.name()], |row| Ok((row.get(0)?, count(row, 1)?)))?.collect()
     }
+
+    /// The first day with a count.
+    pub fn first_day(&self) -> Result<Option<Day>> {
+        let sql = format!("SELECT MIN({DAY}) FROM counts");
+        let day = |row: &Row| row.get::<_, Option<i64>>(0);
+        Ok(self.connection().query_row(&sql, [], day)?.map(|day| Day(day.unsigned_abs())))
+    }
+
+    /// How often `event` came, of a `period` if it has one, on each day
+    /// `from` the first to the `last`.
+    pub fn series(
+        &self,
+        event: EventName,
+        period: Option<Period>,
+        by: By,
+        from: Day,
+        last: Day,
+    ) -> Result<Series> {
+        let sql = format!(
+            "SELECT {}, {DAY}, SUM(count) FROM counts
+             WHERE event = ?1 AND (?2 IS NULL OR value = ?2) AND day BETWEEN ?3 AND ?4
+             GROUP BY 1, 2",
+            by.name()
+        );
+        let period = period.map(Period::name);
+        let days = usize::try_from(last.0 - from.0).unwrap_or_default() + 1;
+        let connection = self.connection();
+        let mut query = connection.prepare(&sql)?;
+        let mut rows =
+            query.query(params![event.name(), period, from.to_string(), last.to_string()])?;
+        let mut series = Series::new();
+        while let Some(row) = rows.next()? {
+            let at = usize::try_from(count(row, 1)? - from.0).unwrap_or(usize::MAX);
+            let counts = series.entry(row.get(0)?).or_insert_with(|| vec![0; days]);
+            if let Some(there) = counts.get_mut(at) {
+                *there = count(row, 2)?;
+            }
+        }
+        Ok(series)
+    }
+}
+
+/// SQLite knows no unsigned numbers.
+fn count(row: &Row, column: usize) -> Result<u64> {
+    row.get::<_, i64>(column).map(i64::unsigned_abs)
 }
 
 #[cfg(test)]
@@ -156,8 +198,17 @@ mod tests {
         let installs = numbers.installs().unwrap();
         assert_eq!(installs.apps, [("android".into(), 1), ("terminal".into(), 1)].into());
         assert_eq!(installs.plugins, [("notes".into(), 1)].into());
-        assert_eq!(numbers.users(Period::Day, today).unwrap(), [("terminal".into(), 2)]);
-        // The phone was opened in December.
-        assert_eq!(numbers.users(Period::Month, today).unwrap(), [("terminal".into(), 1)]);
+        assert_eq!(numbers.first_day().unwrap(), Some(today.before(1)));
+        let series =
+            |event, period, by| numbers.series(event, period, by, today.before(2), today).unwrap();
+        let opened = |period| series(EventName::Opened, Some(period), By::App);
+        let both = [("android".into(), vec![0, 1, 0]), ("terminal".into(), vec![0, 0, 2])];
+        assert_eq!(opened(Period::Day), both.into());
+        assert_eq!(opened(Period::Month)["terminal"], [0, 0, 1]);
+        assert!(opened(Period::Week).is_empty());
+        let plugins = series(EventName::PluginInstalled, None, By::Value);
+        assert_eq!(plugins, [("terminal/notes".into(), vec![0, 0, 1])].into());
+        let systems = series(EventName::Installed, None, By::System);
+        assert_eq!(systems["android/linux"], [0, 1, 0]);
     }
 }

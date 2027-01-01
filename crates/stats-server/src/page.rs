@@ -1,75 +1,92 @@
-//! The page with all numbers, for floon's makers.
-
-use std::fmt::Write as _;
+//! The page with all numbers, for floon's makers: `page/`, with the numbers
+//! in it. Its script draws them.
 
 use rusqlite::Result;
+use serde::Serialize;
 use stats::{Day, EventName, Period};
 
-use crate::numbers::{Line, Numbers};
+use crate::numbers::{By, Numbers, Series};
 
-const STYLE: &str = "body{font:16px/1.5 system-ui,sans-serif;max-width:860px;margin:40px auto;\
-padding:0 20px;color:#211a17;background:#fbf8f5}h1{font-size:28px}h2{font-size:18px;margin:0 0 6px}\
-main{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:20px}\
-section{background:#fff;border:1px solid #eadfd8;border-radius:14px;padding:16px 18px}\
-table{width:100%;border-collapse:collapse}td{padding:3px 0}td+td{text-align:right;\
-font-variant-numeric:tabular-nums}p{color:#7a6c65}\
-@media(prefers-color-scheme:dark){body{background:#14161b;color:#e8e4e1}\
-section{background:#1c1f26;border-color:#2c313b}p{color:#9a938f}}";
+const HTML: &str = include_str!("page/index.html");
 
-/// Everything up to `today`.
-pub fn all(numbers: &Numbers, today: Day) -> Result<String> {
-    let month = today.before(30);
-    let installs = numbers.installs()?;
-    let sums = |column, event, value, since| numbers.sums(column, event, value, since);
-    let mut page = format!(
-        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\">\
-         <meta name=\"viewport\" content=\"width=device-width\">\
-         <meta name=\"robots\" content=\"noindex\"><title>floon in numbers</title>\
-         <style>{STYLE}</style><h1>floon in numbers</h1><main>"
-    );
-    table(&mut page, "Installs", &installs.apps.into_iter().collect::<Vec<_>>());
-    let new = sums("app", EventName::Installed, "", month)?;
-    table(&mut page, "Installs, last 30 days", &new);
-    let from = sums("source", EventName::Installed, "", Day(0))?;
-    table(&mut page, "Installed from", &from);
-    let mut plugins: Vec<Line> = installs.plugins.into_iter().collect();
-    plugins.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
-    table(&mut page, "Plugins installed", &plugins);
-    table(&mut page, "Users yesterday and today", &both(numbers, today)?);
-    table(&mut page, "Users this week", &numbers.users(Period::Week, today)?);
-    table(&mut page, "Users this month", &numbers.users(Period::Month, today)?);
-    let day = Period::Day.name();
-    let week = today.before(6);
-    table(&mut page, "Opened by version, 7 days", &sums("version", EventName::Opened, day, week)?);
-    table(&mut page, "Opened by system, 7 days", &sums("os", EventName::Opened, day, week)?);
-    let mut days = sums("day", EventName::Opened, day, month)?;
-    days.sort_by(|a, b| b.0.cmp(&a.0));
-    table(&mut page, "Users by day", &days);
-    let _ = write!(
-        page,
-        "</main><p>Until {today}, in UTC. A user is a device on which floon was opened in the \
-         time, and did not turn counting off. Weeks begin on Monday.</p></html>"
-    );
-    Ok(page)
+/// What the page shows: counts for each day `from` the first to `today`.
+#[derive(Debug, Serialize)]
+pub struct Shown {
+    from: Day,
+    today: Day,
+    installs: Series,
+    sources: Series,
+    plugins: Series,
+    /// Opened for the first time on a day, in a week and in a month.
+    users: Series,
+    weeks: Series,
+    months: Series,
+    systems: Series,
+    versions: Series,
 }
 
-/// Yesterday is whole, today is not yet.
-fn both(numbers: &Numbers, today: Day) -> Result<Vec<Line>> {
-    let sum = |lines: Vec<Line>| lines.into_iter().map(|(_, count)| count).sum::<u64>();
-    let today_alone = sum(numbers.users(Period::Day, today)?);
-    let since_yesterday = sum(numbers.users(Period::Day, today.before(1))?);
-    Ok(vec![("Yesterday".into(), since_yesterday - today_alone), ("Today".into(), today_alone)])
+impl Shown {
+    /// Everything up to `today`.
+    pub fn of(numbers: &Numbers, today: Day) -> Result<Self> {
+        let from = numbers.first_day()?.map_or(today, |first| first.min(today));
+        let installs = |by| numbers.series(EventName::Installed, None, by, from, today);
+        let opened = |period, by| numbers.series(EventName::Opened, Some(period), by, from, today);
+        Ok(Self {
+            from,
+            today,
+            installs: installs(By::App)?,
+            sources: installs(By::Source)?,
+            plugins: numbers.series(EventName::PluginInstalled, None, By::Value, from, today)?,
+            users: opened(Period::Day, By::App)?,
+            weeks: opened(Period::Week, By::App)?,
+            months: opened(Period::Month, By::App)?,
+            systems: opened(Period::Day, By::System)?,
+            versions: opened(Period::Day, By::Version)?,
+        })
+    }
+
+    pub fn page(&self) -> serde_json::Result<String> {
+        // So that no name could end the element the numbers are in.
+        let numbers = serde_json::to_string(self)?.replace('<', "\\u003c");
+        Ok(HTML.replace("{{numbers}}", &numbers))
+    }
 }
 
-fn table(page: &mut String, title: &str, lines: &[Line]) {
-    let _ = write!(page, "<section><h2>{title}</h2><table>");
-    for (name, count) in lines {
-        // Names are checked before they are stored; none needs escaping.
-        let name = if name.is_empty() { "unknown" } else { name };
-        let _ = write!(page, "<tr><td>{name}</td><td>{count}</td></tr>");
+/// A file the page uses, and its type. They hold no numbers.
+#[derive(Debug, Clone, Copy)]
+pub struct File {
+    pub kind: &'static str,
+    pub content: &'static [u8],
+}
+
+pub fn file(path: &str) -> Option<File> {
+    /// One of the website's: floon's look is in one place.
+    macro_rules! website {
+        ($name:literal) => {
+            include_bytes!(concat!("../../../website/", $name))
+        };
     }
-    if lines.is_empty() {
-        page.push_str("<tr><td>None yet</td></tr>");
+    let (kind, content): (_, &[u8]) = match path {
+        "/page.css" => ("text/css; charset=utf-8", include_bytes!("page/page.css")),
+        "/page.js" => ("text/javascript; charset=utf-8", include_bytes!("page/page.js")),
+        "/balloon.svg" => ("image/svg+xml", website!("favicon.svg")),
+        "/flex.woff2" => ("font/woff2", website!("fonts/flex.woff2")),
+        "/flex-round.woff2" => ("font/woff2", website!("fonts/flex-round.woff2")),
+        _ => return None,
+    };
+    Some(File { kind, content })
+}
+
+#[test]
+fn all_the_page_uses_is_there() {
+    let style = String::from_utf8(file("/page.css").unwrap().content.to_vec()).unwrap();
+    let used: Vec<_> = [HTML, &style]
+        .into_iter()
+        .flat_map(|text| text.split(['"', '(', ')']))
+        .filter(|part| part.starts_with('/') && part.contains('.') && !part.contains(' '))
+        .collect();
+    assert!(used.len() >= 5, "{used:?}");
+    for path in used {
+        assert!(file(path).is_some(), "{path}");
     }
-    page.push_str("</table></section>");
 }

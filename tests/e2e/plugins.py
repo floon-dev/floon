@@ -1956,8 +1956,8 @@ def counted():
             assert not f.find("counts installs")
             # A plugin that the server does not find in the list has no number.
             assert stats.installs() == {"apps": {"terminal": 1}, "plugins": {"notes": 1}}, stats.installs()
-            page = stats.page()
-            assert "<td>Today</td><td>1</td>" in page and "unheard-of" not in page, page
+            numbers = stats.numbers()
+            assert numbers["users"] == {"terminal": [1]} and "unheard-of" not in str(numbers), numbers
             f.until(lambda: not json.loads(kept.read_text())["waiting"], "nothing waits")
             # What was sent can be looked at.
             said = f.cli("stats")
@@ -1972,7 +1972,7 @@ def counted():
             f.plugin("add", "notes", "--yes")
             time.sleep(1)
             assert stats.installs()["plugins"] == {"notes": 1}
-            assert stats.page() == page
+            assert stats.numbers() == numbers
             assert "On" in f.cli("stats", "on")
 
 
@@ -1990,7 +1990,7 @@ def told_by_the_installer():
             f.see("project$")
             assert not f.find("counts installs")
             f.until(lambda: stats.installs()["apps"] == {"terminal": 1}, "it was counted")
-            assert "<td>install-command</td><td>1</td>" in stats.page()
+            assert stats.numbers()["sources"] == {"terminal/install-command": [1]}
 
 
 SCENARIOS = [life, limits, projects, installs, listed, published, trouble, crashes, ends, commands, settings, used, panel, notebook, account, page, work, told, other, many, panels, dialog, service, counted, told_by_the_installer]
