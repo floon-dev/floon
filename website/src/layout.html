@@ -64,6 +64,7 @@
     <div class="relative flex items-center rounded-full p-1" data-menu>
       <span class="pointer-events-none absolute top-1 bottom-1 left-0 rounded-full bg-white/90 opacity-0 shadow-[0_1px_2px_rgba(60,30,16,0.12),0_0_0_1px_rgba(60,30,16,0.05)] transition-[translate,width,opacity] duration-300 ease-out-soft motion-reduce:transition-none" data-pill aria-hidden="true"></span>
       <a class="relative flex h-8 items-center rounded-full px-3.5 isolate text-body transition-colors duration-200 before:absolute before:inset-0 before:-z-10 before:scale-90 before:rounded-full before:shadow-[inset_0_0_0_2px_var(--color-card),0_1px_2px_rgba(22,24,29,0.14),0_0_0_1px_rgba(22,24,29,0.07)] before:opacity-0 before:transition-[scale,opacity] before:duration-300 before:ease-out-soft hover:text-ink hover:before:scale-100 hover:before:opacity-100 focus-visible:before:scale-100 focus-visible:before:opacity-100 [&[aria-current]]:text-ink [&[aria-current]]:before:hidden motion-reduce:transition-none motion-reduce:before:transition-none" href="/plugins/"{{on plugins}}>Plugins</a>
+      <a class="relative flex h-8 items-center rounded-full px-3.5 isolate text-body transition-colors duration-200 before:absolute before:inset-0 before:-z-10 before:scale-90 before:rounded-full before:shadow-[inset_0_0_0_2px_var(--color-card),0_1px_2px_rgba(22,24,29,0.14),0_0_0_1px_rgba(22,24,29,0.07)] before:opacity-0 before:transition-[scale,opacity] before:duration-300 before:ease-out-soft hover:text-ink hover:before:scale-100 hover:before:opacity-100 focus-visible:before:scale-100 focus-visible:before:opacity-100 [&[aria-current]]:text-ink [&[aria-current]]:before:hidden motion-reduce:transition-none motion-reduce:before:transition-none" href="/changelog"{{on changelog}}>Changelog</a>
       <a class="relative flex h-8 items-center rounded-full px-3.5 isolate text-body transition-colors duration-200 before:absolute before:inset-0 before:-z-10 before:scale-90 before:rounded-full before:shadow-[inset_0_0_0_2px_var(--color-card),0_1px_2px_rgba(22,24,29,0.14),0_0_0_1px_rgba(22,24,29,0.07)] before:opacity-0 before:transition-[scale,opacity] before:duration-300 before:ease-out-soft hover:text-ink hover:before:scale-100 hover:before:opacity-100 focus-visible:before:scale-100 focus-visible:before:opacity-100 [&[aria-current]]:text-ink [&[aria-current]]:before:hidden motion-reduce:transition-none motion-reduce:before:transition-none" href="https://github.com/floon-dev/floon">GitHub</a>
     </div>
   </nav>
@@ -77,8 +78,9 @@
   <nav class="menu absolute inset-x-0 top-full min-[761px]:hidden" id="menu" aria-label="Main">
     <div class="flex flex-col p-(--gap) pt-1">
       <a class="flex h-15 items-center rounded-[26px] px-5 font-round text-[27px] font-[560] tracking-[-0.03em] text-ink transition-colors hover:bg-ink/4 active:bg-ink/7 [&[aria-current]]:bg-accent/12 [&[aria-current]]:text-accent-deep" style="--i: 0" href="/plugins/"{{on plugins}}>Plugins</a>
-      <a class="flex h-15 items-center rounded-[26px] px-5 font-round text-[27px] font-[560] tracking-[-0.03em] text-ink transition-colors hover:bg-ink/4 active:bg-ink/7 [&[aria-current]]:bg-accent/12 [&[aria-current]]:text-accent-deep" style="--i: 1" href="https://github.com/floon-dev/floon">GitHub</a>
-      <a class="flex h-15 items-center rounded-[26px] px-5 font-round text-[27px] font-[560] tracking-[-0.03em] text-ink transition-colors hover:bg-ink/4 active:bg-ink/7 [&[aria-current]]:bg-accent/12 [&[aria-current]]:text-accent-deep" style="--i: 2" href="/download"{{on download}}>Download</a>
+      <a class="flex h-15 items-center rounded-[26px] px-5 font-round text-[27px] font-[560] tracking-[-0.03em] text-ink transition-colors hover:bg-ink/4 active:bg-ink/7 [&[aria-current]]:bg-accent/12 [&[aria-current]]:text-accent-deep" style="--i: 1" href="/changelog"{{on changelog}}>Changelog</a>
+      <a class="flex h-15 items-center rounded-[26px] px-5 font-round text-[27px] font-[560] tracking-[-0.03em] text-ink transition-colors hover:bg-ink/4 active:bg-ink/7 [&[aria-current]]:bg-accent/12 [&[aria-current]]:text-accent-deep" style="--i: 2" href="https://github.com/floon-dev/floon">GitHub</a>
+      <a class="flex h-15 items-center rounded-[26px] px-5 font-round text-[27px] font-[560] tracking-[-0.03em] text-ink transition-colors hover:bg-ink/4 active:bg-ink/7 [&[aria-current]]:bg-accent/12 [&[aria-current]]:text-accent-deep" style="--i: 3" href="/download"{{on download}}>Download</a>
     </div>
   </nav>
 </div>
@@ -110,11 +112,11 @@
       </div>
     </div>
     <div class="flex flex-wrap items-center justify-between gap-x-10 gap-y-3.5 pt-[120px] pb-9 text-ink/75 max-[600px]:pt-[130px] max-[600px]:pb-7">
-      <nav class="flex flex-wrap gap-x-7 gap-y-2 text-[17px] font-medium max-[400px]:gap-x-5 max-[400px]:text-[16px] max-[350px]:gap-x-3 max-[350px]:text-[14.5px]" aria-label="Footer">
+      <nav class="flex flex-wrap gap-x-7 gap-y-2 text-[17px] font-medium max-[420px]:gap-x-[min(20px,4vw)] max-[420px]:text-[min(16px,4.2vw)]" aria-label="Footer">
         <a class="transition-colors hover:text-ink" href="/plugins/">Plugins</a>
-        <a class="transition-colors hover:text-ink" href="/download">Download</a>
-        <a class="transition-colors hover:text-ink" href="https://github.com/floon-dev/floon/releases">Releases</a>
+        <a class="transition-colors hover:text-ink" href="/changelog"{{on changelog}}>Changelog</a>
         <a class="transition-colors hover:text-ink" href="https://github.com/floon-dev/floon">GitHub</a>
+        <a class="transition-colors hover:text-ink" href="/download">Download</a>
       </nav>
       <span class="text-[15px]">Free and open source · <a class="transition-colors hover:text-ink" href="https://github.com/floon-dev/floon/blob/main/LICENSE">MIT licensed</a></span>
     </div>

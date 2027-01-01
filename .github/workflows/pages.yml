@@ -29,12 +29,22 @@ jobs:
       changed: ${{ steps.look.outputs.changed }}
     steps:
       - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           changed=true
           if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            changed=false
             now=$(git ls-remote https://github.com/floon-dev/plugins HEAD | cut -f1)
             online=$(curl -fsSL https://floon.dev/plugins/list.txt || true)
-            if [ -z "$now" ] || [ "$now" = "$online" ]; then changed=false; fi
+            if [ -n "$now" ] && [ "$now" != "$online" ]; then changed=true; fi
+            # The notes of each release, as website/releases.py writes it.
+            now=$(for name in floon floon-mobile; do
+              gh api "repos/floon-dev/$name/releases?per_page=100" \
+                --jq '.[] | select((.draft or .prerelease) | not) | "\(.tag_name) \(.updated_at)"' || exit 1
+            done) || now=
+            online=$(curl -fsSL https://floon.dev/releases.txt || true)
+            if [ -n "$now" ] && [ "$now" != "$online" ]; then changed=true; fi
           fi
           echo "changed=$changed" >> "$GITHUB_OUTPUT"
 
@@ -66,13 +76,15 @@ jobs:
           install_args: github:tailwindlabs/tailwindcss
       # The page, its assets and its CSS, built from website/src; the
       # sources themselves are not served.
-      - run: |
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
           mkdir site
           python3 -m venv "$RUNNER_TEMP/python"
           "$RUNNER_TEMP/python/bin/pip" install --quiet pillow==12.1.1 markdown-it-py==3.0.0
           PLUGINS="$PWD/plugin-list" "$RUNNER_TEMP/python/bin/python" website/build.py
           cp -r website/*.html website/plugins website/favicon.svg website/favicon.ico website/apple-touch-icon.png \
-            website/robots.txt website/sitemap.xml website/llms.txt website/fonts website/img site/
+            website/robots.txt website/sitemap.xml website/llms.txt website/releases.txt website/fonts website/img site/
           tailwindcss -i website/src/site.css -o site/styles.css --minify
           cp install.sh site/install
           # The same script to read in a browser: the name without an ending

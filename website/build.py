@@ -23,6 +23,9 @@ A page starts with a comment that holds its title and description, one
                              spaces are needed: Tailwind reads the classes
                              here, and takes a }} for part of the last one
     {{version}}              floon's version; in a page only
+
+The changelog is filled as plugin_pages.py fills its templates, with what
+releases.py knows.
 """
 
 import fcntl
@@ -96,6 +99,7 @@ def framed(content, layout, images, facts):
         "image_alt": html.escape(facts.get("image_alt", PICTURE_ALT)),
         "head": ('<meta name="robots" content="noindex">\n' if DEMO or not facts.get("index", True) else "") + facts.get("head", ""),
         "demo": SAYS_DEMO + "\n" if DEMO and facts.get("on") == "plugins" else "",
+        "on changelog": ' aria-current="page"' if facts.get("on") == "changelog" else "",
         "on download": ' aria-current="page"' if facts.get("on") == "download" else "",
         "on plugins": ' aria-current="page"' if facts.get("on") == "plugins" else "",
     }
@@ -114,13 +118,17 @@ def version():
     return re.search(r'^version = "([^"]+)"', (ROOT.parent / "Cargo.toml").read_text(), re.M)[1]
 
 
-def page(file, layout, images):
+def page(file, layout, images, filled=None):
     text = file.read_text()
     head = re.match(r"<!--\n(.*?)\n-->\n", text, re.S)
     if not head:
         sys.exit(f"build.py: {file.name} does not start with its title and description")
     facts = dict(line.split(": ", 1) for line in head.group(1).splitlines())
     content = expand(text[head.end():], images).replace("{{version}}", version())
+    if filled:
+        from plugin_pages import fill
+
+        content = fill(content, filled)
     left = re.search(r"\{\{[^}]*\}\}", content)
     if left:
         sys.exit(f"build.py: {file.name}: {left[0]} was not filled in")
@@ -144,13 +152,16 @@ def build():
 
 def build_all():
     import plugin_pages
+    import releases
 
     layout = (SRC / "layout.html").read_text()
     images = json.loads((SRC / "images.json").read_text())
     known = []
     for file in sorted((SRC / "pages").glob("*.html")):
-        (ROOT / file.name).write_text(page(file, layout, images))
-        known.append(("" if file.stem == "index" else file.stem, None))
+        filled = releases.values(lambda name: picture(images, name, "block h-auto max-w-full")) if file.stem == "changelog" else None
+        (ROOT / file.name).write_text(page(file, layout, images, filled))
+        known.append(("" if file.stem == "index" else file.stem, filled and filled["newest"]))
+    (ROOT / "releases.txt").write_text(releases.online())
     listed, named = plugin_pages.write(lambda text: expand(text, images), lambda content, facts: framed(content, layout, images, facts))
     known += listed
     (ROOT / "llms.txt").write_text((SRC / "llms.txt").read_text().replace("{{plugins}}", named))

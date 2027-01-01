@@ -9,6 +9,7 @@ __pycache__/
 /website/screenshots/stage/
 /website/sitemap.xml
 /website/llms.txt
+/website/releases.txt
 /website/plugins/
 # What the plugin pages fetched, and the invented plugins of demo.py.
 /website/.cache/

@@ -1,0 +1,20 @@
+# Publishes the website again when a release comes out or its notes are
+# changed: floon.dev/changelog shows them. Only a run on main may publish, and
+# this one belongs to the release's tag, so it asks for one.
+name: Notes
+
+on:
+  release:
+    types: [published, edited, deleted]
+
+permissions:
+  actions: write
+
+jobs:
+  website:
+    runs-on: ubuntu-latest
+    steps:
+      - run: gh workflow run pages.yml --ref main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

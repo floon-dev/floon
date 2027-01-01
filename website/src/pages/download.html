@@ -79,7 +79,10 @@ on: download
   </section>
 
   <section class="mx-auto max-w-[1200px] px-6 pt-20 pb-28 max-[600px]:px-4.5 max-[600px]:pt-14 max-[600px]:pb-20" aria-labelledby="more-title">
-    <h2 class="font-round text-[32px] leading-[1.1] font-[560] tracking-[-0.03em] max-[600px]:text-[28px]" id="more-title">More downloads</h2>
+    <div class="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
+      <h2 class="font-round text-[32px] leading-[1.1] font-[560] tracking-[-0.03em] max-[600px]:text-[28px]" id="more-title">More downloads</h2>
+      <a class="link text-[17px]" href="/changelog">What’s new in each release</a>
+    </div>
     <ul class="mt-7 grid grid-cols-4 gap-x-8 gap-y-7 max-[900px]:grid-cols-2 max-[430px]:grid-cols-1">
       <li><a class="group/more block border-t border-ink/12 pt-4" href="https://github.com/floon-dev/floon/releases"><span class="flex items-center gap-1.5 text-[18px] font-[600]">All releases<svg class="size-[15px] shrink-0 text-muted transition-[translate,color] duration-300 group-hover/more:translate-x-0.5 group-hover/more:-translate-y-0.5 group-hover/more:text-accent-deep" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></span><span class="mt-1 block text-[16px] text-body">Every version and its files.</span></a></li>
       <li><a class="group/more block border-t border-ink/12 pt-4" href="https://github.com/floon-dev/floon/releases/latest/download/sha256sums.txt"><span class="flex items-center gap-1.5 text-[18px] font-[600]">Checksums<svg class="size-[15px] shrink-0 text-muted transition-[translate,color] duration-300 group-hover/more:translate-x-0.5 group-hover/more:-translate-y-0.5 group-hover/more:text-accent-deep" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></span><span class="mt-1 block text-[16px] text-body">SHA-256 of every file.</span></a></li>

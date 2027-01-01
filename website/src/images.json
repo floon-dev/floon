@@ -58,5 +58,20 @@
     "width": 512,
     "height": 216,
     "alt": "The History dialog of the branch feature/discount-codes: eight commits with their short ids, messages and ages, two of them not pushed yet."
+  },
+  "changelog-colors": {
+    "width": 528,
+    "height": 342,
+    "alt": "The same floon window in two color schemes: the left half dark, the right half light."
+  },
+  "changelog-panels": {
+    "width": 366,
+    "height": 396,
+    "alt": "The right sidebar of floon, split into two areas: Files and Database as tabs of the upper one, Git in the lower one."
+  },
+  "changelog-session": {
+    "width": 336,
+    "height": 269,
+    "alt": "An agent's session in the app: the model Opus 5.6, started 35 minutes ago, 19 minutes worked in 3 prompts, 3.2M tokens and $1.64 at API prices."
   }
 }

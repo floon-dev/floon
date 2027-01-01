@@ -1,0 +1,90 @@
+<!--
+title: Changelog · What’s new in floon
+description: What each release of floon and its Android app brought, and which plugins are new. The newest comes first.
+on: changelog
+-->
+  <!-- The balloon's string runs down the whole page, and each release hangs
+       from it: what is new at the top, what came before further down. -->
+  <div class="log relative isolate" data-log>
+  <section class="relative -mt-[76px] overflow-x-clip pt-[76px]" aria-labelledby="changelog-title">
+    <div class="sky-amber pointer-events-none absolute inset-0 -z-20 overflow-hidden" aria-hidden="true">
+      <div class="pass absolute top-[120px] right-[-60px] w-[440px] opacity-95 max-[1000px]:w-[300px] max-[600px]:top-[92px] max-[600px]:right-[-70px] max-[600px]:w-[220px]"><img class="w-full motion-safe:animate-drift" src="/img/cloud-2.webp" fetchpriority="low" width="1000" height="380" alt="" decoding="async"></div>
+      <div class="pass absolute bottom-[-20px] left-[-240px] w-[560px] opacity-90 max-[1000px]:w-[400px] max-[600px]:hidden"><img class="w-full -scale-x-100 motion-safe:animate-drift motion-safe:[animation-delay:-24s]" src="/img/cloud-1.webp" fetchpriority="low" width="1200" height="520" alt="" decoding="async"></div>
+      <div class="pass absolute right-[7%] bottom-[10px] w-[380px] max-[1000px]:right-[-120px] max-[1000px]:w-[320px] max-[600px]:hidden"><img class="w-full motion-safe:animate-drift motion-safe:[animation-delay:-12s]" src="/img/cloud-1.webp" fetchpriority="low" width="1200" height="520" alt="" decoding="async"></div>
+      <div class="absolute inset-x-0 bottom-0 h-[200px] bg-linear-to-b from-transparent to-ground max-[600px]:h-[120px]"></div>
+    </div>
+    <div class="log-row">
+      <div class="log-balloon motion-safe:animate-up" aria-hidden="true"><div class="origin-[50%_95%] motion-safe:animate-float"><span class="w-full [&>img]:drop-shadow-[0_24px_26px_rgba(150,70,30,0.26)]" data-balloon><img src="/img/balloon.webp" width="648" height="744" alt="" fetchpriority="high"></span></div></div>
+      <div class="log-text flex flex-col items-start gap-6 pt-16 pb-24 max-[600px]:gap-5 max-[600px]:pt-[120px] max-[600px]:pb-14">
+        <h1 class="font-round text-[clamp(44px,7vw,92px)] leading-[0.97] font-[560] tracking-[-0.045em] motion-safe:animate-up" id="changelog-title">What’s <span class="block whitespace-nowrap">new in <em class="text-accent-deep not-italic">floon.</em></span></h1>
+        <p class="max-w-[520px] text-[22px] leading-[1.45] text-balance text-body motion-safe:animate-up motion-safe:[animation-delay:80ms] max-[600px]:text-[19px]">Every release of the terminal and the Android app, and every new plugin.</p>
+        <div class="log-filter glass motion-safe:animate-up motion-safe:[animation-delay:160ms]" role="group" aria-label="Show" data-filter>
+          <button type="button" data-show="all" aria-pressed="true">All</button>
+          <button type="button" data-show="terminal" aria-pressed="false">Terminal</button>
+          <button type="button" data-show="android" aria-pressed="false">Android</button>
+          <button type="button" data-show="plugins" aria-pressed="false">Plugins</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div class="pb-6">
+    [[*days]]
+    <section class="log-row log-day" aria-labelledby="day-[[day]]" data-day>
+      <h2 class="log-date" id="day-[[day]]"><time datetime="[[day]]">[[said]]</time> <span>[[year]]</span></h2>
+      <div class="log-entries">
+        [[*entries]]
+        <article class="log-entry" id="[[id]]" data-kind="[[kind]]">
+          <span class="log-tile tile text-ink/80" aria-hidden="true">[[?is_terminal]]<svg class="size-[46%]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6.5 6 5.500-6 5.500M13 18h7"/></svg>[[/is_terminal]][[?is_android]]<svg class="size-[54%]" fill="currentColor" aria-hidden="true"><use href="#i-android"/></svg>[[/is_android]][[?is_plugins]][[?icon]]<img class="size-[60%] object-contain" src="[[icon]]" alt="" loading="lazy" decoding="async">[[/icon]][[/is_plugins]]</span>
+          [[?is_plugins]]
+          <h3 class="log-name"><span class="text-body">New plugin:</span> <a class="transition-colors hover:text-accent-deep" href="[[link]]">[[name]]</a></h3>
+          <p class="mt-1.5 text-[18px] leading-[1.5] text-body">[[says]].</p>
+          [[/is_plugins]]
+          [[?number]]
+          <div class="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
+            <h3 class="log-name[[?large]] is-large[[/large]]"><a href="#[[id]]">[[name]] <span>[[number]]</span></a></h3>
+            <a class="group/out inline-flex items-center gap-1 text-[15.5px] text-muted transition-colors hover:text-accent-ink" href="[[link]]" aria-label="[[name]] [[number]] on GitHub">GitHub<svg class="size-[15px] shrink-0 transition-[translate] duration-300 group-hover/out:translate-x-0.5 group-hover/out:-translate-y-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></a>
+          </div>
+          [[?picture]]<div class="log-picture [[?is_terminal]]window[[/is_terminal]]" data-of="[[kind]]">[[!picture]]</div>[[/picture]]
+          [[?has_new]]<ul class="log-notes">[[*new]]<li>[[!line]]</li>[[/new]]</ul>[[/has_new]]
+          [[?has_fixed]]<h4>Fixed</h4><ul class="log-notes is-small">[[*fixed]]<li>[[!line]]</li>[[/fixed]]</ul>[[/has_fixed]]
+          [[?has_developers]]<h4>For developers</h4><ul class="log-notes is-small">[[*developers]]<li>[[!line]]</li>[[/developers]]</ul>[[/has_developers]]
+          [[/number]]
+        </article>
+        [[/entries]]
+      </div>
+    </section>
+    [[/days]]
+  </div>
+
+  <div class="log-row pb-32 max-[600px]:pb-20">
+    <span class="log-end" aria-hidden="true"></span>
+    <p class="log-text pt-1 text-[18px] leading-[1.5] text-body">Earlier releases are on GitHub, for the <a class="link" href="https://github.com/floon-dev/floon/releases">terminal</a> and the <a class="link" href="https://github.com/floon-dev/floon-mobile/releases">Android app</a>.</p>
+  </div>
+  </div>
+
+<script type="module">
+// Shows one kind alone. The address says which, so that it can be shared.
+const log = document.querySelector('[data-log]');
+const filter = log.querySelector('[data-filter]');
+const buttons = [...filter.querySelectorAll('button')];
+const show = (kind) => {
+  for (const button of buttons) button.setAttribute('aria-pressed', button.dataset.show === kind);
+  for (const day of log.querySelectorAll('[data-day]')) {
+    let any = false;
+    for (const entry of day.querySelectorAll('[data-kind]')) {
+      entry.hidden = kind !== 'all' && entry.dataset.kind !== kind;
+      any ||= !entry.hidden;
+    }
+    day.hidden = !any;
+  }
+};
+filter.addEventListener('click', ({ target }) => {
+  const kind = target.closest('button')?.dataset.show;
+  if (!kind) return;
+  show(kind);
+  history.replaceState(null, '', kind === 'all' ? location.pathname : `?show=${kind}`);
+});
+const asked = new URLSearchParams(location.search).get('show');
+if (buttons.some((button) => button.dataset.show === asked)) show(asked);
+</script>
