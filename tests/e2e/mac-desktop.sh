@@ -117,7 +117,15 @@ for one in iterm2 ghostty; do brew install --quiet --cask "$one" 2>&1 | tail -3 
 wait
 # Else the system asks first whether to open what came from the internet.
 xattr -dr com.apple.quarantine /Applications/iTerm.app /Applications/Ghostty.app
-open -a iTerm "$floon"
+# iTerm2 asks before it opens a program, but not for one of a profile.
+profiles="$HOME/Library/Application Support/iTerm2/DynamicProfiles"
+mkdir -p "$profiles"
+printf '{"Profiles": [{"Name": "floon", "Guid": "floon-e2e", "Custom Command": "Yes", "Command": "%s"}]}\n' \
+    "$floon" > "$profiles/floon.json"
+defaults write com.googlecode.iterm2 "Default Bookmark Guid" -string floon-e2e
+defaults write com.googlecode.iterm2 SUEnableAutomaticChecks -bool false
+defaults write com.googlecode.iterm2 NoSyncTipsDisabled -bool true
+open -a iTerm
 started
 picture 7-iterm2
 ended

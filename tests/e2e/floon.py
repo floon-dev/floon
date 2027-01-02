@@ -331,4 +331,18 @@ class Floon:
                 return
             time.sleep(0.05)
         pids = self.tmux("list-panes", "-a", "-F", "#{pane_pid}", check=False).split()
-        raise Failed(f"[{self.name}] not within {timeout} s: {what}\n{self.screen(window)}{doing(pids)}")
+        shown, busy = self.screen(window), doing(pids)
+        raise Failed(f"[{self.name}] not within {timeout} s: {what}\n{shown}{busy}{self.log()}{self.held_up(holds, window)}")
+
+    def log(self):
+        """The end of what floon noted itself."""
+        logs = [path for path in self.dir.rglob("logs/*") if path.is_file()]
+        return "".join(f"\n--- {path.name}\n" + "\n".join(path.read_text(errors="replace").splitlines()[-25:])
+                       for path in sorted(logs))
+
+    def held_up(self, holds, window):
+        """Whether it came after all once something else was typed: then the
+        input before was there, and floon had not read it."""
+        self.tmux("send-keys", "-t", window, "-l", "\x1b[I", check=False)
+        time.sleep(PATIENCE)
+        return "\n--- input was held up: it came with the next" if holds() else ""

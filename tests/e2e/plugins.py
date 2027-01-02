@@ -103,9 +103,12 @@ def none_left(f):
 
 
 def manage(f):
-    """Opens the Plugins dialog."""
+    """Opens the Plugins dialog. It opens at once as long as the window knows
+    of no plugin that does something, else from their list."""
     f.click("Plugins", nth=len(f.find("Plugins")) - 1)
-    f.click("Manage plugins…")
+    f.until(lambda: f.find("Manage plugins…") or f.find("Discover"), "the list or the dialog")
+    if f.find("Manage plugins…"):
+        f.click("Manage plugins…")
 
 
 def show(f, title):
