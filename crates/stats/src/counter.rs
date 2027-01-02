@@ -20,7 +20,8 @@ const ANSWERS_WITHIN: Duration = Duration::from_secs(3);
 /// Most events kept while the server cannot be reached.
 const MOST_WAITING: usize = 100;
 
-/// What is kept between starts.
+/// What is kept between starts. If it cannot be read, it is as if the user
+/// had turned counting off: they may have.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 struct Record {
@@ -143,7 +144,9 @@ impl Counter {
             record.off = !on;
             // Who uses the command knows of it.
             record.sends_from.get_or_insert_with(now);
-            record.waiting.clear();
+            if !on {
+                record.waiting.clear();
+            }
         })
     }
 
@@ -204,6 +207,9 @@ impl Counter {
 
     /// Reports what waits and, if floon is `open`, that it is. Blocks for
     /// as long as the server takes, a few seconds at most.
+    ///
+    /// It is kept as sent before it is, and waits again if it did not
+    /// arrive: what ends in between is missing, and never there twice.
     pub fn report(&self, open: bool) {
         let Some(server) = &self.server else { return };
         // Another floon that reports now does it for this one too.
@@ -214,26 +220,39 @@ impl Counter {
         }
         let today = Day::today();
         let Some(report) = record.report(open, today) else { return };
-        if let Err(err) = send(server, &report) {
-            tracing::info!(%err, "not reported, tried again later");
-            return;
-        }
         let sent = record.waiting.len();
-        self.change_logged(|record| {
+        let kept = self.change(|record| {
             // Others may have come behind those, or the user turned it off.
             record.waiting.drain(..sent.min(record.waiting.len()));
             if open {
                 record.opened = Some(today);
             }
-            record.sent = Some(Sent { day: today, report });
         });
+        if let Err(err) = kept {
+            tracing::warn!(%err, "not reported: it could not be kept");
+            return;
+        }
+        match send(server, &report) {
+            Ok(()) => self.change_logged(|record| record.sent = Some(Sent { day: today, report })),
+            Err(err) => {
+                tracing::info!(%err, "not reported, tried again later");
+                self.change_logged(|after| {
+                    after.opened = record.opened;
+                    if !after.off {
+                        after.waiting.splice(..0, record.waiting);
+                    }
+                });
+            }
+        }
     }
 
     fn load(&self) -> Record {
-        std::fs::read(&self.path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+        let unreadable = || Record { off: true, ..Record::default() };
+        match std::fs::read(&self.path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|_| unreadable()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Record::default(),
+            Err(_) => unreadable(),
+        }
     }
 
     /// Changes what is kept; one floon at a time.
@@ -402,11 +421,50 @@ mod tests {
         let counter = counter(folder.path(), &address);
         assert!(counter.begin(Duration::ZERO));
         counter.installed(Source::InstallCommand, false);
-        counter.report(false);
-        assert_eq!(counter.load().waiting.len(), 1);
+        counter.report(true);
+        assert_eq!(counter.load().waiting, [Event::installed()]);
+        assert_eq!((counter.load().opened, counter.sent()), (None, None));
         counter.report(false);
         assert_eq!(counter.load().waiting.len(), 0);
-        assert_eq!(heard.recv().unwrap(), heard.recv().unwrap());
+        assert_eq!(names(&heard.recv().unwrap())[0], EventName::Installed);
+        assert_eq!(names(&heard.recv().unwrap()), [EventName::Installed]);
+    }
+
+    #[test]
+    fn what_cannot_be_kept_is_not_sent() {
+        let folder = tempfile::tempdir().unwrap();
+        let (address, heard) = server(&[204]);
+        let counter = counter(folder.path(), &address);
+        assert!(counter.begin(Duration::ZERO));
+        // All it needs is there, and then the folder is read only.
+        let record = std::fs::read(&counter.path).unwrap();
+        drop(counter.lock("sending", File::lock));
+        drop(counter.lock("lock", File::lock));
+        let read_only = |on: bool| {
+            let mut may = std::fs::metadata(folder.path()).unwrap().permissions();
+            may.set_readonly(on);
+            std::fs::set_permissions(folder.path(), may).unwrap();
+        };
+        read_only(true);
+        // Root may write everywhere.
+        let writes = std::fs::write(folder.path().join("probe"), "").is_ok();
+        counter.report(true);
+        read_only(false);
+        assert!(writes || heard.try_recv().is_err());
+        assert!(writes || std::fs::read(&counter.path).unwrap() == record);
+    }
+
+    #[test]
+    fn what_cannot_be_read_counts_as_turned_off() {
+        let folder = tempfile::tempdir().unwrap();
+        let counter = counter(folder.path(), "http://127.0.0.1:1");
+        std::fs::write(&counter.path, "{ broken").unwrap();
+        assert_eq!(counter.counting(), Counting::Off);
+        counter.installed(Source::Download, false);
+        assert!(!counter.begin(Duration::ZERO));
+        assert_eq!(std::fs::read_to_string(&counter.path).unwrap(), "{ broken");
+        counter.turn(true).unwrap();
+        assert_eq!(counter.counting(), Counting::On);
     }
 
     #[test]
@@ -417,6 +475,8 @@ mod tests {
         new.installed(Source::Download, false);
         assert_eq!(new.load().waiting, [Event::installed()]);
         assert_eq!(new.load().source, Some(Source::InstallCommand));
+        new.turn(true).unwrap();
+        assert_eq!(new.load().waiting, [Event::installed()], "it was on already");
 
         let folder = tempfile::tempdir().unwrap();
         let used = counter(folder.path(), "http://127.0.0.1:1");

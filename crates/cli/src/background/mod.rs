@@ -368,7 +368,7 @@ async fn status(paths: &meta::Paths, json: bool) -> miette::Result<()> {
 /// What of this shell's environment the service needs as well: where
 /// programs are, the language, and floon's own folders and settings.
 fn environment() -> Vec<(String, String)> {
-    let own = ["LOG", "NO_SELF_UPDATE", "SERVICE_NAME"].map(meta::env_var);
+    let own = ["LOG", "NO_SELF_UPDATE", "NO_STATS", "SERVICE_NAME"].map(meta::env_var);
     let shared = [
         "PATH",
         "SHELL",
@@ -378,6 +378,7 @@ fn environment() -> Vec<(String, String)> {
         "XDG_CONFIG_HOME",
         "XDG_DATA_HOME",
         "XDG_STATE_HOME",
+        "DO_NOT_TRACK",
     ];
     shared
         .into_iter()

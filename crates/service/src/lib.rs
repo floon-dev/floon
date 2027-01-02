@@ -164,6 +164,7 @@ fn start_plugins(
     service: &Service,
 ) -> Result<Plugins, String> {
     let counter = stats::Counter::new(paths.data_dir());
+    let list_is_public = config.plugins == config::PluginsConfig::default();
     let options = plugins::Options {
         folders: plugins::Folders::of(paths),
         hidden: [paths.config_dir(), paths.data_dir(), paths.state_dir()]
@@ -172,7 +173,12 @@ fn start_plugins(
         helper: update::executable().map_err(|err| format!("Plugins cannot run: {err}"))?,
         look_for_updates: config.updates.check,
         list: config.plugins.list.clone(),
-        on_listed_added: plugins::OnAdded::new(move |id| counter.plugin_installed(&id.0)),
+        on_listed_added: plugins::OnAdded::new(move |id| {
+            // What is in a list of one's own is nobody else's business.
+            if list_is_public {
+                counter.plugin_installed(&id.0);
+            }
+        }),
     };
     plugins::start(options, &service.engine, service.interface.screens.clone())
         .map_err(|err| format!("Plugins cannot run: {err}"))

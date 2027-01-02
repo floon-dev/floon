@@ -1923,7 +1923,14 @@ def counted():
     with Stats("plugin-counted", ["notes"]) as stats:
         env = {"FLOON_NO_STATS": "", "CI": "", "DO_NOT_TRACK": "", "FLOON_STATS_URL": stats.url}
         with Plugins("plugin-counted", env=env) as f:
+            config = f.config.read_text()
             public = public_list(f)
+            own_list = f.config.read_text()
+            # As if it were the public one: GitHub's addresses lead to folders here.
+            f.config.write_text(config)
+            (f.dir / "home/.gitconfig").write_text(
+                f'[url "file://{public}"]\n\tinsteadOf = https://github.com/floon-dev/plugins\n'
+                f'[url "file://{f.dir}/"]\n\tinsteadOf = https://github.com/ada/\n')
             f.start()
             f.see("project$")
             assert not f.find("usage counts")
@@ -1932,10 +1939,12 @@ def counted():
                 f.plugin("new", there)
                 f.plugin("remove", name)
                 git(there, "init", "--quiet", "--initial-branch=main")
-                git(there, "remote", "add", "origin", f"file://{there}")
+                git(there, "remote", "add", "origin", f"https://github.com/ada/{name}")
                 for_its_page(there, categories=["git"])
                 commit(there)
                 entry = f.plugin("publish", there, "--print")
+                # git told it the folder that the address leads to.
+                entry = entry.replace(f"file://{f.dir}", "https://github.com/ada")
                 (public / "plugins" / f"{name}.json").write_text(entry)
             commit(public, "both")
             for name in ("notes", "unheard-of"):
@@ -1973,6 +1982,16 @@ def counted():
             assert stats.installs()["plugins"] == {"notes": 1}
             assert stats.numbers() == numbers
             assert "On" in f.cli("stats", "on")
+            f.quit()
+
+            # From a list of one's own, nothing is said of it.
+            f.config.write_text(own_list)
+            f.start()
+            f.see("project$")
+            f.plugin("remove", "notes")
+            f.plugin("add", "notes", "--yes")
+            time.sleep(1)
+            assert json.loads(kept.read_text())["waiting"] == [] and stats.numbers() == numbers
 
 
 def told_by_the_installer():

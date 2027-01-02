@@ -88,7 +88,7 @@ and value, with a count.
 | Any other | Who looks by | Leads to floon.dev |
 
 - **Addresses** of senders are in memory for an hour at most, to limit
-  reports to 60 an hour from one address. They are never written down; the
+  reports, and wrong passwords, to 60 an hour from one address. They are never written down; the
   web server in front must keep no log either.
 - **Only what it knows is kept:** an event, a value or a plugin that is not on
   its list is left out.
@@ -102,7 +102,8 @@ floon-stats --listen 127.0.0.1:8090 --behind-proxy \
   --data /var/lib/floon-stats/numbers.sqlite --password-file /etc/floon-stats/password
 ```
 
-The database file is all there is to back up.
+The database is all there is to back up, with `sqlite3 numbers.sqlite
+".backup copy.sqlite"`: the newest numbers may still be in a file beside it.
 
 The dashboard is `crates/stats-server/src/page`: the server puts the counts of each
 day into it, and its script draws them. It loads nothing from elsewhere.

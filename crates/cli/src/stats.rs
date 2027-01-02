@@ -30,6 +30,10 @@ pub enum Action {
 }
 
 pub fn run(paths: &meta::Paths, action: Option<Action>) -> miette::Result<()> {
+    if action.is_some() {
+        // Before the new folder is there: nothing moves over one.
+        crate::legacy::take_over();
+    }
     let counter = Counter::new(paths.data_dir());
     match action {
         None => show(&counter),
