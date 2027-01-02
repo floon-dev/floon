@@ -15,7 +15,6 @@ client.workspace = true
 config.workspace = true
 crossterm.workspace = true
 e2e.workspace = true
-futures.workspace = true
 image.workspace = true
 model.workspace = true
 protocol.workspace = true

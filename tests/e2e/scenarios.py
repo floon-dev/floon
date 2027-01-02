@@ -1,14 +1,19 @@
 """What a user does in floon, in a real terminal. Each scenario is a floon of
 its own, or two; none needs an agent signed in, a phone or a database server."""
 
+import fcntl
 import json
 import os
+import pty
 import signal
 import struct
+import subprocess
+import termios
+import threading
 import time
 import zlib
 
-from floon import Floon
+from floon import BINARY, Floon
 from services import Relay
 
 LEFT, MIDDLE, RIGHT = (0, 30), (30, 112), (112, 150)
@@ -442,6 +447,31 @@ def screenshots():
         f.wait_at("just now")
 
 
+def resized():
+    """What is typed while the window changes its size is read at once, not
+    with the next key. In a terminal of its own, which says what is unread."""
+    f = Floon("resized")
+    size = lambda cols: fcntl.ioctl(outer, termios.TIOCSWINSZ, struct.pack("HHHH", 42, cols, 0, 0))
+    unread = lambda: struct.unpack("i", fcntl.ioctl(inner, termios.FIONREAD, bytes(4)))[0]
+    outer, inner = pty.openpty()
+    size(150)
+    window = subprocess.Popen([BINARY], env=f.env, cwd=f.project, stdin=inner, stdout=inner, stderr=inner,
+                              start_new_session=True, preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
+    shown = bytearray()
+    threading.Thread(target=lambda: [shown.extend(os.read(outer, 65536)) for _ in iter(int, 1)], daemon=True).start()
+    try:
+        f.until(lambda: b"No agent needs you" in shown, "floon")
+        for turn in range(10):
+            for step in range(50):
+                size(150 - (turn + step) % 2)
+            os.write(outer, b"a")
+            f.until(lambda: not unread(), "what was typed is read", timeout=2)
+    finally:
+        window.terminate()
+        window.wait(20)
+        f.stop()
+
+
 def updates():
     """Asked for, floon looks for a new version, and says what it found."""
     with open_floon("updates", env={"FLOON_NO_SELF_UPDATE": "1"}) as f:
@@ -609,4 +639,4 @@ def colors():
         assert "rgb:" not in f.screen() and "]11" not in f.screen(), f.screen()
 
 
-ALL = [workspace, startup, colors, files, git, database, edits, json_values, screenshots, updates, sharing, devices]
+ALL = [workspace, resized, startup, colors, files, git, database, edits, json_values, screenshots, updates, sharing, devices]

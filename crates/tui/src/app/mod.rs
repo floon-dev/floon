@@ -36,8 +36,7 @@ use std::{
 
 use client::{Client, Connection, Interface, ScreenSource};
 use config::Config;
-use crossterm::event::{Event as InputEvent, EventStream, MouseEvent, MouseEventKind};
-use futures::StreamExt;
+use crossterm::event::{Event as InputEvent, MouseEvent, MouseEventKind};
 use model::{PaneId, Panel, PersonId, ProjectId, SidebarSide, TabId, View, Workspace};
 use protocol::{
     Activity, AgentSessions, Answer, Command, DatabaseReply, ErrorCode, Event, Failure, PaneInput,
@@ -55,6 +54,7 @@ use crate::{
     hit::{CommitsList, DiffPane, Hit, HitMap, Movable, PluginSpot},
     keys::KeyBinding,
     outer_colors::{Due, OuterColors},
+    outer_input::OuterInput,
     panels::{AreaId, Tool, place::PlacedSidebar},
     plugin_keys::PluginKeys,
     pointer::Pointer,
@@ -575,7 +575,7 @@ impl App {
         mut events: UnboundedReceiver<Event>,
         mut config_changes: UnboundedReceiver<()>,
     ) -> Result<Ended> {
-        let mut input = EventStream::new();
+        let mut input = OuterInput::start()?;
         let mut needs_draw = true;
         // When the last frame was drawn: animations and spinners draw the
         // next one a fixed time after it. A deadline, not a sleep started
@@ -592,7 +592,7 @@ impl App {
                 // would fall behind a fast wheel.
                 if deferred < MAX_INPUT_BATCH
                     && self.engine.settled()
-                    && let Some(event) = waiting_input(&mut input).await?
+                    && let Some(event) = input.waiting()?
                 {
                     // What follows a click refers to what it changed
                     // on screen; it is drawn first.
@@ -1244,16 +1244,6 @@ impl App {
 /// Asks the outer terminal. Best effort: without an answer the colors stay.
 fn ask_outer(question: &str) {
     let _ = crate::desktop::write_outer(question);
-}
-
-/// Input that is there already. Polled in the task of the event loop, so that
-/// the stream wakes it when input comes later.
-async fn waiting_input(input: &mut EventStream) -> std::io::Result<Option<InputEvent>> {
-    tokio::select! {
-        biased;
-        Some(event) = input.next() => event.map(Some),
-        () = std::future::ready(()) => Ok(None),
-    }
 }
 
 /// Whether `event` presses or releases a mouse button.

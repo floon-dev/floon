@@ -3,7 +3,7 @@
 mod seeking;
 
 use std::{
-    io::{Read, Write},
+    io::{ErrorKind, Read, Write},
     sync::{
         Arc, Condvar, Mutex, PoisonError,
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
@@ -269,6 +269,7 @@ fn spawn_reader(
         let mut buf = vec![0; READ_BUFFER];
         loop {
             match output.read(&mut buf) {
+                Err(err) if err.kind() == ErrorKind::Interrupted => {}
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
                     if !unfed.add(n) || tx.send(Message::Output(buf[..n].to_vec())).is_err() {

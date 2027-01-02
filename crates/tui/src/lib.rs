@@ -12,6 +12,7 @@ mod input;
 mod json;
 mod keys;
 mod outer_colors;
+mod outer_input;
 mod panels;
 mod plugin_keys;
 mod plugin_uses;
