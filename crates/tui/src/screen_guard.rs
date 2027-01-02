@@ -7,6 +7,7 @@ use std::{
     rc::Rc,
 };
 
+use crate::theme::Depth;
 use crossterm::{
     cursor::{Hide, SetCursorStyle, Show},
     event::{
@@ -23,6 +24,7 @@ use ratatui::{Frame, Terminal, backend::CrosstermBackend, layout::Size};
 pub struct ScreenGuard {
     terminal: Terminal<CrosstermBackend<Output>>,
     output: Output,
+    colors: Depth,
 }
 
 impl ScreenGuard {
@@ -34,7 +36,7 @@ impl ScreenGuard {
         let terminal = Terminal::new(CrosstermBackend::new(output.clone()))?;
         execute!(stdout(), EnableBracketedPaste, EnableMouseCapture, EnableFocusChange)?;
         crate::desktop::save_title();
-        Ok(Self { terminal, output })
+        Ok(Self { terminal, output, colors: Depth::of_terminal() })
     }
 
     /// The size of the screen.
@@ -44,7 +46,11 @@ impl ScreenGuard {
 
     /// Draws a frame, and shows it as a whole.
     pub fn draw(&mut self, render: impl FnOnce(&mut Frame)) -> std::io::Result<()> {
-        self.terminal.draw(render)?;
+        let colors = self.colors;
+        self.terminal.draw(|frame| {
+            render(frame);
+            colors.fit(frame.buffer_mut());
+        })?;
         self.output.show(&mut stdout().lock())
     }
 }

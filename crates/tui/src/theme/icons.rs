@@ -167,7 +167,12 @@ impl Icons {
     #[must_use]
     pub fn of(set: config::IconSet) -> &'static Self {
         match set {
-            config::IconSet::Auto if meta::icon_font_installed() => &Self::OCTICONS,
+            // Apple's Terminal does not look for icons in any font but its own.
+            config::IconSet::Auto
+                if meta::icon_font_installed() && !super::in_apples_terminal() =>
+            {
+                &Self::OCTICONS
+            }
             config::IconSet::Auto | config::IconSet::Unicode => &Self::UNICODE,
             config::IconSet::Icons => &Self::OCTICONS,
         }

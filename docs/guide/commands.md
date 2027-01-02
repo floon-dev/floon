@@ -511,7 +511,7 @@ floon launcher install
 
 | | |
 |---|---|
-| `--pin` | Also pin it to the dock (GNOME, e.g. Ubuntu) |
+| `--pin` | Also pin it to the dock (on a Mac, or GNOME's, e.g. Ubuntu) |
 
 ### floon launcher remove
 

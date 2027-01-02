@@ -15,6 +15,7 @@
 //! all that was left to the terminal.
 
 mod color;
+mod depth;
 mod icons;
 mod scheme;
 
@@ -26,6 +27,7 @@ use ratatui::{
 
 pub use color::{Palette, Rgb};
 use color::{Tone, hue, mix, oklch, rgb};
+pub use depth::Depth;
 pub use icons::{Icons, symbols};
 pub use scheme::{Scheme, find};
 
@@ -451,6 +453,12 @@ impl Theme {
         };
         rgb(oklch(self.tone, hue))
     }
+}
+
+/// Whether floon runs in the Terminal that comes with macOS.
+fn in_apples_terminal() -> bool {
+    cfg!(target_os = "macos")
+        && std::env::var_os("TERM_PROGRAM").is_some_and(|name| name == "Apple_Terminal")
 }
 
 /// Which of the terminal's 16 colors `color` is.
