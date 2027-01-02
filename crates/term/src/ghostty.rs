@@ -192,6 +192,9 @@ impl Emulator for GhosttyEmulator {
         out.reserve(SEQUENCE_ROOM);
         self.key_encoder
             .set_options_from_terminal(&self.terminal)
+            // Whether a Mac's Option key is Alt was the outer terminal's to
+            // say: what comes here as Alt is Alt.
+            .set_macos_option_as_alt(key::OptionAsAlt::True)
             .encode_to_vec(&self.key_event, out)?;
         Ok(())
     }

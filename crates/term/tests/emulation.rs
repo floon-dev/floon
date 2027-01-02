@@ -70,6 +70,16 @@ fn encodes_control_keys() {
 }
 
 #[test]
+fn alt_reaches_programs_on_every_system() {
+    let mut emulator = GhosttyEmulator::new(GridSize::new(10, 2)).unwrap();
+    let mut out = Vec::new();
+    for code in [KeyCode::Char('t'), KeyCode::Enter] {
+        emulator.encode_key(KeyInput::new(code, Modifiers::ALT), &mut out).unwrap();
+    }
+    assert_eq!(out, b"\x1bt\x1b\r");
+}
+
+#[test]
 fn encodes_long_key_sequences_after_others() {
     // Programs that ask for every key reported (the kitty keyboard
     // protocol, as Claude Code does) get sequences of a dozen bytes; keys
