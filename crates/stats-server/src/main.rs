@@ -59,12 +59,14 @@ async fn main() -> std::io::Result<()> {
         numbers,
         listed: listed::Listed::new(args.plugins),
         limits: limits::Limits::default(),
+        guesses: limits::Limits::default(),
         behind_proxy: args.behind_proxy,
         password,
     });
     tokio::select! {
         () = server::serve(listener, Arc::clone(&server)) => {}
         () = server.limits.forget_hourly() => {}
+        () = server.guesses.forget_hourly() => {}
         () = asked_to_end() => tracing::info!("stopped"),
     }
     Ok(())

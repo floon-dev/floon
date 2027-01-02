@@ -1,5 +1,5 @@
-//! How much one address may send: made-up numbers should not be easy. The
-//! addresses are in memory for an hour at most: they are forgotten on the
+//! How much one address may send, or guess: made-up numbers should not be
+//! easy, nor should the password. The addresses are in memory for an hour at most: they are forgotten on the
 //! hour, whether or not another report comes.
 
 use std::{
@@ -10,7 +10,7 @@ use std::{
 };
 
 /// An office behind one address has many who open floon at nine.
-const REPORTS: u32 = 60;
+const MOST: u32 = 60;
 const WITHIN: Duration = Duration::from_secs(60 * 60);
 
 /// More addresses than that within the time are not told apart any more.
@@ -20,7 +20,7 @@ const ADDRESSES: usize = 100_000;
 pub struct Limits(Mutex<HashMap<IpAddr, u32>>);
 
 impl Limits {
-    /// Counts a report from `address`; false when it sent too many.
+    /// Counts one from `address`; false when it had too many.
     pub fn take(&self, address: IpAddr) -> bool {
         let mut reports = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let address = whole(address);
@@ -29,7 +29,13 @@ impl Limits {
         }
         let sent = reports.entry(address).or_default();
         *sent += 1;
-        *sent <= REPORTS
+        *sent <= MOST
+    }
+
+    /// Whether `address` may have another.
+    pub fn has_left(&self, address: IpAddr) -> bool {
+        let sent = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        sent.get(&whole(address)).is_none_or(|sent| *sent < MOST)
     }
 
     /// Forgets all addresses, and how much they sent, every hour.
@@ -56,7 +62,7 @@ fn whole(address: IpAddr) -> IpAddr {
 fn an_address_may_send_so_many() {
     let limits = Limits::default();
     let (one, same) = ("2001:db8::1".parse().unwrap(), "2001:db8::2".parse().unwrap());
-    assert!((0..REPORTS).all(|_| limits.take(one)));
+    assert!((0..MOST).all(|_| limits.take(one)));
     assert!(!limits.take(same));
     assert!(limits.take("192.0.2.1".parse().unwrap()));
 }

@@ -39,7 +39,10 @@ type Answer = Response<Full<Bytes>>;
 pub struct Server {
     pub numbers: Numbers,
     pub listed: Listed,
+    /// The reports of an address.
     pub limits: Limits,
+    /// The wrong passwords of an address.
+    pub guesses: Limits,
     pub behind_proxy: bool,
     pub password: Option<String>,
 }
@@ -80,10 +83,10 @@ where
     B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
 {
     let path = request.uri().path().to_owned();
+    let from = sender(request.headers(), address, server.behind_proxy);
     match (request.method().clone(), path.as_str()) {
         (Method::POST, REPORT_PATH) => {
-            let sender = sender(request.headers(), address, server.behind_proxy);
-            if !server.limits.take(sender) {
+            if !server.limits.take(from) {
                 return plain(StatusCode::TOO_MANY_REQUESTS, "Too many reports");
             }
             let body = Limited::new(request.into_body(), MOST_BYTES).collect();
@@ -93,8 +96,14 @@ where
             let body = body.to_bytes();
             blocking(move || take(&server, &body)).await
         }
-        (Method::GET, path) if !is_dashboard(path) => to_website(),
+        (Method::GET | Method::HEAD, path) if !is_dashboard(path) => to_website(),
+        (Method::GET, _) if !server.guesses.has_left(from) => {
+            plain(StatusCode::TOO_MANY_REQUESTS, "Too many wrong passwords")
+        }
         (Method::GET, _) if !admits(server.password.as_deref(), request.headers()) => {
+            if request.headers().contains_key(header::AUTHORIZATION) {
+                server.guesses.take(from);
+            }
             let mut refusal = plain(StatusCode::UNAUTHORIZED, "A password is needed");
             let how = header::HeaderValue::from_static("Basic realm=\"floon\"");
             refusal.headers_mut().insert(header::WWW_AUTHENTICATE, how);
@@ -126,6 +135,10 @@ fn take(server: &Server, body: &[u8]) -> Answer {
     };
     let mut events: Vec<Event> = Vec::new();
     for event in report.events.iter().filter(|event| event.is_right()) {
+        // An app says each thing once.
+        if events.contains(event) {
+            continue;
+        }
         if event.name == EventName::PluginInstalled {
             match server.listed.has(event.value.as_deref().unwrap_or_default()) {
                 Ok(true) => {}
@@ -174,7 +187,7 @@ fn dashboard(server: &Server) -> Answer {
     }
 }
 
-/// Who sent it, to limit how much one sends.
+/// Who asks, to limit how much one sends and how often one guesses.
 fn sender(headers: &HeaderMap, address: SocketAddr, behind_proxy: bool) -> IpAddr {
     let forwarded = || {
         let value = headers.get("x-forwarded-for")?.to_str().ok()?;
@@ -224,6 +237,7 @@ mod tests {
             // Nothing listens there.
             listed: Listed::new("http://127.0.0.1:1/".into()),
             limits: Limits::default(),
+            guesses: Limits::default(),
             behind_proxy: true,
             password: Some("right".into()),
         })
@@ -255,7 +269,7 @@ mod tests {
     async fn a_report_counts_and_only_the_password_shows_it() {
         let server = server();
         let report = r#"{"app":"terminal","version":"0.7.0","os":"linux","events":[
-            {"name":"installed"},{"name":"opened","value":"day"},{"name":"made.up","value":"x"}]}"#;
+            {"name":"installed"},{"name":"installed"},{"name":"opened","value":"day"},{"name":"made.up","value":"x"}]}"#;
         let (status, _) = ask(&server, Method::POST, REPORT_PATH, HEAD, report).await;
         assert_eq!(status, StatusCode::NO_CONTENT);
         let wrong = format!("Basic {}", BASE64_STANDARD.encode("me:wrong"));
@@ -300,6 +314,25 @@ mod tests {
             {"name":"plugin.installed","value":"notes"}]}"#;
         let (status, _) = ask(&server, Method::POST, REPORT_PATH, HEAD, plugin).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn one_address_cannot_guess_without_end() {
+        let server = server();
+        let wrong = format!("Basic {}", BASE64_STANDARD.encode("me:wrong"));
+        let right = format!("Basic {}", BASE64_STANDARD.encode("me:right"));
+        let ask = |known: &str| {
+            let (server, known) = (Arc::clone(&server), known.to_owned());
+            async move { ask(&server, Method::GET, "/dashboard", ("authorization", &known), "").await.0 }
+        };
+        for _ in 0..100 {
+            assert_eq!(ask(&right).await, StatusCode::OK);
+        }
+        for _ in 0..60 {
+            assert_eq!(ask(&wrong).await, StatusCode::UNAUTHORIZED);
+        }
+        assert_eq!(ask(&wrong).await, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(ask(&right).await, StatusCode::TOO_MANY_REQUESTS);
     }
 
     #[tokio::test]

@@ -11,6 +11,12 @@ use serde::Deserialize;
 /// How long the list is trusted to have no new plugin.
 const LOOK_AGAIN: Duration = Duration::from_secs(10 * 60);
 
+/// How long a list that could not be had is not asked for again.
+const TRY_AGAIN: Duration = Duration::from_secs(60);
+
+/// Less than floon waits for an answer: it would send the report again.
+const ANSWERS_WITHIN: Duration = Duration::from_secs(2);
+
 #[derive(Debug)]
 pub struct Listed {
     from: String,
@@ -21,6 +27,7 @@ pub struct Listed {
 struct Known {
     ids: BTreeSet<String>,
     looked: Option<Instant>,
+    failed: Option<Instant>,
 }
 
 #[derive(Deserialize)]
@@ -40,17 +47,21 @@ impl Listed {
         if known.ids.contains(id) {
             return Ok(true);
         }
-        if known.looked.is_some_and(|looked| looked.elapsed() < LOOK_AGAIN) {
+        let within = |since: Option<Instant>, time| since.is_some_and(|at| at.elapsed() < time);
+        if within(known.looked, LOOK_AGAIN) {
             return Ok(false);
         }
-        known.ids = self.fetch()?;
+        if within(known.failed, TRY_AGAIN) {
+            return Err("it could not be had a moment ago".into());
+        }
+        known.ids = self.fetch().inspect_err(|_| known.failed = Some(Instant::now()))?;
         known.looked = Some(Instant::now());
         Ok(known.ids.contains(id))
     }
 
     fn fetch(&self) -> Result<BTreeSet<String>, String> {
         let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(5)))
+            .timeout_global(Some(ANSWERS_WITHIN))
             .user_agent("floon-stats")
             .build()
             .into();
