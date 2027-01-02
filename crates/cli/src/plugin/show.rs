@@ -6,9 +6,9 @@ use std::{sync::Arc, time::Duration};
 use miette::miette;
 use model::PluginView;
 use protocol::{
-    Answer, Command, Plugin, PluginAction, PluginBlock, PluginCells, PluginChoice, PluginColumn,
-    PluginContent, PluginEditor, PluginKey, PluginPoint, PluginRequest, PluginRow, PluginSearch,
-    PluginTone, PluginViewIn,
+    Answer, Command, Event, Plugin, PluginAction, PluginBlock, PluginCells, PluginChoice,
+    PluginColumn, PluginContent, PluginEditor, PluginKey, PluginPoint, PluginRequest, PluginRow,
+    PluginSearch, PluginTone, PluginViewIn,
 };
 use tokio::time::Instant;
 
@@ -21,8 +21,11 @@ use crate::{
 /// How long a view may take to show something: its plugin may have to start
 /// and fetch.
 const SHOWS: Duration = Duration::from_secs(30);
-/// How long after an action its view may take to show what came of it.
-const FOLLOWS: Duration = Duration::from_millis(500);
+/// How long after an action its view may take to show what came of it. One
+/// that stays as it is says nothing, and is waited for this long.
+const CHANGES: Duration = Duration::from_secs(2);
+/// How long it then has to stay as it is.
+const SETTLES: Duration = Duration::from_millis(500);
 /// Between a row and what is chosen in its menu, in what the user names.
 const OF: &str = " > ";
 /// Before what is typed into a view's field, in what the user names.
@@ -108,9 +111,12 @@ pub async fn show(
         };
         done(&ran, title);
         // What it shows in the end: it may first say that it is busy.
-        let end = Instant::now() + FOLLOWS;
+        let last = Instant::now() + CHANGES;
+        let mut end = last;
         while let Ok(event) = tokio::time::timeout_at(end, floon.next()).await {
-            event?;
+            if matches!(event?, Event::PluginView { .. }) {
+                end = last.min(Instant::now() + SETTLES);
+            }
         }
     }
     let content = floon.shown.clone().unwrap_or_else(nothing);
