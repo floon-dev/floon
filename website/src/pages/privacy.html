@@ -29,8 +29,8 @@ on: privacy
     <h2>Turn it off</h2>
     <p>In the terminal:</p>
     <pre><code>floon stats off</code></pre>
-    <p>In the app: <strong>Settings</strong>, then <strong>This phone</strong>, then <strong>Count installs and opens</strong>.</p>
-    <p>floon tells you that it counts before it sends anything, and leaves you time to turn it off. It also counts nothing wherever <code>FLOON_NO_STATS=1</code> or <code>DO_NOT_TRACK=1</code> is set, such as in the profile of your shell.</p>
+    <p>In the app: <strong>Settings</strong>, then <strong>This phone</strong>, then <strong>Anonymous usage counts</strong>.</p>
+    <p>Nothing is sent in the first 30 seconds after floon first starts or, if you used the install command, before you open it. It also counts nothing wherever <code>FLOON_NO_STATS=1</code> or <code>DO_NOT_TRACK=1</code> is set, such as in the profile of your shell.</p>
 
     <h2>Where it goes</h2>
     <p>To floon’s own server, <code>stats.floon.dev</code>, and to no one else. It adds each report to the sums of the day and keeps only those. Like every server, it sees the address a report comes from. It keeps that in memory for an hour at most, so that no one can send made-up numbers without end, and never writes it down.</p>

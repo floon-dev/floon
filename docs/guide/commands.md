@@ -479,11 +479,11 @@ floon update
 
 ## floon stats
 
-Show what floon counts and sends, anonymously, or turn it on or off.
+Show floon's anonymous usage counts, or turn them on or off.
 
 ### floon stats on
 
-Count installs and opens, anonymously.
+Turn them on.
 
 ```sh
 floon stats on
@@ -491,7 +491,7 @@ floon stats on
 
 ### floon stats off
 
-Stop counting.
+Turn them off.
 
 ```sh
 floon stats off

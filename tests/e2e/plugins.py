@@ -1918,15 +1918,15 @@ def agent(name):
 
 
 def counted():
-    """Installs and opens are counted, once the user was told, and nothing
-    when they turn it off: by floon itself and a server that takes them."""
+    """Installs and opens are counted, without a word in the window, and nothing
+    once it is turned off: by floon itself and a server that takes them."""
     with Stats("plugin-counted", ["notes"]) as stats:
         env = {"FLOON_NO_STATS": "", "CI": "", "DO_NOT_TRACK": "", "FLOON_STATS_URL": stats.url}
         with Plugins("plugin-counted", env=env) as f:
             public = public_list(f)
             f.start()
-            f.see("counts installs and opens, anonymously", "floon stats off")
             f.see("project$")
+            assert not f.find("usage counts")
             for name in ("notes", "unheard-of"):
                 there = f.dir / name
                 f.plugin("new", there)
@@ -1946,14 +1946,13 @@ def counted():
             assert stats.installs() == {"apps": {}, "plugins": {}}, stats.installs()
             f.quit()
 
-            # Ten minutes later, and not said again.
+            # Half a minute later.
             kept = f.data / "stats.json"
             said = json.loads(kept.read_text())
             kept.write_text(json.dumps({**said, "sends_from": 0}))
             f.start()
             f.see("project$")
             f.until(lambda: stats.installs()["apps"], "it was counted")
-            assert not f.find("counts installs")
             # A plugin that the server does not find in the list has no number.
             assert stats.installs() == {"apps": {"terminal": 1}, "plugins": {"notes": 1}}, stats.installs()
             numbers = stats.numbers()
@@ -1982,13 +1981,13 @@ def told_by_the_installer():
     with Stats("plugin-installer", []) as stats:
         env = {"FLOON_NO_STATS": "", "CI": "", "DO_NOT_TRACK": "", "FLOON_STATS_URL": stats.url}
         with Plugins("plugin-installer", env=env) as f:
-            assert "floon stats off" in f.cli("stats", "installed")
+            assert "floon.dev/privacy" in f.cli("stats", "installed")
             # An update runs the installer again.
             assert f.cli("stats", "installed") == ""
             assert stats.installs()["apps"] == {}
             f.start()
             f.see("project$")
-            assert not f.find("counts installs")
+            assert not f.find("usage counts")
             f.until(lambda: stats.installs()["apps"] == {"terminal": 1}, "it was counted")
             assert stats.numbers()["sources"] == {"terminal/install-command": [1]}
 

@@ -70,7 +70,7 @@ enum CliCommand {
         #[arg(long)]
         check: bool,
     },
-    /// Show what floon counts and sends, anonymously, or turn it on or off.
+    /// Show floon's anonymous usage counts, or turn them on or off.
     Stats {
         #[command(subcommand)]
         action: Option<stats::Action>,

@@ -9,15 +9,19 @@ use stats::{Counter, Counting, Report, Source};
 
 use crate::ui;
 
-/// How long a user who is told as floon starts has to turn it off before
-/// anything is sent. Who is told by the installer has until they open floon.
-const AFTER_TELLING: Duration = Duration::from_secs(10 * 60);
+/// What the installer and `floon serve` say the first time; the page has the
+/// rest.
+pub const NOTICE: &str = "Anonymous usage counts: floon.dev/privacy";
+
+/// How long floon sends nothing after its first start, so that one can turn
+/// it off. Who was told by the installer had until they open floon.
+const AFTER_STARTING: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Copy, Subcommand)]
 pub enum Action {
-    /// Count installs and opens, anonymously.
+    /// Turn them on.
     On,
-    /// Stop counting.
+    /// Turn them off.
     Off,
     /// For the installer: notes a new install and prints what to tell. The
     /// first window reports it.
@@ -34,13 +38,13 @@ pub fn run(paths: &meta::Paths, action: Option<Action>) -> miette::Result<()> {
                 .turn(matches!(action, Some(Action::On)))
                 .into_diagnostic()
                 .wrap_err("this could not be kept")?;
-            show(&counter);
+            state(&counter);
+            println!();
         }
         Some(Action::Installed) => {
             counter.installed(Source::InstallCommand, service::used_before(paths));
-            if let Some(notice) = counter.notice() {
-                println!("{notice}");
-                counter.told(Duration::ZERO);
+            if counter.begin(Duration::ZERO) {
+                println!("{NOTICE}");
             }
         }
     }
@@ -48,12 +52,7 @@ pub fn run(paths: &meta::Paths, action: Option<Action>) -> miette::Result<()> {
 }
 
 fn show(counter: &Counter) {
-    ui::title("stats");
-    match counter.counting() {
-        Counting::On => ui::step("On", "installs and opens are counted, anonymously"),
-        Counting::Off => ui::skip("Off", "nothing is counted"),
-        Counting::Never => ui::skip("Off", "nothing is counted here"),
-    }
+    state(counter);
     if let Some(sent) = counter.sent() {
         report(&format!("Last sent, on {}", sent.day), &sent.report);
     }
@@ -61,6 +60,15 @@ fn show(counter: &Counter) {
         report("Sent next", &next);
     }
     ui::done(&format!("{}{}/privacy{}", ui::dim(), meta::WEBSITE, ui::reset()));
+}
+
+fn state(counter: &Counter) {
+    ui::title("stats");
+    match counter.counting() {
+        Counting::On => ui::step("On", "anonymous usage counts"),
+        Counting::Off => ui::skip("Off", "nothing is counted"),
+        Counting::Never => ui::skip("Off", "nothing is counted here"),
+    }
 }
 
 /// Shows a report word for word.
@@ -72,16 +80,13 @@ fn report(title: &str, report: &Report) {
     }
 }
 
-/// Counts that floon starts, in a window or as a service, and returns what
-/// to tell the user there, if they were not told yet. Called before the
-/// workspace is saved, which tells who used floon before.
-pub fn starts(paths: &meta::Paths) -> Option<String> {
+/// Counts that floon starts, in a window or as a service. Whether it begins
+/// to count with that. Called before the workspace is saved, which tells who
+/// used floon before.
+pub fn starts(paths: &meta::Paths) -> bool {
     let counter = Counter::new(paths.data_dir());
     counter.installed(Source::Download, service::used_before(paths));
-    let notice = counter.notice();
-    if notice.is_some() {
-        counter.told(AFTER_TELLING);
-    }
+    let begins = counter.begin(AFTER_STARTING);
     counter.count_opens();
-    notice
+    begins
 }

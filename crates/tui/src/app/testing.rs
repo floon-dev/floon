@@ -71,7 +71,7 @@ impl TestApp {
         let mut config = Config::default();
         // Whatever fonts the computer has.
         config.ui.icons = config::IconSet::Unicode;
-        let options = Options { config, config_path: "/none".into(), notices: Vec::new() };
+        let options = Options { config, config_path: "/none".into(), notice: None };
         let images = ratatui_image::picker::Picker::halfblocks();
         let app = App::new(
             Connection::new(asked.clone()),

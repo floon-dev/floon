@@ -346,12 +346,14 @@ install_launcher() { # executable launcher-answer pin-answer
     fi
 }
 
-# Says that floon counts installs, anonymously; floon reports this one once
-# it is opened. Without a terminal nobody would read it, and nothing is noted.
+# Says in a line that floon counts installs, anonymously; floon reports this
+# one once it is opened. Without a terminal nobody would read it, and nothing is noted.
 count_install() { # executable
     can_ask || return 0
     notice=$("$1" stats installed 2>/dev/null) || return 0
-    [ -z "$notice" ] || topic "Anonymous counting" "$notice" "More: https://floon.dev/privacy"
+    [ -n "$notice" ] || return 0
+    say ""
+    say "  $dim$notice$reset"
 }
 
 # ── Main ─────────────────────────────────────────────────────────────────
@@ -404,7 +406,6 @@ main() {
     font_installed=0
     install_font "$install_dir/$APP" "$font"
     install_launcher "$install_dir/$APP" "$launcher" "$dock"
-    count_install "$install_dir/$APP"
 
     say ""
     run="${accent}${bold}$APP${reset}"
@@ -425,6 +426,7 @@ main() {
     # shellcheck disable=SC2086
     box $lines
     IFS=$old_ifs
+    count_install "$install_dir/$APP"
     say ""
 }
 

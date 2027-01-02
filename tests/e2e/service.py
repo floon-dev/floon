@@ -201,28 +201,24 @@ def devices():
 
 
 def counted():
-    """A service nobody opens a window on is counted too, ten minutes after
+    """A service nobody opens a window on is counted too, half a minute after
     it said so; one that was used before is no new install."""
     with Stats("served", []) as stats:
         env = {"FLOON_NO_STATS": "", "CI": "", "DO_NOT_TRACK": "", "FLOON_STATS_URL": stats.url}
         with Floon("served-counted", env=env) as f:
-            def serve(says):
-                service = f.serve()
-                said = f.said
-                assert ("counts installs and opens, anonymously" in said) == says, said
-                return service
-
-            def stop(service):
+            def stop(service, says):
                 service.send_signal(signal.SIGINT)
                 assert service.wait(10) == 0
+                said = f.said + service.stdout.read()
+                assert ("Anonymous usage counts" in said) == says, said
 
             kept = f.data / "stats.json"
-            service = serve(says=True)
+            service = f.serve()
             time.sleep(1)
             assert stats.installs()["apps"] == {}
-            stop(service)
+            stop(service, says=True)
             kept.write_text(json.dumps({**json.loads(kept.read_text()), "sends_from": 0}))
-            service = serve(says=False)
+            service = f.serve()
             f.until(lambda: stats.installs()["apps"] == {"terminal": 1}, "it was counted")
             numbers = stats.numbers()
             assert numbers["users"] == {"terminal": [1]}, numbers
@@ -230,13 +226,12 @@ def counted():
             f.start()
             f.see("No agent needs you")
             time.sleep(1)
-            assert not f.find("counts installs") and stats.numbers() == numbers
+            assert not f.find("usage counts") and stats.numbers() == numbers
             f.kill()
-            stop(service)
+            stop(service, says=False)
             # As if floon had been used here before it counted.
             kept.unlink()
-            service = serve(says=True)
-            stop(service)
+            stop(f.serve(), says=True)
             assert json.loads(kept.read_text())["waiting"] == []
 
 

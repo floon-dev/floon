@@ -41,20 +41,22 @@ already, and says so only the first time. Added up, `opened` with `month` is
 how many installs were used in a month. What that gives up: whether the
 same people come back, and whether those who do one thing also do another.
 
-## Telling first
+## Telling
 
-floon counts unless told not to. It says so before anything is sent, with how
-to turn it off:
+floon counts unless told not to. It says so in one short line that leads to
+floon.dev/privacy, which has the rest and how to turn it off:
 
-- **The install command** says it at the end. Nothing is sent before the user
-  opens floon. Without a terminal, in scripts and images, it says and notes
-  nothing: floon tells them itself, as below.
-- **The window** says it to whom the installer did not tell, and sends
-  nothing for ten minutes.
-- **`floon serve`** does the same where it prints that it runs. As a
-  background service, that is in the system's log.
-- **The app** says it on its first screen, or in a message to those who used
-  it before, and sends nothing for ten minutes.
+- **The install command** says it once it is done. Nothing is sent before the
+  user opens floon. Without a terminal, in scripts and images, it says and
+  notes nothing.
+- **`floon serve`** says it where it prints that it runs, if floon did not
+  count there before. As a background service, that is in the system's log.
+- **The app** says it on its first screen, before a computer is paired.
+- **The window** says nothing. Whoever downloaded floon from GitHub finds it
+  on the page, in the docs and in `floon --help`.
+
+After its first start, floon sends nothing for 30 seconds, unless the install
+command said it already; the app does the same.
 
 `floon stats` shows the last report that was sent and the next one, word for
 word. `floon stats off` turns it off, in the app *This phone* in the settings does.

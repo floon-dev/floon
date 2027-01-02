@@ -27,7 +27,7 @@ struct Record {
     /// The user turned counting off.
     off: bool,
     /// Since when something may be sent, in seconds since 1970; none until
-    /// the user was told that floon counts.
+    /// floon began to count.
     sends_from: Option<u64>,
     /// This install was counted, or is from before floon counted.
     installed: bool,
@@ -48,7 +48,7 @@ pub struct Sent {
 }
 
 impl Record {
-    /// How long nothing may be sent yet; none if the user was not told.
+    /// How long nothing may be sent yet; none if floon did not begin.
     fn waits(&self) -> Option<Duration> {
         self.sends_from.map(|from| Duration::from_secs(from.saturating_sub(now())))
     }
@@ -147,24 +147,16 @@ impl Counter {
         })
     }
 
-    /// What to tell the user, once, before anything is sent. Short enough for
-    /// a small window; `floon stats` leads to the rest.
+    /// Counts from now on, and sends nothing before `time` has passed: the
+    /// user can turn it off until then. Whether this is the first time, to
+    /// say so.
     #[must_use]
-    pub fn notice(&self) -> Option<String> {
-        let counts = self.counting() == Counting::On && self.load().sends_from.is_none();
-        counts.then(|| {
-            format!(
-                "{} counts installs and opens, anonymously. Turn off: {} stats off",
-                meta::APP_DISPLAY_NAME,
-                meta::APP_NAME,
-            )
-        })
-    }
-
-    /// The user is shown the [`notice`](Self::notice), and has `time` to turn
-    /// counting off before anything is sent.
-    pub fn told(&self, time: Duration) {
-        self.change_logged(|record| record.sends_from = Some(now() + time.as_secs()));
+    pub fn begin(&self, time: Duration) -> bool {
+        let begins = self.counting() == Counting::On && self.load().sends_from.is_none();
+        if begins {
+            self.change_logged(|record| record.sends_from = Some(now() + time.as_secs()));
+        }
+        begins
     }
 
     /// floon is on this computer, from `source`. Counted the first time,
@@ -375,23 +367,22 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_sent_before_the_user_was_told() {
+    fn nothing_is_sent_before_it_may_be() {
         let folder = tempfile::tempdir().unwrap();
         let (address, heard) = server(&[204]);
         let counter = counter(folder.path(), &address);
         counter.installed(Source::Download, false);
         counter.report(true);
         assert!(heard.try_recv().is_err());
-        assert!(counter.notice().unwrap().contains("stats off"));
         assert_eq!(counter.sent(), None);
         assert_eq!(counter.next().unwrap().events.len(), 4);
-        // Nor before they had the time to turn it off.
-        counter.told(Duration::from_secs(600));
-        assert_eq!(counter.notice(), None);
+        // Nor before the user had the time to turn it off.
+        assert!(counter.begin(Duration::from_secs(600)));
+        assert!(!counter.begin(Duration::ZERO), "only once");
         counter.report(true);
         counter.plugin_installed("notes");
         assert!(heard.recv_timeout(Duration::from_millis(200)).is_err());
-        counter.told(Duration::ZERO);
+        counter.change(|record| record.sends_from = Some(now())).unwrap();
         counter.report(true);
         let report = heard.recv().unwrap();
         assert_eq!(names(&report)[0], EventName::Installed);
@@ -409,7 +400,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let (address, heard) = server(&[503, 400]);
         let counter = counter(folder.path(), &address);
-        counter.told(Duration::ZERO);
+        assert!(counter.begin(Duration::ZERO));
         counter.installed(Source::InstallCommand, false);
         counter.report(false);
         assert_eq!(counter.load().waiting.len(), 1);
@@ -442,7 +433,8 @@ mod tests {
         counter.turn(false).unwrap();
         counter.plugin_installed("notes");
         assert_eq!(counter.load().waiting, []);
-        assert_eq!((counter.counting(), counter.notice()), (Counting::Off, None));
+        assert_eq!(counter.counting(), Counting::Off);
+        assert!(!counter.begin(Duration::ZERO));
         counter.turn(true).unwrap();
         assert_eq!(counter.counting(), Counting::On);
     }
