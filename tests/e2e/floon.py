@@ -87,10 +87,9 @@ class Floon:
                 if (Path.home() / real / "opencode").exists():
                     (folder / "opencode").symlink_to(Path.home() / real / "opencode")
         else:
-            (self.home / ".bashrc").write_text("PS1='$ '\n")
-            if MAC:
-                # Its own prompt begins with the computer's name, however long.
-                (self.home / ".bash_profile").write_text("PS1='\\W\\$ '\n")
+            # Floon's shells are login shells, which read this one. Short: the
+            # prompts of systems name the computer and the folder, however long.
+            (self.home / ".bash_profile").write_text("PS1='\\W\\$ '\n")
         if MAC:
             # One folder for all three, in the home folder.
             own = self.home / "Library/Application Support/floon"
