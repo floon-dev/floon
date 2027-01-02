@@ -13,11 +13,15 @@ import shlex
 import shutil
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-RUNS = REPO / "target/e2e/run"
+MAC = sys.platform == "darwin"
+# macOS takes no longer path of a socket than 103 characters, and floon's own
+# folder there is long already: another place for the tests may be needed.
+RUNS = Path(os.environ.get("FLOON_TEST_DIR", REPO / "target/e2e/run"))
 BINARY = Path(os.environ.get("FLOON_BIN", REPO / "target/release/floon")).resolve()
 
 CONFIG = """\
@@ -47,6 +51,15 @@ class Failed(AssertionError):
     """What was expected did not come; carries the screen."""
 
 
+def runs(pid):
+    """Whether the process is there."""
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
 class Floon:
     def __init__(self, name, *, real_home=False, relay="ws://127.0.0.1:9", size=(150, 42), env=None):
         self.name = name
@@ -73,11 +86,17 @@ class Floon:
                     (folder / "opencode").symlink_to(Path.home() / real / "opencode")
         else:
             (self.home / ".bashrc").write_text("PS1='$ '\n")
-        (folders["XDG_CONFIG_HOME"] / "floon").mkdir(exist_ok=True)
-        self.config = folders["XDG_CONFIG_HOME"] / "floon/config.toml"
+        if MAC:
+            # One folder for all three, in the home folder.
+            own = self.home / "Library/Application Support/floon"
+            settings, self.state, self.data = own, own, own
+        else:
+            settings = folders["XDG_CONFIG_HOME"] / "floon"
+            self.state = folders["XDG_STATE_HOME"] / "floon"
+            self.data = folders["XDG_DATA_HOME"] / "floon"
+        settings.mkdir(parents=True, exist_ok=True)
+        self.config = settings / "config.toml"
         self.config.write_text(CONFIG.format(relay=relay))
-        self.state = folders["XDG_STATE_HOME"] / "floon"
-        self.data = folders["XDG_DATA_HOME"] / "floon"
         # Without the desktop, what floon copies goes to tmux, not to your
         # clipboard, and nothing opens or notifies there.
         gone = ("TMUX", "TMUX_PANE", "SSH_CONNECTION", "SSH_TTY", "DISPLAY", "WAYLAND_DISPLAY",
@@ -86,6 +105,8 @@ class Floon:
         self.env = {k: v for k, v in self.env.items() if not k.startswith(("CLAUDE", "ANTHROPIC"))}
         self.env.update({k: str(v) for k, v in folders.items()})
         self.env.update(HOME=str(self.home), SHELL="/bin/bash", TERM="xterm-256color")
+        # Apple's bash says at each start that zsh is there.
+        self.env["BASH_SILENCE_DEPRECATION_WARNING"] = "1"
         # Tests are nobody's installs.
         self.env["FLOON_NO_STATS"] = "1"
         self.env.update(env or {})
@@ -169,7 +190,7 @@ class Floon:
         pids = self.tmux("list-panes", "-a", "-F", "#{pane_pid}", check=False).split()
         self.tmux("kill-server", check=False)
         end = time.monotonic() + 10
-        while any(Path(f"/proc/{pid}").exists() for pid in pids):
+        while any(runs(pid) for pid in pids):
             if time.monotonic() > end:
                 raise Failed(f"[{self.name}] floon still runs after its window closed: {pids}")
             time.sleep(0.02)

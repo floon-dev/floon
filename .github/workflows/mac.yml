@@ -1,0 +1,62 @@
+# floon on a Mac as it is used: the end-to-end tests, the installer, and
+# pictures of it in Apple's Terminal. Started by hand, or by a push to the
+# branch `mac-tests`.
+name: Mac
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [mac-tests]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  # Short, as a socket's path has to be.
+  FLOON_TEST_DIR: /Users/runner/e2e
+
+jobs:
+  use:
+    name: Use (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: brew install --quiet tmux
+      - run: cargo build --release --workspace --bins --example over_socket
+      - name: In a terminal
+        if: always()
+        run: python3 tests/e2e/run.py
+      - name: In a terminal, over the socket
+        if: always()
+        run: FLOON_BIN=target/release/examples/over_socket python3 tests/e2e/run.py
+      - name: As a service
+        if: always()
+        run: python3 tests/e2e/service.py
+      - name: Plugins
+        if: always()
+        run: python3 tests/e2e/plugins.py
+      - name: The installer
+        if: always()
+        run: scripts/test-install.sh
+      - name: Pictures
+        if: always()
+        timeout-minutes: 4
+        run: tests/e2e/mac-pictures.sh target/release/floon pictures
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures-${{ matrix.os }}
+          path: pictures

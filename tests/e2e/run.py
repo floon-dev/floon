@@ -4,6 +4,7 @@
     run.py [name…]      FLOON_BIN=… for another floon than target/release/floon
 """
 
+import os
 import sys
 import time
 import traceback
@@ -25,7 +26,7 @@ def run(name):
 def main():
     names = sys.argv[1:] or [scenario.__name__ for scenario in scenarios.ALL]
     failed = 0
-    with ProcessPoolExecutor(8) as pool:
+    with ProcessPoolExecutor(min(8, 2 * os.cpu_count())) as pool:
         for done in as_completed([pool.submit(run, name) for name in names]):
             name, took, error = done.result()
             print(f"{'FAILED' if error else 'ok    '} {name} ({took:.1f} s)", flush=True)

@@ -23,7 +23,7 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
-from floon import REPO, Floon
+from floon import MAC, REPO, Floon
 from services import Stats, free_port
 
 PLUGINS = REPO / "tests/plugins"
@@ -672,14 +672,8 @@ def crashes():
 
 def ours(folder):
     """The processes that run in `folder`."""
-    found = []
-    for process in Path("/proc").glob("[0-9]*"):
-        try:
-            if str(folder) in (process / "cmdline").read_text():
-                found.append(process.name)
-        except OSError:
-            pass
-    return found
+    told = subprocess.run(["ps", "-axww", "-o", "pid=,args="], capture_output=True, text=True, check=True).stdout
+    return [line.split()[0] for line in told.splitlines() if str(folder) in line]
 
 
 def ends():
@@ -1152,8 +1146,9 @@ def account():
         # What the desktop would open is written down.
         programs, opened = f.dir / "bin", f.dir / "opened"
         programs.mkdir()
-        (programs / "xdg-open").write_text(f'#!/bin/sh\necho "$1" >> {opened}\n')
-        (programs / "xdg-open").chmod(0o755)
+        opener = programs / ("open" if MAC else "xdg-open")
+        opener.write_text(f'#!/bin/sh\necho "$1" >> {opened}\n')
+        opener.chmod(0o755)
         f.env["PATH"] = f"{programs}:{f.env['PATH']}"
         (f.home / ".gitconfig").write_text(
             "[user]\nname = Ada\nemail = ada@example.com\n[init]\ndefaultBranch = main\n"

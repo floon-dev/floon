@@ -14,7 +14,7 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from floon import REPO, Floon
+from floon import MAC, REPO, Floon
 from scenarios import MIDDLE, RIGHT, SEED, open_floon, retype
 from services import Relay, Stats
 
@@ -238,6 +238,9 @@ def counted():
 if __name__ == "__main__":
     names = {"window": window, "versions": versions, "odd_names": odd_names, "projects": projects, "devices": devices,
              "counted": counted}
+    if MAC:
+        # Its disk takes no name that is not UTF-8.
+        del names["odd_names"]
     failed = 0
     for name in sys.argv[1:] or names:
         begun = time.monotonic()
