@@ -165,9 +165,28 @@ fn show(title: &str, body: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Sends a notification through the system's notification center.
+/// Sends a notification through the system's notification center, as from
+/// the terminal floon runs in: a click on it leads back there. macOS lets
+/// only apps notify, and floon is none.
 #[cfg(not(all(unix, not(target_os = "macos"))))]
 fn show(title: &str, body: &str) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::sync::Once;
+
+        static FROM: Once = Once::new();
+        FROM.call_once(|| {
+            // macOS tells every program which app started it. Only the
+            // first choice counts.
+            let terminal = std::env::var("__CFBundleIdentifier")
+                .ok()
+                .filter(|app| !app.is_empty())
+                .unwrap_or_else(|| "com.apple.Terminal".to_owned());
+            if let Err(err) = notify_rust::set_application(&terminal) {
+                tracing::warn!(%err, terminal, "notifications come from no terminal");
+            }
+        });
+    }
     notify_rust::Notification::new()
         .appname(meta::APP_DISPLAY_NAME)
         .summary(title)

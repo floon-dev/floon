@@ -99,7 +99,7 @@ enum FontAction {
 enum LauncherAction {
     /// Create the launcher entry.
     Install {
-        /// Also pin it to the dock (GNOME, e.g. Ubuntu).
+        /// Also pin it to the dock (on a Mac, or GNOME's, e.g. Ubuntu).
         #[arg(long)]
         pin: bool,
     },

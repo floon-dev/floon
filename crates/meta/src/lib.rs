@@ -22,6 +22,10 @@ pub const LEGACY_APP_NAME: &str = "nestr";
 /// The app icon (`assets/icon/floon.svg`), for launchers and notifications.
 pub const ICON_SVG: &[u8] = include_bytes!("../../../assets/icon/floon.svg");
 
+/// The same in the format of macOS, drawn from it in all sizes.
+#[cfg(target_os = "macos")]
+pub const ICON_ICNS: &[u8] = include_bytes!("../../../assets/icon/floon.icns");
+
 /// One-line description for help texts and listings.
 pub const TAGLINE: &str = "The terminal workspace for coding agents";
 

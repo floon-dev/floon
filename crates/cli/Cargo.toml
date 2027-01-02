@@ -38,6 +38,9 @@ tui.workspace = true
 update.workspace = true
 url.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+tempfile.workspace = true
+
 [dev-dependencies]
 tempfile.workspace = true
 

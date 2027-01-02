@@ -12,7 +12,7 @@
 #                       of asking (without a terminal to ask, it is skipped)
 #   FLOON_ADD_LAUNCHER  yes or no: whether to add floon to the desktop's apps
 #                       (app grid, Applications), instead of asking
-#   FLOON_PIN_DOCK      yes or no: whether to pin it to the GNOME dock too
+#   FLOON_PIN_DOCK      yes or no: whether to pin it to the dock too
 #   FLOON_NO_STATS      1: do not count this install, nor anything later
 #                       while it is set (https://floon.dev/privacy)
 #   NO_COLOR            plain output without colors
@@ -308,19 +308,24 @@ has_desktop() {
     [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}${XDG_CURRENT_DESKTOP:-}" ]
 }
 
-# Whether the desktop has a GNOME dock (Ubuntu's dock is GNOME's).
+# Whether the desktop has a dock to pin to: the Mac's, or GNOME's (Ubuntu's
+# dock is GNOME's).
 has_dock() {
+    [ "$(uname -s)" != Darwin ] || return 0
     command -v gsettings >/dev/null 2>&1 \
         && gsettings get org.gnome.shell favorite-apps >/dev/null 2>&1
 }
 
-# Offers an entry among the desktop's apps, with the app icon, and on GNOME
-# a place in the dock.
+# Offers an entry among the desktop's apps, with the app icon, and a place in
+# the dock where there is one.
 install_launcher() { # executable launcher-answer pin-answer
     has_desktop || return 0
     answer=$2
     if [ -z "$answer" ] && can_ask; then
-        topic "App grid & dock" "Start $APP from your apps, in its own window with its icon."
+        case "$(uname -s)" in
+            Darwin) topic "Apps & Dock" "Start $APP from your apps, in a window of Terminal." ;;
+            *) topic "App grid & dock" "Start $APP from your apps, in its own window with its icon." ;;
+        esac
         ask "Add $APP to your apps?" ""
     fi
     if ! agreed "$answer"; then

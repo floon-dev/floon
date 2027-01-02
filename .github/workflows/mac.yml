@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15]
+        os: [macos-15, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -51,10 +51,21 @@ jobs:
       - name: The installer
         if: always()
         run: scripts/test-install.sh
-      - name: Pictures
+      - name: On the desktop
         if: always()
-        timeout-minutes: 4
-        run: tests/e2e/mac-pictures.sh target/release/floon pictures
+        timeout-minutes: 6
+        run: tests/e2e/mac-desktop.sh target/release/floon pictures
+      - name: The release, by its install command
+        if: always()
+        env:
+          FLOON_NO_STATS: 1
+          FLOON_INSTALL_FONT: "yes"
+          FLOON_ADD_LAUNCHER: "yes"
+          FLOON_PIN_DOCK: "no"
+        run: |
+          curl -fsSL https://floon.dev/install | bash
+          ~/.local/bin/floon --version
+          ls ~/Library/Fonts ~/Applications
       - uses: actions/upload-artifact@v7
         if: always()
         with:

@@ -1,12 +1,19 @@
 //! An entry in the desktop's application launcher that opens the app in a
 //! terminal window, so it can be started without opening a terminal first.
-//! On Linux it carries the app icon, shows in the app grid and, if asked,
-//! is pinned to the GNOME dock (Ubuntu's dock is GNOME's).
+//! It carries the app icon, shows among the apps and, if asked, is pinned
+//! to the dock: GNOME's on Linux (Ubuntu's dock is GNOME's), or the Mac's.
 
 use std::path::{Path, PathBuf};
 
 use directories::BaseDirs;
 use miette::{IntoDiagnostic, WrapErr, miette};
+
+#[cfg(not(target_os = "macos"))]
+#[path = "launcher/gnome_dock.rs"]
+mod dock;
+#[cfg(target_os = "macos")]
+#[path = "launcher/mac_dock.rs"]
+mod dock;
 
 /// Creates the launcher entry, pinned to the dock with `pin`; returns
 /// where it was created.
@@ -36,7 +43,7 @@ pub fn take_over_legacy() -> miette::Result<bool> {
         return Ok(false);
     }
     install(false)?;
-    let pinned = dock::replace(&desktop_id(meta::LEGACY_APP_NAME), &desktop_id(meta::APP_NAME));
+    let pinned = dock::replace(meta::LEGACY_APP_NAME, meta::APP_NAME);
     remove_at(&old)?;
     if pinned {
         tracing::info!("replaced the old entry in the dock");
@@ -63,6 +70,7 @@ fn location() -> miette::Result<PathBuf> {
 }
 
 /// The desktop's name for the entry, as docks list it.
+#[cfg(not(target_os = "macos"))]
 fn desktop_id(name: &str) -> String {
     format!("{name}.desktop")
 }
@@ -267,17 +275,47 @@ fn location_of(name: &str) -> miette::Result<PathBuf> {
 #[cfg(target_os = "macos")]
 fn remove_icon() {}
 
-/// The app bundle has nothing that changes between versions.
+/// Brings an installed app bundle up to date with this version. Only one
+/// that starts this very executable: a build run from elsewhere leaves the
+/// user's entry alone.
 #[cfg(target_os = "macos")]
-pub fn refresh() {}
+pub fn refresh() {
+    let (Ok(path), Ok(exe)) = (location(), update::executable()) else { return };
+    let files = bundle(&exe);
+    let is_there = |(file, contents): &(&str, Vec<u8>)| {
+        std::fs::read(path.join(file)).is_ok_and(|current| current == *contents)
+    };
+    let starts_this = std::fs::read_to_string(path.join(LAUNCH))
+        .is_ok_and(|script| script.contains(&format!("\"{}", exe.display())));
+    if starts_this
+        && !files.iter().all(is_there)
+        && let Err(err) = write(&path, &exe)
+    {
+        tracing::warn!("could not update the launcher entry: {err}");
+    }
+}
+
+/// What the app bundle runs.
+#[cfg(target_os = "macos")]
+const LAUNCH: &str = "Contents/MacOS/launch";
 
 #[cfg(target_os = "macos")]
 fn write(path: &Path, exe: &Path) -> miette::Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
-    let contents = path.join("Contents");
-    let macos = contents.join("MacOS");
-    std::fs::create_dir_all(&macos).into_diagnostic()?;
+    for (file, contents) in bundle(exe) {
+        store::write_atomic(&path.join(file), &contents).into_diagnostic()?;
+    }
+    let executable = std::fs::Permissions::from_mode(0o755);
+    std::fs::set_permissions(path.join(LAUNCH), executable).into_diagnostic()?;
+    // The Finder and the Dock look at the bundle again once its time changes.
+    let _ = std::process::Command::new("touch").arg(path).status();
+    Ok(())
+}
+
+/// The files of an app bundle that opens `exe` in Apple's Terminal.
+#[cfg(target_os = "macos")]
+fn bundle(exe: &Path) -> [(&'static str, Vec<u8>); 3] {
     let plist = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -287,120 +325,22 @@ fn write(path: &Path, exe: &Path) -> miette::Result<()> {
   <key>CFBundleIdentifier</key><string>dev.{app}.launcher</string>
   <key>CFBundleExecutable</key><string>launch</string>
   <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleIconFile</key><string>icon</string>
+  <key>LSArchitecturePriority</key><array><string>arm64</string><string>x86_64</string></array>
 </dict>
 </plist>
 "#,
         name = meta::APP_DISPLAY_NAME,
         app = meta::APP_NAME,
     );
-    std::fs::write(contents.join("Info.plist"), plist).into_diagnostic()?;
-    let script = format!(
-        "#!/bin/sh\nexec osascript -e 'tell application \"Terminal\"' -e 'activate' \
-         -e 'do script \"exec \\\"{exe}\\\"\"' -e 'end tell'\n",
-        exe = exe.display(),
-    );
-    let launch = macos.join("launch");
-    std::fs::write(&launch, script).into_diagnostic()?;
-    std::fs::set_permissions(&launch, std::fs::Permissions::from_mode(0o755)).into_diagnostic()
-}
-
-/// The GNOME dock's pinned apps: the `favorite-apps` setting, a list of
-/// desktop ids such as `['firefox.desktop', 'floon.desktop']`.
-mod dock {
-    use std::process::{Command, Stdio};
-
-    use miette::miette;
-
-    const SCHEMA: &str = "org.gnome.shell";
-    const KEY: &str = "favorite-apps";
-
-    fn read() -> Option<Vec<String>> {
-        let output = Command::new("gsettings")
-            .args(["get", SCHEMA, KEY])
-            .stderr(Stdio::null())
-            .output()
-            .ok()
-            .filter(|output| output.status.success())?;
-        parse(&String::from_utf8_lossy(&output.stdout))
-    }
-
-    fn store(ids: &[String]) -> bool {
-        Command::new("gsettings")
-            .args(["set", SCHEMA, KEY, &format(ids)])
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
-    }
-
-    /// Pins the app, at the end of the dock.
-    pub(super) fn pin() -> miette::Result<()> {
-        let id = super::desktop_id(meta::APP_NAME);
-        let mut ids = read().ok_or_else(|| miette!("this desktop has no GNOME dock to pin to"))?;
-        if ids.contains(&id) {
-            return Ok(());
-        }
-        ids.push(id);
-        if store(&ids) { Ok(()) } else { Err(miette!("could not pin to the dock")) }
-    }
-
-    /// Unpins the app, if it is pinned.
-    pub(super) fn unpin() {
-        let id = super::desktop_id(meta::APP_NAME);
-        if let Some(mut ids) = read()
-            && ids.contains(&id)
-        {
-            ids.retain(|pinned| *pinned != id);
-            store(&ids);
-        }
-    }
-
-    /// Puts `new` where `old` is pinned; returns whether `old` was.
-    pub(super) fn replace(old: &str, new: &str) -> bool {
-        let Some(mut ids) = read() else { return false };
-        let Some(at) = ids.iter().position(|id| id == old) else { return false };
-        new.clone_into(&mut ids[at]);
-        let mut seen = std::collections::HashSet::new();
-        ids.retain(|id| seen.insert(id.clone()));
-        store(&ids)
-    }
-
-    /// The ids of a list as gsettings prints it: `['a.desktop', 'b.desktop']`,
-    /// or `@as []` when empty.
-    pub(super) fn parse(text: &str) -> Option<Vec<String>> {
-        let text = text.trim();
-        let text = text.strip_prefix("@as").unwrap_or(text).trim();
-        let inner = text.strip_prefix('[')?.strip_suffix(']')?;
-        Some(
-            inner
-                .split(',')
-                .map(|id| id.trim().trim_matches(|c| c == '\'' || c == '"').to_owned())
-                .filter(|id| !id.is_empty())
-                .collect(),
-        )
-    }
-
-    pub(super) fn format(ids: &[String]) -> String {
-        let quoted: Vec<String> = ids.iter().map(|id| format!("'{id}'")).collect();
-        format!("[{}]", quoted.join(", "))
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-
-        #[test]
-        fn pinned_apps_are_read_and_written_as_gsettings_lists() {
-            assert_eq!(
-                parse("['firefox.desktop', 'org.gnome.Nautilus.desktop']\n").unwrap(),
-                ["firefox.desktop", "org.gnome.Nautilus.desktop"]
-            );
-            assert_eq!(parse("@as []").unwrap(), Vec::<String>::new());
-            assert!(parse("No such schema").is_none());
-            let ids = vec!["a.desktop".to_owned(), "floon.desktop".to_owned()];
-            assert_eq!(format(&ids), "['a.desktop', 'floon.desktop']");
-            assert_eq!(parse(&format(&ids)).unwrap(), ids);
-        }
-    }
+    // Opened as a file, not told what to do by a script: that would ask the
+    // user whether floon may control Terminal.
+    let script = format!("#!/bin/sh\nexec open -a Terminal \"{}\"\n", exe.display());
+    [
+        ("Contents/Info.plist", plist.into_bytes()),
+        ("Contents/Resources/icon.icns", meta::ICON_ICNS.to_vec()),
+        (LAUNCH, script.into_bytes()),
+    ]
 }
 
 #[cfg(all(test, not(target_os = "macos")))]
