@@ -21,24 +21,63 @@ env:
   FLOON_TEST_DIR: /Users/runner/e2e
 
 jobs:
-  use:
-    name: Use (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, macos-15-intel]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+  # Once for all, as the release does it: Macs are scarce, and the Intel one
+  # takes an hour for it.
+  build:
+    name: Build
+    runs-on: macos-15
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
-      - run: rustup show active-toolchain || rustup toolchain install
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
-      - run: brew install --quiet tmux
-      - run: cargo build --release --workspace --bins --example over_socket
+      - name: Build
+        run: |
+          mkdir built
+          for target in aarch64 x86_64; do
+            cargo build --release --locked --target "$target-apple-darwin" --workspace --bins --example over_socket
+            tar -C "target/$target-apple-darwin" -czf "built/$target.tar.gz" \
+              release/floon release/floon-relay release/floon-stats release/examples/over_socket
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: built
+          path: built
+          retention-days: 2
+
+  use:
+    name: Use (${{ matrix.os }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, arch: aarch64, tmux: arm64 }
+          - { os: macos-26, arch: aarch64, tmux: arm64 }
+          - { os: macos-15-intel, arch: x86_64, tmux: x86_64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: built
+          path: built
+      - name: Unpack, and get tmux
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # From tmux itself: Homebrew compiles it on an Intel Mac, for 40 minutes.
+        run: |
+          mkdir -p target ~/tools
+          tar -C target -xzf built/${{ matrix.arch }}.tar.gz
+          gh release download v3.8a -R tmux/tmux-builds -p 'tmux-*-macos-${{ matrix.tmux }}.tar.gz' -O tmux.tar.gz
+          tar -C ~/tools -xzf tmux.tar.gz
+          dirname "$(find ~/tools -type f -name tmux | head -1)" >> "$GITHUB_PATH"
+          target/release/floon --version
       - name: In a terminal
         if: always()
-        run: python3 tests/e2e/run.py
+        run: tmux -V && python3 tests/e2e/run.py
       - name: In a terminal, over the socket
         if: always()
         run: FLOON_BIN=target/release/examples/over_socket python3 tests/e2e/run.py
@@ -50,10 +89,10 @@ jobs:
         run: python3 tests/e2e/plugins.py
       - name: The installer
         if: always()
-        run: scripts/test-install.sh
+        run: FLOON_BIN=target/release/floon scripts/test-install.sh
       - name: On the desktop
         if: always()
-        timeout-minutes: 6
+        timeout-minutes: 10
         run: tests/e2e/mac-desktop.sh target/release/floon pictures
       - name: The release, by its install command
         if: always()

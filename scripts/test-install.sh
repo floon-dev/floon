@@ -7,7 +7,8 @@
 #
 # The icon font and the launcher are skipped unless FLOON_INSTALL_FONT and
 # FLOON_ADD_LAUNCHER say otherwise; "ask" asks, as for users. Nothing is
-# counted, unless FLOON_NO_STATS is set to nothing.
+# counted, unless FLOON_NO_STATS is set to nothing. With FLOON_BIN, that
+# release executable is taken instead of building one.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -23,7 +24,9 @@ case "$(uname -s)-$(uname -m)" in
 esac
 
 # Linux releases are static musl builds; build the same where cargo-zigbuild exists.
-if [[ $target == *musl ]] && command -v cargo-zigbuild >/dev/null; then
+if [ -n "${FLOON_BIN:-}" ]; then
+    exe=$FLOON_BIN
+elif [[ $target == *musl ]] && command -v cargo-zigbuild >/dev/null; then
     cargo zigbuild --release --locked --target "$target"
     exe="target/$target/release/$app"
 else

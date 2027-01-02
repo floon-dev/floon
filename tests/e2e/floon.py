@@ -24,6 +24,8 @@ MAC = sys.platform == "darwin"
 RUNS = Path(os.environ.get("FLOON_TEST_DIR", REPO / "target/e2e/run"))
 BINARY = Path(os.environ.get("FLOON_BIN", REPO / "target/release/floon")).resolve()
 
+TMUX = shutil.which("tmux") or "tmux"
+
 CONFIG = """\
 [ui]
 animations = false
@@ -86,6 +88,9 @@ class Floon:
                     (folder / "opencode").symlink_to(Path.home() / real / "opencode")
         else:
             (self.home / ".bashrc").write_text("PS1='$ '\n")
+            if MAC:
+                # Its own prompt begins with the computer's name, however long.
+                (self.home / ".bash_profile").write_text("PS1='\\W\\$ '\n")
         if MAC:
             # One folder for all three, in the home folder.
             own = self.home / "Library/Application Support/floon"
@@ -114,7 +119,7 @@ class Floon:
     # ---- running ---------------------------------------------------------
 
     def tmux(self, *args, check=True):
-        command = ["tmux", "-L", self.socket, "-f", "/dev/null", *map(str, args)]
+        command = [TMUX, "-L", self.socket, "-f", "/dev/null", *map(str, args)]
         return subprocess.run(command, env=self.env, check=check, capture_output=True, text=True).stdout
 
     def start(self, *args, window=None, colors=None):
@@ -168,7 +173,7 @@ class Floon:
         return self.tmux("show-buffer", check=False).strip()
 
     def running(self, window="main"):
-        found = subprocess.run(["tmux", "-L", self.socket, "has-session", "-t", window],
+        found = subprocess.run([TMUX, "-L", self.socket, "has-session", "-t", window],
                                env=self.env, capture_output=True)
         return found.returncode == 0
 

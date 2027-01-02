@@ -24,8 +24,12 @@ insert into users(name, email) values('Ana', 'ana@example.com'), ('Ben', 'ben@ex
 def open_floon(name, **options):
     floon = Floon(name, **options)
     floon.shell(SEED)
-    floon.start()
-    floon.see("No agent needs you", "project$", "main")
+    try:
+        floon.start()
+        floon.see("No agent needs you", "project$", "main")
+    except BaseException:
+        floon.stop()
+        raise
     return floon
 
 

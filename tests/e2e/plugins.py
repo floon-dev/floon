@@ -672,6 +672,11 @@ def crashes():
 
 def ours(folder):
     """The processes that run in `folder`."""
+    if MAC:
+        # There the sandbox becomes the program, which does not name its folder.
+        told = subprocess.run(["lsof", "-w", "-a", "-d", "cwd", "-F", "pn"], capture_output=True, text=True).stdout
+        found = re.findall(r"^p(\d+)\n(?:f.*\n)?n(.*)$", told, re.M)
+        return [pid for pid, at in found if at == str(Path(folder).resolve())]
     told = subprocess.run(["ps", "-axww", "-o", "pid=,args="], capture_output=True, text=True, check=True).stdout
     return [line.split()[0] for line in told.splitlines() if str(folder) in line]
 
