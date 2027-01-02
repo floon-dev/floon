@@ -23,7 +23,7 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
-from floon import MAC, REPO, Floon
+from floon import MAC, REPO, Failed, Floon
 from services import Stats, free_port
 
 PLUGINS = REPO / "tests/plugins"
@@ -71,7 +71,21 @@ class Plugins(Floon):
         return self.plugin("log", plugin)
 
     def logs(self, plugin, text, times=1, timeout=15):
-        self.until(lambda: self.log(plugin).count(text) >= times, f"{text!r} in the log", timeout)
+        try:
+            self.until(lambda: self.log(plugin).count(text) >= times, f"{text!r} in the log", timeout)
+        except Failed as failed:
+            raise Failed(f"{failed}\n{self.log(plugin)}") from None
+
+
+def none_left(f):
+    """Opens what shows once there is no plugin. Before the window heard of it,
+    it is the list of what plugins do."""
+    f.click("Plugins")
+    f.see("lugins ─")
+    if f.find("Add one"):
+        return True
+    f.key("Escape")
+    return False
 
 
 def manage(f):
@@ -309,7 +323,7 @@ def installs():
         assert (there / "main.ts").exists()
         f.until(lambda: f.listed("ci-status") is None, "it is off the list")
         # An older version, added in the window, stays that.
-        f.click("Plugins")
+        f.until(lambda: none_left(f), "Add one")
         f.click("Add one", dx=2)
         f.type(f"{address}#v1")
         f.key("Enter")
@@ -672,31 +686,48 @@ def crashes():
 
 def ours(folder):
     """The processes that run in `folder`."""
+    here = str(Path(folder).resolve())
     if MAC:
-        # There the sandbox becomes the program, which does not name its folder.
         told = subprocess.run(["lsof", "-w", "-a", "-d", "cwd", "-F", "pn"], capture_output=True, text=True).stdout
-        found = re.findall(r"^p(\d+)\n(?:f.*\n)?n(.*)$", told, re.M)
-        return [pid for pid, at in found if at == str(Path(folder).resolve())]
-    told = subprocess.run(["ps", "-axww", "-o", "pid=,args="], capture_output=True, text=True, check=True).stdout
-    return [line.split()[0] for line in told.splitlines() if str(folder) in line]
+        return [pid for pid, at in re.findall(r"^p(\d+)\n(?:f.*\n)?n(.*)$", told, re.M) if at == here]
+    found = []
+    for process in Path("/proc").glob("[0-9]*"):
+        try:
+            # A sandbox has the folder among its arguments.
+            if os.readlink(process / "cwd") == here or here in (process / "cmdline").read_text():
+                found.append(process.name)
+        except OSError:
+            pass
+    return found
 
 
 def ends():
-    """No plugin outlives its floon, however that ends."""
+    """No plugin outlives its floon, however that ends: neither one in the
+    sandbox nor one with full access."""
     with Plugins("plugin-ends") as f:
-        folder = f.copy("troublemaker", does="hang")
+        limited = f.copy("troublemaker", does="hang")
+        unlimited = limited.with_name("unlimited")
+        shutil.copytree(limited, unlimited)
+        manifest = unlimited / "plugin.toml"
+        manifest.write_text(re.sub("(?m)^(access|read|write|net) = .*\n", "", manifest.read_text())
+                            .replace('id = "troublemaker"', 'id = "unlimited"\naccess = "full"'))
+        folders = [limited, unlimited]
         service = f.serve()
-        f.plugin("add", folder, "--yes")
-        f.is_("troublemaker", "running")
-        assert ours(folder)
+        for folder in folders:
+            f.plugin("add", folder, "--yes")
+            f.is_(folder.name, "running")
+            assert ours(folder), folder
         service.kill()
         service.wait()
-        f.until(lambda: not ours(folder), "its programs ended", 5)
+        for folder in folders:
+            f.until(lambda: not ours(folder), f"the programs of {folder.name} ended", 5)
         service = f.serve()
-        f.is_("troublemaker", "running")
+        for folder in folders:
+            f.is_(folder.name, "running")
         service.terminate()
         service.wait(10)
-        f.until(lambda: not ours(folder), "its programs ended", 5)
+        for folder in folders:
+            f.until(lambda: not ours(folder), f"the programs of {folder.name} ended", 5)
 
 
 def commands():
@@ -1753,6 +1784,8 @@ def dialog():
         # The switch counts at once; a number that is none is not left.
         f.key("Space")
         f.until(lambda: kept()["after-turns"] is True, "the switch kept")
+        # With that it can be reset, which is one more stop on the way.
+        f.wait_at("Reset", nth=1)
         f.key("Tab", "Tab")
         f.type("x")
         f.key("Tab")

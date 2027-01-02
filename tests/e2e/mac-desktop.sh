@@ -114,7 +114,8 @@ picture 6-icons-in-terminal
 ended
 killall Terminal
 rm "$settings"
-brew install --quiet --cask iterm2 ghostty >/dev/null 2>&1
+for one in iterm2 ghostty; do brew install --quiet --cask "$one" 2>&1 | tail -3 & done
+wait
 open -a iTerm "$floon"
 started
 picture 7-iterm2

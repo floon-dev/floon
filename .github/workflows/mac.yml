@@ -53,11 +53,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15, arch: aarch64, tmux: arm64 }
-          - { os: macos-26, arch: aarch64, tmux: arm64 }
-          - { os: macos-15-intel, arch: x86_64, tmux: x86_64 }
+          - { os: macos-15, arch: aarch64, tmux: arm64, patience: 2 }
+          - { os: macos-26, arch: aarch64, tmux: arm64, patience: 2 }
+          - { os: macos-15-intel, arch: x86_64, tmux: x86_64, patience: 4 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
+    env:
+      FLOON_TEST_PATIENCE: ${{ matrix.patience }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -75,6 +77,11 @@ jobs:
           tar -C ~/tools -xzf tmux.tar.gz
           dirname "$(find ~/tools -type f -name tmux | head -1)" >> "$GITHUB_PATH"
           target/release/floon --version
+      # First, as what the tests start asks for permissions, above all else.
+      - name: On the desktop
+        if: always()
+        timeout-minutes: 10
+        run: tests/e2e/mac-desktop.sh target/release/floon pictures
       - name: In a terminal
         if: always()
         run: tmux -V && python3 tests/e2e/run.py
@@ -90,10 +97,6 @@ jobs:
       - name: The installer
         if: always()
         run: FLOON_BIN=target/release/floon scripts/test-install.sh
-      - name: On the desktop
-        if: always()
-        timeout-minutes: 10
-        run: tests/e2e/mac-desktop.sh target/release/floon pictures
       - name: The release, by its install command
         if: always()
         env:

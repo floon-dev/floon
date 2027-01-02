@@ -25,6 +25,8 @@ RUNS = Path(os.environ.get("FLOON_TEST_DIR", REPO / "target/e2e/run"))
 BINARY = Path(os.environ.get("FLOON_BIN", REPO / "target/release/floon")).resolve()
 
 TMUX = shutil.which("tmux") or "tmux"
+# How much longer to wait than usual, on a slow computer.
+PATIENCE = float(os.environ.get("FLOON_TEST_PATIENCE", 1))
 
 CONFIG = """\
 [ui]
@@ -113,6 +115,9 @@ class Floon:
         self.env["BASH_SILENCE_DEPRECATION_WARNING"] = "1"
         # Tests are nobody's installs.
         self.env["FLOON_NO_STATS"] = "1"
+        if MAC:
+            # There the desktop is always there. From afar it is left alone.
+            self.env["SSH_TTY"] = "/dev/ttys000"
         self.env.update(env or {})
 
     # ---- running ---------------------------------------------------------
@@ -193,7 +198,7 @@ class Floon:
         each floon in them saved and ended."""
         pids = self.tmux("list-panes", "-a", "-F", "#{pane_pid}", check=False).split()
         self.tmux("kill-server", check=False)
-        end = time.monotonic() + 10
+        end = time.monotonic() + 10 * PATIENCE
         while any(runs(pid) for pid in pids):
             if time.monotonic() > end:
                 raise Failed(f"[{self.name}] floon still runs after its window closed: {pids}")
@@ -304,6 +309,7 @@ class Floon:
         self.until(lambda: text not in self.screen(window), f"{text!r} gone", timeout, window)
 
     def until(self, holds, what, timeout=10, window="main"):
+        timeout *= PATIENCE
         end = time.monotonic() + timeout
         while time.monotonic() < end:
             if holds():
