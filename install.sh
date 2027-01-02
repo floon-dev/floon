@@ -24,7 +24,7 @@ set -eu
 # Product identity; keep in sync with crates/meta and crates/cli/Cargo.toml.
 APP="floon"
 REPO="floon-dev/floon"
-TAGLINE="Terminal workspace for coding agents"
+TAGLINE="The terminal workspace for coding agents"
 
 # ── Output ───────────────────────────────────────────────────────────────
 # Colors and the progress bar only on a terminal; plain lines in a log.

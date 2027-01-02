@@ -23,7 +23,7 @@ pub const LEGACY_APP_NAME: &str = "nestr";
 pub const ICON_SVG: &[u8] = include_bytes!("../../../assets/icon/floon.svg");
 
 /// One-line description for help texts and listings.
-pub const TAGLINE: &str = "Terminal workspace for coding agents";
+pub const TAGLINE: &str = "The terminal workspace for coding agents";
 
 /// Application version, taken from the workspace manifest.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
