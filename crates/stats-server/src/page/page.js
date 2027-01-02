@@ -283,11 +283,10 @@ function bars(id, series, first, last, { shares = false } = {}) {
   const rest = all.length > MOST_BARS ? all.splice(MOST_BARS - 1) : [];
   if (rest.length) all.push({ app: 'more', name: `${rest.length} more`, count: add(rest.map(({ count }) => count)) });
   const whole = add(all.map(({ count }) => count));
-  const most = Math.max(...all.map(({ count }) => count));
   const share = (count) => (count / whole < 0.01 ? '<1%' : `${Math.round((count / whole) * 100)}%`);
   const bar = (count) => {
     const long = html('div');
-    long.style.width = `${(count / most) * 100}%`;
+    long.style.width = `${(count / whole) * 100}%`;
     return html('div', {}, long);
   };
   put(id, html('ul', { class: 'bars' }, ...all.map(({ app, name, count }) =>
