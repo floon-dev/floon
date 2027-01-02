@@ -87,7 +87,10 @@ way Codex and Claude Code hold the commands they run:
 - **Linux:** bubblewrap, a small program most desktops have already, as
   Flatpak uses it. The plugin sees a computer with only the folders it was
   given, no other processes and no network.
-- **macOS:** Seatbelt, through `sandbox-exec`.
+- **macOS:** Seatbelt, through `sandbox-exec`. It does not end with floon as
+  bubblewrap does, nor does a plugin with full access on either system: there
+  floon's own program stays beside the plugin's, and ends it once floon is
+  gone, also where it hangs.
 - **Hosts:** the one way out is a proxy in floon, which lets the hosts of the
   manifest through and looks no other name up.
 

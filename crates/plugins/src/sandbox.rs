@@ -8,6 +8,7 @@ mod helper;
 mod linux;
 #[cfg(any(target_os = "macos", test))]
 mod macos;
+mod tether;
 
 use std::{
     ffi::OsString,
@@ -25,6 +26,7 @@ use tokio::process::{Child, Command};
 /// that, and never returns then. To be called first by every program that
 /// runs the service.
 pub fn run_helper() {
+    tether::run();
     #[cfg(target_os = "linux")]
     helper::run();
 }
@@ -47,8 +49,8 @@ pub(crate) struct Start {
     /// floon's own folders: hidden also where the user allowed a folder
     /// they are in.
     pub(crate) hidden: Arc<[PathBuf]>,
-    /// floon's program, which lets the proxy into the sandbox.
-    #[cfg_attr(not(target_os = "linux"), expect(dead_code, reason = "for Linux"))]
+    /// floon's program, which lets the proxy into the sandbox, and ends what
+    /// runs without one.
     pub(crate) helper: PathBuf,
 }
 
@@ -77,7 +79,7 @@ pub(crate) fn cannot_limit() -> Option<String> {
 #[cfg_attr(not(target_os = "linux"), expect(clippy::unused_async, reason = "for Linux"))]
 pub(crate) async fn start(start: &Start) -> io::Result<Started> {
     if start.access.unlimited {
-        let mut command = Command::new(&start.program);
+        let mut command = tether::command(&start.helper, &start.program);
         command.args(&start.args).envs(start.env.iter().cloned()).current_dir(&start.folder);
         let (child, stderr) = spawn(command)?;
         return Ok(Started { child, stderr, proxy: None });

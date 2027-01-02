@@ -2,7 +2,12 @@
 //! profile does not allow.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, reason = "tested everywhere"))]
 
-use std::{fmt::Write as _, io, path::Path};
+use std::{
+    collections::BTreeSet,
+    fmt::Write as _,
+    io,
+    path::{Path, PathBuf},
+};
 
 use super::{Start, to_hide};
 
@@ -15,13 +20,13 @@ pub(super) fn cannot_limit() -> Option<String> {
 
 #[cfg(target_os = "macos")]
 pub(super) fn start(start: &Start) -> io::Result<super::Started> {
-    use super::{Started, proxy_env, spawn};
+    use super::{Started, proxy_env, spawn, tether};
 
     // The network is the computer's own: the proxy listens there, and the
     // profile lets the program at its port and no other.
     let proxy = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
     let port = proxy.local_addr()?.port();
-    let mut command = tokio::process::Command::new(SANDBOX_EXEC);
+    let mut command = tether::command(&start.helper, Path::new(SANDBOX_EXEC));
     command
         .arg("-p")
         .arg(profile(start, port)?)
@@ -49,40 +54,60 @@ fn profile(start: &Start, proxy: u16) -> io::Result<String> {
          \x20 (global-name \"com.apple.system.logger\")\n\
          \x20 (global-name \"com.apple.trustd.agent\"))\n\
          (allow file-read* file-test-existence)\n\
-         (deny file-read* (subpath \"/Users\") (subpath \"/Volumes\") (subpath \"/private/tmp\")\n\
+         (deny file-read* file-test-existence (subpath \"/Users\") (subpath \"/Volumes\") (subpath \"/private/tmp\")\n\
          \x20 (subpath \"/private/var/folders\") (subpath \"/private/etc/ssh\")\n\
          \x20 (literal \"/private/etc/passwd\") (literal \"/private/etc/master.passwd\")\n\
          \x20 (regex #\"^/dev/(tty|pty|console)\"))\n\
-         (allow file-read-metadata)\n\
          (allow file-write-data file-ioctl (literal \"/dev/null\") (literal \"/dev/dtracehelper\"))\n",
     );
     let mut rule = |rule: &str, path: &Path| -> io::Result<()> {
         // The system looks at where links lead.
-        let path = path.canonicalize().unwrap_or_else(|_| path.to_owned());
-        let path = path.to_str().ok_or_else(|| io::Error::other("a path is not UTF-8"))?;
-        let quoted = path.replace('\\', "\\\\").replace('"', "\\\"");
-        writeln!(profile, "({rule} (subpath \"{quoted}\"))").map_err(io::Error::other)
+        let path = quoted(&real(path))?;
+        writeln!(profile, "({rule} (subpath {path}))").map_err(io::Error::other)
     };
     for path in &start.access.read {
-        rule("allow file-read*", path)?;
+        rule("allow file-read* file-test-existence", path)?;
     }
     for path in &start.access.write {
-        rule("allow file-read* file-write*", path)?;
+        rule("allow file-read* file-test-existence file-write*", path)?;
     }
     for hidden in to_hide(start) {
-        rule("deny file-read* file-write*", hidden)?;
+        rule("deny file-read* file-test-existence file-write*", hidden)?;
         rule("deny network*", hidden)?;
     }
-    rule("allow file-read* file-write*", &start.data)?;
+    rule("allow file-read* file-test-existence file-write*", &start.data)?;
     for path in start.needs.iter().chain([&start.folder]) {
-        rule("allow file-read*", path)?;
+        rule("allow file-read* file-test-existence", path)?;
         rule("deny file-write*", path)?;
     }
     if start.writes_folder {
         rule("allow file-write*", &start.folder)?;
     }
+    // The folders on the way to those are there, with what else is in them
+    // out of sight.
+    let allowed = start.access.read.iter().chain(&start.access.write).chain(&start.needs);
+    let allowed: Vec<_> = allowed.chain([&start.data, &start.folder]).collect();
+    let real: Vec<_> = allowed.iter().map(|path| real(path)).collect();
+    let all = allowed.into_iter().chain(&real);
+    let on_the_way: BTreeSet<&Path> = all.flat_map(|path| path.ancestors()).collect();
+    for folder in on_the_way {
+        let folder = quoted(folder)?;
+        let _ =
+            writeln!(profile, "(allow file-read-metadata file-test-existence (literal {folder}))");
+    }
     let _ = writeln!(profile, "(allow network-outbound (remote ip \"localhost:{proxy}\"))");
     Ok(profile)
+}
+
+/// Where `path` leads, if it is there.
+fn real(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_owned())
+}
+
+/// `path` as a profile has it.
+fn quoted(path: &Path) -> io::Result<String> {
+    let path = path.to_str().ok_or_else(|| io::Error::other("a path is not UTF-8"))?;
+    Ok(format!("\"{}\"", path.replace('\\', "\\\\").replace('"', "\\\"")))
 }
 
 #[test]
@@ -100,15 +125,22 @@ fn the_plugins_own_folders_count_after_what_hides_floons() {
         writes_folder: false,
         data: data.clone(),
         needs: Vec::new(),
-        access: protocol::PluginAccess { read: vec![home], ..Default::default() },
+        access: protocol::PluginAccess { read: vec![home.clone()], ..Default::default() },
         hidden: [floons.clone()].into(),
         helper: "/bin/floon".into(),
     };
     let profile = profile(&start, 4000).unwrap();
     let at = |text: &str| profile.find(text).unwrap_or_else(|| panic!("{text} in {profile}"));
-    let hides = at(&format!("(deny file-read* file-write* (subpath \"{}\"))", floons.display()));
-    let own = at(&format!("(allow file-read* file-write* (subpath \"{}\"))", data.display()));
+    let hides = at(&format!(
+        "(deny file-read* file-test-existence file-write* (subpath \"{}\"))",
+        floons.display()
+    ));
+    let own = at(&format!(
+        "(allow file-read* file-test-existence file-write* (subpath \"{}\"))",
+        data.display()
+    ));
     assert!(hides < own);
     at("with \\\"quotes\\\"");
+    at(&format!("(allow file-read-metadata file-test-existence (literal \"{}\"))", home.display()));
     at("(allow network-outbound (remote ip \"localhost:4000\"))");
 }
