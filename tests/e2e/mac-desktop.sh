@@ -93,8 +93,7 @@ open "$app"
 started
 picture 3-agent
 open -a Finder
-sleep 5
-picture 4-needs-you
+for n in 1 2 3 4; do sleep 1; picture "4-needs-you-$n"; done
 sleep 18
 picture 5-done
 log show --last 1m --style compact --predicate 'process == "usernoted" OR process == "NotificationCenter"' 2>/dev/null \
@@ -116,6 +115,8 @@ killall Terminal
 rm "$settings"
 for one in iterm2 ghostty; do brew install --quiet --cask "$one" 2>&1 | tail -3 & done
 wait
+# Else the system asks first whether to open what came from the internet.
+xattr -dr com.apple.quarantine /Applications/iTerm.app /Applications/Ghostty.app
 open -a iTerm "$floon"
 started
 picture 7-iterm2

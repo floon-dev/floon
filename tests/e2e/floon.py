@@ -55,6 +55,21 @@ class Failed(AssertionError):
     """What was expected did not come; carries the screen."""
 
 
+def doing(pids):
+    """What the processes are doing, by their threads: for one that hangs."""
+    if not MAC:
+        return ""
+    told = ""
+    for pid in pids:
+        sample = subprocess.run(["sample", str(pid), "1", "-mayDie"], capture_output=True, text=True).stdout
+        calls = sample.partition("Call graph:")[2].partition("Total number in stack")[0]
+        # Without the many steps of the runtime in between.
+        lines = [line[:200] for line in calls.splitlines()
+                 if "Thread_" in line or re.search(r"\(in floon|\(in over_socket|\(in libsystem_kernel", line)]
+        told += f"\n--- process {pid}\n" + "\n".join(lines[:160])
+    return told
+
+
 def runs(pid):
     """Whether the process is there."""
     try:
@@ -201,7 +216,7 @@ class Floon:
         end = time.monotonic() + 10 * PATIENCE
         while any(runs(pid) for pid in pids):
             if time.monotonic() > end:
-                raise Failed(f"[{self.name}] floon still runs after its window closed: {pids}")
+                raise Failed(f"[{self.name}] floon still runs after its window closed: {pids}{doing(pids)}")
             time.sleep(0.02)
 
     def __enter__(self):
@@ -315,4 +330,5 @@ class Floon:
             if holds():
                 return
             time.sleep(0.05)
-        raise Failed(f"[{self.name}] not within {timeout} s: {what}\n{self.screen(window)}")
+        pids = self.tmux("list-panes", "-a", "-F", "#{pane_pid}", check=False).split()
+        raise Failed(f"[{self.name}] not within {timeout} s: {what}\n{self.screen(window)}{doing(pids)}")

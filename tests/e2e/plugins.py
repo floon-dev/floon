@@ -57,6 +57,20 @@ class Plugins(Floon):
             (folder / "does.json").write_text(json.dumps(told))
         return folder
 
+    def list_commands(self, window="main"):
+        """Opens the list of what plugins do. Until the window heard of one that
+        does something, the key is the terminal's."""
+        def opened():
+            self.key("M-x", window=window)
+            end = time.monotonic() + 1
+            while time.monotonic() < end:
+                if "Search plugins" in self.screen(window):
+                    return True
+                time.sleep(0.05)
+            return False
+
+        self.until(opened, "the list of what plugins do", window=window)
+
     def listed(self, plugin):
         for one in json.loads(self.plugin("list", "--json")):
             if one["id"] == plugin:
@@ -96,7 +110,7 @@ def manage(f):
 
 def show(f, title):
     """Opens a plugin's panel or page from the list."""
-    f.key("M-x")
+    f.list_commands()
     f.see("Search plugins")
     f.type(f"open {title}")
     f.see(f"Open {title}")
@@ -760,7 +774,7 @@ def commands():
         f.see(passed)
         f.gone(passed, 15)
         # The list, by a search.
-        f.key("M-x")
+        f.list_commands()
         f.see("Search plugins", "Test runner")
         f.type("tests runner")
         f.see("Run the tests")
@@ -1186,6 +1200,7 @@ def account():
         opener.write_text(f'#!/bin/sh\necho "$1" >> {opened}\n')
         opener.chmod(0o755)
         f.env["PATH"] = f"{programs}:{f.env['PATH']}"
+        f.env.pop("SSH_TTY", None)
         (f.home / ".gitconfig").write_text(
             "[user]\nname = Ada\nemail = ada@example.com\n[init]\ndefaultBranch = main\n"
             f'[credential "http://{at}"]\n'
@@ -1269,7 +1284,7 @@ def page():
         f.plugin("add", f.copy("task-board"), "--yes")
         # It starts once it is used.
         f.is_("task-board", "waiting")
-        f.key("M-x")
+        f.list_commands()
         f.type("open tasks")
         f.see("Open Tasks")
         f.key("Enter")
@@ -1364,7 +1379,7 @@ def work():
         for expected in ("Worked: 12 min", "Wrote: 40 tokens  Fix the login", "Fix the login   2.00  2 lines",
                          "1 commits, 1 by the agent", "Of another: not_found"):
             assert expected in said, f"{expected!r} in {said}"
-        f.key("M-x")
+        f.list_commands()
         f.type("hours")
         f.key("Enter")
         f.see("Worked", "12 min", "■ Agents", "█", "T0", "━━━━", "2 lines")
@@ -1508,7 +1523,7 @@ def other():
         f.see("project$")
         f.plugin("add", folder, "--yes")
         assert "Chosen 0 times" in f.plugin("show", "other", "page")
-        f.key("M-x")
+        f.list_commands()
         f.type("open other")
         f.key("Enter")
         f.see("Chosen 0 times")
@@ -1568,7 +1583,7 @@ def many():
         f.start()
         f.see("project$", "This is 0", "This is 1")
         # What was opened last comes first in the list of plugins.
-        f.key("M-x")
+        f.list_commands()
         f.see("Recent", "Open Say0")
         f.key("Escape")
         f.gone("Recent")
@@ -1814,7 +1829,7 @@ def dialog():
         # From the list of commands too, and nothing typed got to the shell.
         f.key("Escape")
         f.gone("Permissions")
-        f.key("M-x")
+        f.list_commands()
         f.see("Manage plugins…")
         f.key("Tab")
         f.see("Permissions")
@@ -1838,7 +1853,7 @@ def service():
             time.sleep(0.5)
 
         open_window()
-        f.key("M-x")
+        f.list_commands()
         f.type("open tasks")
         f.see("Open Tasks")
         f.key("Enter")
@@ -1927,7 +1942,7 @@ def agent(name):
             f.plugin("disable", "test-runner")
             # A new one starts with a task of the board's.
             f.plugin("add", f.copy("task-board"), "--yes")
-            f.key("M-x")
+            f.list_commands()
             f.type("open tasks")
             f.see("Open Tasks")
             f.key("Enter")
