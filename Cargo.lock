@@ -5012,6 +5012,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "meta",
  "rusqlite",
  "serde",
  "serde_json",

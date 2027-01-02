@@ -8,20 +8,10 @@ use std::{
 };
 
 use rusqlite::{Connection, Result, Row, params};
-use serde::Serialize;
 use stats::{Day, Event, EventName, Period, Report};
 
 #[derive(Debug)]
 pub struct Numbers(Mutex<Connection>);
-
-/// What everyone may see.
-#[derive(Debug, Default, PartialEq, Eq, Serialize)]
-pub struct Installs {
-    /// By app.
-    pub apps: BTreeMap<String, u64>,
-    /// By the plugin's id.
-    pub plugins: BTreeMap<String, u64>,
-}
 
 /// For each name its count on every day, from a first to a last.
 pub type Series = BTreeMap<String, Vec<u64>>;
@@ -103,21 +93,6 @@ impl Numbers {
         change.commit()
     }
 
-    pub fn installs(&self) -> Result<Installs> {
-        Ok(Installs {
-            apps: self.sums("app", EventName::Installed)?,
-            plugins: self.sums("value", EventName::PluginInstalled)?,
-        })
-    }
-
-    /// How often `event` came in all, by `column`.
-    fn sums(&self, column: &'static str, event: EventName) -> Result<BTreeMap<String, u64>> {
-        let sql = format!("SELECT {column}, SUM(count) FROM counts WHERE event = ?1 GROUP BY 1");
-        let connection = self.connection();
-        let mut query = connection.prepare(&sql)?;
-        query.query_map([event.name()], |row| Ok((row.get(0)?, count(row, 1)?)))?.collect()
-    }
-
     /// The first day with a count.
     pub fn first_day(&self) -> Result<Option<Day>> {
         let sql = format!("SELECT MIN({DAY}) FROM counts");
@@ -195,9 +170,6 @@ mod tests {
         numbers.add(today, &report(App::Terminal), &events).unwrap();
         numbers.add(today, &report(App::Terminal), &events[1..2]).unwrap();
         numbers.add(today.before(1), &report(App::Android), &events[..3]).unwrap();
-        let installs = numbers.installs().unwrap();
-        assert_eq!(installs.apps, [("android".into(), 1), ("terminal".into(), 1)].into());
-        assert_eq!(installs.plugins, [("notes".into(), 1)].into());
         assert_eq!(numbers.first_day().unwrap(), Some(today.before(1)));
         let series =
             |event, period, by| numbers.series(event, period, by, today.before(2), today).unwrap();
@@ -208,6 +180,9 @@ mod tests {
         assert!(opened(Period::Week).is_empty());
         let plugins = series(EventName::PluginInstalled, None, By::Value);
         assert_eq!(plugins, [("terminal/notes".into(), vec![0, 0, 1])].into());
+        let installs = series(EventName::Installed, None, By::App);
+        let both = [("android".into(), vec![0, 1, 0]), ("terminal".into(), vec![0, 0, 1])];
+        assert_eq!(installs, both.into());
         let systems = series(EventName::Installed, None, By::System);
         assert_eq!(systems["android/linux"], [0, 1, 0]);
     }

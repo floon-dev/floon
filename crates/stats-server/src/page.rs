@@ -1,11 +1,14 @@
-//! The page with all numbers, for floon's makers: `page/`, with the numbers
-//! in it. Its script draws them.
+//! The dashboard with all numbers, for floon's makers: `page/`, with the
+//! numbers in it. Its script draws them.
 
 use rusqlite::Result;
 use serde::Serialize;
 use stats::{Day, EventName, Period};
 
 use crate::numbers::{By, Numbers, Series};
+
+/// Where it is, and what it is made of below.
+pub const PATH: &str = "/dashboard";
 
 const HTML: &str = include_str!("page/index.html");
 
@@ -66,7 +69,7 @@ pub fn file(path: &str) -> Option<File> {
             include_bytes!(concat!("../../../website/", $name))
         };
     }
-    let (kind, content): (_, &[u8]) = match path {
+    let (kind, content): (_, &[u8]) = match path.strip_prefix(PATH)? {
         "/page.css" => ("text/css; charset=utf-8", include_bytes!("page/page.css")),
         "/page.js" => ("text/javascript; charset=utf-8", include_bytes!("page/page.js")),
         "/balloon.svg" => ("image/svg+xml", website!("favicon.svg")),
@@ -79,7 +82,7 @@ pub fn file(path: &str) -> Option<File> {
 
 #[test]
 fn all_the_page_uses_is_there() {
-    let style = String::from_utf8(file("/page.css").unwrap().content.to_vec()).unwrap();
+    let style = String::from_utf8(file("/dashboard/page.css").unwrap().content.to_vec()).unwrap();
     let used: Vec<_> = [HTML, &style]
         .into_iter()
         .flat_map(|text| text.split(['"', '(', ')']))

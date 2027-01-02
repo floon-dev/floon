@@ -26,8 +26,7 @@ struct Args {
     /// The database file with the sums.
     #[arg(long)]
     data: PathBuf,
-    /// A file with the password of the page with all numbers; without one
-    /// there is no such page.
+    /// A file with the password of the dashboard; without one nobody gets in.
     #[arg(long)]
     password_file: Option<PathBuf>,
     /// Where GitHub lists the files of the public plugin list.

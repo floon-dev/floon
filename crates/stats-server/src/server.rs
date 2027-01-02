@@ -1,5 +1,5 @@
-//! What is asked over HTTP: to take a report, the installs for everyone,
-//! and the page with all numbers for who has the password.
+//! What is asked over HTTP: to take a report and, by who has the password,
+//! for the dashboard. Everything else leads to the website.
 
 use std::{
     convert::Infallible,
@@ -26,9 +26,6 @@ use crate::{
     numbers::Numbers,
     page::{self, Shown},
 };
-
-/// The installs, for the website.
-const INSTALLS_PATH: &str = "/v1/installs";
 
 /// No report is larger.
 const MOST_BYTES: usize = 16 * 1024;
@@ -96,18 +93,18 @@ where
             let body = body.to_bytes();
             blocking(move || take(&server, &body)).await
         }
-        (Method::GET, INSTALLS_PATH) => blocking(move || installs(&server)).await,
-        (Method::GET, "/") => {
-            if !admits(server.password.as_deref(), request.headers()) {
-                let mut refusal = plain(StatusCode::UNAUTHORIZED, "A password is needed");
-                let how = header::HeaderValue::from_static("Basic realm=\"floon\"");
-                refusal.headers_mut().insert(header::WWW_AUTHENTICATE, how);
-                return refusal;
-            }
-            blocking(move || all(&server)).await
+        (Method::GET, path) if !is_dashboard(path) => to_website(),
+        (Method::GET, _) if !admits(server.password.as_deref(), request.headers()) => {
+            let mut refusal = plain(StatusCode::UNAUTHORIZED, "A password is needed");
+            let how = header::HeaderValue::from_static("Basic realm=\"floon\"");
+            refusal.headers_mut().insert(header::WWW_AUTHENTICATE, how);
+            refusal
+        }
+        (Method::GET, path) if path.trim_end_matches('/') == page::PATH => {
+            blocking(move || dashboard(&server)).await
         }
         (Method::GET, path) => match page::file(path) {
-            Some(file) => with_type(file.content, file.kind, "public, no-cache"),
+            Some(file) => with_type(file.content, file.kind, "private, no-cache"),
             None => plain(StatusCode::NOT_FOUND, "Nothing here"),
         },
         _ => plain(StatusCode::NOT_FOUND, "Nothing here"),
@@ -148,22 +145,20 @@ fn take(server: &Server, body: &[u8]) -> Answer {
     }
 }
 
-fn installs(server: &Server) -> Answer {
-    let json = server.numbers.installs().map(|installs| serde_json::to_string(&installs));
-    match json {
-        Ok(Ok(json)) => {
-            let mut answer = with_type(json, "application/json", "public, max-age=600");
-            let all = header::HeaderValue::from_static("*");
-            answer.headers_mut().insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, all);
-            answer
-        }
-        Ok(Err(err)) => broken(&err),
-        Err(err) => broken(&err),
-    }
+/// Whether `path` is the dashboard or a part of it.
+fn is_dashboard(path: &str) -> bool {
+    path.strip_prefix(page::PATH).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+fn to_website() -> Answer {
+    let mut answer = plain(StatusCode::FOUND, "");
+    let website = header::HeaderValue::from_static(meta::WEBSITE);
+    answer.headers_mut().insert(header::LOCATION, website);
+    answer
 }
 
 /// The page with all numbers. It loads nothing from anywhere else.
-fn all(server: &Server) -> Answer {
+fn dashboard(server: &Server) -> Answer {
     const LOADS: &str = "default-src 'none'; script-src 'self'; style-src 'self'; \
                          img-src 'self'; font-src 'self'; frame-ancestors 'none'";
     let page = Shown::of(&server.numbers, Day::today()).map(|shown| shown.page());
@@ -257,28 +252,38 @@ mod tests {
     const HEAD: (&str, &str) = ("x-forwarded-for", "192.0.2.1");
 
     #[tokio::test]
-    async fn a_report_counts_and_everyone_sees_the_installs_alone() {
+    async fn a_report_counts_and_only_the_password_shows_it() {
         let server = server();
         let report = r#"{"app":"terminal","version":"0.7.0","os":"linux","events":[
             {"name":"installed"},{"name":"opened","value":"day"},{"name":"made.up","value":"x"}]}"#;
         let (status, _) = ask(&server, Method::POST, REPORT_PATH, HEAD, report).await;
         assert_eq!(status, StatusCode::NO_CONTENT);
-        let (_, installs) = ask(&server, Method::GET, INSTALLS_PATH, HEAD, "").await;
-        assert_eq!(installs, r#"{"apps":{"terminal":1},"plugins":{}}"#);
-        let (status, _) = ask(&server, Method::GET, "/", HEAD, "").await;
-        assert_eq!(status, StatusCode::UNAUTHORIZED);
         let wrong = format!("Basic {}", BASE64_STANDARD.encode("me:wrong"));
-        let (status, _) = ask(&server, Method::GET, "/", ("authorization", &wrong), "").await;
-        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        for path in ["/dashboard", "/dashboard/page.js", "/dashboard/x"] {
+            for head in [HEAD, ("authorization", &wrong)] {
+                let (status, said) = ask(&server, Method::GET, path, head, "").await;
+                assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
+                assert_eq!(said, "A password is needed");
+            }
+        }
         let right = format!("Basic {}", BASE64_STANDARD.encode("me:right"));
-        let (status, page) = ask(&server, Method::GET, "/", ("authorization", &right), "").await;
+        let (status, page) =
+            ask(&server, Method::GET, "/dashboard", ("authorization", &right), "").await;
         assert_eq!(status, StatusCode::OK);
         assert!(page.contains(r#""installs":{"terminal":[1]}"#), "{page}");
-        // What it is made of is no secret, and nothing else is there.
-        let (status, _) = ask(&server, Method::GET, "/page.js", HEAD, "").await;
-        assert_eq!(status, StatusCode::OK);
-        let (status, _) = ask(&server, Method::GET, "/page.rs", HEAD, "").await;
+        // What it is made of, and nothing else.
+        let known = ("authorization", right.as_str());
+        for path in ["/dashboard/", "/dashboard/page.js"] {
+            let (status, _) = ask(&server, Method::GET, path, known, "").await;
+            assert_eq!(status, StatusCode::OK, "{path}");
+        }
+        let (status, _) = ask(&server, Method::GET, "/dashboard/page.rs", known, "").await;
         assert_eq!(status, StatusCode::NOT_FOUND);
+        // Who only looks by lands on the website.
+        for path in ["/", "/page.js", "/dashboards", REPORT_PATH] {
+            let (status, said) = ask(&server, Method::GET, path, HEAD, "").await;
+            assert_eq!((status, said.as_str()), (StatusCode::FOUND, ""), "{path}");
+        }
     }
 
     #[tokio::test]

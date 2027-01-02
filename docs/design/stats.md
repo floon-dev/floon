@@ -5,8 +5,7 @@ public list were installed. It does not know who: nothing it sends says whose
 numbers they are, or that two of them are from the same person.
 
 The terminal and the Android app count the same way and report to the same
-server, `stats.floon.dev`. The installs are public there; how many people
-use floon is for its makers alone.
+server, `stats.floon.dev`, which shows its numbers to floon's makers alone.
 
 ## What is sent
 
@@ -83,8 +82,8 @@ and value, with a count.
 | Address | For | What |
 |---|---|---|
 | `POST /v1/report` | The apps | Takes a report |
-| `GET /v1/installs` | Everyone | Installs by app and by plugin |
-| `GET /` | floon's makers, with a password | All numbers |
+| `GET /dashboard` | floon's makers, with a password | All numbers |
+| Any other | Who looks by | Leads to floon.dev |
 
 - **Addresses** of senders are in memory for an hour at most, to limit
   reports to 60 an hour from one address. They are never written down; the
@@ -103,7 +102,7 @@ floon-stats --listen 127.0.0.1:8090 --behind-proxy \
 
 The database file is all there is to back up.
 
-The page is `crates/stats-server/src/page`: the server puts the counts of each
+The dashboard is `crates/stats-server/src/page`: the server puts the counts of each
 day into it, and its script draws them. It loads nothing from elsewhere.
 
 ## Counting something new

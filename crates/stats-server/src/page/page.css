@@ -1,6 +1,6 @@
 /* The look of floon.dev: its colors and type, by day and by night. */
-@font-face { font-family: 'Flex'; font-weight: 400 600; font-display: swap; src: url(/flex.woff2) format('woff2'); }
-@font-face { font-family: 'Flex Round'; font-weight: 400 700; font-display: swap; src: url(/flex-round.woff2) format('woff2'); }
+@font-face { font-family: 'Flex'; font-weight: 400 600; font-display: swap; src: url(/dashboard/flex.woff2) format('woff2'); }
+@font-face { font-family: 'Flex Round'; font-weight: 400 700; font-display: swap; src: url(/dashboard/flex-round.woff2) format('woff2'); }
 
 :root {
   --ground: #FBF8F5;
